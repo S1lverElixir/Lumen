@@ -533,20 +533,34 @@ def _sentry_scrub_secrets(event: dict, hint: dict) -> dict | None:
             payload = payload.replace(escaped, "<REDACTED>")
     return json.loads(payload)
 
+def _sentry_init_options() -> dict:
+    # Sentry 3 removed send_default_pii/include_local_variables. Keep the old
+    # privacy level explicitly: prompts, histories and request data stay local
+    # (HF startup crash after the 3.0.0 bump, 29.11.2026).
+    sensitive_terms = ["forwarded", "-ip", "remote-", "via", "-user"]
+    return {
+        "before_send": _sentry_scrub_secrets,
+        # Error tracking only (tracing disabled to preserve Sentry's 5000 events/month quota).
+        "traces_sample_rate": 0.0,
+        "data_collection": {
+            "user_info": False,
+            "http_bodies": [],
+            "graphql": {"document": False, "variables": False},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "mcp": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "http_headers": {"request": {"mode": "denylist", "terms": sensitive_terms}},
+            "cookies": {"mode": "denylist", "terms": sensitive_terms},
+            "url_query_params": {"mode": "denylist", "terms": sensitive_terms},
+            "stack_frame_variables": False,
+        },
+        "max_request_body_size": "never",
+    }
+
 SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 if SENTRY_DSN:
-    sentry_sdk.init(
-        dsn=SENTRY_DSN,
-        before_send=_sentry_scrub_secrets,
-        # Error tracking only (tracing disabled to preserve Sentry's 5000 events/month quota).
-        traces_sample_rate=0.0,
-        send_default_pii=False,
-        # Local variables and request bodies contain prompts and history:
-        # before_send scrubs only exact secrets, so do not send them at all
-        # (28.10.2026 audit).
-        include_local_variables=False,
-        max_request_body_size="never",
-    )
+    sentry_sdk.init(dsn=SENTRY_DSN, **_sentry_init_options())
     log.info('[setup] Sentry error tracking enabled.')
 
 OWNER_ID: int | None = None
