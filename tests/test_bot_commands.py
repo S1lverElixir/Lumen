@@ -566,6 +566,360 @@ def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypa
     bot.chat_state.pop(123, None)
 
 
+def test_expected_provider_timeout_accepts_wait_for_cancelled_cause():
+    async def scenario():
+        try:
+            await asyncio.wait_for(asyncio.sleep(1), timeout=0.001)
+        except asyncio.TimeoutError as exc:
+            return exc
+        raise AssertionError("timeout expected")
+
+    error = asyncio.run(scenario())
+    assert isinstance(error.__cause__, asyncio.CancelledError)
+    assert lumen_commands._is_expected_provider_timeout(error) is True
+
+
+def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, caplog):
+    # A 503 is a server failure even when the response body mentions quota.
+    from google.genai.errors import ServerError
+    message = rate_guard_setup()
+    message.text = "/tts привет"
+    edited = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        return SimpleNamespace()
+
+    async def fake_edit_quietly(msg, text, **kwargs):
+        edited.append(text)
+        return True
+
+    async def server_error(text):
+        raise ServerError(503, {"message": "quota service temporarily unavailable"})
+
+    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
+    monkeypatch.setattr(bot, "_gemini_tts_bytes", server_error)
+    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.cmd_tts(message))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "TTS synthesis failed" in record.message]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "ServerError HTTP 503" in str(errors[0].exc_info[1])
+    assert "quota service temporarily unavailable" not in str(errors[0].exc_info[1])
+    assert edited == [bot._t(123, "tts_err_generic")]
+    bot.chat_state.pop(123, None)
+
+
+def test_tts_rate_limit_classifier_rejects_503(monkeypatch):
+    from google.genai.errors import ServerError
+    captured = {}
+
+    async def fake_tts(client, text, **kwargs):
+        error = ServerError(503, {"message": "quota service temporarily unavailable"})
+        captured["is_rate_limit"] = kwargs["is_rate_limit_error"](error)
+        return b"fake", "audio/ogg", "test-model"
+
+    monkeypatch.setattr(lumen_commands, "_lumen_gemini_tts_bytes", fake_tts)
+    asyncio.run(bot._gemini_tts_bytes("привет"))
+    assert captured["is_rate_limit"] is False
+
+
+def test_tts_rate_limit_classifier_rejects_402(monkeypatch):
+    from google.genai.errors import APIError
+    captured = {}
+
+    async def fake_tts(client, text, **kwargs):
+        error = APIError(402, {"message": "payment required"})
+        captured["is_rate_limit"] = kwargs["is_rate_limit_error"](error)
+        return b"fake", "audio/ogg", "test-model"
+
+    monkeypatch.setattr(lumen_commands, "_lumen_gemini_tts_bytes", fake_tts)
+    asyncio.run(bot._gemini_tts_bytes("привет"))
+    assert captured["is_rate_limit"] is False
+    assert lumen_commands._expected_provider_outcome(APIError(402, {"message": "payment required"}), "402 payment required") is True
+
+
+def test_gemini_tts_wrapper_passes_expected_error_callback(monkeypatch):
+    captured = {}
+
+    async def fake_tts(client, text, **kwargs):
+        captured.update(kwargs)
+        return b"fake", "audio/ogg", "test-model"
+
+    monkeypatch.setattr(lumen_commands, "_lumen_gemini_tts_bytes", fake_tts)
+    assert asyncio.run(bot._gemini_tts_bytes("привет")) == (b"fake", "audio/ogg", "test-model")
+    callback = captured["is_expected_error"]
+    assert callback(TypeError("bug")) is False
+    assert callback(asyncio.TimeoutError()) is True
+
+
+def test_expected_provider_outcome_uses_types_and_specific_phrases():
+    import aiohttp
+    from google.genai.errors import ServerError
+    try:
+        import httpx
+    except ImportError:
+        httpx = None
+    assert lumen_commands._expected_provider_outcome(lumen_images.ImageRateLimitedError(""), "") is True
+    assert lumen_commands._expected_provider_outcome(lumen_images.ImageBudgetExhaustedError(""), "") is True
+    assert lumen_commands._expected_provider_outcome(RuntimeError("quota exceeded"), "quota exceeded") is True
+    assert lumen_commands._expected_provider_outcome(RuntimeError("daily budget exhausted"), "daily budget exhausted") is True
+    assert lumen_commands._expected_provider_outcome(RuntimeError("service overloaded"), "service overloaded") is True
+    assert lumen_commands._expected_provider_outcome(RuntimeError("content moderation"), "content moderation") is True
+    if httpx is not None:
+        assert lumen_commands._expected_provider_outcome(httpx.ConnectTimeout("connect"), "connect timeout") is True
+    assert lumen_commands._expected_provider_outcome(aiohttp.ClientPayloadError(""), "") is True
+    assert lumen_commands._expected_provider_outcome(RuntimeError("budget ledger corrupted"), "budget ledger corrupted") is False
+    assert lumen_commands._expected_provider_outcome(RuntimeError("quota ledger corrupted"), "quota ledger corrupted") is False
+    assert lumen_commands._expected_provider_outcome(FileNotFoundError("missing"), "missing") is False
+    assert lumen_commands._expected_provider_outcome(asyncio.TimeoutError(), "") is False
+
+    wrapped = RuntimeError("daily budget exhausted")
+    wrapped.__cause__ = TypeError("bug")
+    assert lumen_commands._expected_provider_outcome(wrapped, "daily budget exhausted") is False
+    neutral = RuntimeError("wrapper")
+    neutral.__cause__ = aiohttp.ClientConnectionError("down")
+    assert lumen_commands._expected_provider_outcome(neutral, "wrapper") is False
+
+    http_module = httpx
+    if http_module is None:
+        import httpx2 as http_module
+    for status, expected, rate_limited in ((402, True, False), (429, True, True), (503, False, False)):
+        response = http_module.Response(status, request=http_module.Request("GET", "https://example.invalid"))
+        try:
+            response.raise_for_status()
+        except http_module.HTTPStatusError as error:
+            assert lumen_commands._expected_provider_outcome(error, str(error)) is expected
+            assert lumen_commands._is_rate_limit_outcome(error, str(error)) is rate_limited
+    if httpx is not None:
+        assert lumen_commands._expected_provider_outcome(httpx.UnsupportedProtocol("bad scheme"), "bad scheme") is False
+        assert lumen_commands._expected_provider_outcome(httpx.LocalProtocolError("bad request"), "bad request") is False
+    assert lumen_commands._expected_provider_outcome(RuntimeError("payment required"), "payment required") is True
+    assert lumen_commands._expected_provider_outcome(RuntimeError("all image generation providers unavailable"), "all image generation providers unavailable") is True
+    assert lumen_commands._provider_error_status(SimpleNamespace(response=SimpleNamespace(status_code="503")), "503") == 503
+    assert lumen_commands._provider_error_status(SimpleNamespace(response=SimpleNamespace(status=429)), "429") == 429
+    quota_wrapper = RuntimeError("daily quota exceeded")
+    quota_wrapper.__cause__ = ServerError(503, {"message": "server down"})
+    assert lumen_commands._is_rate_limit_outcome(quota_wrapper, "daily quota exceeded") is False
+    neutral_wrapper = RuntimeError("request failed")
+    neutral_wrapper.__cause__ = ServerError(429, {"message": "rate limited"})
+    assert lumen_commands._is_rate_limit_outcome(neutral_wrapper, "request failed") is True
+    cancelled = asyncio.CancelledError()
+    cancelled.__cause__ = cancelled
+    cyclic_timeout = asyncio.TimeoutError()
+    cyclic_timeout.__cause__ = cancelled
+    assert lumen_commands._is_expected_provider_timeout(cyclic_timeout) is False
+
+    for module_name in ("httpx", "httpx2"):
+        try:
+            module = __import__(module_name)
+        except ImportError:
+            continue
+        response = module.Response(503, request=module.Request("GET", "https://example.invalid/?status=429"))
+        try:
+            response.raise_for_status()
+        except module.HTTPStatusError as error:
+            assert lumen_commands._provider_error_status(error, str(error)) == 503
+            assert lumen_commands._expected_provider_outcome(error, str(error)) is False
+            assert lumen_commands._is_rate_limit_outcome(error, str(error)) is False
+
+
+def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, monkeypatch, caplog):
+    try:
+        import httpx
+    except ImportError:
+        import httpx2 as httpx
+    message = rate_guard_setup()
+    message.text = "/tts привет"
+    edited = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        return SimpleNamespace()
+
+    async def fake_edit_quietly(msg, text, **kwargs):
+        edited.append(text)
+        return True
+
+    async def timeout(text):
+        raise httpx.ConnectTimeout("connect")
+
+    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
+    monkeypatch.setattr(bot, "_gemini_tts_bytes", timeout)
+    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.cmd_tts(message))
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any("TTS synthesis failed" in record.message for record in caplog.records)
+    assert edited == [bot._t(123, "tts_err_generic")]
+    bot.chat_state.pop(123, None)
+
+
+def test_tts_fallback_success_does_not_hide_unexpected_model_error(monkeypatch, caplog):
+    import lumen_tts
+    programming_error = ValueError("bad model response")
+
+    async def create(**kwargs):
+        if kwargs["model"] == "first":
+            raise programming_error
+        return SimpleNamespace(output_audio=SimpleNamespace(data=b"fake", mime_type="audio/ogg"))
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=SimpleNamespace(create=create)))
+    with caplog.at_level(logging.ERROR, logger="bot"):
+        result = asyncio.run(lumen_tts._gemini_tts_bytes(
+            client,
+            "привет",
+            tts_models=["first", "second"],
+            is_rate_limit_error=lambda exc: False,
+            on_model_exhausted=lambda model: None,
+            on_model_success=lambda model: None,
+            is_expected_error=lambda exc: lumen_commands._expected_provider_outcome(exc, str(exc)),
+        ))
+    assert result == (b"fake", "audio/ogg", "second")
+    errors = [record for record in caplog.records if "Unexpected provider error" in record.message]
+    assert len(errors) == 1
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "ValueError" in str(errors[0].exc_info[1])
+    assert "bad model response" not in str(errors[0].exc_info[1])
+
+
+def test_tts_timeout_with_successful_fallback_logs_no_error(monkeypatch, caplog):
+    import lumen_tts
+
+    async def create(**kwargs):
+        if kwargs["model"] == "first":
+            raise asyncio.TimeoutError()
+        return SimpleNamespace(output_audio=SimpleNamespace(data=b"fake", mime_type="audio/ogg"))
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=SimpleNamespace(create=create)))
+    with caplog.at_level(logging.ERROR, logger="bot"):
+        result = asyncio.run(lumen_tts._gemini_tts_bytes(
+            client,
+            "привет",
+            tts_models=["first", "second"],
+            is_rate_limit_error=lambda exc: False,
+            on_model_exhausted=lambda model: None,
+            on_model_success=lambda model: None,
+            is_expected_error=lambda exc: isinstance(exc, asyncio.TimeoutError),
+        ))
+    assert result == (b"fake", "audio/ogg", "second")
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_tts_timeout_with_unexpected_cause_logs_error(monkeypatch, caplog):
+    import lumen_tts
+    programming_error = ValueError("bad model response")
+
+    async def create(**kwargs):
+        if kwargs["model"] == "first":
+            error = asyncio.TimeoutError()
+            error.__cause__ = programming_error
+            raise error
+        return SimpleNamespace(output_audio=SimpleNamespace(data=b"fake", mime_type="audio/ogg"))
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=SimpleNamespace(create=create)))
+    with caplog.at_level(logging.ERROR, logger="bot"):
+        result = asyncio.run(lumen_tts._gemini_tts_bytes(
+            client,
+            "привет",
+            tts_models=["first", "second"],
+            is_rate_limit_error=lambda exc: False,
+            on_model_exhausted=lambda model: None,
+            on_model_success=lambda model: None,
+            is_expected_error=lambda exc: lumen_commands._is_expected_provider_timeout(exc) or lumen_commands._expected_provider_outcome(exc, str(exc)),
+        ))
+    assert result == (b"fake", "audio/ogg", "second")
+    errors = [record for record in caplog.records if "Unexpected provider error" in record.message]
+    assert len(errors) == 1
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "TimeoutError" in str(errors[0].exc_info[1])
+    assert "bad model response" not in str(errors[0].exc_info[1])
+    assert errors[0].exc_info[1].__cause__ is not None
+    assert "ValueError" in str(errors[0].exc_info[1].__cause__)
+
+
+def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch, caplog):
+    message = rate_guard_setup()
+    message.text = "/tts привет"
+
+    async def fake_tg_call(method, *args, **kwargs):
+        return SimpleNamespace()
+
+    async def fake_edit_quietly(msg, text, **kwargs):
+        return True
+
+    async def timeout(text):
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
+    monkeypatch.setattr(bot, "_gemini_tts_bytes", timeout)
+    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.cmd_tts(message))
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    bot.chat_state.pop(123, None)
+
+
+def test_tts_logs_each_unexpected_model_error(monkeypatch, caplog):
+    import lumen_tts
+    first_error = ValueError("first bug")
+    second_error = RuntimeError("second bug")
+
+    async def create(**kwargs):
+        if kwargs["model"] == "first":
+            raise first_error
+        raise second_error
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=SimpleNamespace(create=create)))
+    with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(RuntimeError) as exc_info:
+        asyncio.run(lumen_tts._gemini_tts_bytes(
+            client,
+            "привет",
+            tts_models=["first", "second"],
+            is_rate_limit_error=lambda exc: False,
+            on_model_exhausted=lambda model: None,
+            on_model_success=lambda model: None,
+            is_expected_error=lambda exc: False,
+        ))
+    assert exc_info.value is second_error
+    errors = [record for record in caplog.records if "Unexpected provider error" in record.message]
+    assert len(errors) == 2
+    assert {str(record.exc_info[1]) for record in errors} == {
+        "TTS provider error: ValueError",
+        "TTS provider error: RuntimeError",
+    }
+
+
+def test_tts_unexpected_error_before_timeout_is_logged(monkeypatch, caplog):
+    import lumen_tts
+    programming_error = ValueError("bad model response")
+
+    async def create(**kwargs):
+        if kwargs["model"] == "first":
+            raise programming_error
+        raise asyncio.TimeoutError()
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=SimpleNamespace(create=create)))
+    with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(asyncio.TimeoutError):
+        asyncio.run(lumen_tts._gemini_tts_bytes(
+            client,
+            "привет",
+            tts_models=["first", "second"],
+            is_rate_limit_error=lambda exc: False,
+            on_model_exhausted=lambda model: None,
+            on_model_success=lambda model: None,
+            is_expected_error=lambda exc: isinstance(exc, asyncio.TimeoutError),
+        ))
+    errors = [record for record in caplog.records if "Unexpected provider error" in record.message]
+    assert len(errors) == 1
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "ValueError" in str(errors[0].exc_info[1])
+    assert "bad model response" not in str(errors[0].exc_info[1])
+
+
 def test_draw_trigger_this_with_reply_draws_replied_message(rate_guard_setup):
     message = rate_guard_setup()
     message.text = "нарисуй это"
@@ -933,6 +1287,457 @@ def test_inline_draw_service_rate_limit_says_overloaded(monkeypatch, caplog):
     assert bot._user_daily_peek(chat_id)["draw"] == 0
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("Image generation failed" in record.message for record in caplog.records)
+
+
+def test_inline_draw_503_quota_text_logs_error(monkeypatch, caplog):
+    # A 503 remains a server failure even if its body mentions quota.
+    from google.genai.errors import ServerError
+    chat_id = 999433
+
+    async def server_error(session, prompt, timeout_sec=None, **_):
+        raise ServerError(503, {"message": "quota service temporarily unavailable"})
+
+    _one_image_provider(monkeypatch, server_error)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    exc = errors[0].exc_info[1]
+    chain = []
+    while exc is not None:
+        chain.append(exc)
+        exc = exc.__cause__
+    assert any("ServerError HTTP 503" in str(item) for item in chain)
+    assert "quota service temporarily unavailable" not in str(errors[0].exc_info[1])
+    assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_client_payload_error_logs_warning_and_unavailable(monkeypatch, caplog):
+    import aiohttp
+    chat_id = 999437
+
+    async def payload_error(session, prompt, timeout_sec=None, **_):
+        raise aiohttp.ClientPayloadError("")
+
+    _one_image_provider(monkeypatch, payload_error)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_terminal_5xx_without_unavailable_word_uses_unavailable_text(monkeypatch):
+    chat_id = 999443
+
+    async def server_error(session, prompt, timeout_sec=None, **_):
+        raise RuntimeError("Pollinations.ai HTTP 503")
+
+    _one_image_provider(monkeypatch, server_error)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    asyncio.run(bot.inline_draw(incoming, "кот"))
+    assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_unexpected_terminal_error_after_rate_limit_logs_error(monkeypatch, caplog):
+    # An earlier provider rate limit must not hide a later programming error.
+    chat_id = 999434
+    terminal_error = TypeError("bad provider response")
+
+    async def limited(session, prompt, timeout_sec=None, **_):
+        raise lumen_images.ImageRateLimitedError("rate limited", retry_after_sec=1.0)
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise terminal_error
+
+    _two_image_providers(monkeypatch, limited, broken)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    exc = errors[0].exc_info[1]
+    chain = []
+    while exc is not None:
+        chain.append(exc)
+        exc = exc.__cause__
+    assert any("Provider error: TypeError" in str(item) for item in chain)
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_send_failure_after_rate_limit_logs_error(monkeypatch, caplog):
+    # A successful fallback generation followed by a Telegram send failure must
+    # not be attributed to the earlier provider rate limit.
+    chat_id = 999435
+
+    async def limited(session, prompt, timeout_sec=None, **_):
+        raise lumen_images.ImageRateLimitedError("rate limited", retry_after_sec=1.0)
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, limited, generated)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=None))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    assert "Provider error: RuntimeError" in str(errors[0].exc_info[1])
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_unexpected_error_with_successful_fallback_logs_error(monkeypatch, caplog):
+    chat_id = 999439
+    programming_error = TypeError("bad provider response")
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise programming_error
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, broken, generated)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert asyncio.run(bot.inline_draw(incoming, "кот")) is True
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "TypeError" in str(errors[0].exc_info[1])
+    assert "bad provider response" not in str(errors[0].exc_info[1])
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_cancel_after_unexpected_error_logs_it(monkeypatch, caplog):
+    chat_id = 999447
+    programming_error = TypeError("bad provider response")
+    started = asyncio.Event()
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise programming_error
+
+    async def waiting(session, prompt, timeout_sec=None, **_):
+        started.set()
+        await asyncio.sleep(3600)
+
+    _two_image_providers(monkeypatch, broken, waiting)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+
+    async def scenario():
+        task = asyncio.create_task(bot.inline_draw(incoming, "кот"))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(scenario())
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "TypeError" in str(errors[0].exc_info[1])
+    assert "bad provider response" not in str(errors[0].exc_info[1])
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_send_failure_overrides_earlier_provider_error(monkeypatch, caplog):
+    chat_id = 999440
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise TypeError("early provider bug")
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, broken, generated)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=None))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 2
+    assert any("Provider error: RuntimeError" in str(record.exc_info[1]) for record in errors)
+    assert any("Provider error: TypeError" in str(record.exc_info[1]) for record in errors)
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_expected_wrapper_with_unexpected_cause_logs_error(monkeypatch, caplog):
+    chat_id = 999441
+    programming_error = TypeError("bad provider response")
+
+    async def limited(session, prompt, timeout_sec=None, **_):
+        error = lumen_images.ImageRateLimitedError("rate limited", retry_after_sec=1.0)
+        error.__cause__ = programming_error
+        raise error
+
+    async def limited_again(session, prompt, timeout_sec=None, **_):
+        raise lumen_images.ImageRateLimitedError("rate limited", retry_after_sec=1.0)
+
+    _two_image_providers(monkeypatch, limited, limited_again)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None
+    cause = errors[0].exc_info[1]
+    chain = []
+    while cause is not None:
+        chain.append(cause)
+        cause = cause.__cause__
+    assert any("Provider error: TypeError" in str(item) for item in chain)
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_logs_multiple_unexpected_provider_errors(monkeypatch, caplog):
+    chat_id = 999444
+    first_error = ValueError("first bug")
+    second_error = RuntimeError("second bug")
+
+    async def first(session, prompt, timeout_sec=None, **_):
+        raise first_error
+
+    async def second(session, prompt, timeout_sec=None, **_):
+        raise second_error
+
+    _two_image_providers(monkeypatch, first, second)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 2
+    assert {str(record.exc_info[1]) for record in errors} == {
+        "Provider error: ValueError",
+        "Provider error: RuntimeError",
+    }
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_logs_multiple_unexpected_errors_before_success(monkeypatch, caplog):
+    chat_id = 999445
+    first_error = ValueError("first bug")
+    second_error = RuntimeError("second bug")
+
+    async def first(session, prompt, timeout_sec=None, **_):
+        raise first_error
+
+    async def second(session, prompt, timeout_sec=None, **_):
+        raise second_error
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare", "pollinations", "reserve"))
+    monkeypatch.setattr(bot, "_cloudflare_text_to_image", first)
+    monkeypatch.setattr(bot, "_pollinations_text_to_image", second)
+    monkeypatch.setattr(bot, "_reserve_text_to_image", generated, raising=False)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert asyncio.run(bot.inline_draw(incoming, "кот")) is True
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 2
+    assert {str(record.exc_info[1]) for record in errors} == {
+        "Provider error: ValueError",
+        "Provider error: RuntimeError",
+    }
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_unexpected_error_before_timeout_is_not_hidden(monkeypatch, caplog):
+    chat_id = 999438
+    programming_error = TypeError("bad provider response")
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise programming_error
+
+    async def timeout(session, prompt, timeout_sec=None, **_):
+        raise asyncio.TimeoutError()
+
+    _two_image_providers(monkeypatch, broken, timeout)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None
+    assert isinstance(errors[0].exc_info[1], RuntimeError)
+    assert "Provider error: TypeError" in str(errors[0].exc_info[1])
+    assert "bad provider response" not in str(errors[0].exc_info[1])
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_timeout_with_successful_fallback_logs_no_error(monkeypatch, caplog):
+    chat_id = 999442
+
+    async def timeout(session, prompt, timeout_sec=None, **_):
+        raise asyncio.TimeoutError()
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, timeout, generated)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert asyncio.run(bot.inline_draw(incoming, "кот")) is True
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_timeout_with_unexpected_cause_logs_error(monkeypatch, caplog):
+    chat_id = 999446
+    programming_error = TypeError("bad provider response CANARY")
+
+    async def timeout(session, prompt, timeout_sec=None, **_):
+        error = asyncio.TimeoutError()
+        error.__cause__ = programming_error
+        raise error
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, timeout, generated)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert asyncio.run(bot.inline_draw(incoming, "кот")) is True
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 1
+    cause = errors[0].exc_info[1]
+    assert "TimeoutError" in str(cause)
+    assert "bad provider response" not in str(cause)
+    assert cause.__cause__ is not None
+    assert "TypeError" in str(cause.__cause__)
+    assert "CANARY" not in caplog.text
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_budget_out_takes_priority_over_rate_limit(monkeypatch):
+    # When the reserve provider exhausts its daily budget, waiting a minute
+    # after a rate limit is the wrong advice.
+    chat_id = 999436
+
+    async def limited(session, prompt, timeout_sec=None, **_):
+        raise lumen_images.ImageRateLimitedError("rate limited", retry_after_sec=1.0)
+
+    async def budget(session, prompt, timeout_sec=None, **_):
+        raise lumen_images.ImageBudgetExhaustedError("daily budget exhausted")
+
+    _two_image_providers(monkeypatch, limited, budget)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    asyncio.run(bot.inline_draw(incoming, "кот"))
+    assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_gone")
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_terminal_timeout_overrides_sticky_budget(monkeypatch):
+    chat_id = 999448
+
+    async def budget(session, prompt, timeout_sec=None, **_):
+        raise lumen_images.ImageBudgetExhaustedError("daily budget exhausted")
+
+    async def timeout(session, prompt, timeout_sec=None, **_):
+        raise asyncio.TimeoutError()
+
+    _two_image_providers(monkeypatch, budget, timeout)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    asyncio.run(bot.inline_draw(incoming, "кот"))
+    assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_moderation_with_unexpected_cause_logs_error(monkeypatch, caplog):
+    chat_id = 999449
+    programming_error = TypeError("bad moderation response")
+
+    async def flagged(session, prompt, timeout_sec=None, **_):
+        error = lumen_images.ImageModerationError("content moderation")
+        error.__cause__ = programming_error
+        raise error
+
+    _one_image_provider(monkeypatch, flagged)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert errors
+    bot.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_global_budget_refuses_before_provider(monkeypatch):
@@ -4729,6 +5534,22 @@ def test_reserve_translation_memoized_per_text(monkeypatch):
     assert translate.await_count == 1
     asyncio.run(lumen_commands._translate_for_reserve("другой рыжий кот", deadline))
     assert translate.await_count == 2
+
+
+def test_draw_translation_failure_warning_hides_raw_error(monkeypatch, caplog):
+    import lumen_router_config
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("provider CANARY")
+
+    monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
+    monkeypatch.setattr(lumen_commands, "_description_budget_left", lambda: True)
+    monkeypatch.setattr(lumen_commands, "_note_description_call", lambda: None)
+    monkeypatch.setattr(bot, "_munito_request", fail)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert asyncio.run(lumen_commands._translate_draw_prompt("кот", time.monotonic() + 10)) == "кот"
+    assert "CANARY" not in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 def test_resolve_draw_request_payload_keeps_current_request(monkeypatch):

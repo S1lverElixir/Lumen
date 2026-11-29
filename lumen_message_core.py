@@ -2011,9 +2011,9 @@ async def _handle_message_core(
             error=f"{type(exc).__name__}: {exc}",
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )
-        if isinstance(exc, (bot.GeminiAllModelsExhaustedError, bot.RouteBudgetExceededError)):
+        if isinstance(exc, (bot.GeminiAllModelsExhaustedError, bot.RouteBudgetExceededError, bot.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
-            log.warning("Chat AI processing hit a known, already-handled outcome: %s", exc)
+            log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
             log.exception("Chat AI processing failed:")
         head_model = route[0][1] if route else bot.DEFAULT_GEMINI_MODEL
