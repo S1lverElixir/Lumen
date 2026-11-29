@@ -1912,6 +1912,33 @@ def test_sentry_scrub_secrets_passthrough_when_no_secrets_configured():
         bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
 
 
+def test_sentry_options_initialize_with_installed_sdk():
+    # Production imports bot.py with SENTRY_DSN set; an SDK option removed by a
+    # dependency bump must fail here rather than crash-loop the HF Space.
+    client = sentry_sdk.Client(dsn=None, **bot._sentry_init_options())
+    try:
+        collection = client.options["data_collection"]
+        assert collection["user_info"] is False
+        assert collection["http_bodies"] == []
+        assert collection["stack_frame_variables"] is False
+        assert collection["graphql"] == {"document": False, "variables": False}
+        assert collection["gen_ai"] == {"inputs": False, "outputs": False}
+        assert collection["mcp"] == {"inputs": False, "outputs": False}
+        assert collection["database_query_data"] is False
+        assert collection["queues"] is False
+        header_rules = collection["http_headers"]["request"]
+        assert header_rules["mode"] == "denylist"
+        assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(header_rules["terms"])
+        for key in ("cookies", "url_query_params"):
+            assert collection[key]["mode"] == "denylist"
+            assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(collection[key]["terms"])
+        assert client.options["max_request_body_size"] == "never"
+        assert client.options["traces_sample_rate"] == 0.0
+        assert client.options["before_send"] is bot._sentry_scrub_secrets
+    finally:
+        client.close()
+
+
 def test_sentry_not_initialized_without_dsn_in_test_env():
     # SENTRY_DSN is absent from the test environment (conftest.py does not supply it,
     # unlike BOT_TOKEN/GEMINI_API_KEY) — sentry_sdk.init() should not have
