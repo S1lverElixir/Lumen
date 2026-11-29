@@ -549,11 +549,17 @@ def _sentry_init_options() -> dict:
     sensitive_terms = ["forwarded", "-ip", "remote-", "via", "-user"]
     return {
         "before_send": _sentry_scrub_secrets,
+        # HTTP integrations create breadcrumbs independently of LoggingIntegration.
+        # Disable them globally so search queries and user identifiers never leave the process.
+        "max_breadcrumbs": 0,
         # Sentry 3 no longer installs LoggingIntegration by default; handled
         # failures are reported through log.error/log.exception.
         "integrations": [LoggingIntegration(event_level=logging.ERROR, level=None, breadcrumb_level=None)],
         # Error tracking only (tracing disabled to preserve Sentry's 5000 events/month quota).
         "traces_sample_rate": 0.0,
+        # An inbound sentry-trace with sampled=1 overrides traces_sample_rate in
+        # Sentry 3, so the sampler must explicitly reject every trace.
+        "traces_sampler": lambda _sampling_context: 0.0,
         "data_collection": {
             "user_info": False,
             "http_bodies": [],
@@ -1943,8 +1949,11 @@ async def _webhook_startup() -> None:
         for code in COMMAND_LOCALES
     ]
 
+    last_webhook_error: Exception | None = None
+
     async def try_setup():
         global BOT_USERNAME
+        nonlocal last_webhook_error
         try:
             me_data = await telegram_api_call("getMe", {})
             if isinstance(me_data, dict) and me_data.get("username"):
@@ -1985,6 +1994,7 @@ async def _webhook_startup() -> None:
                 webhook_ok = True
                 break
             except Exception as exc:
+                last_webhook_error = exc
                 log.warning(
                     "[webhook] setWebhook attempt %d/%d failed: %s",
                     attempt, SETWEBHOOK_MAX_ATTEMPTS, exc,
@@ -2047,7 +2057,8 @@ async def _webhook_startup() -> None:
 
     setup_ok = await try_setup()
     if not setup_ok:
-        raise RuntimeError("setWebhook failed after retries — refusing to serve a dead webhook")
+        raise RuntimeError("setWebhook failed after retries — refusing to serve a dead webhook") from last_webhook_error
+    last_webhook_error = None
 
     log.info("[webhook] Bot is running in webhook mode. Updates arrive via POST /webhook")
     # Daily model rechecks in the hourly loop: otherwise an expired promotion is visible
@@ -2151,7 +2162,14 @@ async def main() -> None:
     )
 
     _state_ready = False
-    startup_task = asyncio.create_task(_webhook_startup(), name="webhook_startup")
+
+    async def _startup_task() -> None:
+        try:
+            await _webhook_startup()
+        except SystemExit as exc:
+            raise RuntimeError(f"Webhook startup exited with code {exc.code}") from exc
+
+    startup_task = asyncio.create_task(_startup_task(), name="webhook_startup")
     flush_task = asyncio.create_task(_flush_dirty_state(), name="state_flush")
     media_watchdog = asyncio.create_task(_telegram_media_relay_watchdog(), name="media_relay_watchdog")
     srv_config = uvicorn.Config(
@@ -2164,6 +2182,8 @@ async def main() -> None:
     # Do not let uvicorn re-raise SIGTERM after serve(): otherwise the final
     # state reset and session closure are not performed.
     server.capture_signals = lambda: _capture_signals_gracefully(server)
+    startup_error_logged: BaseException | None = None
+    unhandled_startup_error: BaseException | None = None
     try:
         serve_task = asyncio.create_task(server.serve(), name="uvicorn_serve")
         done, _pending = await asyncio.wait(
@@ -2175,6 +2195,7 @@ async def main() -> None:
         if startup_task in done and not startup_task.cancelled():
             exc = startup_task.exception()
             if exc is not None:
+                startup_error_logged = exc
                 log.error(
                     "[webhook] Startup failed, stopping the server: %s", exc,
                     exc_info=(type(exc), exc, exc.__traceback__),
@@ -2199,8 +2220,16 @@ async def main() -> None:
         startup_task.cancel()
         flush_task.cancel()
         media_watchdog.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with contextlib.suppress(BaseException):
              await startup_task
+        if startup_task.done() and not startup_task.cancelled():
+            pending_startup_error = startup_task.exception()
+            if pending_startup_error is not None and pending_startup_error is not startup_error_logged:
+                log.error(
+                    "[webhook] Startup failed during shutdown: %s", pending_startup_error,
+                    exc_info=(type(pending_startup_error), pending_startup_error, pending_startup_error.__traceback__),
+                )
+                unhandled_startup_error = pending_startup_error
         with contextlib.suppress(asyncio.CancelledError):
              await flush_task
         with contextlib.suppress(asyncio.CancelledError):
@@ -2227,6 +2256,9 @@ async def main() -> None:
             except asyncio.TimeoutError:
                 log.warning('[state] Final quota save exceeded 10s; abandoning the remainder.')
         await _close_sessions()
+
+    if unhandled_startup_error is not None:
+        raise SystemExit(1) from unhandled_startup_error
 
 if __name__ == "__main__":
     asyncio.run(main())

@@ -37,6 +37,7 @@ async def _gemini_tts_bytes(
     on_model_success: Callable[[str], None],
     is_daily_quota_error: Callable[[Exception], bool] | None = None,
     on_model_rate_limited: Callable[[str], None] | None = None,
+    is_expected_error: Callable[[Exception], bool] | None = None,
     request_timeout_sec: float = 60.0,
 ) -> tuple[bytes, str, str]:
     """Gemini TTS; returns (pcm_bytes, mime_type, used_model). State is provided via parameters,
@@ -93,8 +94,36 @@ async def _gemini_tts_bytes(
             used_tts_model = mname
             break
         except Exception as e:
-            log.warning("[tts] Failed with model %s: %s", mname, e)
+            log.warning("[tts] Failed with model %s (%s)", mname, type(e).__name__)
             last_exc = e
+            if is_expected_error is not None and not is_expected_error(e):
+                def safe_error(current: BaseException, seen: set[int]) -> RuntimeError:
+                    import bot
+                    response = getattr(current, "response", None)
+                    status = getattr(response, "status_code", None) or getattr(response, "status", None)
+                    if status is None:
+                        status = bot._error_status(current, str(current))
+                    message = f"TTS provider error: {type(current).__name__}"
+                    if status is not None:
+                        message += f" HTTP {status}"
+                    safe = RuntimeError(message)
+                    safe.__traceback__ = current.__traceback__
+                    if id(current) in seen:
+                        return safe
+                    seen.add(id(current))
+                    cause = current.__cause__
+                    if cause is None and not current.__suppress_context__:
+                        cause = current.__context__
+                    if cause is not None:
+                        safe.__cause__ = safe_error(cause, seen)
+                    return safe
+
+                sanitized = safe_error(e, set())
+                log.error(
+                    "[tts] Unexpected provider error: %s", type(e).__name__,
+                    exc_info=(RuntimeError, sanitized, sanitized.__traceback__),
+                )
+                e._lumen_unexpected_logged = True
             if is_rate_limit_error(e):
                 # A one-minute cooldown, not a daily timestamp: otherwise one 429 would remove
                 # the TTS model until midnight (hostile review 27.09.2026).
