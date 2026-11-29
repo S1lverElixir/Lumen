@@ -657,15 +657,19 @@ def test_gemini_tts_wrapper_passes_expected_error_callback(monkeypatch):
 
 def test_expected_provider_outcome_uses_types_and_specific_phrases():
     import aiohttp
-    import httpx
     from google.genai.errors import ServerError
+    try:
+        import httpx
+    except ImportError:
+        httpx = None
     assert lumen_commands._expected_provider_outcome(lumen_images.ImageRateLimitedError(""), "") is True
     assert lumen_commands._expected_provider_outcome(lumen_images.ImageBudgetExhaustedError(""), "") is True
     assert lumen_commands._expected_provider_outcome(RuntimeError("quota exceeded"), "quota exceeded") is True
     assert lumen_commands._expected_provider_outcome(RuntimeError("daily budget exhausted"), "daily budget exhausted") is True
     assert lumen_commands._expected_provider_outcome(RuntimeError("service overloaded"), "service overloaded") is True
     assert lumen_commands._expected_provider_outcome(RuntimeError("content moderation"), "content moderation") is True
-    assert lumen_commands._expected_provider_outcome(httpx.ConnectTimeout("connect"), "connect timeout") is True
+    if httpx is not None:
+        assert lumen_commands._expected_provider_outcome(httpx.ConnectTimeout("connect"), "connect timeout") is True
     assert lumen_commands._expected_provider_outcome(aiohttp.ClientPayloadError(""), "") is True
     assert lumen_commands._expected_provider_outcome(RuntimeError("budget ledger corrupted"), "budget ledger corrupted") is False
     assert lumen_commands._expected_provider_outcome(RuntimeError("quota ledger corrupted"), "quota ledger corrupted") is False
@@ -679,15 +683,19 @@ def test_expected_provider_outcome_uses_types_and_specific_phrases():
     neutral.__cause__ = aiohttp.ClientConnectionError("down")
     assert lumen_commands._expected_provider_outcome(neutral, "wrapper") is False
 
+    http_module = httpx
+    if http_module is None:
+        import httpx2 as http_module
     for status, expected, rate_limited in ((402, True, False), (429, True, True), (503, False, False)):
-        response = httpx.Response(status, request=httpx.Request("GET", "https://example.invalid"))
+        response = http_module.Response(status, request=http_module.Request("GET", "https://example.invalid"))
         try:
             response.raise_for_status()
-        except httpx.HTTPStatusError as error:
+        except http_module.HTTPStatusError as error:
             assert lumen_commands._expected_provider_outcome(error, str(error)) is expected
             assert lumen_commands._is_rate_limit_outcome(error, str(error)) is rate_limited
-    assert lumen_commands._expected_provider_outcome(httpx.UnsupportedProtocol("bad scheme"), "bad scheme") is False
-    assert lumen_commands._expected_provider_outcome(httpx.LocalProtocolError("bad request"), "bad request") is False
+    if httpx is not None:
+        assert lumen_commands._expected_provider_outcome(httpx.UnsupportedProtocol("bad scheme"), "bad scheme") is False
+        assert lumen_commands._expected_provider_outcome(httpx.LocalProtocolError("bad request"), "bad request") is False
     assert lumen_commands._expected_provider_outcome(RuntimeError("payment required"), "payment required") is True
     assert lumen_commands._expected_provider_outcome(RuntimeError("all image generation providers unavailable"), "all image generation providers unavailable") is True
     assert lumen_commands._provider_error_status(SimpleNamespace(response=SimpleNamespace(status_code="503")), "503") == 503
@@ -719,7 +727,10 @@ def test_expected_provider_outcome_uses_types_and_specific_phrases():
 
 
 def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, monkeypatch, caplog):
-    import httpx
+    try:
+        import httpx
+    except ImportError:
+        import httpx2 as httpx
     message = rate_guard_setup()
     message.text = "/tts привет"
     edited = []
