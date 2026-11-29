@@ -1027,9 +1027,10 @@ def test_message_mentions_bot_without_chat_returns_false():
     assert bot.message_mentions_bot(_NoChatMessage()) is False
 
 
-def test_webhook_setup_retries_then_raises(monkeypatch):
+def test_webhook_setup_retries_then_raises(monkeypatch, caplog):
     # Audit D4: a setWebhook failure without a retry left a silently dead bot; now
-    # retries with backoff and an explicit refusal instead of silence.
+    # retries with backoff and an explicit refusal instead of silence. The terminal
+    # error is emitted once by main(), not twice here and there.
     sleeps = []
 
     async def fast_sleep(delay):
@@ -1043,9 +1044,11 @@ def test_webhook_setup_retries_then_raises(monkeypatch):
     monkeypatch.setattr(bot.asyncio, "sleep", fast_sleep)
     monkeypatch.setattr(bot, "SETWEBHOOK_MAX_ATTEMPTS", 3)
     _patch_startup(monkeypatch, always_fail)
-    with pytest.raises(RuntimeError, match="setWebhook"):
+    with caplog.at_level(logging.WARNING, logger="bot"), pytest.raises(RuntimeError, match="setWebhook"):
         asyncio.run(bot._webhook_startup())
     assert sleeps == [1.5, 5.0, 10.0]
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any("setWebhook failed after" in record.message for record in caplog.records)
 
 
 def test_webhook_setup_succeeds_after_retries(monkeypatch):
@@ -1115,6 +1118,59 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
             asyncio.run(bot.main())
         assert exc_info.value.code == 1
         assert "[serve] HTTP server failed" in caplog.text
+    finally:
+        bot.bot, bot.client = orig_bot, orig_client
+        bot._dirty_chat_ids.clear()
+        bot._dirty_chat_ids.update(orig_dirty)
+        bot._pending_chat_deletions.clear()
+        bot._pending_chat_deletions.update(orig_deletions)
+        lumen_chat_state._index_dirty = orig_index_dirty
+        lumen_chat_state._quota_dirty = orig_quota_dirty
+
+
+def test_main_logs_startup_failure_once(monkeypatch, caplog):
+    # The startup task already logs a warning after retry exhaustion; main must
+    # emit the single terminal Sentry event with the exception context.
+    from types import SimpleNamespace
+    import lumen_chat_state
+    monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
+    monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
+
+    async def _fail_startup():
+        raise RuntimeError("boom")
+
+    async def _never():
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(bot, "_webhook_startup", _fail_startup)
+    monkeypatch.setattr(bot, "_flush_dirty_state", _never)
+    monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
+    monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
+    monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
+
+    class _Server:
+        should_exit = False
+
+        async def serve(self):
+            while not self.should_exit:
+                await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _Server())
+    orig_bot, orig_client = bot.bot, bot.client
+    orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
+    orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
+    bot._dirty_chat_ids.clear()
+    bot._pending_chat_deletions.clear()
+    lumen_chat_state._index_dirty = False
+    lumen_chat_state._quota_dirty = False
+    try:
+        with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises((SystemExit, RuntimeError)):
+            asyncio.run(bot.main())
+        errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
+        assert len(errors) == 1
+        assert "[webhook] Startup failed" in errors[0].message
     finally:
         bot.bot, bot.client = orig_bot, orig_client
         bot._dirty_chat_ids.clear()

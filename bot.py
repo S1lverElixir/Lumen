@@ -416,23 +416,27 @@ async def _choose_telegram_media_base() -> str | None:
 
 _media_base_url = TELEGRAM_API_BASE_URL
 _media_probe_failures = 0
+_media_relay_outage_reported = False
 
 
 async def _telegram_media_relay_watchdog() -> None:
     """Once a minute, checks the current media database and switches the aiogram session to a healthy "large" relay. Direct api.telegram.org is not touched."""
-    global _media_base_url, _media_probe_failures
+    global _media_base_url, _media_probe_failures, _media_relay_outage_reported
     while True:
         await asyncio.sleep(60)
         if _media_base_url in ("", "https://api.telegram.org"):
             return
         if await _probe_telegram_base(_media_base_url):
             _media_probe_failures = 0
+            _media_relay_outage_reported = False
             continue
         _media_probe_failures += 1
         if _media_probe_failures < 2:
             continue
         chosen = await _choose_telegram_media_base()
         _media_probe_failures = 0
+        if chosen:
+            _media_relay_outage_reported = False
         if chosen and chosen != _media_base_url:
             _media_base_url = chosen
             if bot is not None and getattr(bot, "session", None) is not None:
@@ -440,7 +444,11 @@ async def _telegram_media_relay_watchdog() -> None:
                     bot.session.api = TelegramAPIServer.from_base(chosen)
             log.warning("[telegram] Media relay switched to %s", _proxy_host(chosen) or "direct")
         elif not chosen:
-            log.error("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
+            if _media_relay_outage_reported:
+                log.warning("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
+            else:
+                log.error("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
+                _media_relay_outage_reported = True
 
 
 def _tikwm_proxy_candidates() -> list[str]:
@@ -543,7 +551,7 @@ def _sentry_init_options() -> dict:
         "before_send": _sentry_scrub_secrets,
         # Sentry 3 no longer installs LoggingIntegration by default; handled
         # failures are reported through log.error/log.exception.
-        "integrations": [LoggingIntegration(event_level=logging.ERROR, level=None)],
+        "integrations": [LoggingIntegration(event_level=logging.ERROR, level=None, breadcrumb_level=None)],
         # Error tracking only (tracing disabled to preserve Sentry's 5000 events/month quota).
         "traces_sample_rate": 0.0,
         "data_collection": {
@@ -1988,7 +1996,7 @@ async def _webhook_startup() -> None:
             log.info("[webhook] Webhook registered successfully: %s", webhook_url)
         else:
             # Do not put the secret in the log; the ready-made link lives in /webhook_url (Bearer ADMIN_PANEL_KEY, not query).
-            log.error(
+            log.warning(
                 '[webhook] setWebhook failed after %d attempts — register it manually via: curl -H "Authorization: Bearer <ADMIN_PANEL_KEY>" https://.../webhook_url (get ADMIN_PANEL_KEY via curl -H "Authorization: Bearer <BOT_TOKEN>" .../admin_keys if you don\'t have it handy)',
                 SETWEBHOOK_MAX_ATTEMPTS,
             )
@@ -2167,7 +2175,10 @@ async def main() -> None:
         if startup_task in done and not startup_task.cancelled():
             exc = startup_task.exception()
             if exc is not None:
-                log.error("[webhook] Startup failed, stopping the server: %s", exc)
+                log.error(
+                    "[webhook] Startup failed, stopping the server: %s", exc,
+                    exc_info=(type(exc), exc, exc.__traceback__),
+                )
                 server.should_exit = True
                 with contextlib.suppress(Exception, asyncio.CancelledError):
                     await serve_task

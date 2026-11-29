@@ -1965,6 +1965,7 @@ def test_sentry_logging_integration_captures_errors(tmp_path):
     # Sentry 3 no longer installs LoggingIntegration by default. The bot relies
     # on log.error/log.exception for handled provider and webhook failures.
     script = """
+import json
 import logging
 import bot
 import sentry_sdk
@@ -1980,12 +1981,50 @@ sentry_sdk.init(
     transport=CaptureTransport,
     **bot._sentry_init_options(),
 )
-logging.getLogger("review").error("boom")
+logger = logging.getLogger("review")
+logger.setLevel(logging.INFO)
+logger.info("[usage] chat=123456 provider=test")
+logger.error("boom")
 sentry_sdk.flush()
 assert len(events) == 1, len(events)
+payload = events[0].items[0].payload.get_bytes()
+event = json.loads(payload)
+assert event["breadcrumbs"]["values"] == []
+assert b"123456" not in payload
 print("EVENTS=1")
 """
     assert "EVENTS=1" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_media_relay_outage_logs_error_only_once(monkeypatch, caplog):
+    # A persistent relay outage must not create one Sentry event per probe.
+    iterations = {"count": 0}
+
+    async def fake_sleep(_delay):
+        iterations["count"] += 1
+        if iterations["count"] > 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(bot.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(bot, "_media_base_url", "https://relay.example")
+    monkeypatch.setattr(bot, "_media_probe_failures", 0)
+    monkeypatch.setattr(bot, "_media_relay_outage_reported", False, raising=False)
+    monkeypatch.setattr(bot, "_probe_telegram_base", AsyncMock(return_value=False))
+    monkeypatch.setattr(bot, "_choose_telegram_media_base", AsyncMock(return_value=None))
+    with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(asyncio.CancelledError):
+        asyncio.run(bot._telegram_media_relay_watchdog())
+    errors = [record for record in caplog.records if "No healthy media relay found" in record.message]
+    assert len(errors) == 1
+
+
+def test_sentry_docs_state_cookies_are_disabled():
+    root = pathlib.Path(bot.__file__).parent
+    architecture = (root / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    environment = (root / "docs" / "ENVIRONMENT.md").read_text(encoding="utf-8")
+    section = architecture.split("## Error tracking", 1)[1].split("\n## ", 1)[0]
+    row = next(line for line in environment.splitlines() if line.startswith("| `SENTRY_DSN`"))
+    assert "cookie" in section.lower() and "not collected" in section.lower()
+    assert "cookie" in row.lower() and "not collected" in row.lower()
 
 
 def test_sentry_options_check_does_not_pollute_global_state(tmp_path):
