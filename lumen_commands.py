@@ -80,6 +80,165 @@ def _image_provider_calls() -> dict[str, Any]:
     return {name: getattr(bot, f"_{name}_text_to_image") for name in bot.image_provider_names()}
 
 
+def _provider_error_status(exc: Exception, txt: str) -> int | None:
+    import bot
+    response = getattr(exc, "response", None)
+    for attribute in ("status_code", "status"):
+        value = getattr(response, attribute, None)
+        if value is not None:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                pass
+    return bot._error_status(exc, txt)
+
+
+def _safe_provider_exception(exc: Exception) -> RuntimeError:
+    import bot
+
+    def build(current: BaseException, seen: set[int]) -> RuntimeError:
+        status = _provider_error_status(current, bot._error_text(current))
+        message = f"Provider error: {type(current).__name__}"
+        if status is not None:
+            message += f" HTTP {status}"
+        safe = RuntimeError(message)
+        safe.__traceback__ = current.__traceback__
+        if id(current) in seen:
+            return safe
+        seen.add(id(current))
+        cause = current.__cause__
+        if cause is None and not current.__suppress_context__:
+            cause = current.__context__
+        if cause is not None:
+            safe.__cause__ = build(cause, seen)
+        return safe
+
+    # Keep the traceback and cause types but never forward raw provider/user text.
+    return build(exc, set())
+
+
+def _is_network_error(exc: Exception) -> bool:
+    import socket
+    import aiohttp
+    network_types = [ConnectionError, socket.gaierror, aiohttp.ClientConnectionError, aiohttp.ClientPayloadError]
+    for module_name in ("httpx", "httpx2"):
+        try:
+            module = __import__(module_name)
+        except ImportError:
+            continue
+        excluded = tuple(
+            cls for name in ("UnsupportedProtocol", "LocalProtocolError")
+            if (cls := getattr(module, name, None)) is not None
+        )
+        if excluded and isinstance(exc, excluded):
+            continue
+        transport_error = getattr(module, "TransportError", None)
+        if transport_error is not None:
+            network_types.append(transport_error)
+    for module_name in ("httpcore", "httpcore2"):
+        try:
+            module = __import__(module_name)
+        except ImportError:
+            continue
+        for name in ("TimeoutException", "NetworkError", "RemoteProtocolError"):
+            error_type = getattr(module, name, None)
+            if error_type is not None:
+                network_types.append(error_type)
+    return isinstance(exc, tuple(network_types))
+
+
+def _is_rate_limit_outcome(exc: Exception, txt: str) -> bool:
+    import bot
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    found = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        current_txt = bot._error_text(current).strip() or current.__class__.__name__
+        status = _provider_error_status(current, current_txt)
+        if status is not None and status != 429:
+            return False
+        if status == 429 or isinstance(current, (bot.GeminiAllModelsExhaustedError, ImageRateLimitedError)):
+            found = True
+        else:
+            low = current_txt.lower()
+            if not any(term in low for term in (
+                "rate limit", "too many requests", "resource_exhausted",
+                "quota exceeded", "quota exhausted", "лимит запросов", "лимит исчерпан",
+            )):
+                cause = current.__cause__
+                if cause is None and not current.__suppress_context__:
+                    cause = current.__context__
+                if cause is None:
+                    return False
+            else:
+                found = True
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif not current.__suppress_context__:
+            current = current.__context__
+        else:
+            current = None
+    return found
+
+
+def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
+    status = _provider_error_status(exc, txt)
+    # Explicit HTTP failures other than quota/billing statuses are real service
+    # errors even when their body mentions quota or rate limits.
+    if status is not None:
+        return status in {402, 429}
+    if _is_network_error(exc):
+        return True
+    if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
+        return True
+    if _is_rate_limit_outcome(exc, txt):
+        return True
+    low = txt.lower()
+    return any(term in low for term in (
+        "daily budget exhausted", "time budget exceeded", "total budget exceeded",
+        "service overloaded", "queue is full", "content moderation",
+        "payment required", "paid tier", "billing quota", "all image generation providers unavailable",
+    ))
+
+
+def _expected_provider_outcome(exc: Exception, txt: str) -> bool:
+    import bot
+    # A wrapper is expected only when every exception in its explicit chain is
+    # expected; otherwise a real bug can hide behind a friendly outer message.
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        current_txt = bot._error_text(current).strip() or current.__class__.__name__
+        if not _expected_single_provider_outcome(current, current_txt):
+            return False
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif not current.__suppress_context__:
+            current = current.__context__
+        else:
+            current = None
+    return True
+
+
+def _is_expected_provider_timeout(exc: Exception) -> bool:
+    if not isinstance(exc, asyncio.TimeoutError):
+        return False
+    import bot
+    cause = exc.__cause__
+    if cause is None and not exc.__suppress_context__:
+        cause = exc.__context__
+    seen: set[int] = set()
+    while isinstance(cause, asyncio.CancelledError) and id(cause) not in seen:
+        seen.add(id(cause))
+        next_cause = cause.__cause__
+        if next_cause is None and not cause.__suppress_context__:
+            next_cause = cause.__context__
+        cause = next_cause
+    return cause is None or _expected_provider_outcome(cause, bot._error_text(cause))
+
+
 # One semaphore per event loop, as with bot._media_semaphore. Tests run many short
 # asyncio.run calls; one shared object would become bound to the first loop.
 _image_semaphores: dict[Any, asyncio.Semaphore] = {}
@@ -308,7 +467,7 @@ is unavailable, the answer is unusable, or no budget remains."""
         choices = resp.get("choices") or []
         answer = bot._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
     except Exception as exc:
-        log.warning("[draw] Description call failed (%s).", exc)
+        log.warning("[draw] Description call failed (%s).", _safe_provider_exception(exc))
         return ""
     if not answer or re.match(r"^NONE\b", answer.strip().upper()):
         return ""
@@ -408,7 +567,7 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
             return _draw_prompt_ascii(answer)
         log.warning("[draw] Prompt translation unusable (len=%d) — keeping original.", len(answer))
     except Exception as exc:
-        log.warning("[draw] Prompt translation failed (%s) — keeping original.", exc)
+        log.warning("[draw] Prompt translation failed (%s) — keeping original.", _safe_provider_exception(exc))
     return prompt
 
 
@@ -488,6 +647,13 @@ async def inline_draw(
     # Initialize before try: handlers read this flag, and a provider failure
     # may arrive before it is assigned (review 10.11.2026).
     moderation_blocked = False
+    last_error: Exception | None = None
+    unexpected_errors: list[Exception] = []
+
+    def _remember_unexpected(exc: Exception) -> None:
+        if all(exc is not seen for seen in unexpected_errors):
+            unexpected_errors.append(exc)
+
     try:
         from lumen_status import StatusMessage
         session = await bot._get_http_session()
@@ -567,9 +733,9 @@ async def inline_draw(
                 else:
                     calls[_name] = _fn
         image_bytes = None
-        last_error: Exception | None = None
         budget_exceeded = False
         rate_limited = False
+        provider_unavailable = False
         budget_out = False
         translated_prompt: str | None = None
         truncated = len(prompt.strip()) > IMAGE_PROMPT_MAX_CHARS
@@ -632,18 +798,24 @@ async def inline_draw(
                 generated = True
                 break
             except ImageRateLimitedError as exc:
+                if not _expected_provider_outcome(exc, bot._error_text(exc)):
+                    _remember_unexpected(exc)
                 # The pause is specific to that provider — the next one may still work
                 # (previously a 429 from one service stopped the entire chain of five models).
                 bot._note_image_rate_limited(provider, retry_after_sec=exc.retry_after_sec)
                 rate_limited = True
                 last_error = exc
-                log.warning("[draw] Provider %s rate limited (%s) — trying next.", provider, exc)
+                log.warning("[draw] Provider %s rate limited (%s) — trying next.", provider, type(exc).__name__)
             except ImageBudgetExhaustedError as exc:
+                if not _expected_provider_outcome(exc, bot._error_text(exc)):
+                    _remember_unexpected(exc)
                 bot._note_image_budget_exhausted(provider)
                 budget_out = True
                 last_error = exc
-                log.warning("[draw] Provider %s daily budget exhausted (%s) — trying next.", provider, exc)
+                log.warning("[draw] Provider %s daily budget exhausted (%s) — trying next.", provider, type(exc).__name__)
             except ImageModerationError as exc:
+                if not _expected_provider_outcome(exc, bot._error_text(exc)):
+                    _remember_unexpected(exc)
                 # A content refusal is not a "network problem": no fallback to sana
                 # would repeat exactly the content flagged by Cloudflare
                 # (review 10.11.2026).
@@ -666,18 +838,27 @@ async def inline_draw(
                 # Relay-proxy responses ("Cloudflare HTTP 502/504") are also "do not touch
                 # minute": without a pause, every next person would pay the full timeout
                 # (production 09.11.2026, review 10.11.2026).
-                unreachable = isinstance(exc, (asyncio.TimeoutError, OSError)) or any(
-                    kw in txt for kw in (
-                        "timeout", "cannot connect", "ssl:", "no address", "connection", "dns",
-                        "http 500", "http 502", "http 503", "http 504", "gateway", "timed out",
+                error_status = _provider_error_status(exc, txt)
+                unreachable = (
+                    isinstance(exc, asyncio.TimeoutError)
+                    or _is_network_error(exc)
+                    or (error_status is not None and 500 <= error_status < 600)
+                    or any(
+                        kw in txt for kw in (
+                            "timeout", "cannot connect", "ssl:", "no address", "connection", "dns",
+                            "http 500", "http 502", "http 503", "http 504", "gateway", "timed out",
+                        )
                     )
                 )
                 if unreachable:
                     bot._note_image_rate_limited(provider)
                     rate_limited = True
+                    provider_unavailable = True
+                if not _is_expected_provider_timeout(exc) and not _expected_provider_outcome(exc, txt):
+                    _remember_unexpected(exc)
                 log.warning(
-                    "[draw] Provider %s failed after %.1fs (%s: %s) — %s.",
-                    provider, elapsed, type(exc).__name__, exc,
+                    "[draw] Provider %s failed after %.1fs (%s) — %s.",
+                    provider, elapsed, type(exc).__name__,
                     "parked on cooldown" if unreachable else "trying next",
                 )
             finally:
@@ -809,16 +990,33 @@ async def inline_draw(
             bot._record_stats_event("answers_sent")
             log.info("[draw] Image sent (chat=%s, %d bytes, %dx%d, edit=%s).",
                      cid, len(image_bytes), width, height, reference is not None)
+            for unexpected in unexpected_errors:
+                log.error(
+                    "Image generation failed:",
+                    exc_info=(RuntimeError, _safe_provider_exception(unexpected), unexpected.__traceback__),
+                )
             return True
         else:
             if moderation_blocked:
                 raise RuntimeError("image generation refused by content moderation") from last_error
             if budget_exceeded:
                 raise RuntimeError("image generation total time budget exceeded") from last_error
-            if rate_limited:
-                raise RuntimeError("image generation service overloaded with requests") from last_error
+            if last_error is not None and not _is_expected_provider_timeout(last_error):
+                last_error_txt = bot._error_text(last_error).strip() or last_error.__class__.__name__
+                if not _expected_provider_outcome(last_error, last_error_txt):
+                    raise last_error
+            if last_error is not None and (
+                isinstance(last_error, asyncio.TimeoutError) or _is_network_error(last_error)
+            ):
+                raise RuntimeError("image generation service unavailable") from last_error
             if budget_out:
                 raise RuntimeError("image generation daily budget exhausted") from last_error
+            if isinstance(last_error, ImageRateLimitedError):
+                raise RuntimeError("image generation service overloaded with requests") from last_error
+            if provider_unavailable:
+                raise RuntimeError("image generation service unavailable") from last_error
+            if rate_limited:
+                raise RuntimeError("image generation service overloaded with requests") from last_error
             raise last_error or RuntimeError("all image generation providers unavailable")
 
     except asyncio.CancelledError as exc:
@@ -828,6 +1026,11 @@ async def inline_draw(
         send_methods = (bot.bot.send_photo, getattr(bot.bot, "send_document", None))
         if not bot._tg_cancelled_unknown(exc, *send_methods):
             bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if sent_ok else 1, draw=0 if (generated or moderation_blocked) else 1)
+        for unexpected in unexpected_errors:
+            log.error(
+                "Image generation failed:",
+                exc_info=(RuntimeError, _safe_provider_exception(unexpected), unexpected.__traceback__),
+            )
         if status_obj is not None:
             await status_obj.stop()
         raise
@@ -840,20 +1043,32 @@ async def inline_draw(
         bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if sent_ok else 1, draw=0 if (generated or moderation_blocked) else 1)
         txt = bot._error_text(exc).strip()
         low = txt.lower()
-        kind = bot._classify_model_error(bot._error_status(exc, txt), txt)
+        terminal_error = last_error if last_error is not None and exc.__cause__ is last_error else exc
+        terminal_txt = bot._error_text(terminal_error).strip() or terminal_error.__class__.__name__
         expected = (
-            moderation_blocked
-            or kind in {"rate_limit", "paid"}
-            or any(kw in low for kw in (
-                "overloaded", "queue is full", "all image generation", "daily budget",
-                "time budget", "content moderation",
-            ))
+            _is_expected_provider_timeout(terminal_error)
+            or _expected_provider_outcome(terminal_error, terminal_txt)
         )
-        if expected:
-            log.warning("Image generation failed: %s", txt)
-        else:
-            log.exception("Image generation failed:")
-        if any(kw in low for kw in ("cannot connect", "ssl:", "no address", "connection", "timeout", "host")):
+        terminal_unexpected = not expected and not _is_expected_provider_timeout(terminal_error)
+        if terminal_unexpected:
+            log.error(
+                "Image generation failed:",
+                exc_info=(RuntimeError, _safe_provider_exception(terminal_error), terminal_error.__traceback__),
+            )
+        for unexpected in unexpected_errors:
+            if unexpected is terminal_error:
+                continue
+            log.error(
+                "Image generation failed:",
+                exc_info=(RuntimeError, _safe_provider_exception(unexpected), unexpected.__traceback__),
+            )
+        if not terminal_unexpected and not unexpected_errors and expected:
+            log.warning("Image generation failed: %s", _safe_provider_exception(terminal_error))
+        terminal_status = _provider_error_status(terminal_error, terminal_txt)
+        if (
+            (terminal_status is not None and 500 <= terminal_status < 600)
+            or any(kw in low for kw in ("cannot connect", "ssl:", "no address", "connection", "timeout", "host", "unavailable"))
+        ):
             user_err = bot._t(cid, "draw_err_unavailable")
         elif any(kw in low for kw in ("overloaded", "queue is full")):
             user_err = bot._t(cid, "draw_err_overloaded")
@@ -1165,7 +1380,7 @@ async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
     import bot
     def _is_rate_limit(e: Exception) -> bool:
         err_txt = bot._error_text(e).strip() or e.__class__.__name__
-        return bot._classify_model_error(bot._error_status(e, err_txt), err_txt) == "rate_limit"
+        return _is_rate_limit_outcome(e, err_txt)
 
     # TTS is recorded under provider "gemini"; models appear in /stats alongside the others.
     # Distinguish a daily quota from a minute-level burst just like the text route:
@@ -1181,6 +1396,7 @@ async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
         on_model_success=lambda mname: bot._record_quota_usage("gemini", mname),
         is_daily_quota_error=_is_daily_quota,
         on_model_rate_limited=lambda mname: bot._mark_rate_limited("gemini", mname),
+        is_expected_error=lambda exc: _is_expected_provider_timeout(exc) or _expected_provider_outcome(exc, bot._error_text(exc)),
         request_timeout_sec=bot.TTS_SYNTH_TIMEOUT_SEC,
     )
 
@@ -1391,15 +1607,16 @@ async def inline_tts(message: Message, text: str) -> None:
             bot._refund_user_daily(uid, reservation=_tts_reservation, total=refund, tts=refund)
         # Raw error text contains model IDs; show the classified text instead.
         txt = bot._error_text(exc).strip() or exc.__class__.__name__
-        low = txt.lower()
-        kind = bot._classify_model_error(bot._error_status(exc, txt), txt)
-        expected = kind in {"rate_limit", "paid"} or any(
-            kw in low for kw in ("rate limit", "quota", "лимит", "overloaded", "queue is full", "budget")
-        )
-        if expected:
-            log.warning("TTS synthesis failed: %s", txt)
-        else:
-            log.exception("TTS synthesis failed:")
+        kind = "rate_limit" if _is_rate_limit_outcome(exc, txt) else "other"
+        expected = _is_expected_provider_timeout(exc) or _expected_provider_outcome(exc, txt)
+        if not getattr(exc, "_lumen_unexpected_logged", False):
+            if expected:
+                log.warning("TTS synthesis failed: %s", _safe_provider_exception(exc))
+            else:
+                log.error(
+                    "TTS synthesis failed:",
+                    exc_info=(RuntimeError, _safe_provider_exception(exc), exc.__traceback__),
+                )
         cid = message.chat.id
         if kind == "rate_limit":
             user_err = bot._t(cid, "tts_err_exhausted")

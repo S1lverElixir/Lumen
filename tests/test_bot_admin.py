@@ -1032,6 +1032,8 @@ def test_webhook_setup_retries_then_raises(monkeypatch, caplog):
     # retries with backoff and an explicit refusal instead of silence. The terminal
     # error is emitted once by main(), not twice here and there.
     sleeps = []
+    errors = [RuntimeError("boom-1"), RuntimeError("boom-2"), RuntimeError("boom-3")]
+    last_error = errors[-1]
 
     async def fast_sleep(delay):
         sleeps.append(delay)
@@ -1039,14 +1041,17 @@ def test_webhook_setup_retries_then_raises(monkeypatch, caplog):
     async def always_fail(method, *args, **kwargs):
         if method == "getMe":
             return {"username": "testbot"}
-        raise RuntimeError("boom")
+        if method == "setWebhook":
+            raise errors.pop(0)
+        return {}
 
     monkeypatch.setattr(bot.asyncio, "sleep", fast_sleep)
     monkeypatch.setattr(bot, "SETWEBHOOK_MAX_ATTEMPTS", 3)
     _patch_startup(monkeypatch, always_fail)
-    with caplog.at_level(logging.WARNING, logger="bot"), pytest.raises(RuntimeError, match="setWebhook"):
+    with caplog.at_level(logging.WARNING, logger="bot"), pytest.raises(RuntimeError, match="setWebhook") as exc_info:
         asyncio.run(bot._webhook_startup())
     assert sleeps == [1.5, 5.0, 10.0]
+    assert exc_info.value.__cause__ is last_error
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("setWebhook failed after" in record.message for record in caplog.records)
 
@@ -1128,7 +1133,8 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
         lumen_chat_state._quota_dirty = orig_quota_dirty
 
 
-def test_main_logs_startup_failure_once(monkeypatch, caplog):
+@pytest.mark.parametrize("startup_error", [RuntimeError("boom"), SystemExit(0), SystemExit(1)])
+def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     # The startup task already logs a warning after retry exhaustion; main must
     # emit the single terminal Sentry event with the exception context.
     from types import SimpleNamespace
@@ -1137,17 +1143,20 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog):
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot, "_choose_telegram_media_base", AsyncMock(return_value=None))
 
     async def _fail_startup():
-        raise RuntimeError("boom")
+        raise startup_error
 
     async def _never():
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(bot, "_webhook_startup", _fail_startup)
     monkeypatch.setattr(bot, "_flush_dirty_state", _never)
-    monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
-    monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
+    drain = AsyncMock()
+    close = AsyncMock()
+    monkeypatch.setattr(bot, "_drain_inflight_tasks", drain)
+    monkeypatch.setattr(bot, "_close_sessions", close)
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
 
     class _Server:
@@ -1158,6 +1167,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog):
                 await asyncio.sleep(0.01)
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _Server())
+    orig_media = bot._media_base_url
     orig_bot, orig_client = bot.bot, bot.client
     orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
@@ -1166,11 +1176,27 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog):
     lumen_chat_state._index_dirty = False
     lumen_chat_state._quota_dirty = False
     try:
-        with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises((SystemExit, RuntimeError)):
+        with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(SystemExit) as exc_info:
             asyncio.run(bot.main())
+        assert exc_info.value.code == 1
+        final_cause = exc_info.value.__cause__
+        final_chain = []
+        while final_cause is not None:
+            final_chain.append(final_cause)
+            final_cause = final_cause.__cause__
+        assert startup_error in final_chain
+        drain.assert_awaited_once()
+        close.assert_awaited_once()
         errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
         assert len(errors) == 1
         assert "[webhook] Startup failed" in errors[0].message
+        assert errors[0].exc_info is not None
+        logged = errors[0].exc_info[1]
+        logged_chain = []
+        while logged is not None:
+            logged_chain.append(logged)
+            logged = logged.__cause__
+        assert startup_error in logged_chain
     finally:
         bot.bot, bot.client = orig_bot, orig_client
         bot._dirty_chat_ids.clear()
@@ -1179,6 +1205,79 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog):
         bot._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
+        bot._media_base_url = orig_media
+
+
+def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, caplog):
+    # A startup failure that lands after asyncio.wait returned must not be
+    # swallowed by finally during an otherwise graceful server stop.
+    from types import SimpleNamespace
+    import lumen_chat_state
+    monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
+    monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot, "_choose_telegram_media_base", AsyncMock(return_value=None))
+    startup_error = RuntimeError("late startup boom")
+
+    async def _fail_startup():
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            raise startup_error
+
+    async def _never():
+        await asyncio.sleep(3600)
+
+    async def _fake_wait(tasks, **kwargs):
+        server_task = next(task for task in tasks if task.get_name() == "uvicorn_serve")
+        await server_task
+        return {server_task}, set()
+
+    monkeypatch.setattr(bot, "_webhook_startup", _fail_startup)
+    monkeypatch.setattr(bot, "_flush_dirty_state", _never)
+    monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
+    monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
+    monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(bot.asyncio, "wait", _fake_wait)
+
+    class _StoppedServer:
+        should_exit = True
+
+        async def serve(self):
+            return None
+
+    monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _StoppedServer())
+    orig_media = bot._media_base_url
+    orig_bot, orig_client = bot.bot, bot.client
+    orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
+    orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
+    bot._dirty_chat_ids.clear()
+    bot._pending_chat_deletions.clear()
+    lumen_chat_state._index_dirty = False
+    lumen_chat_state._quota_dirty = False
+    try:
+        with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(SystemExit) as exc_info:
+            asyncio.run(bot.main())
+        assert exc_info.value.code == 1
+        assert exc_info.value.__cause__ is startup_error
+        late_error = next(record for record in caplog.records if "Startup failed during shutdown" in record.message)
+        assert late_error.exc_info is not None
+        late_cause = late_error.exc_info[1]
+        late_chain = []
+        while late_cause is not None:
+            late_chain.append(late_cause)
+            late_cause = late_cause.__cause__
+        assert startup_error in late_chain
+    finally:
+        bot.bot, bot.client = orig_bot, orig_client
+        bot._dirty_chat_ids.clear()
+        bot._dirty_chat_ids.update(orig_dirty)
+        bot._pending_chat_deletions.clear()
+        bot._pending_chat_deletions.update(orig_deletions)
+        lumen_chat_state._index_dirty = orig_index_dirty
+        lumen_chat_state._quota_dirty = orig_quota_dirty
+        bot._media_base_url = orig_media
 
 
 def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
