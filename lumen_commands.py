@@ -832,7 +832,6 @@ async def inline_draw(
             await status_obj.stop()
         raise
     except Exception as exc:
-        log.exception("Image generation failed:")
         # Return the slot BEFORE sending Telegram responses: the same order as the branch
         # of cancellation (review 09.11.2026); otherwise a status-edit failure consumed the slot until midnight
         # (review 10.11.2026). A moderation refusal does not return the slot because the
@@ -840,13 +839,27 @@ async def inline_draw(
         # shared daily budget in eight minutes (review 10.11.2026).
         bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if sent_ok else 1, draw=0 if (generated or moderation_blocked) else 1)
         txt = bot._error_text(exc).strip()
-        if any(kw in txt.lower() for kw in ("cannot connect", "ssl:", "no address", "connection", "timeout", "host")):
+        low = txt.lower()
+        kind = bot._classify_model_error(bot._error_status(exc, txt), txt)
+        expected = (
+            moderation_blocked
+            or kind in {"rate_limit", "paid"}
+            or any(kw in low for kw in (
+                "overloaded", "queue is full", "all image generation", "daily budget",
+                "time budget", "content moderation",
+            ))
+        )
+        if expected:
+            log.warning("Image generation failed: %s", txt)
+        else:
+            log.exception("Image generation failed:")
+        if any(kw in low for kw in ("cannot connect", "ssl:", "no address", "connection", "timeout", "host")):
             user_err = bot._t(cid, "draw_err_unavailable")
-        elif any(kw in txt.lower() for kw in ("overloaded", "queue is full")):
+        elif any(kw in low for kw in ("overloaded", "queue is full")):
             user_err = bot._t(cid, "draw_err_overloaded")
-        elif any(kw in txt.lower() for kw in ("all image generation", "daily budget")):
+        elif any(kw in low for kw in ("all image generation", "daily budget")):
             user_err = bot._t(cid, "draw_err_gone")
-        elif "time budget" in txt.lower():
+        elif "time budget" in low:
             user_err = bot._t(cid, "draw_err_budget")
         else:
             # Do not show raw provider text to the user — use generic text.
@@ -1376,10 +1389,17 @@ async def inline_tts(message: Message, text: str) -> None:
         refund = len(chunks)
         if refund:
             bot._refund_user_daily(uid, reservation=_tts_reservation, total=refund, tts=refund)
-        log.exception("TTS synthesis failed:")
         # Raw error text contains model IDs; show the classified text instead.
         txt = bot._error_text(exc).strip() or exc.__class__.__name__
+        low = txt.lower()
         kind = bot._classify_model_error(bot._error_status(exc, txt), txt)
+        expected = kind in {"rate_limit", "paid"} or any(
+            kw in low for kw in ("rate limit", "quota", "лимит", "overloaded", "queue is full", "budget")
+        )
+        if expected:
+            log.warning("TTS synthesis failed: %s", txt)
+        else:
+            log.exception("TTS synthesis failed:")
         cid = message.chat.id
         if kind == "rate_limit":
             user_err = bot._t(cid, "tts_err_exhausted")
