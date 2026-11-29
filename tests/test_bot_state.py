@@ -1912,31 +1912,130 @@ def test_sentry_scrub_secrets_passthrough_when_no_secrets_configured():
         bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
 
 
-def test_sentry_options_initialize_with_installed_sdk():
+def _run_sentry_subprocess(script, tmp_path):
+    import os
+    import subprocess
+
+    root = pathlib.Path(bot.__file__).parent
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(root)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["SENTRY_DSN"] = ""
+    env["BOT_LOG_PATH"] = str(tmp_path / "sentry-probe.log")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_sentry_cookies_are_not_collected(tmp_path):
+    # Sentry 3 applies data_collection.cookies separately from the Cookie header;
+    # denylist mode would still retain ordinary user cookie values.
+    script = """
+import bot
+import sentry_sdk
+from starlette.requests import Request
+from sentry_sdk.integrations.starlette import StarletteRequestExtractor
+
+sentry_sdk.init(
+    dsn=None,
+    default_integrations=False,
+    auto_enabling_integrations=False,
+    **bot._sentry_init_options(),
+)
+request = Request({
+    "type": "http",
+    "headers": [(b"cookie", b"uid=123; pref=ru")],
+    "method": "GET",
+    "path": "/",
+})
+assert StarletteRequestExtractor(request).extract_cookies_from_request() == {}
+print("COOKIES=off")
+"""
+    assert "COOKIES=off" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_logging_integration_captures_errors(tmp_path):
+    # Sentry 3 no longer installs LoggingIntegration by default. The bot relies
+    # on log.error/log.exception for handled provider and webhook failures.
+    script = """
+import logging
+import bot
+import sentry_sdk
+from sentry_sdk.transport import Transport
+
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **bot._sentry_init_options(),
+)
+logging.getLogger("review").error("boom")
+sentry_sdk.flush()
+assert len(events) == 1, len(events)
+print("EVENTS=1")
+"""
+    assert "EVENTS=1" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_options_check_does_not_pollute_global_state(tmp_path):
+    # Client construction patches process-wide hooks and registers atexit
+    # callbacks, so SDK validation belongs in a subprocess.
+    import atexit
+
+    before = (sys.excepthook, atexit._ncallbacks())
+    test_sentry_options_initialize_with_installed_sdk(tmp_path)
+    after = (sys.excepthook, atexit._ncallbacks())
+    assert after == before
+
+
+def test_sentry_options_initialize_with_installed_sdk(tmp_path):
     # Production imports bot.py with SENTRY_DSN set; an SDK option removed by a
     # dependency bump must fail here rather than crash-loop the HF Space.
-    client = sentry_sdk.Client(dsn=None, **bot._sentry_init_options())
-    try:
-        collection = client.options["data_collection"]
-        assert collection["user_info"] is False
-        assert collection["http_bodies"] == []
-        assert collection["stack_frame_variables"] is False
-        assert collection["graphql"] == {"document": False, "variables": False}
-        assert collection["gen_ai"] == {"inputs": False, "outputs": False}
-        assert collection["mcp"] == {"inputs": False, "outputs": False}
-        assert collection["database_query_data"] is False
-        assert collection["queues"] is False
-        header_rules = collection["http_headers"]["request"]
-        assert header_rules["mode"] == "denylist"
-        assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(header_rules["terms"])
-        for key in ("cookies", "url_query_params"):
-            assert collection[key]["mode"] == "denylist"
-            assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(collection[key]["terms"])
-        assert client.options["max_request_body_size"] == "never"
-        assert client.options["traces_sample_rate"] == 0.0
-        assert client.options["before_send"] is bot._sentry_scrub_secrets
-    finally:
-        client.close()
+    script = """
+import bot
+import sentry_sdk
+
+client = sentry_sdk.Client(
+    dsn=None,
+    default_integrations=False,
+    auto_enabling_integrations=False,
+    **bot._sentry_init_options(),
+)
+try:
+    collection = client.options["data_collection"]
+    assert collection["user_info"] is False
+    assert collection["http_bodies"] == []
+    assert collection["stack_frame_variables"] is False
+    assert collection["graphql"] == {"document": False, "variables": False}
+    assert collection["gen_ai"] == {"inputs": False, "outputs": False}
+    assert collection["mcp"] == {"inputs": False, "outputs": False}
+    assert collection["database_query_data"] is False
+    assert collection["queues"] is False
+    header_rules = collection["http_headers"]["request"]
+    assert header_rules["mode"] == "denylist"
+    assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(header_rules["terms"])
+    assert collection["cookies"] == {"mode": "off"}
+    assert collection["url_query_params"]["mode"] == "denylist"
+    assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(collection["url_query_params"]["terms"])
+    assert client.options["max_request_body_size"] == "never"
+    assert client.options["traces_sample_rate"] == 0.0
+    assert client.options["before_send"] is bot._sentry_scrub_secrets
+    print("OPTIONS=ok")
+finally:
+    client.close()
+"""
+    assert "OPTIONS=ok" in _run_sentry_subprocess(script, tmp_path)
 
 
 def test_sentry_not_initialized_without_dsn_in_test_env():
