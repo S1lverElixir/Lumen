@@ -1996,6 +1996,175 @@ print("EVENTS=1")
     assert "EVENTS=1" in _run_sentry_subprocess(script, tmp_path)
 
 
+def test_sentry_http_breadcrumbs_are_disabled(tmp_path):
+    # AioHttpIntegration creates its own breadcrumbs even when logging
+    # breadcrumbs are disabled; they must not carry user search queries.
+    script = """
+import asyncio
+import json
+import aiohttp
+from aiohttp import web
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.aiohttp import AioHttpIntegration
+from sentry_sdk.transport import Transport
+
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **bot._sentry_init_options(),
+)
+assert sentry_sdk.get_client().get_integration(AioHttpIntegration) is not None
+
+async def scenario():
+    app = web.Application()
+    app.router.add_get("/", lambda request: web.json_response({"ok": True}))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://127.0.0.1:{port}/?q=123456") as response:
+            await response.read()
+    sentry_sdk.capture_message("boom")
+    sentry_sdk.flush()
+    payload = events[0].items[0].payload.get_bytes()
+    event = json.loads(payload)
+    assert event["breadcrumbs"]["values"] == []
+    assert b"123456" not in payload
+    await runner.cleanup()
+    sentry_sdk.get_client().close()
+
+asyncio.run(scenario())
+print("HTTP_BREADCRUMBS=off")
+"""
+    assert "HTTP_BREADCRUMBS=off" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_http_breadcrumbs_positive_control_captures_query(tmp_path):
+    script = """
+import asyncio
+import aiohttp
+from aiohttp import web
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.aiohttp import AioHttpIntegration
+from sentry_sdk.transport import Transport
+
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+options = bot._sentry_init_options()
+options["max_breadcrumbs"] = 100
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **options,
+)
+assert sentry_sdk.get_client().get_integration(AioHttpIntegration) is not None
+
+async def scenario():
+    app = web.Application()
+    app.router.add_get("/", lambda request: web.json_response({"ok": True}))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://127.0.0.1:{port}/?q=123456") as response:
+            await response.read()
+    sentry_sdk.capture_message("boom")
+    sentry_sdk.flush()
+    payload = events[0].items[0].payload.get_bytes()
+    assert b"123456" in payload
+    await runner.cleanup()
+    sentry_sdk.get_client().close()
+
+asyncio.run(scenario())
+print("HTTP_BREADCRUMBS=on")
+"""
+    assert "HTTP_BREADCRUMBS=on" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_inbound_sampled_trace_creates_no_transaction(tmp_path):
+    script = """
+import bot
+import sentry_sdk
+from sentry_sdk.transport import Transport
+from sentry_sdk.tracing_utils import extract_sentrytrace_data
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **bot._sentry_init_options(),
+)
+app = Starlette(routes=[Route("/", lambda request: PlainTextResponse("ok"))])
+trace_data = extract_sentrytrace_data("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-1")
+assert trace_data is not None and trace_data["parent_sampled"] is True
+with TestClient(app) as client:
+    client.get("/", headers={"sentry-trace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-1"})
+sentry_sdk.flush()
+assert events == []
+print("INBOUND_TRACE=off")
+sentry_sdk.get_client().close()
+"""
+    assert "INBOUND_TRACE=off" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_inbound_trace_positive_control_captures_transaction(tmp_path):
+    script = """
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.starlette import StarletteIntegration
+from sentry_sdk.transport import Transport
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+options = bot._sentry_init_options()
+options["traces_sample_rate"] = 1.0
+options["traces_sampler"] = lambda sampling_context: 1.0
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **options,
+)
+assert sentry_sdk.get_client().get_integration(StarletteIntegration) is not None
+app = Starlette(routes=[Route("/", lambda request: PlainTextResponse("ok"))])
+with TestClient(app) as client:
+    client.get("/", headers={"sentry-trace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-1"})
+sentry_sdk.flush()
+assert any(getattr(item, "type", None) in {"transaction", "span"} for envelope in events for item in envelope.items), [getattr(item, "type", None) for envelope in events for item in envelope.items]
+print("INBOUND_TRACE=on")
+sentry_sdk.get_client().close()
+"""
+    assert "INBOUND_TRACE=on" in _run_sentry_subprocess(script, tmp_path)
+
+
 def test_media_relay_outage_logs_error_only_once(monkeypatch, caplog):
     # A persistent relay outage must not create one Sentry event per probe.
     iterations = {"count": 0}
@@ -2017,14 +2186,55 @@ def test_media_relay_outage_logs_error_only_once(monkeypatch, caplog):
     assert len(errors) == 1
 
 
+@pytest.mark.parametrize("recovery", ["current", "switch"])
+def test_media_relay_outage_error_resets_after_recovery(monkeypatch, caplog, recovery):
+    # A second independent outage must create a new ERROR after the relay
+    # recovers either in place or through a switch to another healthy relay.
+    iterations = {"count": 0}
+
+    async def fake_sleep(_delay):
+        iterations["count"] += 1
+        limit = 6 if recovery == "current" else 7
+        if iterations["count"] > limit:
+            raise asyncio.CancelledError
+
+    async def fake_probe(_base):
+        n = iterations["count"]
+        if recovery == "current" and n == 3:
+            return True
+        return False
+
+    async def fake_choose():
+        n = iterations["count"]
+        if recovery == "switch" and n == 4:
+            return "https://relay2.example"
+        return None
+
+    monkeypatch.setattr(bot.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(bot, "_media_base_url", "https://relay.example")
+    monkeypatch.setattr(bot, "_media_probe_failures", 0)
+    monkeypatch.setattr(bot, "_media_relay_outage_reported", False)
+    initial_api = bot.TelegramAPIServer.from_base("https://relay.example")
+    session = SimpleNamespace(api=initial_api)
+    monkeypatch.setattr(bot, "bot", SimpleNamespace(session=session))
+    monkeypatch.setattr(bot, "_probe_telegram_base", fake_probe)
+    monkeypatch.setattr(bot, "_choose_telegram_media_base", fake_choose)
+    with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(asyncio.CancelledError):
+        asyncio.run(bot._telegram_media_relay_watchdog())
+    errors = [record for record in caplog.records if "No healthy media relay found" in record.message]
+    assert len(errors) == 2
+    assert bot._media_base_url == ("https://relay2.example" if recovery == "switch" else "https://relay.example")
+    assert session.api == bot.TelegramAPIServer.from_base(bot._media_base_url)
+
+
 def test_sentry_docs_state_cookies_are_disabled():
     root = pathlib.Path(bot.__file__).parent
     architecture = (root / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     environment = (root / "docs" / "ENVIRONMENT.md").read_text(encoding="utf-8")
     section = architecture.split("## Error tracking", 1)[1].split("\n## ", 1)[0]
     row = next(line for line in environment.splitlines() if line.startswith("| `SENTRY_DSN`"))
-    assert "cookie" in section.lower() and "not collected" in section.lower()
-    assert "cookie" in row.lower() and "not collected" in row.lower()
+    assert "cookies, and breadcrumbs are not collected" in section.lower()
+    assert "cookies, and breadcrumbs are not collected" in row.lower()
 
 
 def test_sentry_options_check_does_not_pollute_global_state(tmp_path):
@@ -2069,6 +2279,8 @@ try:
     assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(collection["url_query_params"]["terms"])
     assert client.options["max_request_body_size"] == "never"
     assert client.options["traces_sample_rate"] == 0.0
+    assert client.options["traces_sampler"] is not None
+    assert client.options["traces_sampler"]({"parent_sampled": True}) == 0.0
     assert client.options["before_send"] is bot._sentry_scrub_secrets
     print("OPTIONS=ok")
 finally:
@@ -4363,7 +4575,7 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
     incoming.from_user = SimpleNamespace(id=chat_id, username="tester", language_code="ru")
 
     async def failing_run_route(*args, **kwargs):
-        raise bot.GeminiAllModelsExhaustedError(["gemini-3.7-flash"])
+        raise bot.GeminiAllModelsExhaustedError(["CANARY"])
 
     original_run_route = bot._run_route
     original_owner = bot.OWNER_ID
@@ -4375,9 +4587,38 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
             asyncio.run(bot._handle_message_core(incoming))
         levels = [r.levelname for r in caplog.records if "Chat AI processing" in r.getMessage()]
         assert levels == ["WARNING"]
+        assert "CANARY" not in caplog.text
+        assert "GeminiAllModelsExhaustedError" in caplog.text
     finally:
         bot._run_route = original_run_route
         bot.OWNER_ID = original_owner
+        bot.user_rate_limits.pop(chat_id, None)
+        bot.chat_state.pop(chat_id, None)
+
+
+def test_handle_message_core_user_facing_input_logs_warning_not_exception(monkeypatch, caplog):
+    # Unsupported MIME and similar validated input outcomes already have a
+    # user-facing answer; they must not consume Sentry quota.
+    import logging
+    chat_id = 555011
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.text = "привет"
+    incoming.caption = None
+    incoming.from_user = SimpleNamespace(id=chat_id, username="tester", language_code="ru")
+
+    async def failing_run_route(*args, **kwargs):
+        raise bot.UserFacingInputError("unsupported attachment CANARY")
+
+    monkeypatch.setattr(bot, "_run_route", failing_run_route)
+    monkeypatch.setattr(bot, "OWNER_ID", None)
+    bot.user_rate_limits.pop(chat_id, None)
+    try:
+        with caplog.at_level(logging.WARNING, logger="bot"):
+            asyncio.run(bot._handle_message_core(incoming))
+        levels = [r.levelname for r in caplog.records if "Chat AI processing" in r.getMessage()]
+        assert levels == ["WARNING"]
+        assert "CANARY" not in caplog.text
+    finally:
         bot.user_rate_limits.pop(chat_id, None)
         bot.chat_state.pop(chat_id, None)
 
