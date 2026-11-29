@@ -5,6 +5,7 @@ Split out of test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import asyncio
+import logging
 import re
 import bot
 import contextlib
@@ -540,6 +541,31 @@ def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatc
     bot.chat_state.pop(123, None)
 
 
+def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypatch, caplog):
+    # Quota/rate-limit failures are expected provider outcomes, not Sentry errors.
+    message = rate_guard_setup()
+    message.text = "/tts привет"
+
+    async def fake_tg_call(method, *args, **kwargs):
+        return SimpleNamespace()
+
+    async def fake_edit_quietly(msg, text, **kwargs):
+        return True
+
+    async def rate_limited(text):
+        raise RuntimeError("429 rate limit")
+
+    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
+    monkeypatch.setattr(bot, "_gemini_tts_bytes", rate_limited)
+    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.cmd_tts(message))
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any("TTS synthesis failed" in record.message for record in caplog.records)
+    bot.chat_state.pop(123, None)
+
+
 def test_draw_trigger_this_with_reply_draws_replied_message(rate_guard_setup):
     message = rate_guard_setup()
     message.text = "нарисуй это"
@@ -886,10 +912,11 @@ def test_inline_draw_rate_limit_does_not_skip_other_provider(monkeypatch):
     assert bot._image_provider_ready("pollinations") is True
 
 
-def test_inline_draw_service_rate_limit_says_overloaded(monkeypatch):
+def test_inline_draw_service_rate_limit_says_overloaded(monkeypatch, caplog):
     # Prod incident 17.09.2026 and measurement 09.11.2026 (Pollinations 402 FREE_LIMIT —
     # previously reached no branch at all): under overload, the person waits a minute,
-    # rather than “rephrase the description”.
+    # rather than “rephrase the description”. Expected provider outcomes are warnings,
+    # not Sentry events.
     chat_id = 999432
 
     async def always_limited(session, prompt, timeout_sec=None, **_):
@@ -898,11 +925,14 @@ def test_inline_draw_service_rate_limit_says_overloaded(monkeypatch):
     _one_image_provider(monkeypatch, always_limited)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
-    asyncio.run(bot.inline_draw(incoming, "космическая станция"))
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "космическая станция"))
     # The final status text is what the user will actually see.
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_overloaded")
     # The image is missing, so the daily slot was returned.
     assert bot._user_daily_peek(chat_id)["draw"] == 0
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any("Image generation failed" in record.message for record in caplog.records)
 
 
 def test_inline_draw_global_budget_refuses_before_provider(monkeypatch):
@@ -3905,9 +3935,10 @@ def test_inline_draw_parks_relay_5xx(monkeypatch):
         bot.chat_state.pop(chat_id, None)
 
 
-def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch):
+def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch, caplog):
     # A content-filter refusal is not a network failure: fallback would repeat the same
-    # itself and charged the shared budget (review 10.11.2026).
+    # itself and charged the shared budget (review 10.11.2026). It is also an expected
+    # outcome, so it must not create a Sentry error event.
     chat_id = 999448
     attempts = []
     usage_before = bot._image_usage_total()
@@ -3930,13 +3961,16 @@ def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
     try:
-        assert asyncio.run(bot.inline_draw(incoming, "cat")) is False
+        with caplog.at_level(logging.WARNING, logger="bot"):
+            assert asyncio.run(bot.inline_draw(incoming, "cat")) is False
         assert attempts == ["cloudflare"]
         assert bot._image_provider_ready("cloudflare") is True, "модерация — не перегрузка"
         # klein counted the image, so Neuron was charged: the attempt must be included in
         # the shared daily budget; otherwise a loop of rejected descriptions would burn the quota
         # of the provider, bypassing all limits (10.11.2026 review).
         assert bot._image_usage_total() == usage_before + 1
+        assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+        assert any("Image generation failed" in record.message for record in caplog.records)
     finally:
         bot.chat_state.pop(chat_id, None)
 
