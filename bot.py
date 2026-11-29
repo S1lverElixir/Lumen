@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 import aiohttp
 import sentry_sdk
 import uvicorn
+from sentry_sdk.integrations.logging import LoggingIntegration
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ChatType, ParseMode
@@ -540,6 +541,9 @@ def _sentry_init_options() -> dict:
     sensitive_terms = ["forwarded", "-ip", "remote-", "via", "-user"]
     return {
         "before_send": _sentry_scrub_secrets,
+        # Sentry 3 no longer installs LoggingIntegration by default; handled
+        # failures are reported through log.error/log.exception.
+        "integrations": [LoggingIntegration(event_level=logging.ERROR, level=None)],
         # Error tracking only (tracing disabled to preserve Sentry's 5000 events/month quota).
         "traces_sample_rate": 0.0,
         "data_collection": {
@@ -551,7 +555,7 @@ def _sentry_init_options() -> dict:
             "database_query_data": False,
             "queues": False,
             "http_headers": {"request": {"mode": "denylist", "terms": sensitive_terms}},
-            "cookies": {"mode": "denylist", "terms": sensitive_terms},
+            "cookies": {"mode": "off"},
             "url_query_params": {"mode": "denylist", "terms": sensitive_terms},
             "stack_frame_variables": False,
         },
