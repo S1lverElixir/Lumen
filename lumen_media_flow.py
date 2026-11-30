@@ -58,9 +58,10 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
         except Exception as exc:
             last_exc = exc
             if attempt < retries:
-                # Круг 25 (панель P-серия): str/repr несли в лог Reason узла и URL с file_path
-                # (bearer-токен файла); aiogram кладёт описание ноды в message. 404 остаётся
-                # различим как TelegramNotFoundError HTTP 404.
+                # Круг 25 (панель P-серия): str/repr несли в лог Reason узла и URL с file_path;
+                # aiogram кладёт описание ноды в message. Статус остаётся различим по имени
+                # класса (в aiogram 3.34 это TelegramNotFound, а не TelegramNotFoundError),
+                # а пауза - по retry_after=N (круг 26, панель PB).
                 retry_msg = bot._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
                 await asyncio.sleep(0.5)

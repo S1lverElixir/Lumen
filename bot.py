@@ -121,6 +121,18 @@ def _exc_struct_label(exc: BaseException) -> str:
     tail = f" HTTP {status}" if status else ""
     if isinstance(code, int) and not isinstance(code, bool):
         tail += f" error_code={code}"
+    # Круг 26 (панель PB, критик C2): TelegramRetryAfter несёт паузу в атрибуте, и без неё
+    # 429 в логе переставал быть полезным - не видно, сколько мы собирались ждать. Целое из
+    # атрибута, текста узла в строке не появляется.
+    try:
+        retry_after = getattr(exc, "retry_after", None)
+    except BaseException:
+        retry_after = None
+    if (
+        isinstance(retry_after, int) and not isinstance(retry_after, bool)
+        and 0 <= retry_after <= 86400
+    ):
+        tail += f" retry_after={retry_after}"
     return f"{name}{tail}" if tail else name
 
 
