@@ -2711,6 +2711,9 @@ def test_process_media_group_buffers_checks_daily_total_before_downloading(monke
     monkeypatch.setattr(bot, "_user_daily_limit", lambda uid, kind, entry: 100)
     monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(bot, "_t", lambda chat_id, key, **kwargs: key)
+    # Круг 29 (CI 30.11): отказ по суточному лимиту идёт через _t_no_create, иначе
+    # в replied попадает настоящий текст из языкового пака вместо ключа.
+    monkeypatch.setattr(bot, "_t_no_create", lambda chat_id, key, **kwargs: key)
     bot._mg_buffers["mgquota"] = msgs
     try:
         asyncio.run(bot._process_media_group_buffers("mgquota"))
