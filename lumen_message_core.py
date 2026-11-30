@@ -838,7 +838,7 @@ async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | N
     # and no text.
     log.info("[quota] daily message limit reached (used=%s, limit=%s, reset in %dh%dm) — refused before the model",
              (entry or {}).get("total", 0), bot._user_daily_limit(uid, "total", entry), hours, mins)
-    await bot._safe_reply(message, bot._t(
+    await bot._safe_reply(message, bot._t_no_create(
         message.chat.id, "user_daily_total",
         used=(entry or {}).get("total", 0), limit=bot._user_daily_limit(uid, "total", entry),
         hours=hours, mins=mins,
@@ -854,7 +854,7 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
     bot._record_stats_event("daily_limit_denials")
     log.info("[quota] daily heavy-model limit reached (used=%s, limit=%s) — refused before the model",
              (entry or {}).get("gemini", 0), bot._user_daily_limit(uid, "gemini", entry))
-    await bot._safe_reply(message, bot._t(
+    await bot._safe_reply(message, bot._t_no_create(
         message.chat.id, "user_daily_gemini",
         used=(entry or {}).get("gemini", 0), limit=bot._user_daily_limit(uid, "gemini", entry),
     ))
