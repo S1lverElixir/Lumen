@@ -3593,6 +3593,13 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
     # повтор уже принятого узлом медиа.
     from aiogram.exceptions import ClientDecodeError
 
+    # Круг 18 (критик V): текстовый матчер _looks_like_proxy_garbage тоже видел «decode»
+    # и давал unknown без isinstance-гарда, поэтому тест не пинил сам фикс. Гард остаётся
+    # единственным путём к unknown.
+    import lumen_transport_calls as tc
+
+    monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
+
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
 
@@ -3620,6 +3627,11 @@ def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
     # Позитивный контроль на реальном loopback-узле: POST принят, ответ — 200 + html-страница
     # «error 403», и aiogram поднимает именно ClientDecodeError. Без разбора это выглядело бы как
     # клиентская ошибка 403 -> definite None -> возврат слота и дубль медиа.
+    # Круг 18 (критик V): текстовый матчер _looks_like_proxy_garbage тоже видел «decode»
+    # и давал unknown без isinstance-гарда, поэтому тест не пинил сам фикс. Гард остаётся
+    # единственным путём к unknown.
+    import lumen_transport_calls as tc
+    monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
     page = b"<html>nginx error 403 forbidden</html>"
     reply = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: "
              + str(len(page)).encode() + b"\r\n\r\n" + page)
@@ -3756,3 +3768,28 @@ def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
     lq._reset_quota_if_new_day()
     due = lq._quota_rollover_due_mono
     assert before <= due <= before + lq._QUOTA_CHECK_THROTTLE_SEC + 1.0
+
+def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
+    # Покрытие круга 18 (панель D): предыдущий тест проверял только что токен выжил, но не что
+    # отложенный возврат приземлился ровно один раз, когда запись вернулась. Иначе слот сожжён
+    # до полуночи за ответ, которого не было.
+    import lumen_quotas as lq
+
+    uid = 999888603
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    bucket = bot.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
+    reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
+    assert reservation is not None
+    assert (reservation.total, reservation.tts, reservation.draw) == (1, 1, 1)
+    # Снимок, которого ещё нет (восстановление ещё не применилось): возврат обязан отложиться.
+    saved = bucket.pop(str(uid))
+    lq._release_user_daily_reservation(uid, reservation)
+    assert (reservation.total, reservation.tts, reservation.draw) == (1, 1, 1)
+    bucket[str(uid)] = saved
+    lq._release_user_daily_reservation(uid, reservation)
+    assert (bucket[str(uid)]["total"], bucket[str(uid)]["tts"], bucket[str(uid)]["draw"]) == (0, 0, 0)
+    assert (reservation.total, reservation.tts, reservation.draw) == (0, 0, 0)
+    # Третий release не должен ни задвоить возврат, ни уйти в минус.
+    lq._release_user_daily_reservation(uid, reservation)
+    assert (bucket[str(uid)]["total"], bucket[str(uid)]["tts"], bucket[str(uid)]["draw"]) == (0, 0, 0)
