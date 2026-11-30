@@ -154,6 +154,10 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
         else:
             # Отрицательный размер бессмысленен и выигрывал бы проверку бюджета.
             size_bytes = max(size_bytes, 0)
+            # Круг 26 (панель P3): int() пропускает 10**400 из JSON, а деление и %.1f в
+            # лог-аргументе на таком числе падают OverflowError. Терабайт заведомо выше
+            # любого лимита загрузки, поэтому решение «файл слишком большой» не меняется.
+            size_bytes = min(size_bytes, 10 ** 12)
         candidates.append({"key": url_key, "url": raw_url, "size": size_bytes, "label": label})
     return candidates
 

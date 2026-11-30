@@ -953,7 +953,20 @@ def _strip_trigger_content(
     content = re.sub(r'^[:\s\-\,]+', '', clean_prompt[len(trigger):].strip()).strip()
     # Круг 23 (панель D1 + критики Y1/Y2): «порисуй-ка кота» резался по голому «порисуй»,
     # и частица оставалась в теле: на платный провайдер уходило «ка кота».
-    content = re.sub(r'^ка\b[\s,]*', '', content, count=1).strip()
+    # Круг 26 (панель P3): после среза частицы оставался висячий разделитель -
+    # «нарисуй ка-ка» давало «-ка», «нарисуй ка!» давало «!», а общий хелпер тянул это и в
+    # правке, и в озвучке. Режем разделители и частицу до неподвижной точки: каждая итерация
+    # строго короче, зациклиться нельзя, форма «ка-ка» вычитается целиком.
+    while True:
+        stripped = re.sub(r'^[:\s\-\,]+', '', content).strip()
+        stripped = re.sub(r'^ка\b[\s,]*', '', stripped, count=1).strip()
+        if stripped == content:
+            break
+        content = stripped
+    if content and not re.search(r'\w', content, re.UNICODE):
+        # Круг 26 (критик C7): если после среза остались только знаки («!»), это мусор, а не
+        # запрос - провайдеру уходил символ и списывался платный слот.
+        content = ""
     content = _strip_reply_marker(content)
     if reply_fallback and not content and message.reply_to_message is not None:
         reply_text = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
