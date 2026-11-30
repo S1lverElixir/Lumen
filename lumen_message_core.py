@@ -398,7 +398,8 @@ it does not take a place in the people queue and exits silently if the lock is h
                 return
             log.warning("[lock] Too many waiters for chat %s", chat_id)
             with contextlib.suppress(Exception):
-                await bot._tg_call(bot._answer_sender(message), bot._t_no_create(chat_id, "lock_busy"))
+                # Круг 28 (панель T + критики T1a/T1b/T1c): гостю нельзя отвечать в чат.
+                await _refuse_no_create(message, chat_id, "lock_busy")
             return
         # Response without creating a chat: ordinary _t through get_state would create a record even
         # the person rejected with "busy" (the same reason as the limit).
@@ -411,7 +412,8 @@ it does not take a place in the people queue and exits silently if the lock is h
                 return
             log.warning("[lock] Timeout waiting for lock on chat %s", chat_id)
             with contextlib.suppress(Exception):
-                await bot._tg_call(bot._answer_sender(message), bot._t_no_create(chat_id, "lock_busy"))
+                # Круг 28 (панель T + критики T1a/T1b/T1c): гостю нельзя отвечать в чат.
+                await _refuse_no_create(message, chat_id, "lock_busy")
             return
         finally:
             left = counters.get(chat_id, 1) - 1
@@ -861,6 +863,16 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
     return True
 
 
+async def _refuse_no_create(message: Message, chat_id: int, key: str) -> None:
+    """Отказ без создания записи чата: гостю - через answerGuestQuery, остальным - обычным sendMessage."""
+    import bot
+    text = bot._t_no_create(chat_id, key)
+    if bot.is_guest_message(message):
+        await bot._answer_guest_text(message, text)
+    else:
+        await bot._tg_call(bot._answer_sender(message), text)
+
+
 async def _reject_rate_limited_message(message: Message) -> bool:
     import bot
     if not bot._check_and_register_rate_limit(bot._rate_limit_key_for_message(message)):
@@ -870,7 +882,7 @@ async def _reject_rate_limited_message(message: Message) -> bool:
     # The log line is the same as for the two refusals above: without it, a refusal based on the 5/30s window looks
     # in production as the bot going silent.
     log.info("[rate-limit] replied with the flood notice (window 5 req / 30 s)")
-    await bot._tg_call(bot._answer_sender(message), bot._t_no_create(message.chat.id, "rate_limited"))
+    await _refuse_no_create(message, message.chat.id, "rate_limited")
     return True
 
 

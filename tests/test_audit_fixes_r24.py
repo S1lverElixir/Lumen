@@ -354,34 +354,77 @@ def test_ca_particle_and_leading_noise_do_not_reach_prompt():
         "нарисуй 42 кота", "нарисуй", message) == "42 кота"
 
 
-def test_v2_restore_still_normalizes_roles(monkeypatch):
+def test_v2_restore_still_normalizes_roles():
     # Круг 26 (критики C8/C9): до правки нормализация вызывалась только для legacy_schema,
     # и v2-снимок с ролью "model" уходил в провайдера как выдуманный ход пользователя.
+    # Круг 28 (критик V3): проверка по живому состоянию, а не по шпиону: снимок строит
+    # настоящий сериализатор писателя, валидатор не подменён, исключения не глотаются.
     import lumen_chat_state as cs
+    from lumen_state_storage import _serialize_chat_state
 
-    real = cs._normalize_legacy_history
-    produced: list[list[str]] = []
-
-    def spy(raw):
-        out = real(raw)
-        produced.append([entry["role"] for entry in out])
-        return out
-
-    monkeypatch.setattr(cs, "_normalize_legacy_history", spy)
-    monkeypatch.setattr(cs, "_validate_chat_snapshot", lambda *a, **kw: True, raising=False)
-    payload = {
-        "schema_version": 2,
-        "history": [
-            {"role": "user", "content": "вопрос", "media": [], "ts": 1.0},
-            {"role": "model", "content": "ответ бота", "media": [], "ts": 2.0},
-        ],
-    }
+    snapshot = _serialize_chat_state({"history": [
+        {"role": "user", "content": "вопрос", "media": [], "ts": 1.0},
+        {"role": "model", "content": "ответ бота", "media": [], "ts": 2.0},
+    ]})
+    assert cs._validate_chat_snapshot(snapshot, expected_version=cs.CHAT_STATE_SCHEMA_VERSION)
     try:
-        cs._restore_single_chat(424242, payload)
-    except Exception as exc:  # noqa: BLE001 - нам важен сам факт вызова нормализации
-        if not produced:
-            raise AssertionError(f"restore died before normalizing: {exc!r}") from exc
-    assert produced == [["user", "assistant"]]
+        cs._restore_single_chat(424242, snapshot)
+        restored = cs.chat_state[424242]["history"]
+        assert [entry["role"] for entry in restored] == ["user", "assistant"], restored
+        assert restored[1]["content"] == "ответ бота", restored
+    finally:
+        cs.chat_state.pop(424242, None)
+
+
+def test_legacy_history_matches_what_context_readers_expect():
+    # Круг 28 (панель B2 + критики V1/V2): контракт допускает text-only запись, а
+    # читатели контекста берут только content; часть {"data": base64} не показывал
+    # никто, но нормализатор клал её в тело реплики и в бэкап.
+    import lumen_chat_state as cs
+    import lumen_memory as mem
+
+    text_only = cs._normalize_legacy_history([{"role": "user", "text": "привет"}])
+    assert text_only[0].get("content") == "привет", text_only
+    assert mem._entry_text(text_only[0]) == "привет", text_only
+
+    blob = cs._normalize_legacy_history([
+        {"role": "user", "content": [{"type": "image", "data": "A" * 4000}]},
+    ])
+    assert blob[0]["content"] == "", blob[0]["content"][:80]
+
+
+def test_guest_rejections_answer_through_guest_query(monkeypatch):
+    # Круг 28 (панель T + критики T1a/T1b/T1c): отказ по лимиту 5/30 уходил
+    # sendMessage-ом в закрытый гостевой диалог, Telegram отвечал 403, и гость
+    # оставался в тишине - ровно тот класс «бот молчит», против которого написан
+    # комментарий рядом с этим местом.
+    import lumen_message_core as core
+    from types import SimpleNamespace
+
+    calls: list[tuple] = []
+
+    async def fake_api(method, payload=None, **kwargs):
+        calls.append((method, payload))
+        return {"ok": True}
+
+    async def forbidden_sender(text, **kwargs):
+        raise AssertionError("гостю нельзя отвечать в чат")
+
+    monkeypatch.setattr(bot, "telegram_api_call", fake_api)
+    monkeypatch.setattr(bot, "_answer_sender", lambda message: forbidden_sender)
+    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
+    monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 777)
+
+    guest = SimpleNamespace(chat=SimpleNamespace(id=777001, type="private"), guest_query_id="g1")
+    assert asyncio.run(core._reject_rate_limited_message(guest)) is True
+    methods = [m for m, _ in calls]
+    assert "answerGuestQuery" in methods, methods
+    assert next(p for m, p in calls if m == "answerGuestQuery")["guest_query_id"] == "g1"
+
+    calls.clear()
+    member = SimpleNamespace(chat=SimpleNamespace(id=777002, type="private"), guest_query_id=None)
+    assert asyncio.run(core._reject_rate_limited_message(member)) is True
+    assert all(m != "answerGuestQuery" for m, _ in calls), calls
 
 
 def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_guard_setup, monkeypatch):
