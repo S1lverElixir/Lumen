@@ -14,6 +14,7 @@ from aiohttp.http_exceptions import HttpProcessingError
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.exceptions import (
     ClientDecodeError,
+    TelegramAPIError,
     TelegramBadRequest,
     TelegramConflictError,
     TelegramEntityTooLarge,
@@ -271,6 +272,12 @@ def _tg_log_text(exc: BaseException | None) -> str:
     if exc is None:
         return "none"
     name = type(exc).__name__
+    if isinstance(exc, ClientDecodeError):
+        # Тело ответа принадлежит узлу: в нём и кусок токена (pydantic обрезает repr, поэтому
+        # замена целого BOT_TOKEN ниже не срабатывает), и текст сообщения, и название группы
+        # (круг 17, критик K3). Для диагностики узла достаточно имени класса и службы aiogram.
+        msg = _tg_quiet_attr(exc, "message")
+        return f"{name}: {msg}"[:300] if isinstance(msg, str) else name
     try:
         text = f"{name}: {exc}"
     except BaseException:
@@ -286,18 +293,19 @@ def _tg_is_client_error(exc: Exception) -> bool:
     # for untyped errors (after A8-04, it no longer has false positives).
     if isinstance(exc, _TG_CLIENT_ERRORS):
         return True
-    if isinstance(exc, (TelegramNetworkError, aiohttp.ClientError, ClientDecodeError)) or _tg_relay_original(exc):
+    if isinstance(exc, (TelegramAPIError, aiohttp.ClientError, ClientDecodeError)) or _tg_relay_original(exc):
         # Сетевой слой — не ответ Telegram: и у битого чанка от relay, и у
         # aiohttp.ClientPayloadError в repr лежит одно число ("…Error: 400" /
         # "…<TransferEncodingError: 400>"). Без исключения оборванное тело считалось
         # клиентской ошибкой: слот возвращался, дубль медиа становился вероятным,
         # счётчик прокси сбрасывался, и узел, портящий тела, не переключался
         # (review 30.11.2026, панель 4).
-        # ClientDecodeError сюда же по той же причине: aiogram печатает сырое тело ответа в
-        # строке «Content: {data}», а его MRO — только AiogramError, ни TelegramNetworkError, ни
-        # aiohttp.ClientError. Страница релея с «error 403» скрейпилась номером и ветка
-        # клиентской ошибки обгоняла ветку мусора: неразобранное тело превращалось в definite
-        # None, то есть в возврат слота и повтор уже принятого медиа (круг 16, критик 3).
+        # ClientDecodeError и всё семейство TelegramAPIError — сюда же: aiogram печатает сырое
+        # тело узла и в «Content: {data}», и в «Telegram server says - {description}», а класс уже
+        # выбран по HTTP-статусу. Номер вида «error 403» из байтов узла скрейпился текстом, и
+        # неразобранное тело или 5xx чужеродного узла становились definite None: возврат слота и
+        # повтор принятого медиа плюс note_success() на битом релее (круг 16 критик 3, круг 17
+        # панель A). Настоящие 4xx покрыты типами из _TG_CLIENT_ERRORS, текст для них не нужен.
         return False
     # _tg_failure_text вместо str(exc): __str__ враждебного класса бросает уже здесь, а raise
     # из except-блока _tg_call лишает вызов трёх состояний (круг 15, панель F).
@@ -369,6 +377,12 @@ def _tg_is_post_response_garbage(exc: Exception) -> bool:
     # («Response payload is not completed» живёт в нём), а UnicodeDecodeError и IncompleteReadError —
     # ValueError и EOFError, в whitelist _tg_relay_original они не входят и сбой на уже отправленный
     # запрос читался как «точно не доставлен» с ретраем-дублем (review 30.11.2026).
+    if isinstance(exc, ClientDecodeError):
+        # Обе формы доказывают, что ответ пришёл: «Failed to decode object» — тело не разобрано,
+        # «Failed to deserialize object» — тело валидный JSON чужой формы (нет ok, другие поля).
+        # Матчинг по слову «decode» вторую форму не видел, и мутация уходила в слепой повтор: два
+        # POST на одно сообщение и счётчик битого узла не тронут (круг 17, панель C и критики K1/K3).
+        return True
     nested = _tg_quiet_attr(exc, "original")
     if isinstance(nested, (UnicodeDecodeError, asyncio.IncompleteReadError)):
         return True

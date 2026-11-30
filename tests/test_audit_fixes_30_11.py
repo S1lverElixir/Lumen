@@ -3582,59 +3582,119 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
     assert bot._tg_outcome_unknown(res) is True
     assert br.consecutive_failures == 1
     assert len(seen) == 1
-    assert "[telegram] call failed" in caplog.text
-
-
-async def _gather_two(fn):
-    # Одна форма с цифрами, вторая — без: обе обязаны дать unknown.
-    return await fn(b'{"error 403 Forbidden": true}')
-
-
-
-def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
-    # Круг 16 (критик 3): aiogram ClientDecodeError печатает сырое тело ответа в «Content:»,
-    # и его MRO не проходит ни под TelegramNetworkError, ни под aiohttp.ClientError. Номер из
-    # relay-страницы («error 403») скрейпился текстом, ветка клиентской ошибки срабатывала раньше
-    # ветки мусора, и исход «тело не разобрано» превращался в definite None: возврат слота и
-    # повтор уже принятого узлом медиа. Без цифр тот же путь давал unknown — асимметрия и есть баг.
-    from aiogram.exceptions import ClientDecodeError
-
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
-
-    async def notify(*a, **k):
-        return None
-
-    async def no_rotate():
-        return False
-
-    monkeypatch.setattr(bot, "_notify_owner", notify)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
-
-    def mk(body):
-        return ClientDecodeError("Failed to decode", original=None, data=body)
-
-    async def one(body):
-        async def method(**kwargs):
-            raise mk(body)
-
-        return await bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
-
-    digit = asyncio.run(_gather_two(one))
-    assert bot._tg_outcome_unknown(digit) is True
-    assert br.consecutive_failures == 1
-
-
-def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
-    # Позитивный контроль: на реальном loopback-узле, принявшем POST и ответившем 200 +
-    # html-страницей «error 403», aiogram поднимает именно ClientDecodeError. Без разбора это
-    # выглядело бы как клиентская ошибка 403 -> definite None -> возврат слота и дубль медиа.
-    page = b"<html>nginx error 403 forbidden</html>"
-    crlf = (b"\r\n")
-    reply = (b"HTTP/1.1 200 OK" + crlf + b"Content-Type: text/html" + crlf
-             + b"Connection: close" + crlf + b"Content-Length: " + str(len(page)).encode()
-             + crlf + crlf + page)
-    st, br, res = _r16_wire(monkeypatch, reply, rst=False)
-    assert bot._tg_outcome_unknown(res) is True
-    assert st["posts"] == 1
-    assert br.consecutive_failures == 1
+    assert "[telegram] call failed" in caplog.text
+
+
+def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
+    # Круг 16 (критик 3): aiogram ClientDecodeError печатает сырое тело ответа в «Content:»,
+    # и его MRO не проходит ни под TelegramNetworkError, ни под aiohttp.ClientError. Номер из
+    # relay-страницы («error 403») скрейпился текстом, ветка клиентской ошибки срабатывала раньше
+    # ветки мусора, и исход «тело не разобрано» превращался в definite None: возврат слота и
+    # повтор уже принятого узлом медиа.
+    from aiogram.exceptions import ClientDecodeError
+
+    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+
+    async def notify(*a, **k):
+        return None
+
+    async def no_rotate():
+        return False
+
+    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+
+    async def one(body):
+        async def method(**kwargs):
+            raise ClientDecodeError("Failed to decode", original=None, data=body)
+
+        return await bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
+
+    res = asyncio.run(one(b'{"error 403 Forbidden": true}'))
+    assert bot._tg_outcome_unknown(res) is True
+    assert br.consecutive_failures == 1
+
+
+def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
+    # Позитивный контроль на реальном loopback-узле: POST принят, ответ — 200 + html-страница
+    # «error 403», и aiogram поднимает именно ClientDecodeError. Без разбора это выглядело бы как
+    # клиентская ошибка 403 -> definite None -> возврат слота и дубль медиа.
+    page = b"<html>nginx error 403 forbidden</html>"
+    reply = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: "
+             + str(len(page)).encode() + b"\r\n\r\n" + page)
+    st, br, res = _r16_wire(monkeypatch, reply, rst=False)
+    assert bot._tg_outcome_unknown(res) is True
+    assert st["posts"] == 1
+    assert br.consecutive_failures == 1
+
+
+def test_tg_call_wire_deserialize_error_body_is_unknown_single_post(monkeypatch):
+    # Круг 17 (панель C, критик K1): тело парсится как JSON, но не ложится на модель ответа
+    # Telegram, и aiogram поднимает ClientDecodeError с текстом «Failed to deserialize object» —
+    # без слова «decode» матчинг по тексту его не видел, и мутация уходила в слепой повтор: два
+    # POST на одно сообщение и счётчик битого узла не тронут.
+    page = b'{"ok": true, "result": {"id": 9, "error 403": "Forbidden"}}'
+    reply = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+             + str(len(page)).encode() + b"\r\n\r\n" + page)
+    st, br, res = _r16_wire(monkeypatch, reply, rst=False)
+    assert bot._tg_outcome_unknown(res) is True
+    assert st["posts"] == 1
+    assert br.consecutive_failures == 1
+
+
+def test_tg_is_client_error_never_scrapes_aiogram_typed_text():
+    # Круг 17 (панель A): aiogram уже выбрал класс по HTTP-статусу, а str() у него = description
+    # из тела узла. Номер вида «error 403» в этом описании скрейпился текстом, и 5xx чужеродного
+    # узла считался клиентской ошибкой: definite None (возврат слота, повтор принятого медиа) плюс
+    # note_success() на битом релее. Настоящие 4xx покрыты типами, текст для них не нужен.
+    from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter, TelegramServerError
+
+    import lumen_transport_calls as tc
+
+    bad = TelegramBadRequest(method=None, message="Bad Request: bot was blocked by the user")
+    assert tc._tg_is_client_error(bad) is True
+    server = TelegramServerError(method=None, message="Internal server error: upstream error 403 from edge")
+    assert tc._tg_is_client_error(server) is False
+    flood = TelegramRetryAfter(method=None, message="Too many requests: retry after 30", retry_after=30)
+    assert tc._tg_is_client_error(flood) is False
+    assert tc._tg_retry_after_sec(flood) == 30.0
+
+
+def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
+    # Круг 17 (критик K3): pydantic обрезает repr тела ответа посередине, поэтому замена целого
+    # BOT_TOKEN в _tg_log_text не находит значение и осколок токена (вместе с текстом сообщения и
+    # названием группы из тела) уходит в лог Space. Для ClientDecodeError печатаем только имя класса
+    # и служебное поле message: сырое тело принадлежит узлу и для диагностики не нужно.
+    from aiogram.exceptions import ClientDecodeError
+
+    fake = "123456789:AA" + "Zq" * 15
+    monkeypatch.setattr(bot, "BOT_TOKEN", fake)
+    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+
+    async def notify(*a, **k):
+        return None
+
+    async def no_rotate():
+        return False
+
+    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+
+    fragment = fake[3:33]
+    body = f"nginx 502 for {fragment}/setWebhook, chat title «Рабочий чат», text «привет»"
+
+    async def one():
+        async def method(**kwargs):
+            raise ClientDecodeError("Failed to decode object", original=None, data=body)
+
+        return await bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        res = asyncio.run(one())
+    assert bot._tg_outcome_unknown(res) is True
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "[telegram] call failed" in logged
+    assert fragment not in logged
+    assert "Рабочий чат" not in logged
