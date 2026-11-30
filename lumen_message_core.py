@@ -1693,8 +1693,12 @@ async def _handle_message_core(
                 # silence (review 12.11.2026). The bubble has no right to crash the response:
                 # all its edits are under suppress, as in the loop itself.
                 with contextlib.suppress(Exception):
-                    if snippets and not search_step_reported:
-                        status.add_done("progress_search_done", count=len(snippets))
+                    # Круг 29 (панель S + критики 4:0): цикл мог только прочитать
+                    # страницу — сниппетов нет, но модель получила их текст и
+                    # ссылается на адрес; "ничего не нашёл" был бы ложью.
+                    if (snippets or agent_pages) and not search_step_reported:
+                        status.add_done("progress_search_done",
+                                        count=len(snippets) or len(agent_pages))
                         # Read pages are also sources in the bubble: the model can
                         # refer to a URL the person never saw (audit 16.11.2026).
                         _src_items = list(snippets) + [
@@ -1869,8 +1873,9 @@ async def _handle_message_core(
                 web_search_failed = True
             if status is not None:
                 with contextlib.suppress(Exception):
-                    if mark_snippets and not search_step_reported:
-                        status.add_done("progress_search_done", count=len(mark_snippets))
+                    if (mark_snippets or mark_pages) and not search_step_reported:
+                        status.add_done("progress_search_done",
+                                        count=len(mark_snippets) or len(mark_pages))
                         _src_items = list(mark_snippets) + [
                             {"url": page.get("url") or "", "publisher": ""} for page in mark_pages]
                         status.set_sources([clean_publisher(item) for item in _src_items
