@@ -951,6 +951,9 @@ def _strip_trigger_content(
     that caption (review 10.11.2026).
     """
     content = re.sub(r'^[:\s\-\,]+', '', clean_prompt[len(trigger):].strip()).strip()
+    # Круг 23 (панель D1 + критики Y1/Y2): «порисуй-ка кота» резался по голому «порисуй»,
+    # и частица оставалась в теле: на платный провайдер уходило «ка кота».
+    content = re.sub(r'^ка\b[\s,]*', '', content, count=1).strip()
     content = _strip_reply_marker(content)
     if reply_fallback and not content and message.reply_to_message is not None:
         reply_text = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
@@ -1224,7 +1227,7 @@ async def _handle_message_core(
             ))
             return
         except Exception as exc:
-            log.warning("[draw] Edit reference resolve failed, answering as text: %s", exc)
+            log.warning("[draw] Edit reference resolve failed, answering as text: %s", _exc_for_log(exc))
             reference = None
         if reference:
             # The edit prompt is sent in full, including the verb: "change the background to blue"
@@ -1285,7 +1288,7 @@ async def _handle_message_core(
                     ))
                     return
                 except Exception as exc:
-                    log.warning("[draw] Style reference resolve failed, generating as usual: %s", exc)
+                    log.warning("[draw] Style reference resolve failed, generating as usual: %s", _exc_for_log(exc))
             if _from_resolver:
                 # The number of options comes from the person's phrase: “3 variants” in the description,
                 # returned by the model would turn the series into someone else's text
@@ -1372,7 +1375,7 @@ async def _handle_message_core(
     except Exception as exc:
         # The network/proxy did not return the file: the exception escaped the handler,
         # the user was left without an answer (audit 27.10.2026).
-        log.warning("[media] Attachment download failed, replying with a fallback: %s", exc)
+        log.warning("[media] Attachment download failed, replying with a fallback: %s", _exc_for_log(exc))
         await bot._safe_reply(message, bot._model_error_text("fallback", bot._chat_lang(message.chat.id)))
         return
 
@@ -2085,25 +2088,52 @@ _MAX_LOG_SCHEMA_ERRORS = 8
 _MAX_LOG_SUMMARY_CHARS = 400
 
 
+def _validation_error_summary(exc: BaseException) -> str:
+    """Только loc+type: pydantic печатает input_value, а это поле чужого запроса."""
+    try:
+        items = exc.errors(include_url=False, include_input=False, include_context=False)
+    except TypeError:  # pydantic без include_context
+        items = exc.errors()
+    except Exception:  # сломанный errors() не стоит записи лога
+        return type(exc).__name__
+    items = [i for i in (items or []) if isinstance(i, dict)]
+    parts = []
+    for item in items[:_MAX_LOG_SCHEMA_ERRORS]:
+        loc = ".".join(str(p) for p in item.get("loc", ()) if isinstance(p, (str, int)))[:80]
+        parts.append(f"{loc or '?'}:{item.get('type', '?')}")
+    total = len(items)
+    if total > _MAX_LOG_SCHEMA_ERRORS:
+        parts.append("+")
+    return (f"ValidationError[{total}: {'; '.join(parts)}]" if parts else "ValidationError")
+
+
 def _exc_for_log(exc: BaseException) -> str:
-    """Одна физическая строка без значений из payload: loc+type вместо input_value."""
-    if type(exc).__name__ != "ValidationError" or not callable(getattr(exc, "errors", None)):
-        summary = str(exc) or type(exc).__name__
-    else:
-        try:
-            items = exc.errors(include_url=False, include_input=False, include_context=False)
-        except TypeError:  # pydantic без include_context
-            items = list(exc.errors())
-        parts = []
-        for item in items[:_MAX_LOG_SCHEMA_ERRORS]:
-            loc = ".".join(str(p) for p in item.get("loc", ()) if isinstance(p, (str, int)))[:80]
-            parts.append(f"{loc or '?'}:{item.get('type', '?')}")
-        if len(items) > _MAX_LOG_SCHEMA_ERRORS:
-            parts.append("+")
-        summary = (f"ValidationError[{len(items)}: {'; '.join(parts)}]" if parts
-                   else "ValidationError")
-    # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.
-    return " ".join(summary.split())[:_MAX_LOG_SUMMARY_CHARS]
+    """Одна физическая строка без значений из payload: loc+type вместо input_value.
+    Узловые тексты (description у aiogram, тело ответа у genai, байты в ClientDecodeError)
+    гасит транспортный _tg_log_text — единственная точка репо, знающая, чей str() собран
+    из байт сети (круг 23, панель W-B + критики Y1/Y2: своя копия списка классов расходилась
+    бы с транспортом). Собственные RuntimeError остаются с текстом: их message пишем мы."""
+    import lumen_transport_calls as ltc
+
+    name = type(exc).__name__
+    try:
+        if name == "ValidationError" and callable(getattr(exc, "errors", None)):
+            summary = _validation_error_summary(exc)
+        else:
+            summary = ltc._tg_log_text(exc)
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        # Круг 23 (L5, голоса Y1/Y2): враждебный __str__, сломанный errors() и не-dict элемент
+        # вылетали из хелпера, и в except-блоке исходный текст узла попадал в traceback
+        # (21 строка) и дальше в Sentry. Отмену не глотаем: «503 retry» панели опровергнут
+        # (lumen_admin.py:215 — detached create_task), но таск отмены это не меняет.
+        return name
+    try:
+        # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.
+        return " ".join((summary or name).split())[:_MAX_LOG_SUMMARY_CHARS]
+    except BaseException:
+        return name
 
 
 async def _process_raw_update(raw_update: dict) -> None:

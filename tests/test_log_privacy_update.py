@@ -98,7 +98,9 @@ def test_validation_summary_keeps_field_path_and_error_type():
 
 def test_non_validation_exception_text_is_preserved():
     # Диагностику сетевых и рантаймных ошибок фикс не должен обесцвечивать.
-    assert lumen_message_core._exc_for_log(RuntimeError("proxy 502")) == "proxy 502"
+    # Круг 23 (критики Y1/Y2): сводка идёт через транспортный _tg_log_text и добавляет имя
+    # класса — текст сохранён, формат согласован с "[telegram] call failed".
+    assert lumen_message_core._exc_for_log(RuntimeError("proxy 502")) == "RuntimeError: proxy 502"
 
 
 def test_exc_for_log_collapses_forged_newlines():
