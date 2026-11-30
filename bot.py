@@ -136,10 +136,13 @@ def _exc_struct_label(exc: BaseException) -> str:
     return f"{name}{tail}" if tail else name
 
 
-def _current_log_secrets() -> tuple[str, ...]:
-    values = [value for name in _SECRET_NAMES
-              for value in (globals().get(name), os.getenv(name, ""))
-              if isinstance(value, str) and len(value) >= _MIN_SECRET_LEN]
+def _current_log_secrets(_names=_SECRET_NAMES, _getenv=os.getenv,
+                         _min_len=_MIN_SECRET_LEN) -> tuple[str, ...]:
+    # Круг 30 (r30L1/r30L2): на финализации интерпретатора os и _SECRET_NAMES уже None,
+    # и маска молча переставала работать именно тогда, когда строка уходит в stdout.
+    values = [value for name in _names
+              for value in (globals().get(name), _getenv(name, ""))
+              if isinstance(value, str) and len(value) >= _min_len]
     return tuple(sorted(set(values), key=len, reverse=True))
 
 
@@ -248,18 +251,22 @@ def _deadline_within_message(seconds: float) -> float:
 
 
 class _SecretLogFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord, _secrets=_current_log_secrets) -> str:
-        # Secrets through a closure, not a global: during interpreter finalization
-        # module globals were already None, and formatting failed with TypeError.
-        # Suppress teardown leftovers: a clean line is better than a noisy traceback.
-        text = super().format(record)
-        with contextlib.suppress(Exception):
-            chat = _LOG_CHAT.get()
+    def format(self, record: logging.LogRecord, _secrets=_current_log_secrets,
+               _suppress=contextlib.suppress, _chat=_LOG_CHAT,
+               _base=logging.Formatter.format) -> str:
+        # Связки вместо глобалов: на финализации интерпретатора контекстный менеджер
+        # и дамп чата уже None, и сам with падал с AttributeError.
+        # Круг 30 (r30L1/r30L2): handleError печатает Message: ... немаскированным,
+        # поэтому при любой неудаче отдаём заглушку, а не сырую строку.
+        with _suppress(Exception):
+            text = _base(self, record)
+            chat = _chat.get()
             if chat:
                 text = f"[{chat}] {text}"
             for secret in _secrets():
                 text = text.replace(secret, "<REDACTED>")
-        return text
+            return text
+        return "<log line unavailable>"
 
 
 class _PublicLogFormatter(logging.Formatter):
@@ -267,9 +274,12 @@ class _PublicLogFormatter(logging.Formatter):
     a stable hash. The file log retains full IDs for analysis (audit 28.10.2026)."""
     _ID_RE = re.compile(r"(?<!\d)(-?\d{6,})(?!\d)")
 
-    def format(self, record: logging.LogRecord) -> str:
-        text = super().format(record)
-        return self._ID_RE.sub(lambda m: "#" + hashlib.sha1(m.group(1).encode()).hexdigest()[:8], text)
+    def format(self, record: logging.LogRecord, _sha1=hashlib.sha1,
+               _base=logging.Formatter.format) -> str:
+        # Тот же класс, что у _SecretLogFormatter: глобал hashlib на финализации уже None,
+        # и публичный лог Space ронял форматтер вместо хэширования id (круг 30, r30L1).
+        text = _base(self, record)
+        return self._ID_RE.sub(lambda m: "#" + _sha1(m.group(1).encode()).hexdigest()[:8], text)
 
 
 def _setup_logging() -> logging.Logger:
@@ -322,6 +332,11 @@ def _stop_logging() -> None:
     if listener is not None:
         with contextlib.suppress(Exception):
             listener.stop()
+    handler = globals().get("_LOG_QUEUE_HANDLER")
+    if handler is not None:
+        # Круг 30 (r30L2): disabled у обработчика в 3.13 никто не проверяет, а emit()
+        # на мёртвых глобалах печатает "--- Logging error ---" на весь CI-лог.
+        handler.addFilter(lambda record: False)
 
 atexit.register(_stop_logging)
 

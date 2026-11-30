@@ -107,3 +107,28 @@ def test_exc_for_log_collapses_forged_newlines():
     summary = lumen_message_core._exc_for_log(RuntimeError("a\n2099-01-01 [INFO] bot: подделка"))
     assert "\n" not in summary, summary
     assert len(lumen_message_core._exc_for_log(RuntimeError("x" * 5000))) <= 400
+
+
+def test_log_formatters_survive_cleared_globals(monkeypatch):
+    # Круг 30 (r30L1/r30L2): на финализации интерпретатора словарь модуля обнулён,
+    # и форматтер падал сам - handleError печатает Message: ... без маски секретов.
+    import logging
+
+    import bot as _bot
+    from bot import _PublicLogFormatter, _SecretLogFormatter
+
+    rec = logging.LogRecord("bot", logging.WARNING, __file__, 1,
+                            "token=abcd1234 chat 123456789", None, ())
+    # Живые глобалы: маска и полные id работают как раньше.
+    monkeypatch.setattr(_bot, "LUMEN_PROXY_SECRET", "abcd1234", raising=False)
+    line = _SecretLogFormatter().format(rec)
+    assert "abcd1234" not in line and "<REDACTED>" in line
+    assert "123456789" in line  # приватный лог сохраняет полные id
+
+    for name in ("contextlib", "_LOG_CHAT", "hashlib"):
+        monkeypatch.setattr(_bot, name, None, raising=False)
+    monkeypatch.setattr(_bot, "_current_log_secrets", None, raising=False)
+    line = _SecretLogFormatter().format(rec)
+    assert line and "abcd1234" not in line  # не бросает и не отдаёт голый секрет
+    pub = _PublicLogFormatter().format(rec)
+    assert "123456789" not in pub and "#" in pub
