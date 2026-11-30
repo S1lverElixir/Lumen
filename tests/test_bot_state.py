@@ -8496,3 +8496,47 @@ def test_malformed_valid_snapshot_is_frozen_and_not_overwritten(broken_snapshot)
         lcs._dirty_chat_ids.update(dirty)
         for cid in (good, broken):
             bot.chat_state.pop(cid, None)
+
+
+def test_relay_probe_never_follows_redirects(monkeypatch):
+    # Круг 29 (панель P3 + критик A): aiohttp сам шёл за 302 и повторял
+    # X-Lumen-Proxy-Secret уже другому хосту, а страница, ответившая 200 после
+    # редиректа, засчитывалась как "живой" медиа-релей.
+    from aiohttp import web
+
+    seen: dict = {}
+    urls: dict = {}
+
+    async def scenario():
+        app_a = web.Application()
+
+        async def redirect(request):
+            raise web.HTTPFound(urls["target"])
+
+        app_a.router.add_route("GET", "/{tail:.*}", redirect)
+        app_b = web.Application()
+
+        async def echo(request):
+            seen["headers"] = dict(request.headers)
+            return web.Response(text="ok")
+
+        app_b.router.add_route("GET", "/{tail:.*}", echo)
+        runner_a = web.AppRunner(app_a)
+        runner_b = web.AppRunner(app_b)
+        await runner_a.setup()
+        await runner_b.setup()
+        await web.TCPSite(runner_a, "127.0.0.1", 0).start()
+        await web.TCPSite(runner_b, "127.0.0.1", 0).start()
+        urls["target"] = f"http://127.0.0.1:{runner_b.addresses[0][1]}/"
+        try:
+            return await bot._probe_telegram_base(
+                f"http://127.0.0.1:{runner_a.addresses[0][1]}", timeout_sec=5.0)
+        finally:
+            await runner_a.cleanup()
+            await runner_b.cleanup()
+
+    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "sentinel-secret-value")
+    ok = asyncio.run(scenario())
+
+    assert ok is False, "редирект релея не считается здоровым узлом"
+    assert "headers" not in seen, f"секрет уехал на чужой адрес: {seen}"
