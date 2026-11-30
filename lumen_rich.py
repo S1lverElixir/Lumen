@@ -65,7 +65,8 @@ async def _answer_guest_text(message: Message, text: str) -> None:
             "result": res_art.model_dump(exclude_none=True),
         }, request_timeout=10)
     except Exception as exc:
-        log.warning("[guest] Failed answering guest: %s", exc)
+        # Круг 22: RuntimeError от telegram_api_call включает description узла.
+        log.warning("[guest] Failed answering guest: %s", exc.__class__.__name__)
 
 def _is_real_telegram_message(res: Any) -> bool:
     """Only a real Message (int message_id): test fakes quietly fall back to legacy behavior."""

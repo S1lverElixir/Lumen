@@ -2325,7 +2325,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
         summary = await asyncio.wait_for(_summarize_text(digest), timeout=budget)
     except Exception as exc:
         summary = ""
-        log.warning("[history] Summarization over budget/failed, keeping %d message(s) pending: %s", len(old), exc)
+        # Круг 22: в str(exc) у genai/Munito ошибок — текст модели и дайджест переписки.
+        log.warning("[history] Summarization over budget/failed, keeping %d message(s) pending: %s", len(old), exc.__class__.__name__)
     finally:
         state.pop("memory_trimming", None)
     # /reset during a summary advanced the generation: old facts must not be returned.
@@ -2381,7 +2382,8 @@ async def _summarize_text(text: str) -> str:
                 bot._record_quota_usage("gemini", gemini_model, service=True)
                 return answer
         except Exception as exc:
-            log.warning("[history] Summary via %s failed, trying Munito: %s", gemini_model, exc)
+            # Круг 22: только имя класса — тело genai-ошибки может цитировать дайджест.
+            log.warning("[history] Summary via %s failed, trying Munito: %s", gemini_model, exc.__class__.__name__)
     if not _munito_active() or time.monotonic() >= deadline:
         return ""
     model = _MUNITO_ORDER[0]
@@ -2405,5 +2407,5 @@ async def _summarize_text(text: str) -> str:
             bot._record_quota_usage("munito", model, service=True)
             return answer
     except Exception as exc:
-        log.warning("[history] Summary via munito/%s failed: %s", model, exc)
+        log.warning("[history] Summary via munito/%s failed: %s", model, exc.__class__.__name__)
     return ""
