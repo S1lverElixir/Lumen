@@ -229,10 +229,14 @@ def _tg_retry_after_sec(exc: Exception) -> float | None:
 
 
 def _tg_quiet_attr(obj: BaseException | None, name: str) -> object | None:
-    """Чтение поля враждебного исключения. Свойство может бросить что угодно (вплоть до
-    CancelledError), а raise внутри except-блока _tg_call лишает вызов трёх состояний:
-    слот не возвращается, fallback не отправляется (круг 15, панель transport; тот же
-    приём уже применён в _tg_failure_text и lumen_errors._error_status)."""
+    """Чтение поля враждебного исключения. Свойство может бросить что угодно,
+    вплоть до CancelledError, и отмену здесь глотаем осознанно: raise из except-блока
+    _tg_call лишает вызов трёх состояний, и читатели трактуют такой
+    CancelledError как «точно не доставлено» (метки _lumen_tg_unknown на нём нет) —
+    возврат слота и повтор принятого медиа. Настоящий /stop приходит в await
+    внутри _tg_call и помечается его отдельным обработчиком и
+    _tg_proxy_failure_marked (круг 15, панель transport; круг 17, панель E предлагала
+    re-raise; тот же приём в _tg_failure_text и lumen_errors._error_status)."""
     try:
         return getattr(obj, name, None)
     except BaseException:
