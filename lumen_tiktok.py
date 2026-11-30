@@ -147,8 +147,13 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
             continue
         try:
             size_bytes = int(media_data.get(size_key) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # Круг 23 (панель X1 + критик Z4): size приходит сырым из JSON TikWM; 1e999 даёт
+            # OverflowError уже здесь, и запрос падал вместо «нет подходящего формата».
             size_bytes = 0
+        else:
+            # Отрицательный размер бессмысленен и выигрывал бы проверку бюджета.
+            size_bytes = max(size_bytes, 0)
         candidates.append({"key": url_key, "url": raw_url, "size": size_bytes, "label": label})
     return candidates
 
@@ -881,14 +886,24 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
     if not isinstance(results, list) or not results:
         return None, False
     track = results[0]
-    title = (track.get("trackName") or "").strip()
-    artist = (track.get("artistName") or "").strip()
-    if not title or not artist:
-        return None, False
-    artwork = track.get("artworkUrl600") or track.get("artworkUrl100") or ""
-    if artwork:
-        artwork = re.sub(r"/\d+x\d+bb\.", "/600x600bb.", artwork)
-    return {"title": title, "artist": artist, "cover": artwork}, False
+    if not isinstance(track, dict):
+        # Круг 23 (панель X1 + критики X2/Z4): Apple отдаёт в results не только объекты, и
+        # AttributeError улетал из background-таска: «Task exception was never retrieved»
+        # в stdout и обесцененный containment вызывающего кода (:244 считает DSP best-effort).
+        return None, True
+    try:
+        title = (track.get("trackName") or "").strip()
+        artist = (track.get("artistName") or "").strip()
+        if not title or not artist:
+            return None, False
+        artwork = track.get("artworkUrl600") or track.get("artworkUrl100") or ""
+        if artwork:
+            artwork = re.sub(r"/\d+x\d+bb\.", "/600x600bb.", artwork)
+        return {"title": title, "artist": artist, "cover": artwork}, False
+    except Exception as exc:
+        # Любая неожиданная форма ответа — потеря метаданных, не падение таска (круг 23, X1).
+        log.info("[tiktok-music] iTunes result parse failed (error=%s)", type(exc).__name__)
+        return None, True
 
 
 async def _fetch_dsp_track_metadata(session: aiohttp.ClientSession, media_data: dict) -> dict[str, str] | None:

@@ -420,6 +420,18 @@ def _cloudflare_model_url(model: str) -> str:
     )
 
 
+# Круг 22 (панель M + критики): у поднятого исключения должен быть честный статус из
+# ответа, иначе вызывающий код читает число из текста узла и паркует провайдера на ложном
+# 503 (30.11.2026). Круг 23 (панель W-C): хелпер поднят на уровень модуля, потому что тега
+# не хватало _cloudflare_request и всем путям Pollinations.
+def _tag(e, st):
+    try:
+        e._lumen_http_status = st if isinstance(st, int) and not isinstance(st, bool) else None
+    except BaseException:
+        pass
+    return e
+
+
 async def _cloudflare_request(
     session: aiohttp.ClientSession, url: str, *, form: aiohttp.FormData,
     timeout_sec: float | None,
@@ -437,7 +449,7 @@ async def _cloudflare_request(
         retry_after = _retry_after_sec(resp)
         body = await _read_capped_image(resp)
         if body is None:
-            raise ImageProviderError("Cloudflare вернул тело больше капа")
+            raise _tag(ImageProviderError("Cloudflare вернул тело больше капа"), status)
         data: Any = None
         with contextlib.suppress(ValueError, TypeError):
             data = json.loads(body)
@@ -455,12 +467,6 @@ def _is_moderation_detail(detail: str) -> bool:
 
 def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) -> bytes:
     """Common decoding of a flux-2-klein response: success, budget, pacing, moderation."""
-    # Круг 22 (панель M + два критика): у поднятого исключения должен быть честный статус из ответа,
-    # иначе вызывающий код читает число из текста узла и паркует провайдера на ложном 503 (30.11.2026).
-    def _tag(e, st):
-        e._lumen_http_status = st
-        return e
-
     full_detail = _error_strings_full(data)
     detail = full_detail[:400]
     if status == 200 and not isinstance(data, dict):
@@ -580,15 +586,15 @@ async def _pollinations_text_to_image(session: aiohttp.ClientSession, prompt: st
             ctype = (resp.headers.get("Content-Type") or "").lower()
             body = await _read_capped_image(resp)
             if body is None:
-                raise ImageProviderError("Pollinations вернул изображение больше капа")
+                raise _tag(ImageProviderError("Pollinations вернул изображение больше капа"), status)
             return _take_image_bytes(body, ctype, "Pollinations")
         retry_after = _retry_after_sec(resp)
         detail = await _error_detail(resp)
         if status == 429:
-            raise ImageRateLimitedError(f"Pollinations HTTP 429 {detail}".strip(), retry_after_sec=retry_after)
+            raise _tag(ImageRateLimitedError(f"Pollinations HTTP 429 {detail}".strip(), retry_after_sec=retry_after), status)
         if status == 402:
             # FREE_LIMIT — the per-IP rate, i.e., overload protection; without it — an exhausted budget.
             if "FREE_LIMIT" in detail or retry_after is not None:
-                raise ImageRateLimitedError(f"Pollinations HTTP 402 {detail}".strip(), retry_after_sec=retry_after)
-            raise ImageBudgetExhaustedError(f"Pollinations HTTP 402 {detail}".strip())
-        raise ImageProviderError(f"Pollinations.ai HTTP {status}")
+                raise _tag(ImageRateLimitedError(f"Pollinations HTTP 402 {detail}".strip(), retry_after_sec=retry_after), status)
+            raise _tag(ImageBudgetExhaustedError(f"Pollinations HTTP 402 {detail}".strip()), status)
+        raise _tag(ImageProviderError(f"Pollinations.ai HTTP {status}"), status)

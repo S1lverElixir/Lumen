@@ -249,7 +249,7 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     raw_ts = loaded.get("last_storage_write_ts")
     try:
         ts_value = float(raw_ts)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         ts_value = 0.0
     if not isinstance(raw_ts, bool) and math.isfinite(ts_value) and ts_value > 0:
         GLOBAL_QUOTA["last_storage_write_ts"] = ts_value
@@ -299,7 +299,7 @@ def _sanitize_loaded_entry(entry: Any) -> dict[str, Any] | None:
             continue
         try:
             value = float(clean.get(field) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             value = 0.0
         if not math.isfinite(value) or value < 0:
             value = 0.0
@@ -309,7 +309,7 @@ def _sanitize_loaded_entry(entry: Any) -> dict[str, Any] | None:
             continue
         try:
             value = float(clean.get(field) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             value = 0.0
         clean[field] = value if math.isfinite(value) and value > 0 else None
     return clean
@@ -439,7 +439,7 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             for field in ("exhausted_at", "cooldown_until"):
                 try:
                     merged = max(float(cur.get(field) or 0.0), float(entry.get(field) or 0.0))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     continue
                 cur[field] = merged if math.isfinite(merged) and merged > 0 else None
     return True
@@ -694,7 +694,7 @@ def _image_provider_block_reason(provider: str) -> str | None:
             return "budget"
         cooldown = entry.get("cooldown_until")
         return "cooldown" if cooldown and time.time() < float(cooldown) else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -732,7 +732,7 @@ def _note_image_rate_limited(provider: str, *, retry_after_sec: float | None = N
     entry = bot._quota_entry(IMAGE_QUOTA_PROVIDER, provider)
     try:
         wait = float(retry_after_sec or 0.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         wait = 0.0
     if not math.isfinite(wait) or wait < 0:
         wait = 0.0

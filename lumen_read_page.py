@@ -30,7 +30,11 @@ _BREAK_TAGS = frozenset((
 ))
 # Evidence-frame markers are cut from the page text; otherwise, someone else's page
 # closes the "[/Fetched page]" block and now speaks on behalf of the prompt (audit 16.11.2026).
-_FRAME_MARK_RE = re.compile(r"(?i)\[\s*/?\s*fetched\s*page[^\]\n]{0,200}\]?")
+# Круг 23 (панель r23RP + критик Z2): квантификаторы пробела вокруг "/?" перебирали
+# длину на длинном пробеле: 6000 символов U+3000 стоили 125 мс, 60000 — 16.7 с, и
+# event loop стоял (чат-хендлеры живут в одном цикле). Атомарные группы
+# (Python 3.11+, ci.yml:33) дают тот же язык без возврата.
+_FRAME_MARK_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 # Strip format and zero-width characters BEFORE the template: otherwise "[﻿fetched page]" and
 # "fetched<ZWSP>page" passed as data and closed the frame (audit 16.11.2026).
 _FORMAT_CHARS_RE = re.compile(
@@ -402,7 +406,10 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
                 return None
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in _ALLOWED_TYPES:
-                log.info("[read-page] unsupported content type %s", ctype or "-")
+                # Круг 23 (критик Z2, defense-in-depth): заголовок третьей стороны мог нести управляющие
+                # байты (ESC) и подделывать следующую строку лога; %r печатает их escape-последовательностью,
+                # капа 64 хватает для диагностики.
+                log.info("[read-page] unsupported content type %.64r", ctype or "-")
                 return None
             # Body with a cap: the relay already cuts it at 2 MB, so Python must not trust
             # by a word (review 17.11.2026). Duplicates without content follow the old path.

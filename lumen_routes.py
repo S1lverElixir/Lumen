@@ -1158,10 +1158,12 @@ async def _run_route(
                 media_note_added = True
             # Круг 22: exc — текст провайдера (у genai APIError в str живёт тело ответа);
             # в лог идут имя класса и HTTP-статус, только если он уже есть в атрибутах.
-            try:
-                _exc_status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-            except BaseException:
-                _exc_status = None
+            # Круг 23 (панель W-B, критики Y1/Y2): у genai code может быть строкой из тела
+            # ответа (errors.py отдаёт тело, когда статус falsy), а getattr бросает на
+            # частично собранных объектах. Канонический приоритет уже живёт в
+            # bot._exception_http_status: сначала структурное поле, затем явное число;
+            # строка в лог не попадает, потому что _safe_http_status принимает только int.
+            _exc_status = bot._exception_http_status(exc)
             log.warning('[router] Provider %s failed completely (%s%s), trying the next one on the route, if any.', provider, exc.__class__.__name__, f" HTTP {_exc_status}" if _exc_status else "")
             # Daily /stats counter: someone later in the route can answer it.
             if any(ids for _, ids in runs[run_index + 1:]):

@@ -803,11 +803,28 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
                          for f in ("content", "text") if f in item)
         needs_media = not isinstance(media, list)
         has_text_field = "content" in item or "text" in item
-        if not needs_text and not needs_media and has_text_field:
+        # Круг 23 (панель W-B + критики Z1/X3): passthrough возвращал запись как есть,
+        # включая роль "model", которую строители payload читают как assistant: реплика
+        # становилась пустой и съедала слот из бюджета 200 сообщений. Такую роль нормализуем.
+        if not needs_text and not needs_media and has_text_field and role != "model":
             out.append(item)
             continue
         entry = dict(item)
+        if role == "model":
+            entry["role"] = "assistant"
         text = entry_plain_text(entry)
+        if not text and isinstance(entry.get("content"), list):
+            # Круг 23 (панель W-B F1 + критик Z1): чанки {"type": "text", "text": "..."} не
+            # читались ни entry_plain_text, ни format_entry, и реплика ложилась пустой.
+            chunks = []
+            for part in entry["content"]:
+                if isinstance(part, str):
+                    chunks.append(part)
+                elif isinstance(part, dict):
+                    value = part.get("text") or part.get("data")
+                    if isinstance(value, str):
+                        chunks.append(value)
+            text = "".join(chunks).strip()
         if "content" in entry or not has_text_field:
             entry["content"] = text
         if "text" in entry:
@@ -818,7 +835,7 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
         out.append(entry)
     if dropped:
         # Без текста пользователя: только счётчик (политика логов).
-        log.debug("[state] Legacy history: dropped %s entries outside contract", dropped)
+        log.warning("[state] Legacy history: dropped %s entries outside contract", dropped)
     return out
 
 

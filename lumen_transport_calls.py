@@ -292,6 +292,16 @@ def _tg_log_text(exc: BaseException | None) -> str:
         # собственной ошибки соединения, а не из тела узла; TelegramEntityTooLarge, вопреки
         # наследованию, приходит из check_response с description узла.
         return name
+    if name == "APIError" and (type(exc).__module__ or "").startswith("google.genai"):
+        # Круг 23 (панель W-B, критики Y1/Y2): google-genai собирает str как
+        # f'{code} {status}. {details}', и в details живёт тело ответа провайдера — текст
+        # чужого сообщения или название группы. В лог идут имя класса и целое число из
+        # атрибутов; строковый code (errors.py отдаёт тело, когда статус falsy) не печатается.
+        for attr in ("_lumen_http_status", "status_code", "code"):
+            value = _tg_quiet_attr(exc, attr)
+            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+                return f"{name} HTTP {value}"
+        return name
     try:
         text = f"{name}: {exc}"
     except BaseException:
@@ -654,9 +664,17 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         code = data.get("error_code") if isinstance(data, dict) else None
         # bool — подкласс int: True как error_code невалиден и в лог не попадёт.
         code_text = str(code) if isinstance(code, int) and not isinstance(code, bool) else "?"
-        raise RuntimeError(
+        _api_error = RuntimeError(
             f"Telegram API {method} failed: HTTP {http_status}, error_code={code_text} "
             "(описание узла скрыто: может содержать текст чужого сообщения/осколок токена)"
         )
+        # Круг 23 (панель W-B L3, критик Y2): числа живут только в этом тексте, атрибутов нет,
+        # поэтому читатель стартап-лога терял различие 400/403/409/429. Статус и error_code
+        # едут структурно (инвариант 0ab445e: число берётся из ответа, а не из тела).
+        if isinstance(http_status, int) and 100 <= http_status <= 599:
+            _api_error._lumen_http_status = http_status
+        if isinstance(code, int) and not isinstance(code, bool):
+            _api_error._lumen_tg_error_code = code
+        raise _api_error
     bot._tg_proxy_breaker.note_success()
     return data["result"]
