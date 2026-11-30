@@ -1616,7 +1616,10 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
     assert len(lines) == 1
     assert "fake-groq-key-123" not in lines[0]
-    assert "<KEY>" in lines[0]
+    # Круг 22: замена ключа не закрывала утечку (str(exc) включает тело узла),
+    # поэтому в строке остаётся только имя класса.
+    assert "RuntimeError" in lines[0]
+    assert "connection failed" not in lines[0]
 
 
 def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):

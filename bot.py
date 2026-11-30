@@ -2381,7 +2381,9 @@ async def _webhook_startup() -> None:
                 BOT_USERNAME = me_data["username"].strip().lstrip("@")
                 log.info("[webhook] Dynamically fetched BOT_USERNAME: @%s", BOT_USERNAME)
         except Exception as exc:
-            log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, exc)
+            # Круг 22: telegram_api_call кладёт в RuntimeError description узла (а в сетевом
+            # wrapper живут байты тела), поэтому в стартап-логах — только имена классов.
+            log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, exc.__class__.__name__)
 
         try:
             await asyncio.wait_for(
@@ -2390,7 +2392,7 @@ async def _webhook_startup() -> None:
             )
             log.info("[webhook] Old webhook/polling cleared.")
         except Exception as exc:
-            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", exc)
+            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", exc.__class__.__name__)
 
         # setWebhook uses retries with exponential backoff: without them, a failure left
         # a silent, dead bot (audit D4, 30.09.2026). After exhaustion, propagate RuntimeError
@@ -2418,7 +2420,7 @@ async def _webhook_startup() -> None:
                 last_webhook_error = exc
                 log.warning(
                     "[webhook] setWebhook attempt %d/%d failed: %s",
-                    attempt, SETWEBHOOK_MAX_ATTEMPTS, exc,
+                    attempt, SETWEBHOOK_MAX_ATTEMPTS, exc.__class__.__name__,
                 )
                 if attempt < SETWEBHOOK_MAX_ATTEMPTS:
                     await asyncio.sleep(backoff)
@@ -2461,7 +2463,7 @@ async def _webhook_startup() -> None:
         commands_ok = False
         for cmd_payload, result in zip(cmd_payloads, results):
             if isinstance(result, BaseException):
-                log.warning("[webhook] setMyCommands failed (%s): %s", cmd_payload.get("language_code", "default"), result)
+                log.warning("[webhook] setMyCommands failed (%s): %s", cmd_payload.get("language_code", "default"), result.__class__.__name__)
             else:
                 commands_ok = True
         if commands_ok:

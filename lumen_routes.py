@@ -479,14 +479,15 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
         ) as resp:
             if resp.status >= 400:
                 body = await resp.read()
-                log.warning("[groq] Whisper HTTP %s: %r", resp.status, body[:200])
+                # Круг 22: тело ответа — текст узла (оно уже уходило в логи с фрагментами
+                # переписки); в лог идут только код и размер.
+                log.warning("[groq] Whisper HTTP %s: %d byte(s) of provider body", resp.status, len(body))
                 return None
             data = await resp.json(content_type=None)
     except Exception as exc:
-        exc_str = str(exc) or repr(exc) or exc.__class__.__name__
-        if bot.GROQ_API_KEY:
-            exc_str = exc_str.replace(bot.GROQ_API_KEY, "<KEY>")
-        log.warning("[groq] Whisper request failed: %s", exc_str)
+        # Круг 22: str(exc) у aiohttp включает байты тела узла (тексты, куски заголовков),
+        # и замена одного GROQ_API_KEY это не закрывает — остаётся только имя класса.
+        log.warning("[groq] Whisper request failed: %s", exc.__class__.__name__)
         return None
     text = (data.get("text") or "").strip() if isinstance(data, dict) else ""
     if not text:
@@ -631,7 +632,8 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                         # ask_gemini will move to the next model.
                         log.warning("[gemini] Retry after MALFORMED_FUNCTION_CALL skipped: route budget is exhausted, trying the next model.")
                 except Exception as retry_exc:
-                    log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc)
+                    # Круг 22: str(genai APIError) содержит тело ответа модели.
+                    log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc.__class__.__name__)
                     # The retry failed — return empty: the route will move to the next model,
                     # rather than stopping at the first broken one.
             # A block (SAFETY/RECITATION) is not an answer: an empty string advances the chain
@@ -1154,7 +1156,13 @@ async def _run_route(
                 if not ai_prompt.endswith(bot._NO_MEDIA_NOTE):
                     ai_prompt += bot._NO_MEDIA_NOTE
                 media_note_added = True
-            log.warning('[router] Provider %s failed completely (%s), trying the next one on the route, if any.', provider, exc)
+            # Круг 22: exc — текст провайдера (у genai APIError в str живёт тело ответа);
+            # в лог идут имя класса и HTTP-статус, только если он уже есть в атрибутах.
+            try:
+                _exc_status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+            except BaseException:
+                _exc_status = None
+            log.warning('[router] Provider %s failed completely (%s%s), trying the next one on the route, if any.', provider, exc.__class__.__name__, f" HTTP {_exc_status}" if _exc_status else "")
             # Daily /stats counter: someone later in the route can answer it.
             if any(ids for _, ids in runs[run_index + 1:]):
                 bot._record_stats_event("fallbacks")
