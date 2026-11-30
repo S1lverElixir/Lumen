@@ -93,6 +93,8 @@ def _validate_global_quota(raw: Any) -> bool:
 
 # Recalculate the date no more than once per minute: calling ZoneInfo every time is expensive.
 _QUOTA_CHECK_THROTTLE_SEC = 60.0
+# Монотонный момент ближайшей смены дня квоты: до него троттл действует, после — отключается.
+_quota_rollover_due_mono: float = 0.0
 
 
 _last_gemini_exhausted_alert_monotonic: float = 0.0
@@ -115,12 +117,24 @@ _last_quota_check_monotonic: float = -1e9
 def _reset_quota_if_new_day(*, force: bool = False) -> None:
     """Resets used/exhausted_at for ALL models of ALL providers in _QUOTA_PROVIDERS if a new calendar day has begun since the last reset (America/Los_Angeles). Called both lazily (see _quota_entry — on every quota access) and explicitly once an hour from the background loop in _webhook_startup, so the reset does not depend on whether a new message arrives just after midnight."""
     import bot
-    global _last_quota_check_monotonic
+    global _last_quota_check_monotonic, _quota_rollover_due_mono
     now_mono = time.monotonic()
-    if not force and _last_quota_check_monotonic and now_mono - _last_quota_check_monotonic < _QUOTA_CHECK_THROTTLE_SEC:
+    # Троттл действует только до ближайшей полуночи зоны квоты: иначе в первую минуту после
+    # смены дня peek отдаёт вчерашние счётчики, и человеку, у которого лимит уже обнулился,
+    # приходит отказ «лимит исчерпан, сброс через 0ч0м» (review 30.11.2026).
+    if (
+        not force
+        and _last_quota_check_monotonic
+        and now_mono - _last_quota_check_monotonic < _QUOTA_CHECK_THROTTLE_SEC
+        and now_mono < _quota_rollover_due_mono
+    ):
         return
     _last_quota_check_monotonic = now_mono
     today = bot._current_quota_day()
+    try:
+        _quota_rollover_due_mono = now_mono + max(1.0, float(bot._quota_day_reset_in_sec()))
+    except Exception:
+        _quota_rollover_due_mono = now_mono + _QUOTA_CHECK_THROTTLE_SEC
     if GLOBAL_QUOTA.get("quota_day") == today:
         return
     had_previous = GLOBAL_QUOTA.get("quota_day") is not None
@@ -302,7 +316,16 @@ def _sanitize_loaded_entry(entry: Any) -> dict[str, Any] | None:
 
 
 def _merge_recovered_quota(local: dict[str, Any]) -> bool:
-    """Merge outage mutations without exceeding the daily user capacity."""
+    """Merge outage mutations without exceeding the daily user capacity.
+
+    Слияние аддитивное (cur = remote + local, F-087 аудита 17.11) и потому не идемпотентно:
+    повторный вызов в том же дне удвоит локальные наработки. Двойное слияние держат не подъём
+    флага (его ставят и пути восстановления: _merge_recovered_quota, _apply_recovered_quota,
+    recover_global_quota_async), а то, что при поднятом флаге save_global_quota не пишет, а
+    повторный вход в восстановление отсекается до сброса флага и по _quota_recovery_due. Каждая
+    точка повтора обязана сливать дельту от deepcopy локальных счётчиков, снятого до применения
+    удалённого снимка (review 30.11.2026, V3; формулировка сверена кругом 15).
+    """
     import lumen_chat_state as lcs
     # Bans are not tied to days: always merge them, or a ban placed
     # during a failure, disappears when midnight is crossed (adversarial pass 17.11.2026).
@@ -728,7 +751,9 @@ _STATS_FIELDS = (
 def _stats_entry() -> dict[str, Any]:
     """Live daily-counter record (created with zeros on first access)."""
     import bot
-    bot._reset_quota_if_new_day()
+    # Ленивый сеттл писал событие в старый день в окно до 60 с после полуночи, и сброс
+    # обнулял его, пока списание уходило в новый день (review 30.11.2026, круг 8).
+    bot._reset_quota_if_new_day(force=True)
     stats = GLOBAL_QUOTA.get(STATS_KEY)
     if not isinstance(stats, dict):
         stats = {}
@@ -928,8 +953,22 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     import bot
     if user_id is None or bot._is_owner(user_id):
         return
+    # _quota_load_failed здесь НЕ блокирует запись: локальные счётчики за время сбоя
+    # намеренно копятся и сливаются с восстановленным снимком аддитивно
+    # (_merge_recovered_quota, тест F-087 из аудита 17.11). Флаг останавливает только
+    # приём новых резервов в _reserve_user_daily (review 30.11.2026).
+    # День сверяется ДО сравнения резерва: без этого окно в минуту между полуночью и
+    # ближайшим сбросом списывало gemini/tts в новый день, а total оставался зарезервирован
+    # за старым, и ответ выходил бесплатным (review 30.11.2026, три критика).
+    bot._reset_quota_if_new_day(force=True)
     reservation = _user_daily_reservation.get()
-    if isinstance(reservation, _UserDailyReservation) and reservation.user_id == user_id:
+    # Резерв прошлого дня нельзя гасить в новом: после смены даты тот же токен обнулил бы
+    # total и не списал ответ, а остаток ушёл бы в возврат по другому дню.
+    if (
+        isinstance(reservation, _UserDailyReservation)
+        and reservation.user_id == user_id
+        and reservation.quota_day == GLOBAL_QUOTA.get("quota_day")
+    ):
         try:
             entry = _user_daily_entry(user_id)
         except _UserDailyCapacityError:
@@ -938,6 +977,10 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
         if not reservation.claimed:
             reservation.claimed = True
             reservation.total = 0
+            # Резерв tts уже лежит в счётчике: обнулять его без признания юнита списанным
+            # нельзя, иначе озвученный ответ списывал два TTS за один (review 30.11.2026, круг 8).
+            if reservation.tts:
+                reservation.tts_counted = True
             reservation.tts = 0
         if gemini and not reservation.gemini_counted:
             entry["gemini"] = int(entry.get("gemini") or 0) + 1
@@ -966,6 +1009,9 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
     The synchronous check and mutation protect one event-loop process, not replicas.
     """
     import bot
+    # Отрицательный резерв прибавил бы счётчик назад и вернул токен; как в _refund_user_daily,
+    # размеры резерва неположительны (review 30.11.2026, круг 8).
+    total, tts, draw = max(0, int(total)), max(0, int(tts)), max(0, int(draw))
     if user_id is None or bot._is_owner(user_id):
         # Unlimited callers still need a truthy token so existing command flows proceed.
         return _UserDailyReservation(user_id or 0, str(GLOBAL_QUOTA.get("quota_day") or ""), 0, 0, 0)
@@ -975,20 +1021,23 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
         return None
     # Reservation boundaries cannot inherit the ordinary one-minute rollover delay.
     bot._reset_quota_if_new_day(force=True)
+    # Проверка лимитов читает без создания записи: отказ резерва оставлял нулевую запись и
+    # надувал day_users, вопреки документированному инварианту peek (review 30.11.2026, круг 8).
+    snapshot = _user_daily_peek(user_id)
+    used_total = int((snapshot or {}).get("total") or 0)
+    used_tts = int((snapshot or {}).get("tts") or 0)
+    used_draw = int((snapshot or {}).get("draw") or 0)
+    if total and used_total + total > _user_daily_limit(user_id, "total", snapshot):
+        return None
+    if tts and used_tts + tts > _user_daily_limit(user_id, "tts", snapshot):
+        return None
+    if draw and used_draw + draw > _user_daily_limit(user_id, "draw", snapshot):
+        return None
     try:
         entry = _user_daily_entry(user_id)
     except _UserDailyCapacityError:
         return None
-    used_total = int(entry.get("total") or 0)
-    used_tts = int(entry.get("tts") or 0)
-    used_draw = int(entry.get("draw") or 0)
-    if total and used_total + total > _user_daily_limit(user_id, "total", entry):
-        return None
-    if tts and used_tts + tts > _user_daily_limit(user_id, "tts", entry):
-        return None
-    if draw and used_draw + draw > _user_daily_limit(user_id, "draw", entry):
-        return None
-    entry["total"] = used_total + total
+    entry["total"] = int(entry.get("total") or 0) + total
     if tts:
         entry["tts"] = used_tts + tts
     if draw:
@@ -1018,6 +1067,11 @@ def _bind_user_daily_reservation(user_id: int | None, reservation: _UserDailyRes
 
 def _release_user_daily_reservation(user_id: int | None, reservation: _UserDailyReservation) -> None:
     """Clear the task binding and refund only the reservation's unused remainder."""
+    # done-колбэк привязки зовёт release с None, когда резерв не выдан: атрибуты
+    # падали AttributeError внутри колбэка, а _refund_user_daily и так рассчитан на
+    # чужой тип (review 30.11.2026, круг 9).
+    if not isinstance(reservation, _UserDailyReservation):
+        return
     if _user_daily_reservation.get() is reservation:
         _user_daily_reservation.set(None)
     _refund_user_daily(
@@ -1036,20 +1090,26 @@ def _refund_user_daily(
         return
     if not total and not tts and not draw:
         return
+    # Возврат тоже живёт при _quota_load_failed: он уменьшает тот же локальный счётчик,
+    # который потом суммируется с восстановленным снимком (см. _record_user_daily).
     bot._reset_quota_if_new_day(force=True)
     if reservation.user_id != user_id or reservation.quota_day != GLOBAL_QUOTA.get("quota_day"):
         return
     refund_total = min(max(0, total), reservation.total)
     refund_tts = min(max(0, tts), reservation.tts)
     refund_draw = min(max(0, draw), reservation.draw)
-    reservation.total -= refund_total
-    reservation.tts -= refund_tts
-    reservation.draw -= refund_draw
     if not refund_total and not refund_tts and not refund_draw:
         return
     entry = _user_daily_peek(user_id)
     if not isinstance(entry, dict):
         return
+    # Токен гасится только когда счётчик действительно вернулся: раньше декремент стоял до
+    # проверки entry, и при снимке, которого ещё нет, резерв считался погашенным, а квота -
+    # списанной навсегда (callback release передал бы уже обнулённые остатки)
+    # (review 30.11.2026, три критика).
+    reservation.total -= refund_total
+    reservation.tts -= refund_tts
+    reservation.draw -= refund_draw
     entry["total"] = max(0, int(entry.get("total") or 0) - refund_total)
     if refund_tts:
         entry["tts"] = max(0, int(entry.get("tts") or 0) - refund_tts)

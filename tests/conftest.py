@@ -33,13 +33,61 @@ for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE
                       # Agent-search keys: with a local .env, the test would call a paid API.
                       "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "SEARCH_API_PROVIDER"):
     os.environ[_provider_key] = ""
+# Круг 13 (панель test-infra): снятый STATE_DIR даёт дефолт /app, а на Windows это C:\app —
+# тесты писали реальное состояние владельца вне репозитория. Пути форсируем в temp, а не
+# снимаем (review 30.11.2026).
+# Каталог — на процесс: параллельные прогоны (worktree и копии критиков) делили один
+# temp-каталог состояния и мотали chat_index.json друг у друга (review 30.11.2026).
+_TEST_STATE_DIR = os.path.join(tempfile.gettempdir(), "lumen_test_state_%d" % os.getpid())
+os.environ["STATE_DIR"] = _TEST_STATE_DIR
+os.environ["DEV_TRACE_PATH"] = os.path.join(_TEST_STATE_DIR, "devtrace.jsonl")
+# Прочие переменные, которые bot и модули читают на импорте (review 30.11.2026, круг 8):
+# снимаем полностью, а не обнуляем — пустая строка для булева флага не равна «не задано».
+for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN_PROXY_SECRET",
+                    "BOT_USERNAME", "PICK_BUTTONS_ENABLED", "RICH_MESSAGES_ENABLED",
+                    # Круг 10 (критик F1): остальное окружение импорта снимается целиком.
+                    # Пути состояния и трассировка — иначе тест пишет в каталог владельца.
+                    "DEV_TRACE", "DEV_TRACE_MAX_BYTES",
+                    # Транспорт: тесты считают адрес api.telegram.org значением по умолчанию.
+                    "TELEGRAM_API_BASE_URL", "TELEGRAM_API_BASE_URL_FALLBACKS",
+                    "TELEGRAM_API_SMALL_BODY_HOSTS", "TIKWM_API_BASE_URL_FALLBACKS",
+                    "TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN",
+                    # Провайдеры и модельные knobs: в тестах только значения из кода.
+                    "MUNITO_BASE_URL", "CLOUDFLARE_AI_BASE_URL", "CLOUDFLARE_IMAGE_MODEL",
+                    "CLOUDFLARE_EDIT_MODEL", "POLLINATIONS_IMAGE_MODEL", "IMAGE_APP_REFERRER",
+                    "SPACE_HOST", "SPACE_ID", "SPACE_REPO_NAME", "SPACE_AUTHOR_NAME",
+                    # Лимиты и флаги: часть проверок сравнивает значения по умолчанию.
+                    "GEMINI_DAILY_LIMITS", "SEARCH_API_DAILY_LIMIT", "SEARCH_API_USER_DAILY_LIMIT",
+                    "MODEL_QUARANTINE_BAD_LIMIT", "QUARANTINE_WINDOW_SEC", "READ_PAGE_ENABLED",
+                    "READ_PAGE_DAILY_LIMIT", "READ_PAGE_USER_DAILY_LIMIT", "READ_PAGE_MAX_CHARS",
+                    "READ_PAGE_MAX_PER_TURN", "READ_PAGE_TIMEOUT_SEC", "WEB_SEARCH_ENABLED",
+                    "WEB_SEARCH_MAX_RESULTS", "WEB_SEARCH_FACT_APIS", "WEB_SEARCH_TIMEOUT_SEC",
+                    "AGENT_TURN_ENABLED", "GEMINI_AGENT_TURN_ENABLED", "AGENT_MAX_SEARCHES",
+                    "EFFORT_AUTO", "STOP_COMMAND_ENABLED", "ADMIN_SECRET_SEED", "LOG_LEVEL"):
+    os.environ.pop(_import_env, None)
 
 import copy
+import pathlib
 import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import bot
+# Круг 13 (панель test-infra): loader в bot.py пропускает уже заданные имена, поэтому снятые
+# выше переменные он возвращает из локального .env (в checkout без .env этого не видно). На
+# время импорта закрываем ровно чтение .env: никакие значения не читаются и не печатаются,
+# тесты остаются на значениях из кода, а не на окружении разработчика (review 30.11.2026).
+_real_path_exists = pathlib.Path.exists
+
+
+def _no_dotenv(self, *args, **kwargs):
+    return False if self.name == ".env" else _real_path_exists(self, *args, **kwargs)
+
+
+pathlib.Path.exists = _no_dotenv
+try:
+    import bot
+finally:
+    pathlib.Path.exists = _real_path_exists
 # Production always shows Stop; the shared suite must not get extra
 # control messages; separate tests enable them.
 bot.STOP_BUTTON_ENABLED = False
@@ -79,6 +127,11 @@ def _bot_global_state_guard():
     unindexed_snapshot = set(_chat_state_module._unindexed_chat_ids)
     quarantine_snapshot = copy.deepcopy(lumen_router_config._QUARANTINE)
     dirty_snapshot = set(_chat_state_module._dirty_chat_ids)
+    # Флаги «состояние не загружено» переживают тест и молча глушат запись квоты и
+    # снимка чата в следующих тестах (круг 9, критик по тестам).
+    state_failed_snapshot = _chat_state_module._state_load_failed
+    quota_failed_snapshot = _chat_state_module._quota_load_failed
+    unloaded_snapshot = set(_chat_state_module._chat_snapshot_unloaded)
     index_dirty_snapshot = _chat_state_module._index_dirty
     index_generation_snapshot = _chat_state_module._index_generation
     client_snapshot = _bot_module.client
@@ -88,6 +141,15 @@ def _bot_global_state_guard():
     # turned photo sending into None (review 10.11.2026 mutant run).
     inflight_snapshot = set(_commands_module._draw_inflight)
     speed_ema_snapshot = dict(_pace_module._speed_ema)
+    # Круг 10 (критик F2): эти поля живут вне chat_state и молча пережимали следующий тест —
+    # поколение замены блокировало повторную замену, семафор уезжал на закрытый цикл,
+    # а резерв картинок переносил списание между тестами.
+    import lumen_quotas as _quotas_module
+    replacement_gen_snapshot = dict(_chat_state_module._replacement_generations)
+    journal_deletion_snapshot = set(_chat_state_module._journal_deletion_ids)
+    last_storage_write_snapshot = _chat_state_module._LAST_STORAGE_WRITE_TS
+    image_semaphores_snapshot = dict(_commands_module._image_semaphores)
+    pending_image_snapshot = _quotas_module._pending_image_neurons
     breaker_snapshot = dict(_bot_module._tg_proxy_breaker.__dict__)
     # Confirmed R7-12 leaks: stop flags and lock counters are visible to a third
     # to the test, chat locks are bound to a closed loop, webhook deduplication swallows
@@ -101,7 +163,64 @@ def _bot_global_state_guard():
     seen_ids_snapshot = list(_admin_module._seen_update_ids)
     seen_set_snapshot = set(_admin_module._seen_update_id_set)
     http_session_snapshot = _bot_module._http_session
+    # Круг 14 (панель test-infra, F5): окна правок печати, EMA скорости, флаги публикации замен,
+    # счётчики поиска, кэш трек-метаданных и мемо переводов живут вне chat_state и переходили в
+    # следующий тест (review 30.11.2026).
+    import lumen_model_speed as _speed_module
+    import lumen_search as _search_module
+    import lumen_tiktok as _tiktok_module
+    pace_gate_ts_snapshot = dict(_pace_module._edit_gate_ts)
+    pace_gate_interval_snapshot = dict(_pace_module._edit_gate_interval)
+    latency_ema_snapshot = dict(_speed_module._latency_ema)
+    ambiguous_clears_snapshot = dict(_chat_state_module._replacement_ambiguous_clears)
+    publication_dirty_snapshot = set(_chat_state_module._replacement_publication_dirty)
+    flush_semaphore_snapshot = _chat_state_module._state_flush_semaphore
+    pending_picks_snapshot = {k: dict(v) for k, v in lumen_limits._pending_picks.items()}
+    search_user_calls_snapshot = dict(_search_module._search_api_user_calls)
+    reference_cache_snapshot = dict(_search_module._reference_cache)
+    dsp_track_snapshot = dict(_tiktok_module._DSP_TRACK_CACHE)
+    reserve_translate_snapshot = dict(_commands_module._reserve_translate_memo)
+    # Круг 15 (панель test-infra): семафоры медиа оставались на закрытом цикле, а кэш прочитанных
+    # страниц, tombstones удалений, флаги created-during-outage и счётчик отказов вебхука
+    # переходили в следующий тест (review 30.11.2026). _inflight_tasks в снимок не берём: сброс
+    # живых задач обходил бы дренаж при завершении теста.
+    import lumen_read_page as _read_module
+    media_semaphores_snapshot = dict(_bot_module._media_semaphores)
+    user_reads_snapshot = dict(_read_module._USER_READS)
+    deleted_chat_ids_snapshot = set(_chat_state_module._deleted_chat_ids)
+    created_during_outage_snapshot = set(_chat_state_module._created_during_outage)
+    webhook_denied_snapshot = _admin_module._webhook_denied_count
     yield
+    _bot_module._media_semaphores.clear()
+    _bot_module._media_semaphores.update(media_semaphores_snapshot)
+    _read_module._USER_READS.clear()
+    _read_module._USER_READS.update(user_reads_snapshot)
+    _chat_state_module._deleted_chat_ids.clear()
+    _chat_state_module._deleted_chat_ids.update(deleted_chat_ids_snapshot)
+    _chat_state_module._created_during_outage.clear()
+    _chat_state_module._created_during_outage.update(created_during_outage_snapshot)
+    _admin_module._webhook_denied_count = webhook_denied_snapshot
+    _pace_module._edit_gate_ts.clear()
+    _pace_module._edit_gate_ts.update(pace_gate_ts_snapshot)
+    _pace_module._edit_gate_interval.clear()
+    _pace_module._edit_gate_interval.update(pace_gate_interval_snapshot)
+    _speed_module._latency_ema.clear()
+    _speed_module._latency_ema.update(latency_ema_snapshot)
+    _chat_state_module._replacement_ambiguous_clears.clear()
+    _chat_state_module._replacement_ambiguous_clears.update(ambiguous_clears_snapshot)
+    _chat_state_module._replacement_publication_dirty.clear()
+    _chat_state_module._replacement_publication_dirty.update(publication_dirty_snapshot)
+    _chat_state_module._state_flush_semaphore = flush_semaphore_snapshot
+    lumen_limits._pending_picks.clear()
+    lumen_limits._pending_picks.update(pending_picks_snapshot)
+    _search_module._search_api_user_calls.clear()
+    _search_module._search_api_user_calls.update(search_user_calls_snapshot)
+    _search_module._reference_cache.clear()
+    _search_module._reference_cache.update(reference_cache_snapshot)
+    _tiktok_module._DSP_TRACK_CACHE.clear()
+    _tiktok_module._DSP_TRACK_CACHE.update(dsp_track_snapshot)
+    _commands_module._reserve_translate_memo.clear()
+    _commands_module._reserve_translate_memo.update(reserve_translate_snapshot)
     _bot_module.chat_state.clear()
     _bot_module.chat_state.update(chat_state_snapshot)
     _bot_module.GLOBAL_QUOTA.clear()
@@ -116,6 +235,10 @@ def _bot_global_state_guard():
     _chat_state_module._index_extra_ids.update(index_extra_snapshot)
     _chat_state_module._unindexed_chat_ids.clear()
     _chat_state_module._unindexed_chat_ids.update(unindexed_snapshot)
+    _chat_state_module._state_load_failed = state_failed_snapshot
+    _chat_state_module._quota_load_failed = quota_failed_snapshot
+    _chat_state_module._chat_snapshot_unloaded.clear()
+    _chat_state_module._chat_snapshot_unloaded.update(unloaded_snapshot)
     lumen_router_config._QUARANTINE.clear()
     lumen_router_config._QUARANTINE.update(quarantine_snapshot)
     _chat_state_module._dirty_chat_ids.clear()
@@ -128,6 +251,15 @@ def _bot_global_state_guard():
     _commands_module._draw_inflight.update(inflight_snapshot)
     _pace_module._speed_ema.clear()
     _pace_module._speed_ema.update(speed_ema_snapshot)
+    _chat_state_module._replacement_generations.clear()
+    _chat_state_module._replacement_generations.update(replacement_gen_snapshot)
+    _chat_state_module._journal_deletion_ids.clear()
+    _chat_state_module._journal_deletion_ids.update(journal_deletion_snapshot)
+    _chat_state_module._LAST_STORAGE_WRITE_TS = last_storage_write_snapshot
+    # Семафоры чужого цикла не переживают тест: оставляем только записи снимка (как _chat_locks).
+    _commands_module._image_semaphores.clear()
+    _commands_module._image_semaphores.update(image_semaphores_snapshot)
+    _quotas_module._pending_image_neurons = pending_image_snapshot
     _bot_module._tg_proxy_breaker.__dict__.clear()
     _bot_module._tg_proxy_breaker.__dict__.update(breaker_snapshot)
     _bot_module._STREAM_STOPS.clear()
@@ -273,10 +405,70 @@ def rate_guard_setup(monkeypatch):
         monkeypatch.setattr(bot, "inline_draw", AsyncMock())
         monkeypatch.setattr(bot, "inline_tts", AsyncMock())
         return SimpleNamespace(
+            # message_id есть у настоящего Telegram-сообщения: без него тесты путей
+            # ответа падали на AttributeError, а не на проверяемом поведении (review 30.11.2026).
             text="", caption=None, chat=SimpleNamespace(id=123, type=bot.ChatType.PRIVATE),
             from_user=SimpleNamespace(id=456), reply=AsyncMock(), reply_to_message=None,
+            message_id=777,
         )
     return _setup
+
+
+@pytest.fixture(autouse=True)
+def _restore_environment():
+    """Окружение теста не переходит в следующий.
+
+    Рантаймовые чтения os.environ (29 имён вне списка импорта) оставляли значения чужого
+    теста для всего прогона, и результат зависел от порядка файлов (review 30.11.2026,
+    панель test-infra)."""
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _settled_quota_day():
+    """День квоты урегулирован до теста и восстановлен после.
+
+    Без этого счётчики /stats и записи user_daily, попавшие в GLOBAL_QUOTA при
+    quota_day=None, молча обнулялись первым же ролловером, и часть тестов зависела от
+    порядка запуска файлов (review 30.11.2026, V2)."""
+    import lumen_quotas as lq
+    missing = object()
+    keys = ("quota_day", "stats", "user_daily")
+    # stats/user_daily мутируют на месте: сохранённая ссылка вернула бы тот же изменённый
+    # словарь, и изоляция держалась бы только на _bot_global_state_guard (круг 9, критик F).
+    saved = {key: copy.deepcopy(bot.GLOBAL_QUOTA[key]) if key in bot.GLOBAL_QUOTA else missing
+             for key in keys}
+    import lumen_chat_state as lcs
+    # getattr: фикстур не обязан падать на всей подборе из-за переименованного поля
+    # (review 30.11.2026, круг 8).
+    saved_throttle = (getattr(lq, "_last_quota_check_monotonic", missing),
+                      getattr(lq, "_quota_rollover_due_mono", missing))
+    # Урегулирование дня помечает квоту грязной: без восстановления эти два поля уезжали
+    # вверх на каждый тест.
+    saved_flush = (lcs._quota_dirty, lcs._quota_generation)
+    if bot.GLOBAL_QUOTA.get("quota_day") is None:
+        bot._reset_quota_if_new_day(force=True)
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is missing:
+                bot.GLOBAL_QUOTA.pop(key, None)
+            else:
+                bot.GLOBAL_QUOTA[key] = value
+        # Пропущенное поле обратно не создаём: None в _quota_rollover_due_mono выключает
+        # троттл ролловера для всех последующих тестов (круг 9, критик F).
+        for name, value in zip(("_last_quota_check_monotonic", "_quota_rollover_due_mono"),
+                               saved_throttle):
+            if value is missing:
+                if hasattr(lq, name):
+                    delattr(lq, name)
+            else:
+                setattr(lq, name, value)
+        lcs._quota_dirty, lcs._quota_generation = saved_flush
 
 
 @pytest.fixture(autouse=True)

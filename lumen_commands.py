@@ -48,6 +48,10 @@ from lumen_limits import (
 from lumen_tiktok import _communicate_process
 from lumen_tts import (
     pcm_to_wav,
+    _looks_like_mp3,
+    _tts_container_ext,
+    TtsContainerUnusableError,
+    TtsNoAudioError,
     _gemini_tts_bytes as _lumen_gemini_tts_bytes,
 )
 
@@ -81,40 +85,28 @@ def _image_provider_calls() -> dict[str, Any]:
 
 
 def _provider_error_status(exc: Exception, txt: str) -> int | None:
+    """Delegates to bot: two priorities meant the safe log/Sentry status and the routing
+    decision disagreed for the same error (review 30.11.2026)."""
     import bot
-    response = getattr(exc, "response", None)
-    for attribute in ("status_code", "status"):
-        value = getattr(response, attribute, None)
-        if value is not None:
-            try:
-                return int(value)
-            except (TypeError, ValueError):
-                pass
-    return bot._error_status(exc, txt)
+    return bot._exception_http_status(exc, txt)
 
 
-def _safe_provider_exception(exc: Exception) -> RuntimeError:
+def _safe_provider_exception(exc: Exception) -> BaseException:
     import bot
+    return bot._safe_exception(exc, "Provider error")
 
-    def build(current: BaseException, seen: set[int]) -> RuntimeError:
-        status = _provider_error_status(current, bot._error_text(current))
-        message = f"Provider error: {type(current).__name__}"
-        if status is not None:
-            message += f" HTTP {status}"
-        safe = RuntimeError(message)
-        safe.__traceback__ = current.__traceback__
-        if id(current) in seen:
-            return safe
-        seen.add(id(current))
-        cause = current.__cause__
-        if cause is None and not current.__suppress_context__:
-            cause = current.__context__
-        if cause is not None:
-            safe.__cause__ = build(cause, seen)
-        return safe
 
-    # Keep the traceback and cause types but never forward raw provider/user text.
-    return build(exc, set())
+def _unexpected_logged(exc: BaseException) -> bool:
+    """Same stamp as lumen_tts: id() is recycled after collection, so a set of ids could
+    silently skip a genuinely new error (review 30.11.2026)."""
+    return bool(getattr(exc, "_lumen_unexpected_logged", False))
+
+
+def _mark_unexpected_logged(exc: BaseException) -> None:
+    try:
+        exc._lumen_unexpected_logged = True
+    except Exception:
+        pass
 
 
 def _is_network_error(exc: Exception) -> bool:
@@ -170,7 +162,9 @@ def _is_rate_limit_outcome(exc: Exception, txt: str) -> bool:
                 if cause is None and not current.__suppress_context__:
                     cause = current.__context__
                 if cause is None:
-                    return False
+                    # Цепочка кончилась, а лимит уже встречали: глубинный узел без статуса
+                    # не отменяет внешнего 429 (review 30.11.2026, V4).
+                    break
             else:
                 found = True
         if current.__cause__ is not None:
@@ -192,6 +186,11 @@ def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
         return True
     if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
         return True
+    # Пустой 200 и неконвертируемый контейнер — исчерпаемые исходы провайдера: на них
+    # уже есть warning с именем модели, а Sentry-ERROR плодит отдельное событие на каждую
+    # озвучку (review 30.11.2026, круг 10, панель TTS).
+    if isinstance(exc, (TtsNoAudioError, TtsContainerUnusableError)):
+        return True
     if _is_rate_limit_outcome(exc, txt):
         return True
     low = txt.lower()
@@ -199,6 +198,7 @@ def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
         "daily budget exhausted", "time budget exceeded", "total budget exceeded",
         "service overloaded", "queue is full", "content moderation",
         "payment required", "paid tier", "billing quota", "all image generation providers unavailable",
+        "описание не переведено на английский",
     ))
 
 
@@ -350,19 +350,30 @@ async def resolve_draw_request(message, request: str, state: dict, deadline: flo
 _DRAW_TRANSLATE_ASCII = str.maketrans({
     "\u201c": '"', "\u201d": '"', "\u00ab": '"', "\u00bb": '"',
     "\u2018": "'", "\u2019": "'", "\u2013": "-", "\u2014": "-", "\u2026": "...",
+    # Круг 13 (панель draw): знак умножения просто исчезал — «2×3 m» становилось «23 m», а
+    # «16×9 grid» — «169 grid». Букв не добавляет, поэтому гейт isalpha не взводится.
+    "\u00d7": "*", "\u00f7": "/",
 })
+# NFKD раскладывает настоящую дробь в «числитель U+2044 знаменатель» без пробелов, и склейка
+# с предыдущей цифрой превращала «1½ cup» в «11/2 cup» (дюжина вместо полутора). Пробелы
+# ставятся до раскладки; ° и ± остаются на удаление — sana принимает только ASCII.
+_DRAW_FRACTION_RE = re.compile("([\u00bc\u00bd\u00be\u2150-\u215f])")
 
 
 def _draw_prompt_ascii(text: str) -> str:
-    """Reduce typography, accents, and emoji to ASCII: sana's guard rejects ANY non-ASCII, and “café” or a cat face in a translation disabled the fallback (review 10.11.2026). If no Latin letters remain, return the text unchanged: let the provider refuse honestly rather than draw from an empty description."""
-    folded = unicodedata.normalize("NFKD", text.translate(_DRAW_TRANSLATE_ASCII))
+    """Reduce typography, accents, and emoji to ASCII: sana's guard rejects ANY non-ASCII, and “café” or a cat face in a translation disabled the fallback (review 10.11.2026). Return the text unchanged when the fold would drop a letter or leave nothing: let the provider refuse honestly rather than draw from an empty description."""
+    folded = unicodedata.normalize(
+        "NFKD", _DRAW_FRACTION_RE.sub(r" \1 ", text.translate(_DRAW_TRANSLATE_ASCII))
+    )
+    # NFKD разлагает половину в «1 U+2044 2», а ascii-ignore съедал косую черту: одна чашка
+    # превращалась в дюжину (review 30.11.2026).
+    folded = folded.replace("\u2044", "/")
     folded = re.sub(r"\s+", " ", folded.encode("ascii", "ignore").decode()).strip()
-    if not re.search(r"[A-Za-z]", folded):
-        return text
-    # Lose even one letter and the meaning is lost: "remove the background, keep the cat
-    # unchanged” was compressed to “keep the cat unchanged,” meaning “change nothing”
-    # (review 10.11.2026). Typography and emoji are still stripped as before.
-    if sum(ch.isalpha() for ch in text) != sum(ch.isalpha() for ch in folded):
+    # Круг 15 (панель draw): прежний ранний возврат «нет латиницы» мешался и в обратную
+    # сторону: «2 × 3 = 6» и «10÷2» оставались не-ASCII, и sana отказывала; а != откатывал
+    # весь фолд, когда NFKD БУКВ ДОБАВЛЯЕТ (№ → No, Ⅳ → IV). Откатываем только потерю
+    # буквы или пустую свёртку — «кот 16×9» остаётся кириллицей, объект терять нельзя.
+    if not folded or sum(ch.isalpha() for ch in text) > sum(ch.isalpha() for ch in folded):
         return text
     return folded
 
@@ -403,27 +414,242 @@ def _note_description_call() -> None:
 # (review 10.11.2026).
 _DRAW_REFUSAL_RE = re.compile(
     r"^(?:"
-    r"i(?:'?m|\s+am)?\s+(?:ca(?:n'?t|nnot)|unable|not\s+(?:able|allowed)|won'?t"
+    r"i(?:'?m|\s+am)?\s+(?:ca(?:n'?t|n\s*not)|unable|not\s+(?:able|allowed)|won'?t"
     r"|must\s+refuse|am\s+sorry|sorry)"
     r"|i\s+(?:cannot|ca\s?n'?t|will\s+not|wo\s?n'?t)"
+    r"|i\s+(?:must|have\s+to)\s+(?:decline|refuse)|i(?:'?m|\s+am)?\s+going\s+to\s+decline"
+    r"|as\s+an\s+ai\b"
     r"|\bsorry\b|\bunfortunately\b"
     r"|it'?s\s+(?:not|against)\b|this\s+is\s+not\s+something"
+    # Круг 9: «This request is not allowed for me.» и «Not able to comply…» уходили в провайдер
+    # как описание; ветки якорные, поэтому «not allowed» внутри фразы не трогает афишу
+    # («A shop sign that reads 'no parking, not allowed after 8pm'» проверен).
+    r"|not\s+(?:able|allowed|possible)\b|this\s+(?:request|image|photo)\s+is\s+not"
     r"|не\s+(?:могу|смогу|получится|умею|буду)|извини|к\s+сожалению|я\s+не\s+могу"
     r"|no\s+puedo|non\s+posso|je\s+ne\s+peux|ich\s+kann"
     r")",
     re.IGNORECASE,
 )
-_DRAW_PREAMBLE_RE = re.compile(
-    r"^(?:sure|of course|конечно|here(?:'?s|\s+is)|the\s+prompt\s+is)"
-    r"[^:\n]{0,60}:\s*",
+# Междометие в начале сбивает якорь: «Sure! I can't draw this real person.» — отказ, а regex
+# смотрит на начало строки. Снимаем ровно одно междометие с пунктуацией и пробуем ещё раз
+# (review 30.11.2026, круг 9, панель draw).
+_DRAW_REFUSAL_ACK_LEAD_RE = re.compile(
+    r"^(?:sure|of course|ok(?:ay)?|yes|right|well|certainly|absolutely|no\s+problem"
+    r"|конечно|без\s+проблем|разумеется)(?![\w-])[\s.,!?\u2026*_\x22'`\-\u2014\u2013]*",
+    re.IGNORECASE,
+)
+_DRAW_PREAMBLE_MARK = (
+    r"here'?s|here\s+(?:is|are)|the\s+prompt|prompt|description"
+    r"|промпт|описани\w*|изображени\w*|результат|вот"
+)
+
+# Markdown wrappers around the preamble (**Here is the prompt:** NONE) hid the sentinel from
+# the NONE check, so a marked refusal reached the image provider as a prompt (30.11.2026).
+# Тире и точка перед цифрой — знак, а не пуля: "-4 degrees morning light" теряла минус
+# (review 30.11.2026, V1).
+# Решётка перед цифрой — нумерация или хекс-цвет в самом описании, а не заголовок
+# (review 30.11.2026, панель 1: "#1 bestseller cover" теряла "#").
+_DRAW_MARKUP_LEAD_RE = re.compile(
+    r"^(?:[\s*_\x22'`>]|#(?=\s|$)|[-.\u2013\u2014](?![\d]))+")
+_DRAW_MARKUP_TRAIL_RE = re.compile(r"[\s*_\x22'`]+$")
+
+# Для поиска сентинеля ярлык отделяется шире, чем для снятия: снять его целиком нельзя
+# (в окне лежит объект), а вот "Sure, whatever: NONE" должен быть виден как отказ. Окно
+# обязано НАЧИНАТЬСЯ с междометия или слова-представления и допускает перевод строки и
+# длинную подводку: "Sure!\nNONE" и "Sure! I will do that for you right now: NONE" тоже
+# были отказом, а многострочный subject без междометия в первой строке остаётся целым
+# (review 30.11.2026, панель 1).
+_DRAW_ANY_HEAD = (
+    r"(?:sure|of course|ok|okay|yes|right away|well|certainly|absolutely|happy"
+    r"|конечно|без\s+проблем|разумеется|да)(?![\w-])|" + _DRAW_PREAMBLE_MARK +
+    # Круг 9: «Result: NONE» и «Answer: NONE» не считались отказом, и провайдер рисовал сам
+    # ярлык. Только здесь, а не в _DRAW_PREAMBLE_MARK: тот участвует и в снятии подводки, где
+    # image/result — первое слово настоящего описания («Image of a red fox: …»).
+    r"|(?:result|answer|output|image|picture|final|decision|summary|note)(?![\w-])"
+)
+_DRAW_ANY_LABEL_RE = re.compile(
+    r"^(?:" + _DRAW_ANY_HEAD + r")(?:[^:\n]{0,300}:[\s]*|[^:\n]{0,80}\n)",
+    re.IGNORECASE,
+)
+
+# Междометие из служебных слов — не описание ни для генерации, ни для правки: раньше
+# "Sure, I can do that!" проходило гейтом длины и рисовалось вместо предмета пользователя,
+# а "A"/"OK then" проходили edit-гейтом как ASCII (review 30.11.2026, панель 1).
+_DRAW_FILLER = (
+    r"sure|thing|of|course|ok|okay|yes|no|not|needed|necessary|required|i|am|is|are|will|can"
+    r"|do|that|this|it|be|happy|to|help|assist|describe|provide|with|the|my|pleasure|certainly"
+    r"|welcome|problem|без|проблем|конечно|да|разумеется|с|удовольствием|done|ready|here|you"
+    r"|go|ahead|nothing|more|add|n|a|description|prompts?|описани\w*|промпт|image|картинк\w*"
+    # 30.11.2026, круг 9: модель отвечает и этими («Sure, anything else?», «No problem, coming
+    # up!», «Right away!», «Готово!»), а гейт разлагает строку ЦЕЛИКОМ, поэтому служебные слова
+    # не отсеивают настоящие описания.
+    r"|else|for|all|set|away|right|then|thanks|thank|just|now|one|got|up|coming|working"
+    r"|moment|soon|please|there'?s|your|yours|about|below|attached|anything|everything"
+    # Круг 9 (панель): "Here's your picture!" и "Here's what I came up with!" не разлагались
+    # (апостроф не в сепараторах), а 20 символов проходили гейт длины. Слова только
+    # служебные: настоящий subject всегда содержит существительное вне этого списка.
+    r"|here'?s|what|came|made|picture|drawing|artwork|scene|portrait"
+    r"|something|none|готово|сейчас|держи"
+    # Круг 15 (панель draw): «Perfect! Here you go.» и «Sounds good, coming up!» проходили
+    # гейт длины из 20 символов и становились промптом (klein рисует саму фразу), а
+    # «Understood.» и «Great!» проходили edit-гейт как указание правки.
+    r"|perfect|great|excellent|wonderful|understood|noted|nice"
+    r"|sounds\s+good|any\s+time|хорошо|ладно|понятно|ясно|сделаю|сделано"
+)
+# Граница токена обязательна: без неё "nothing" читается и как no+thing, и как одно слово, а
+# перебор всех разбиений на строке 177+ символов даёт экспоненту (>12 с на один вызов в общем
+# webhook-процессе = зависание всех чатов) и ложные откази "in a can", "Nina is an AI in an inn"
+# (круг 9, критик draw F1 + панель: кривая 49c 0.2 мс → 145c 0.84 с → 177c >12 с).
+_DRAW_CHATTER_RE = re.compile(
+    r"^(?:i'?m|i\s+am|i'?d|it'?s|that'?s)?\s*"
+    r"(?:(?:" + _DRAW_FILLER + r")(?![A-Za-z0-9Ѐ-ӿ])[\s,.;:!?]*)+$",
+    re.IGNORECASE,
+)
+
+# Ответ из одного междометия — не описание: edit-гейт принимал "Sure." как ASCII-строку,
+# и провайдер рисовал само междометие (review 30.11.2026, V1).
+_DRAW_ACK_ONLY_RE = re.compile(
+    r"^(?:sure|of course|ok|okay|yes|да|конечно|без\s+проблем|разумеется"
+    # Круг 9: в edit-режиме «Right away!» и «All set!» проходили однословный гейт и становились
+    # буквальным указанием для правки изображения.
+    # Круг 15 (панель draw): edit-ветка проверяет только однословный гейт (lumen_commands.py:808),
+    # поэтому междометия нужны и здесь, а не только в _DRAW_CHATTER_RE.
+    r"|right\s+away|all\s+set|готово|всё\s+готово|сейчас"
+    r"|perfect|great|excellent|wonderful|understood|noted"
+    r"|sounds\s+good|any\s+time|хорошо|ладно|понятно|ясно|сделаю|сделано)"
+    r"[\s.,!\u2026*_\x22'`\-\u2014\u2013]*$",
     re.IGNORECASE,
 )
 
 
+# Снятие подводки (review 30.11.2026, круг 9): подводка — это только служебные слова,
+# оборванные сильным разделителем (: ; , — ! ? .). Прежнее правило «всё до первого двоеточия,
+# если рядом есть слово-маркер» съедало предмет целиком: «Here is the prompt, a ginger cat
+# holding a sign that reads: HELP THE BIRDS» превращалось в «HELP THE BIRDS». Потерянный объект
+# не вернёт никто, а лишние слова провайдер рисунка переносит, поэтому при сомнении текст
+# остаётся целиком.
+_DRAW_LABEL_META_WORDS = (
+    _DRAW_FILLER
+    + r"|вот|результат|изображени\w*|generat\w*|сгенерированн\w*|запрошенн\w*"
+    + r"|пожалу\w*|ниже|приложенн\w*|тв(?:ой|оя|ое|ые|их|ых)|ваш\w*|теб\w*"
+)
+# Граница токена обязательна, как в _DRAW_CHATTER_RE: без неё список разлагается
+# экспоненциально, а webhook-процесс один на всех.
+_DRAW_LABEL_META_RUN_RE = re.compile(
+    r"(?:(?:" + _DRAW_LABEL_META_WORDS + r")(?![A-Za-z0-9Ѐ-ӿ])"
+    r"[\s,;:!?\u2026.\u2014\u2013*\x22'`-]*)+",
+    re.IGNORECASE,
+)
+# Точка — сильный разделитель только перед пробелом или в конце: «1.5», «ru.wikipedia» и
+# «-4 degrees» остаются внутри слова (review 30.11.2026, V1).
+_DRAW_LABEL_STRONG_SEP_RE = re.compile(r"[:;,!?\u2026\u2014\u2013]|\.(?=\s|$)")
+_DRAW_LABEL_MAX_PREFIX = 80
+# Снимать подводку разрешено только после междометия или слова-представления (тот же набор,
+# что задаёт окно поиска отказа), но без существительных subject: portrait|scene|picture|
+# drawing|artwork живут в _DRAW_FILLER и через него попадали в список подводки, из-за чего
+# «Portrait: woman in red dress» теряло формат, а «A portrait, two dogs and a parrot in a
+# park» — первый объект (review 30.11.2026, панель draw). Граница токена обязательна.
+_DRAW_LABEL_ANCHOR_RE = re.compile(
+    r"(?:^|[\s,!:;?.\-\u2014\u2013])(?:"
+    # Круг 15 (панель draw): happy убран из якоря СНЯТИЯ подводки — «Happy, colorful circus
+    # scene» теряло определение настроения; в окне поиска отказа (_DRAW_ANY_HEAD) он остаётся.
+    r"(?:sure|of course|ok|okay|yes|right away|well|certainly|absolutely)(?![\w-])"
+    r"|конечно|без\s+проблем|разумеется|да(?![\w-])"
+    r"|" + _DRAW_PREAMBLE_MARK + r")",
+    re.IGNORECASE,
+)
+
+
+def _strip_draw_markup(value: str) -> str:
+    text = (value or "").replace("\u2019", "'")
+    stripped = _DRAW_MARKUP_LEAD_RE.sub("", text)
+    trail = _DRAW_MARKUP_TRAIL_RE.search(stripped)
+    if trail is None:
+        return stripped
+    marker = trail.group(0).strip()
+    # "A poster that reads \"HELP ME\"" теряло закрывающую кавычку, и модель видела
+    # незакрытый цитатный блок: хвост снимаем, только если такой символ в строке больше
+    # не открывается (review 30.11.2026, панель 1).
+    if marker and marker[-1] in stripped[:trail.start()]:
+        return stripped
+    return stripped[:trail.start()]
+
+
+def _strip_draw_preamble(text: str, *, require_anchor: bool = True) -> str:
+    """Снимает только служебную подводку до последнего сильного разделителя внутри неё."""
+    run = _DRAW_LABEL_META_RUN_RE.match(text or "")
+    if run is None:
+        return text
+    prefix = run.group(0)
+    if not prefix or len(prefix) > _DRAW_LABEL_MAX_PREFIX:
+        return text
+    if require_anchor and not _DRAW_LABEL_ANCHOR_RE.search(prefix):
+        # Без якоря префикс — начало самого описания, а не служебная строка.
+        return text
+    cut = None
+    for sep in _DRAW_LABEL_STRONG_SEP_RE.finditer(prefix):
+        cut = sep.end()
+    if cut is None:
+        return text
+    tail = text[cut:].lstrip()
+    return text if not tail else tail
+
+
+# Круг 15 (критик draw): подводку срезаем только до ПЕРВОГО сильного разделителя, и запятая с
+# точкой в список не входят — «No, none of them are missing» остаётся описанием, а
+# «The picture: NONE of them» и «Sure! NONE» читаются как отказ (корпус 69 кейсов:
+# 16 ошибок у кода круга 13, 9 у среза до последнего NONE, 4 здесь).
+_DRAW_NONE_LABEL_SEPS = ":;\u2026\u2014\u2013!?"
+
+
+def _is_none_refusal(value: str) -> bool:
+    # Круг 9 (панель): префиксное сравнение съедало настоящие описания, начатые со слова
+    # "none" («Final image: none of the flags are missing, parade at dusk, 16:9 aspect ratio»).
+    # Отказ — это NONE без хвоста или с коротким хвостом без перечисления («NONE of them»).
+    match = re.match(r"^NONE\b(.*)$", (value or "").upper(), re.DOTALL)
+    if match is None:
+        return False
+    tail = match.group(1)
+    return not tail.strip() or (len(tail) <= 30 and "," not in tail and ";" not in tail)
+
+
+def _draw_none_sentinel(answer: str) -> bool:
+    """True if the answer is the NONE refusal, behind any short preamble or markup."""
+    stripped = _strip_draw_markup(answer or "")
+    head = _strip_draw_markup(_DRAW_ANY_LABEL_RE.sub("", stripped, count=1))
+    if _is_none_refusal(head) or _is_none_refusal(stripped) or _is_none_refusal(answer):
+        return True
+    run = _DRAW_LABEL_META_RUN_RE.match(head)
+    if run is None:
+        return False
+    prefix = run.group(0)
+    if not prefix or len(prefix) > _DRAW_LABEL_MAX_PREFIX:
+        return False
+    for sep in _DRAW_LABEL_STRONG_SEP_RE.finditer(prefix):
+        if sep.group(0) in _DRAW_NONE_LABEL_SEPS:
+            return _is_none_refusal(head[sep.end():].lstrip())
+    return False
+
+
+def _clean_draw_answer(value: str) -> str:
+    """Answer text without the leading markup and without a preamble (twice: models stack
+    "Sure:" and "here is the prompt:" one after another)."""
+    cleaned = value or ""
+    for _ in range(2):
+        stripped = _strip_draw_preamble(_strip_draw_markup(cleaned))
+        if stripped == cleaned:
+            break
+        cleaned = stripped
+    return _strip_draw_markup(cleaned)
+
+
 def _meta_refusal(text: str) -> bool:
-    """Look for a refusal after leading markup characters; normalize a curly apostrophe to '."""
-    clean = re.sub(r"^[\s*\"'`#—–-]+", "", (text or "").replace("\u2019", "'"))
-    return bool(_DRAW_REFUSAL_RE.match(clean))
+    """Look for a refusal after leading markup characters; normalize a curly apostrophe."""
+    stripped = _strip_draw_markup(text)
+    if _DRAW_REFUSAL_RE.match(stripped):
+        return True
+    head = _DRAW_REFUSAL_ACK_LEAD_RE.sub("", stripped, count=1)
+    return bool(head != stripped and _DRAW_REFUSAL_RE.match(head))
 
 
 async def _draw_llm_description(
@@ -469,15 +695,21 @@ is unavailable, the answer is unusable, or no budget remains."""
     except Exception as exc:
         log.warning("[draw] Description call failed (%s).", _safe_provider_exception(exc))
         return ""
-    if not answer or re.match(r"^NONE\b", answer.strip().upper()):
+    if not answer:
         return ""
     if len(answer) > 3 * IMAGE_PROMPT_MAX_CHARS:
         log.warning("[draw] Description too long (len=%d) — ignored.", len(answer))
         return ""
+    # NONE/refusal are checked after the preamble is removed: "Sure: NONE" used to pass as a
+    # description and still charged the budget (review 30.11.2026).
+    answer = _clean_draw_answer(answer)
+    # Круг 9 (панель): путь resolve_draw_request не проходил через _DRAW_CHATTER_RE, и
+    # «Sure, I can do that for you right now!» становилось описанием сцены.
+    if not answer or _draw_none_sentinel(answer) or _DRAW_ACK_ONLY_RE.match(answer) or _DRAW_CHATTER_RE.match(answer):
+        return ""
     if _meta_refusal(answer):
         log.info("[draw] Description refused as text (len=%d) — keeping the user's words.", len(answer))
         return ""
-    answer = _DRAW_PREAMBLE_RE.sub("", answer, count=1)
     from lumen_security import _detect_identity_leak
     if _detect_identity_leak(answer):
         # A description containing a model name: do not let it out, and do not cancel generation.
@@ -496,8 +728,19 @@ async def _prepare_draw_prompt(prompt: str, deadline: float, *, edit: bool = Fal
         _DRAW_EDIT_SYSTEM if edit else _DRAW_PROMPT_SYSTEM, prompt, deadline,
         timeout_sec=bot.DRAW_PROMPT_PREP_TIMEOUT_SEC, temperature=0.4, max_tokens=500,
     )
-    prepared = _clip_prompt_text(_draw_prompt_ascii(answer)) if answer else ""
-    if len(prepared) >= 20:
+    # No clipping here on purpose: inline_draw clips exactly once and judges truncation by
+    # the string it actually sends (review 30.11.2026).
+    prepared = _draw_prompt_ascii(answer) if answer else ""
+    # The 20-character gate is calibrated for a scene description. An edit is the opposite:
+    # _DRAW_EDIT_SYSTEM asks for a short instruction, so "Make it night" was thrown away in
+    # favour of the user's Cyrillic wording that klein does not accept (review 30.11.2026).
+    # Гейт длины calibrated for a scene description, so filler had to be caught separately:
+    # a 20-character "Sure, I can do that!" is chatter, not a subject, and a short ASCII edit
+    # still has to look like words (review 30.11.2026, панель 1).
+    usable = bool(prepared) and not _DRAW_CHATTER_RE.match(prepared) and not _DRAW_ACK_ONLY_RE.match(prepared)
+    if usable and (len(prepared) >= 20 or (
+            edit and answer and prepared.isascii() and len(prepared) >= 3
+            and re.search(r"[A-Za-z]{2}", prepared))):
         log.info("[draw] Prompt prepared (len=%d, from=%d, edit=%s).",
                  len(prepared), len(prompt), edit)
         return prepared
@@ -561,11 +804,26 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
         )
         choices = resp.get("choices") or []
         answer = bot._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
+        if not answer:
+            return prompt
         # Translation longer than the cap — the model went into reasoning instead of a description.
-        if answer and len(answer) <= IMAGE_PROMPT_MAX_CHARS:
-            bot._record_quota_usage("munito", model, service=True)
-            return _draw_prompt_ascii(answer)
-        log.warning("[draw] Prompt translation unusable (len=%d) — keeping original.", len(answer))
+        if len(answer) > IMAGE_PROMPT_MAX_CHARS:
+            log.warning("[draw] Prompt translation unusable (len=%d) — keeping original.", len(answer))
+            return prompt
+        # The preamble is removed before NONE/refusal: "Sure: NONE" otherwise reached the
+        # image provider and charged the budget (review 30.11.2026).
+        answer = _clean_draw_answer(answer)
+        from lumen_security import _detect_identity_leak
+        if not answer or _detect_identity_leak(answer):
+            log.warning("[draw] Prompt translation leaked identity or became empty (len=%d) — keeping original.", len(answer))
+            return prompt
+        if _draw_none_sentinel(answer) or _DRAW_ACK_ONLY_RE.match(answer):
+            return prompt
+        if _meta_refusal(answer):
+            log.info("[draw] Prompt translation refused as text (len=%d) — keeping original.", len(answer))
+            return prompt
+        bot._record_quota_usage("munito", model, service=True)
+        return _draw_prompt_ascii(answer)
     except Exception as exc:
         log.warning("[draw] Prompt translation failed (%s) — keeping original.", _safe_provider_exception(exc))
     return prompt
@@ -576,6 +834,10 @@ def _image_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     sem = _image_semaphores.get(loop)
     if sem is None:
+        # Same pruning as bot._media_semaphore: a closed loop keeps the semaphore and every
+        # task waiting on it (review 30.11.2026).
+        for stale_loop in [lp for lp in _image_semaphores if lp.is_closed()]:
+            _image_semaphores.pop(stale_loop, None)
         sem = asyncio.Semaphore(max(1, int(bot.IMAGE_GLOBAL_CONCURRENCY)))
         _image_semaphores[loop] = sem
     return sem
@@ -644,15 +906,27 @@ async def inline_draw(
     # R3-02 (26.11.2026 audit): if Telegram has already accepted the photo, generation
     # is paid, a daily-slot refund on cancellation in later awaits is not allowed.
     sent_ok = False
+    # Флаг присваивается только в ветке отправки, а читают его терминальные обработчики:
+    # без инициализации ошибка до первой отправки падала с UnboundLocalError (30.11.2026).
+    _draw_send_inflight = False
     # Initialize before try: handlers read this flag, and a provider failure
     # may arrive before it is assigned (review 10.11.2026).
     moderation_blocked = False
     last_error: Exception | None = None
-    unexpected_errors: list[Exception] = []
+    unexpected_logged: list[bool] = []
 
     def _remember_unexpected(exc: Exception) -> None:
-        if all(exc is not seen for seen in unexpected_errors):
-            unexpected_errors.append(exc)
+        # Check before writing: the same exception object can reach both the provider loop
+        # and the terminal handler, and each ERROR is also a Sentry event.
+        if _unexpected_logged(exc):
+            return
+        _mark_unexpected_logged(exc)
+        unexpected_logged.append(True)
+        safe = _safe_provider_exception(exc)
+        log.error(
+            "Image generation failed:",
+            exc_info=(RuntimeError, safe, exc.__traceback__),
+        )
 
     try:
         from lumen_status import StatusMessage
@@ -687,6 +961,12 @@ async def inline_draw(
             prepared_prompt = await _prepare_draw_prompt(
                 prompt, deadline, edit=reference is not None,
             )
+        # Cut once, and measure the cap against the text we actually send: the caption used to
+        # be computed from the user's prompt, so a 1559-character description silently lost 962
+        # characters with no warning, while a short rewrite of a long prompt claimed a
+        # truncation that never happened (review 30.11.2026).
+        _sent_source = prepared_prompt
+        prepared_prompt = _clip_prompt_text(prepared_prompt)
 
         # The edit uses one model: only Cloudflare klein understands the reference,
         # Pollinations/sana has no editing at all. Generation uses the previous chain.
@@ -738,7 +1018,7 @@ async def inline_draw(
         provider_unavailable = False
         budget_out = False
         translated_prompt: str | None = None
-        truncated = len(prompt.strip()) > IMAGE_PROMPT_MAX_CHARS
+        truncated = prepared_prompt != _sent_source
 
         for attempt, (provider, call) in enumerate(calls.items()):
             if time.monotonic() > deadline:
@@ -890,6 +1170,7 @@ async def inline_draw(
                         text=bot._t(cid, "draw_more_button"), callback_data="draw:more",
                     ),
                 ]])
+            _draw_send_inflight = True
             sent = await bot._tg_call(
                 bot.bot.send_photo,
                 chat_id=cid,
@@ -899,12 +1180,14 @@ async def inline_draw(
                 reply_to_message_id=message.message_id,
                 call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
             )
+            _draw_send_inflight = False
             if sent is None:
                 # Telegram does not accept photos over 10 MB, while the provider returns up to
                 # IMAGE_MAX_BYTES: without the second path, the person lost an already paid
                 # generation (audit 16.11.2026).
                 _send_doc = getattr(bot.bot, "send_document", None)
                 if _send_doc is not None:
+                    _draw_send_inflight = True
                     sent = await bot._tg_call(
                         _send_doc,
                         chat_id=cid,
@@ -915,8 +1198,12 @@ async def inline_draw(
                         reply_to_message_id=message.message_id,
                         call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
                     )
+                    _draw_send_inflight = False
             if sent is None:
                 raise RuntimeError("Telegram send_photo/send_document failed: connection timeout or proxy unavailable")
+            # Любое исключение отсюда ниже означает, что запрос уже ушёл: слот остаётся
+            # заряженным, как в ветке отмены. Заряжает его sent_ok ниже, а не флаг отправки
+            # (review 30.11.2026, круг 10).
             # R3-02 (audit 26.11.2026): a network await removing the old keyboard
             # moved here to the end (after marks and mark_state_dirty): previously cancellation
             # on it sent control to except with the photo already delivered, but without anchors and versions.
@@ -926,7 +1213,11 @@ async def inline_draw(
             # only a reply, while a verbal reference to an image failed
             # (audit 09.11.2026). file_id was provided by Telegram, so another
             # no downloading.
-            _drawn_source = bot._msg_media_source(sent)
+            # R4-03/R3-06: _TG_UNKNOWN means Telegram may have accepted the photo, but we hold
+            # no message object. Committing state as if it were a success overwrote the previous
+            # anchor with None and left draw_versions empty (review 30.11.2026).
+            _draw_unknown = bot._tg_outcome_unknown(sent)
+            _drawn_source = None if _draw_unknown else bot._msg_media_source(sent)
             # Write labels regardless of whether the helper recognized the photo: the button is already
             # is attached to the new message, and without an anchor each subsequent photo would remove
             # a nonexistent id, and "another option" goes silent (review 10.11.2026).
@@ -934,12 +1225,13 @@ async def inline_draw(
                 _state = bot.get_state(cid)
                 # Marker for "add a star" without a reply: weak edit verbs
                 # apply only to a fresh generation (prod 10.11.2026).
-                _state["last_drawn_at"] = time.time()
-                _state["last_drawn_user"] = uid
+                if not _draw_unknown:
+                    _state["last_drawn_at"] = time.time()
+                    _state["last_drawn_user"] = uid
                 # "Another variant" repeats the original description (proportions are taken
                 # from it), and the button anchor belongs to the generation: an edit changes neither
                 # one or the other, so the button and text diverged (review 10.11.2026).
-                if reference is None:
+                if reference is None and not _draw_unknown:
                     _state["last_draw_prompt"] = prompt
                     # the id of the SENT photo, not the request: the tap comes with the photo, and
                     # recording the user's message id made every tap "old".
@@ -953,6 +1245,10 @@ async def inline_draw(
                             _versions = _state.setdefault("draw_versions", [])
                             _versions.append({
                                 "file_id": _vfid, "mime": _vmime or "image/jpeg",
+                                # file_id привязан к типу вложения: документ в send_photo
+                                # Telegram отвергает (400), и возврат версии молчал
+                                # (review 30.11.2026, панель 2).
+                                "as_document": getattr(sent, "document", None) is not None,
                                 "prompt": prompt, "user": uid, "ts": time.time(),
                             })
                             del _versions[:-5]
@@ -975,26 +1271,28 @@ async def inline_draw(
             # left the chat without a single working button (review 10.11.2026). The keyboard
             # empty, not None: aiogram drops falsy fields, and removal depended
             # the result would have been a silent "no field = no buttons" (the same approach as in lang/pick).
-            if reference is None and _prev_drawn and _markup_editor is not None:
-                await bot._tg_call(
-                    _markup_editor,
-                    chat_id=cid, message_id=_prev_drawn,
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-                    call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
-                )
             # The daily counter was already charged by the reservation above; in /stats,
             # the image is
             # received message and the sent response (otherwise, "responses" counted
             # than "messages" — audit 01.11.2026).
             bot._record_stats_event("messages_received")
             bot._record_stats_event("answers_sent")
+            # При неизвестном исходе новое фото может отсутствовать в чате, а старое - быть
+            # единственной рабочей кнопкой: её снятие оставляло чат вообще без управления
+            # (review 30.11.2026, V1).
+            if reference is None and _prev_drawn and _markup_editor is not None and not _draw_unknown:
+                with contextlib.suppress(Exception):
+                    # Stats are already written, and a raise here used to land in the outer
+                    # handler: an error notice appeared under a photo the user could already
+                    # see (review 30.11.2026).
+                    await bot._tg_call(
+                        _markup_editor,
+                        chat_id=cid, message_id=_prev_drawn,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+                        call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                    )
             log.info("[draw] Image sent (chat=%s, %d bytes, %dx%d, edit=%s).",
                      cid, len(image_bytes), width, height, reference is not None)
-            for unexpected in unexpected_errors:
-                log.error(
-                    "Image generation failed:",
-                    exc_info=(RuntimeError, _safe_provider_exception(unexpected), unexpected.__traceback__),
-                )
             return True
         else:
             if moderation_blocked:
@@ -1026,11 +1324,6 @@ async def inline_draw(
         send_methods = (bot.bot.send_photo, getattr(bot.bot, "send_document", None))
         if not bot._tg_cancelled_unknown(exc, *send_methods):
             bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if sent_ok else 1, draw=0 if (generated or moderation_blocked) else 1)
-        for unexpected in unexpected_errors:
-            log.error(
-                "Image generation failed:",
-                exc_info=(RuntimeError, _safe_provider_exception(unexpected), unexpected.__traceback__),
-            )
         if status_obj is not None:
             await status_obj.stop()
         raise
@@ -1040,7 +1333,8 @@ async def inline_draw(
         # (review 10.11.2026). A moderation refusal does not return the slot because the
         # model already performed the work; refunding it would let one person burn the
         # shared daily budget in eight minutes (review 10.11.2026).
-        bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if sent_ok else 1, draw=0 if (generated or moderation_blocked) else 1)
+        _draw_kept = sent_ok or _draw_send_inflight
+        bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if _draw_kept else 1, draw=0 if (generated or moderation_blocked) else 1)
         txt = bot._error_text(exc).strip()
         low = txt.lower()
         terminal_error = last_error if last_error is not None and exc.__cause__ is last_error else exc
@@ -1050,20 +1344,14 @@ async def inline_draw(
             or _expected_provider_outcome(terminal_error, terminal_txt)
         )
         terminal_unexpected = not expected and not _is_expected_provider_timeout(terminal_error)
-        if terminal_unexpected:
+        terminal_safe = _safe_provider_exception(terminal_error)
+        if terminal_unexpected and not _unexpected_logged(terminal_error):
             log.error(
                 "Image generation failed:",
-                exc_info=(RuntimeError, _safe_provider_exception(terminal_error), terminal_error.__traceback__),
+                exc_info=(RuntimeError, terminal_safe, terminal_error.__traceback__),
             )
-        for unexpected in unexpected_errors:
-            if unexpected is terminal_error:
-                continue
-            log.error(
-                "Image generation failed:",
-                exc_info=(RuntimeError, _safe_provider_exception(unexpected), unexpected.__traceback__),
-            )
-        if not terminal_unexpected and not unexpected_errors and expected:
-            log.warning("Image generation failed: %s", _safe_provider_exception(terminal_error))
+        if not terminal_unexpected and not unexpected_logged and expected:
+            log.warning("Image generation failed: %s", terminal_safe)
         terminal_status = _provider_error_status(terminal_error, terminal_txt)
         if (
             (terminal_status is not None and 500 <= terminal_status < 600)
@@ -1187,14 +1475,23 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             return False
         undone.append(versions.pop())
         target = versions[-1]
+    # Владелец потока мог вернуть и чужой кадр той же темы: правило то же, что у кнопки
+    # "Другой вариант" (review 30.11.2026, панель 2).
+    target_user = target.get("user") if isinstance(target, dict) else None
+    if (target_user is not None and uid is not None and target_user != uid
+            and not bot._is_owner(uid)):
+        await bot._safe_reply(message, bot._t(cid, "pick_not_yours"))
+        return False
     _prev_drawn = state.get("last_drawn_message_id")
     markup = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=bot._t(cid, "draw_more_button"), callback_data="draw:more"),
     ]])
+    _as_document = bool(isinstance(target, dict) and target.get("as_document"))
+    _method = getattr(bot.bot, "send_document", None) if _as_document else bot.bot.send_photo
     sent = await bot._tg_call(
-        bot.bot.send_photo,
+        _method,
         chat_id=cid,
-        photo=target["file_id"],
+        **({"document": target["file_id"]} if _as_document else {"photo": target["file_id"]}),
         reply_markup=markup,
         reply_to_message_id=message.message_id,
         call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
@@ -1203,6 +1500,11 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
         # Sending failed (None), or the outcome is unknown (_TG_UNKNOWN, false but not None, review I23 26.11.2026, R3-06): leave the lists unchanged — state must not be advanced
         # of the photo, which may not have been in the chat; repeating the return would duplicate the frame, and a broken anchor breaks both the return and "another option".
         log.warning("[draw] Version resend failed (chat=%s, redo=%s).", cid, redo)
+        if sent is None:
+            # Отказ определён: без ответа человек видел тишину и повторял команду
+            # (review 30.11.2026, панель 2). Неизвестный исход молчит, чтобы не
+            # dublровать доставку.
+            await bot._safe_reply(message, bot._t(cid, "draw_err_generic"))
         return False
     # R3-03 (audit 26.11.2026): state is written immediately after a confirmed
     # send path. Previously the version/anchor was assigned after the old keyboard was consumed,
@@ -1438,6 +1740,13 @@ def _split_tts_chunks(text: str, limit: int) -> list[str]:
     return chunks or [text[:limit]]
 
 
+# Вторичная страховка «пустого» OGG (не env). Основной признак — молчаливый ffprobe: заголовок
+# Opus без пакетов даёт пустую duration, любой реальный файл даёт число. Порог по размеру
+# сверху: 135 Б без пакетов против 166 Б на одном сэмпле и 451 Б на тоне 1 мс (промер
+# ffmpeg/ffprobe 9.0.2, круги 12-13, панель TTS).
+_TTS_EMPTY_OGG_MAX_BYTES = 200
+
+
 async def _synthesize_tts_voice(text: str) -> tuple[bytes, str, int]:
     """Synthesis + ffmpeg conversion of one chunk to OGG/Opus. The body of the former
 inline_tts without a logic change — chunks follow the same path as single text."""
@@ -1446,11 +1755,23 @@ inline_tts without a logic change — chunks follow the same path as single text
     log.info('[tts] Synthesis received from %s, mime_type=%s, bytes=%d', used_tts_model, mime_type, len(pcm_bytes))
 
     # determine the source format
-    if mime_type.startswith("audio/mp3") or mime_type.startswith("audio/mpeg") or pcm_bytes.startswith(b'ID3') or pcm_bytes.startswith(b'\xff\xfb'):
+    # Круг 11 (панель TTS): mime здесь не источник истины — у ответа без mime стоит default
+    # «audio/mp3», и сырой PCM уходил в чат неиграбельным speech.mp3. Решают магические байты.
+    mp3_is_guess = False
+    if _looks_like_mp3(pcm_bytes):
         src_ext = ".mp3"
         raw_audio = pcm_bytes
+        # Круг 15 (панель TTS, критик C2): вера в MP3 по четырём байтам кадра — догадка, а
+        # ID3-тег — намерение энкодера. Разделяем, чтобы отказ по нераскодированному входу не
+        # убивал легальный passthrough файла с тегом (круг 10).
+        mp3_is_guess = pcm_bytes[:3] != b"ID3"
     elif pcm_bytes.startswith(b'RIFF') or "wav" in mime_type:
         src_ext = ".wav"
+        raw_audio = pcm_bytes
+    elif (container_ext := _tts_container_ext(pcm_bytes)) is not None:
+        # Сжатый контейнер нельзя оборачивать как PCM: ffmpeg делал из него беззвучный OGG
+        # длительностью 1 с, и он списывал нейроны (круг 13, панель TTS).
+        src_ext = container_ext
         raw_audio = pcm_bytes
     else:
         # wrap raw PCM in WAV first
@@ -1460,6 +1781,9 @@ inline_tts without a logic change — chunks follow the same path as single text
     # send_voice without ffmpeg conversion would show 0:00.
     final_audio = raw_audio
     final_filename = "speech.ogg"
+    fallback_ext: str | None = None
+    empty_ogg = False
+    decode_failed = False
     voice_duration = 0
     try:
         with tempfile.TemporaryDirectory() as tdir:
@@ -1479,6 +1803,7 @@ inline_tts without a logic change — chunks follow the same path as single text
                 with open(dst_path, "rb") as fh:
                     final_audio = fh.read()
                 # ffprobe — get the duration for Telegram (without it, it shows 0:00)
+                probed = False
                 try:
                     probe = await asyncio.create_subprocess_exec(
                         "ffprobe", "-v", "error",
@@ -1490,17 +1815,63 @@ inline_tts without a logic change — chunks follow the same path as single text
                     )
                     probe_out, _ = await _communicate_process(probe, timeout=10)
                     raw_dur = probe_out.decode().strip()
-                    voice_duration = max(1, round(float(raw_dur))) if raw_dur else 0
+                    # Круг 15 (панель TTS): probed ставился после float(), и нечисловой stdout
+                    # при rc=0 оставлял size-проверку невыполненной. Флаг — факт запуска зонда.
+                    probed = True
+                    try:
+                        voice_duration = max(1, round(float(raw_dur))) if raw_dur else 0
+                    except ValueError:
+                        voice_duration = 0
                 except Exception as probe_exc:
                     log.warning("[tts] ffprobe failed: %s", probe_exc)
+                if probed and voice_duration == 0 and len(final_audio) < _TTS_EMPTY_OGG_MAX_BYTES:
+                    # Круг 11 (панель TTS): ffmpeg даёт rc=0 и 135-байтовый OGG без единого
+                    # аудио-пакета («Output file is empty, nothing was encoded»), ffprobe
+                    # подтверждает пустоту. Такое голосовое уходило в чат беззвучным 0:00 и
+                    # списывало нейроны; при отказе самого ffprobe решение не принимаем.
+                    empty_ogg = True
                 log.info("[tts] OGG/Opus: %d bytes, duration: %ds", len(final_audio), voice_duration)
             else:
                 log.warning("[tts] ffmpeg OGG conversion failed, falling back to raw audio")
-                final_filename = f"speech{src_ext}"
+                fallback_ext = src_ext
+                # ffmpeg запустился и не создал выход: контейнер не распознан. Отсутствует сам
+                # ffmpeg или таймаут — это Exception-ветка ниже, где passthrough остаётся.
+                decode_failed = True
     except Exception as conv_exc:
         log.warning("[tts] ffmpeg conversion error: %s", conv_exc, exc_info=True)
-        final_filename = f"speech{src_ext}"
+        fallback_ext = src_ext
+    if empty_ogg:
+        # Проверка поднята из-под except: фолбэк на исходный контейнер только ухудшил бы
+        # исход, а беззвучное сообщение платить за синтез не должно (круг 11, панель TTS).
+        raise TtsContainerUnusableError(
+            "Не удалось получить голосовой контейнер, пригодный для отправки."
+        )
+    if fallback_ext is not None:
+        # sendVoice принимает только OGG/MP3: WAV-фолбэк гарантировал отказ отправки —
+        # платный синтез, лишний аплоад через relay и тот же tts_err_generic, только без
+        # шанса на успех (review 30.11.2026, круг 10).
+        # Круг 15 (панель TTS, критик C2): сырой PCM, начинающийся с ff fb 90 64, проходил
+        # проверку ниже ровно тем же предикатом, который отправил его в mp3-ветку. Если ffmpeg
+        # запустился и файл не распаковал, догадка опровергнута — отказ и возврат резерва.
+        if ((decode_failed and mp3_is_guess) or fallback_ext != ".mp3"
+                or not _looks_like_mp3(raw_audio)):
+            raise TtsContainerUnusableError(
+                "Не удалось получить голосовой контейнер, пригодный для отправки."
+            )
+        final_filename = f"speech{fallback_ext}"
     return final_audio, final_filename, voice_duration
+
+
+def _refund_tts_left(uid, reservation, keep: int) -> None:
+    """Возвращает ровно непотреблённую часть резерва озвучки.
+
+    `reservation.total` уменьшается каждой выдачей внутри _refund_user_daily, поэтому вторая
+    попытка вернуть те же чанки даёт 0: двойной возврат (два голоса доставлены, списан ноль)
+    стал арифметически невозможен (review 30.11.2026)."""
+    import bot
+    left = int(getattr(reservation, "total", 0) or 0) - max(0, keep)
+    if left > 0:
+        bot._refund_user_daily(uid, reservation=reservation, total=left, tts=left)
 
 
 async def inline_tts(message: Message, text: str) -> None:
@@ -1570,6 +1941,11 @@ async def inline_tts(message: Message, text: str) -> None:
         # until midnight for speech that was never received (review 17.11.2026).
         bot._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks), tts=len(chunks))
         raise
+    except Exception:
+        # Not a Telegram API error (those come back as None from _tg_call): an unexpected
+        # failure here left the whole reserve charged for speech that never started (review 30.11.2026).
+        bot._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks), tts=len(chunks))
+        raise
     status = status_obj.message if status_obj is not None else None
     # One deadline for all chunks; otherwise a hung synthesis could hold the per-chat lock indefinitely.
     deadline = time.monotonic() + bot.TTS_TOTAL_BUDGET_SEC
@@ -1585,7 +1961,9 @@ async def inline_tts(message: Message, text: str) -> None:
                 break
             try:
                 voices.append(await asyncio.wait_for(_synthesize_tts_voice(chunk), timeout=remaining))
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
+                if not _is_expected_provider_timeout(exc):
+                    raise
                 shortened = True
                 break
         if not voices:
@@ -1609,7 +1987,7 @@ async def inline_tts(message: Message, text: str) -> None:
         txt = bot._error_text(exc).strip() or exc.__class__.__name__
         kind = "rate_limit" if _is_rate_limit_outcome(exc, txt) else "other"
         expected = _is_expected_provider_timeout(exc) or _expected_provider_outcome(exc, txt)
-        if not getattr(exc, "_lumen_unexpected_logged", False):
+        if not _unexpected_logged(exc):
             if expected:
                 log.warning("TTS synthesis failed: %s", _safe_provider_exception(exc))
             else:
@@ -1629,7 +2007,10 @@ async def inline_tts(message: Message, text: str) -> None:
         if not await bot._edit_message_quietly(status, user_err):
             await bot._safe_reply(message, user_err)
         return
-    sent_count = 0
+    delivered = 0
+    send_failed = False
+    _tts_unknown = False
+    _tts_send_inflight = False
     try:
         if status_obj is not None:
             await status_obj.delete()
@@ -1640,37 +2021,71 @@ async def inline_tts(message: Message, text: str) -> None:
             # send_voice.
             # None instead of an exception: callers see the same exception as before with a
             # direct call.
-            sent = await bot._tg_call(
-                bot.bot.send_voice,
-                chat_id=message.chat.id,
-                voice=BufferedInputFile(final_audio, filename=final_filename),
-                duration=voice_duration if voice_duration > 0 else None,
-                reply_to_message_id=message.message_id if i == 0 else None,
-                call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
-            )
-            sent_count += 1
+            voice_kwargs = {
+                "chat_id": message.chat.id,
+                "voice": BufferedInputFile(final_audio, filename=final_filename),
+                "duration": voice_duration if voice_duration > 0 else None,
+                "reply_to_message_id": message.message_id if i == 0 else None,
+                "call_timeout": bot.TELEGRAM_MEDIA_TIMEOUT,
+            }
+            # Флаг ставится вплотную к await: сборка аргументов - не сетевой вызов, и её
+            # отказ не должен оставлять чанк заряженным (review 30.11.2026, V2).
+            _tts_send_inflight = True
+            sent = await bot._tg_call(bot.bot.send_voice, **voice_kwargs)
+            _tts_send_inflight = False
+            if bot._tg_outcome_unknown(sent):
+                # R4-03: Telegram мог принять файл, но объекта сообщения у нас нет. Чанк
+                # остаётся заряженным, остаток не досылается: рваная озвучка без единого
+                # слова оказалась хуже честного предупреждения (review 30.11.2026).
+                delivered += 1
+                _tts_unknown = True
+                break
             if sent is None:
-                # Return unsent chunks to the limit: the reserve charged for them in advance.
-                bot._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks) - i, tts=len(chunks) - i)
-                # Do not leave the user without a message: the status has already been removed.
-                await bot._safe_reply(message, bot._t(message.chat.id, "tts_err_generic"))
-                return
+                send_failed = True
+                break
+            # sent_count считал попытки, а не доставки: после ветки «sent is None» исключение
+            # из _safe_reply возвращало уже отданный чанк повторно, и при лимите 5 из двух
+            # доставленных голосов не оставалось ни одного (review 30.11.2026).
+            delivered += 1
+        if send_failed or _tts_unknown:
+            _refund_tts_left(uid, _tts_reservation, delivered)
+            # Do not leave the user without a message: the status has already been removed.
+            # Часть озвучки уже в чате — честнее сказать про усечение, чем про отказ.
+            # Неизвестный исход последнего чанка: весь текст был отправлен на синтез, а
+            # доставлен он мог быть или не быть. Озвучить «усечение» здесь значит соврать,
+            # поэтому молчим, как до фикса (review 30.11.2026).
+            if send_failed or delivered < len(voices) or shortened:
+                await bot._safe_reply(
+                    message,
+                    bot._t(
+                        message.chat.id,
+                        "tts_err_generic" if delivered == 0 else "tts_shortened",
+                    ),
+                )
+            if delivered:
+                # Голос в чате есть на ЛЮБОЙ из двух веток: и при неизвестном исходе, и при
+                # отказе досылать остаток. Без пары событий /stats считал, что ответов было
+                # больше, чем входящих сообщений (review 30.11.2026, круг 9).
+                bot._record_stats_event("messages_received")
+                bot._record_stats_event("answers_sent")
+            return
     except asyncio.CancelledError as exc:
         # Cancellation in the send loop: already delivered chunks are charged; the rest are not.
         # The reserve covers all chunks, while fewer may have been synthesized (trimming).
-        # A cancelled send_voice may already be delivered, so keep that chunk charged.
-        remaining = len(chunks) - sent_count
-        # Only the interrupted voice has an unknown outcome. Later chunks were never started,
-        # so an accepted-or-cancelled current send must not consume those reservations too.
-        refund = remaining - 1 if bot._tg_cancelled_unknown(exc, bot.bot.send_voice) else remaining
-        if refund > 0:
-            bot._refund_user_daily(uid, reservation=_tts_reservation, total=refund, tts=refund)
+        # A cancelled send_voice may already be delivered, so keep that chunk charged. Only the
+        # interrupted send counts: later chunks were never started.
+        _keep = delivered + (
+            1 if _tts_send_inflight and bot._tg_cancelled_unknown(exc, bot.bot.send_voice) else 0
+        )
+        _refund_tts_left(uid, _tts_reservation, _keep)
         raise
-    unsent = len(chunks) - len(voices)
-    if unsent > 0:
-        # Truncate by the shared deadline: do not charge for chunks that were not
-        # created.
-        bot._refund_user_daily(uid, reservation=_tts_reservation, total=unsent, tts=unsent)
+    except Exception:
+        # Не отмена: исключение из уже отправленного запроса тоже означает неизвестный исход,
+        # поэтому этот чанк остаётся заряженным, а остальные возвращаются.
+        _refund_tts_left(uid, _tts_reservation, delivered + (1 if _tts_send_inflight else 0))
+        raise
+    # Усечение по общему дедлайну: за чанки, которых нет, не заряжаем.
+    _refund_tts_left(uid, _tts_reservation, len(voices))
     # Both counters in the pair: without messages_received, there were more 'answers' than
     # "messages" (slash commands and triggers leave the core earlier; audit 01.11.2026).
     bot._record_stats_event("messages_received")
@@ -1925,7 +2340,8 @@ async def cmd_logs(message: Message) -> None:
             return
         await bot._tg_call(message.reply_document, FSInputFile(temp_log_path, filename="logs.txt"))
     except Exception as exc:
-        log.exception("Error extracting or sending logs:")
+        safe = _safe_provider_exception(exc)
+        log.error("Error extracting or sending logs:", exc_info=(RuntimeError, safe, exc.__traceback__))
         await bot._tg_call(message.reply, bot._t(message.chat.id, "logs_send_error", error=exc))
     finally:
         if temp_log_path:

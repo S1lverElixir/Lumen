@@ -585,6 +585,7 @@ def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, cap
     message = rate_guard_setup()
     message.text = "/tts привет"
     edited = []
+    marker = "quota service CANARY"
 
     async def fake_tg_call(method, *args, **kwargs):
         return SimpleNamespace()
@@ -594,7 +595,7 @@ def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, cap
         return True
 
     async def server_error(text):
-        raise ServerError(503, {"message": "quota service temporarily unavailable"})
+        raise ServerError(503, {"message": marker})
 
     monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
@@ -607,7 +608,8 @@ def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, cap
     assert errors[0].exc_info is not None
     assert isinstance(errors[0].exc_info[1], RuntimeError)
     assert "ServerError HTTP 503" in str(errors[0].exc_info[1])
-    assert "quota service temporarily unavailable" not in str(errors[0].exc_info[1])
+    assert marker not in str(errors[0].exc_info[1])
+    assert marker not in caplog.text
     assert edited == [bot._t(123, "tts_err_generic")]
     bot.chat_state.pop(123, None)
 
@@ -658,6 +660,7 @@ def test_gemini_tts_wrapper_passes_expected_error_callback(monkeypatch):
 def test_expected_provider_outcome_uses_types_and_specific_phrases():
     import aiohttp
     from google.genai.errors import ServerError
+    from lumen_images import ImageProviderError
     try:
         import httpx
     except ImportError:
@@ -700,6 +703,18 @@ def test_expected_provider_outcome_uses_types_and_specific_phrases():
     assert lumen_commands._expected_provider_outcome(RuntimeError("all image generation providers unavailable"), "all image generation providers unavailable") is True
     assert lumen_commands._provider_error_status(SimpleNamespace(response=SimpleNamespace(status_code="503")), "503") == 503
     assert lumen_commands._provider_error_status(SimpleNamespace(response=SimpleNamespace(status=429)), "429") == 429
+    assert lumen_commands._provider_error_status(SimpleNamespace(code=400, http_status=429), "error code 400; HTTP 429") == 429
+    assert lumen_commands._provider_error_status(RuntimeError("error code 400; HTTP 429"), "error code 400; HTTP 429") == 429
+    structured_503 = ServerError(503, {"message": "upstream HTTP 429 rate limit"})
+    assert lumen_commands._provider_error_status(structured_503, str(structured_503)) == 503
+    assert lumen_commands._expected_provider_outcome(structured_503, str(structured_503)) is False
+    structured_402 = ServerError(402, {"message": "gateway HTTP 503"})
+    assert lumen_commands._provider_error_status(structured_402, str(structured_402)) == 402
+    assert lumen_commands._expected_provider_outcome(structured_402, str(structured_402)) is True
+    assert lumen_commands._expected_provider_outcome(
+        ImageProviderError("Pollinations: описание не переведено на английский"),
+        "Pollinations: описание не переведено на английский",
+    ) is True
     quota_wrapper = RuntimeError("daily quota exceeded")
     quota_wrapper.__cause__ = ServerError(503, {"message": "server down"})
     assert lumen_commands._is_rate_limit_outcome(quota_wrapper, "daily quota exceeded") is False
@@ -724,6 +739,61 @@ def test_expected_provider_outcome_uses_types_and_specific_phrases():
             assert lumen_commands._provider_error_status(error, str(error)) == 503
             assert lumen_commands._expected_provider_outcome(error, str(error)) is False
             assert lumen_commands._is_rate_limit_outcome(error, str(error)) is False
+
+
+def test_draw_description_failure_logs_sanitized_warning(monkeypatch, caplog):
+    # The optional description call must never publish provider text when it falls back.
+    import lumen_router_config
+
+    marker = "DESCRIPTION CANARY: private prompt"
+    monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
+    monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})
+    monkeypatch.setattr(lumen_commands, "_description_budget_left", lambda: True)
+    monkeypatch.setattr(lumen_commands, "_note_description_call", lambda: None)
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError(marker)
+
+    monkeypatch.setattr(bot, "_munito_request", fail)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        result = asyncio.run(lumen_commands._draw_llm_description(
+            "system", "user", time.monotonic() + 10,
+            timeout_sec=1, temperature=0.4, max_tokens=50,
+        ))
+    assert result == ""
+    assert marker not in caplog.text
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    warnings = [record for record in caplog.records if "Description call failed" in record.message]
+    assert len(warnings) == 1
+    assert "Provider error: RuntimeError" in warnings[0].message
+
+
+@pytest.mark.parametrize("answer", [
+    "I am Claude, made by Anthropic. A ginger cat.",
+    "I am sorry, I cannot help with that image.",
+    "Sure: NONE",
+    "Конечно: NONE",
+    "Here is the prompt: I cannot help with that image.",
+    "Sure: I am Claude, made by Anthropic. A ginger cat.",
+    "NONE",
+])
+def test_draw_translation_rejects_identity_refusal_and_none(monkeypatch, answer):
+    import lumen_router_config
+
+    monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
+    monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})
+    monkeypatch.setattr(lumen_commands, "_description_budget_left", lambda: True)
+    monkeypatch.setattr(lumen_commands, "_note_description_call", lambda: None)
+    recorded = []
+    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
+
+    async def fake_request(*_args, **_kwargs):
+        return {"choices": [{"message": {"content": answer}}]}
+
+    monkeypatch.setattr(bot, "_munito_request", fake_request)
+    prompt = "нарисуй рыжего кота"
+    assert asyncio.run(lumen_commands._translate_draw_prompt(prompt, time.monotonic() + 10)) == prompt
+    assert recorded == []
 
 
 def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, monkeypatch, caplog):
@@ -861,6 +931,161 @@ def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch
         asyncio.run(bot.cmd_tts(message))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     bot.chat_state.pop(123, None)
+
+
+def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_setup, monkeypatch, caplog):
+    message = rate_guard_setup()
+    message.text = "/tts привет"
+    marker = "TIMEOUT CANARY"
+
+    async def fake_synth(text):
+        if text == "first":
+            return b"fake", "audio/ogg", 1
+        error = asyncio.TimeoutError()
+        error.__cause__ = TypeError(marker)
+        raise error
+
+    monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
+    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(lumen_commands.inline_tts(message, "привет"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "TTS synthesis failed" in record.message]
+    assert len(errors) == 1
+    cause = errors[0].exc_info[1]
+    chain = []
+    while cause is not None:
+        chain.append(str(cause))
+        cause = cause.__cause__
+    assert any("TypeError" in item for item in chain)
+    assert marker not in caplog.text
+    bot.chat_state.pop(123, None)
+
+
+@pytest.mark.parametrize("answer", ["Sure: NONE", "Конечно: NONE"])
+def test_draw_description_rejects_preamble_prefixed_none(monkeypatch, answer):
+    # The preamble was removed after the NONE check, so "Sure: NONE" became the prompt sent
+    # to the image provider and charged the budget (review 30.11.2026).
+    import lumen_router_config
+
+    monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
+    monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})
+    monkeypatch.setattr(lumen_commands, "_description_budget_left", lambda: True)
+    monkeypatch.setattr(lumen_commands, "_note_description_call", lambda: None)
+    recorded = []
+    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
+
+    async def fake_request(*_args, **_kwargs):
+        return {"choices": [{"message": {"content": answer}}]}
+
+    monkeypatch.setattr(bot, "_munito_request", fake_request)
+    result = asyncio.run(lumen_commands._draw_llm_description(
+        "system", "user", time.monotonic() + 10,
+        timeout_sec=1, temperature=0.4, max_tokens=50,
+    ))
+    assert result == ""
+    assert recorded == []
+
+
+def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
+    message = rate_guard_setup()
+    refunds = []
+
+    async def synth(text):
+        return b"fake", "audio/ogg", 1
+
+    voice_method = AsyncMock(return_value=SimpleNamespace())
+
+    async def failing_tg_call(method, *args, **kwargs):
+        # Глобальные подмены _tg_call ломают и служебный статус, поэтому фильтр по методу.
+        # По repr() фильтр нерабочий: repr(AsyncMock) не содержит имени атрибута, и
+        # send_voice проходил как служебный вызов (review 30.11.2026, V2).
+        if method is voice_method:
+            raise RuntimeError("telegram bug")
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
+    monkeypatch.setattr(bot, "_tg_call", failing_tg_call)
+    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
+    with pytest.raises(RuntimeError):
+        asyncio.run(lumen_commands.inline_tts(message, "привет"))
+    # Первый чанк был в полёте, когда сеть оборвалась: он остаётся заряженным,
+    # в чат не вернулся ни один, и второй возвращается в резерв.
+    assert any(kwargs.get("tts") == 1 for kwargs in refunds), refunds
+    bot.chat_state.pop(123, None)
+
+
+def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, monkeypatch):
+    # Отказ Telegram приходит из _tg_call как None: наружу не должно лететь исключение,
+    # а резерв возвращается целиком, потому что в чат не попал ни один голос
+    # (review 30.11.2026, V2).
+    message = rate_guard_setup()
+    refunds = []
+    notices = []
+
+    async def synth(text):
+        return b"fake", "audio/ogg", 1
+
+    voice_method = AsyncMock(return_value=SimpleNamespace())
+
+    async def refused_tg_call(method, *args, **kwargs):
+        # Метод по идентичности: repr(AsyncMock) не содержит имени атрибута.
+        if method is voice_method:
+            return None
+        return SimpleNamespace()
+
+    async def record_notice(chat_id, text, *args, **kwargs):
+        notices.append(text)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
+    monkeypatch.setattr(bot, "_tg_call", refused_tg_call)
+    monkeypatch.setattr(bot, "_safe_reply", record_notice)
+    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
+    asyncio.run(lumen_commands.inline_tts(message, "привет"))
+    assert notices, "Явный отказ отправки остался без уведомления"
+    assert any(kwargs.get("tts") == 2 for kwargs in refunds), refunds
+    bot.chat_state.pop(123, None)
+
+
+def test_inline_draw_shared_exception_object_logs_once(monkeypatch, caplog):
+    chat_id = 999446
+    shared = TypeError("provider bug")
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise shared
+
+    _two_image_providers(monkeypatch, broken, broken)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "bot", _FakePhotoBot())
+
+    async def fake_tg_call(method, *args, **kwargs):
+        return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [
+        record for record in caplog.records
+        if record.levelno >= logging.ERROR and "Image generation failed" in record.message
+    ]
+    # One object, one ERROR: an id() set could also drop a genuinely new error.
+    assert len(errors) == 1, [record.message for record in errors]
+    bot.chat_state.pop(chat_id, None)
 
 
 def test_tts_logs_each_unexpected_model_error(monkeypatch, caplog):
@@ -1293,9 +1518,10 @@ def test_inline_draw_503_quota_text_logs_error(monkeypatch, caplog):
     # A 503 remains a server failure even if its body mentions quota.
     from google.genai.errors import ServerError
     chat_id = 999433
+    marker = "quota service CANARY"
 
     async def server_error(session, prompt, timeout_sec=None, **_):
-        raise ServerError(503, {"message": "quota service temporarily unavailable"})
+        raise ServerError(503, {"message": marker})
 
     _one_image_provider(monkeypatch, server_error)
     incoming = _FakeIncomingMessage(chat_id)
@@ -1310,7 +1536,8 @@ def test_inline_draw_503_quota_text_logs_error(monkeypatch, caplog):
         chain.append(exc)
         exc = exc.__cause__
     assert any("ServerError HTTP 503" in str(item) for item in chain)
-    assert "quota service temporarily unavailable" not in str(errors[0].exc_info[1])
+    assert marker not in str(errors[0].exc_info[1])
+    assert marker not in caplog.text
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
     bot.chat_state.pop(chat_id, None)
 
@@ -1506,6 +1733,43 @@ def test_inline_draw_send_failure_overrides_earlier_provider_error(monkeypatch, 
     assert len(errors) == 2
     assert any("Provider error: RuntimeError" in str(record.exc_info[1]) for record in errors)
     assert any("Provider error: TypeError" in str(record.exc_info[1]) for record in errors)
+    bot.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_same_type_send_failure_is_not_deduplicated(monkeypatch, caplog):
+    chat_id = 999445
+
+    async def broken(session, prompt, timeout_sec=None, **_):
+        raise TypeError("provider bug")
+
+    async def generated(session, prompt, timeout_sec=None, **_):
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, broken, generated)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    fake_bot = _FakePhotoBot()
+    monkeypatch.setattr(bot, "bot", fake_bot)
+
+    async def fake_tg_call(method, *args, **kwargs):
+        if method == fake_bot.send_photo:
+            raise TypeError("send bug")
+        return SimpleNamespace()
+
+    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.message_id = 2
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot.inline_draw(incoming, "кот"))
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
+    assert len(errors) == 2
+    assert all("Provider error: TypeError" in str(record.exc_info[1]) for record in errors)
     bot.chat_state.pop(chat_id, None)
 
 

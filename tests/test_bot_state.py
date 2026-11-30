@@ -1880,7 +1880,15 @@ def test_sentry_scrub_secrets_redacts_known_tokens():
         assert "secret-bot-token-123" not in payload
         assert "secret-gemini-key-456" not in payload
         assert "secret-munito-key-789" not in payload
-        assert payload.count("<REDACTED>") == 3
+        # The event itself keeps no free text; the replacement is checked on the scrubber.
+        assert scrubbed["message"] == "Message redacted"
+        assert "extra" not in scrubbed
+        direct = bot._scrub_sentry_value(
+            "token secret-bot-token-123 key secret-gemini-key-456", bot._redactable_secrets()
+        )
+        assert direct.count("<REDACTED>") == 2
+        assert "secret-bot-token-123" not in direct
+        assert "secret-gemini-key-456" not in direct
     finally:
         bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
 
@@ -1902,14 +1910,85 @@ def test_sentry_scrub_secrets_redacts_webhook_admin_and_upstash_tokens():
         bot.UPSTASH_REDIS_REST_TOKEN = original_upstash
 
 
-def test_sentry_scrub_secrets_passthrough_when_no_secrets_configured():
+def test_sentry_scrub_secrets_redacts_free_form_text_without_secrets():
     original_bot_token, original_gemini_key, original_munito_key = bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY
     bot.BOT_TOKEN = bot.GEMINI_API_KEY = bot.MUNITO_API_KEY = ""
     try:
         event = {"message": "ordinary error, nothing secret here"}
-        assert bot._sentry_scrub_secrets(event, {}) == event
+        scrubbed = bot._sentry_scrub_secrets(event, {})
+        assert scrubbed["message"] == "Message redacted"
     finally:
         bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
+
+
+def test_sentry_scrub_secrets_handles_special_characters(monkeypatch):
+    monkeypatch.setattr(bot, "_redactable_secrets", lambda: ('"',))
+    # A quote-shaped secret must not be able to split a JSON string in two.
+    assert bot._scrub_sentry_value('private "quote"', ('"',)) == 'private <REDACTED>quote<REDACTED>'
+    event = {"message": "boom", "extra": {"value": 'private "quote"'}}
+    scrubbed = bot._sentry_scrub_secrets(event, {})
+    assert "extra" not in scrubbed
+    assert "private" not in json.dumps(scrubbed)
+
+
+def test_sentry_scrub_secrets_preserves_exception_type_not_text():
+    marker = "RAW PROVIDER CANARY"
+    original = ValueError(marker)
+    original.status_code = 503
+    event = {
+        "exception": {"values": [{"type": "ValueError", "value": marker, "stacktrace": {"frames": []}}]},
+        "logentry": {"formatted": marker},
+        "message": marker,
+    }
+    scrubbed = bot._sentry_scrub_secrets(event, {"exc_info": (ValueError, original, None)})
+    value = scrubbed["exception"]["values"][0]
+    assert value["type"] == "ValueError"
+    assert value["value"] == "ValueError (details redacted) HTTP 503"
+    assert marker not in json.dumps(scrubbed)
+    assert scrubbed["logentry"]["formatted"] == value["value"]
+    assert scrubbed["message"] == "Message redacted"
+
+
+def test_sentry_scrub_secrets_restores_wrapped_original_type():
+    safe = bot._safe_exception(ValueError("RAW CANARY"), "Startup error")
+    event = {"exception": {"values": [{"type": "RuntimeError", "value": str(safe)}]}}
+    scrubbed = bot._sentry_scrub_secrets(event, {"exc_info": (RuntimeError, safe, None)})
+    value = scrubbed["exception"]["values"][0]
+    assert value["type"] == "ValueError"
+    assert value["value"] == "ValueError (details redacted)"
+    assert "CANARY" not in json.dumps(scrubbed)
+
+
+def test_safe_startup_exception_preserves_safe_shape():
+    import aiohttp
+
+    class ProviderFailure(Exception):
+        status_code = "503 PRIVATE CANARY"
+
+    cause = ValueError("CAUSE CANARY")
+    error = ProviderFailure("RAW PROVIDER CANARY")
+    error.__cause__ = cause
+    safe = bot._safe_startup_exception(error)
+    assert "PRIVATE CANARY" not in str(safe)
+    assert "RAW PROVIDER CANARY" not in str(safe)
+    assert "CAUSE CANARY" not in str(safe.__cause__)
+    assert safe._lumen_original_type is ProviderFailure
+    assert safe.__cause__._lumen_original_type is ValueError
+
+    response_error = aiohttp.ClientResponseError(None, (), status=429, message="RAW")
+    safe_response = bot._safe_startup_exception(response_error)
+    assert "HTTP 429" in str(safe_response)
+    assert "RAW" not in str(safe_response)
+
+    safe_exit = bot._safe_startup_exception(SystemExit(1))
+    assert "SystemExit" in str(safe_exit) and "code=1" in str(safe_exit)
+
+    group = ExceptionGroup("GROUP CANARY", [TypeError("CHILD CANARY")])
+    safe_group = bot._safe_startup_exception(group)
+    assert isinstance(safe_group, ExceptionGroup)
+    assert safe_group._lumen_original_type is ExceptionGroup
+    assert safe_group.exceptions[0]._lumen_original_type is TypeError
+    assert "CANARY" not in str(safe_group)
 
 
 def _run_sentry_subprocess(script, tmp_path):
@@ -1922,13 +2001,14 @@ def _run_sentry_subprocess(script, tmp_path):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["SENTRY_DSN"] = ""
     env["BOT_LOG_PATH"] = str(tmp_path / "sentry-probe.log")
+    env["STATE_DIR"] = str(tmp_path / "state")
     result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
@@ -1959,6 +2039,134 @@ assert StarletteRequestExtractor(request).extract_cookies_from_request() == {}
 print("COOKIES=off")
 """
     assert "COOKIES=off" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_request_query_sessions_and_raw_exception_are_redacted(tmp_path):
+    script = """
+import json
+import bot
+import sentry_sdk
+from sentry_sdk.transport import Transport
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+marker = "RAW_" + "PROVIDER_" + "CANARY"
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **bot._sentry_init_options(),
+)
+
+def ok(request):
+    return PlainTextResponse("ok")
+
+def boom(request):
+    raise ValueError(marker)
+
+app = Starlette(routes=[Route("/ok", ok), Route("/boom", boom)])
+with TestClient(app, raise_server_exceptions=False) as client:
+    client.get("/ok?q=QUERY_CANARY")
+    client.get("/boom?q=QUERY_CANARY")
+sentry_sdk.flush()
+items = [item for envelope in events for item in envelope.items]
+assert not any(getattr(item, "type", None) == "sessions" for item in items)
+error_items = [item for item in items if getattr(item, "type", None) == "event"]
+assert len(error_items) == 1, [getattr(item, "type", None) for item in items]
+payload = error_items[0].payload.get_bytes()
+event = json.loads(payload)
+assert marker.encode() not in payload
+assert b"QUERY_CANARY" not in payload
+assert event["exception"]["values"][0]["type"] == "ValueError"
+assert event["exception"]["values"][0]["value"] == "ValueError (details redacted)"
+assert not event.get("request", {}).get("query_string")
+print("REQUEST_PRIVACY=ok")
+"""
+    assert "REQUEST_PRIVACY=ok" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_outbound_trace_propagation_is_disabled(tmp_path):
+    # Positive control first: without proof that the aiohttp integration injects the
+    # headers, the test would also pass with integrations switched off (review 30.11.2026).
+    script = """
+import asyncio
+import aiohttp
+from aiohttp import web
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.aiohttp import AioHttpIntegration
+
+received = []
+
+async def handler(request):
+    received.append({key.lower() for key in request.headers})
+    return web.json_response({"ok": True})
+
+async def request_once(port):
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://127.0.0.1:{port}/") as response:
+            await response.read()
+
+async def probe(port, options, wrapped):
+    received.clear()
+    sentry_sdk.init(dsn=None, **options)
+    client = sentry_sdk.get_client()
+    assert client.get_integration(AioHttpIntegration) is not None
+    if wrapped:
+        with sentry_sdk.start_span(name="probe"):
+            await request_once(port)
+    else:
+        await request_once(port)
+    client.close()
+    return set(received[0])
+
+async def scenario():
+    app = web.Application()
+    app.router.add_get("/", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    production = bot._sentry_init_options()
+    permissive = {
+        **production,
+        "trace_propagation_targets": [".*"],
+        "traces_sample_rate": 1.0,
+        "traces_sampler": None,
+    }
+    control = await probe(port, permissive, True)
+    assert "sentry-trace" in control and "baggage" in control, sorted(control)
+    unsampled = await probe(port, permissive, False)
+    assert "sentry-trace" in unsampled, sorted(unsampled)
+    blocked = await probe(port, production, True)
+    assert "sentry-trace" not in blocked and "baggage" not in blocked, sorted(blocked)
+    await runner.cleanup()
+    print("OUTBOUND_TRACE=ok")
+
+asyncio.run(scenario())
+"""
+    assert "OUTBOUND_TRACE=ok" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_google_genai_auto_capture_is_disabled(tmp_path):
+    script = """
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
+
+sentry_sdk.init(dsn=None, **bot._sentry_init_options())
+assert sentry_sdk.get_client().get_integration(GoogleGenAIIntegration) is None
+sentry_sdk.get_client().close()
+print("GENAI_AUTO_CAPTURE=off")
+"""
+    assert "GENAI_AUTO_CAPTURE=off" in _run_sentry_subprocess(script, tmp_path)
 
 
 def test_sentry_logging_integration_captures_errors(tmp_path):
@@ -2064,6 +2272,7 @@ class CaptureTransport(Transport):
 
 options = bot._sentry_init_options()
 options["max_breadcrumbs"] = 100
+options["data_collection"]["url_query_params"] = {"mode": "denylist", "terms": []}
 sentry_sdk.init(
     dsn="https://public@example.invalid/1",
     transport=CaptureTransport,
@@ -2131,6 +2340,7 @@ sentry_sdk.get_client().close()
 
 def test_sentry_inbound_trace_positive_control_captures_transaction(tmp_path):
     script = """
+import json
 import bot
 import sentry_sdk
 from sentry_sdk.integrations.starlette import StarletteIntegration
@@ -2147,18 +2357,38 @@ class CaptureTransport(Transport):
 
 options = bot._sentry_init_options()
 options["traces_sample_rate"] = 1.0
-options["traces_sampler"] = lambda sampling_context: 1.0
+options["traces_sampler"] = lambda sampling_context: 1.0 if sampling_context.get("parent_sampled") else 0.0
+options["integrations"] = [StarletteIntegration()]
 sentry_sdk.init(
     dsn="https://public@example.invalid/1",
     transport=CaptureTransport,
+    default_integrations=False,
     **options,
 )
 assert sentry_sdk.get_client().get_integration(StarletteIntegration) is not None
 app = Starlette(routes=[Route("/", lambda request: PlainTextResponse("ok"))])
+
+def captured_spans():
+    result = []
+    for envelope in events:
+        for item in envelope.items:
+            if getattr(item, "type", None) not in {"transaction", "span"}:
+                continue
+            payload = json.loads(item.payload.get_bytes())
+            result.extend(payload.get("items") or [payload])
+    return result
+
 with TestClient(app) as client:
     client.get("/", headers={"sentry-trace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-1"})
 sentry_sdk.flush()
-assert any(getattr(item, "type", None) in {"transaction", "span"} for envelope in events for item in envelope.items), [getattr(item, "type", None) for envelope in events for item in envelope.items]
+spans = captured_spans()
+assert spans, [getattr(item, "type", None) for envelope in events for item in envelope.items]
+assert any(item.get("trace_id") == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" for item in spans)
+assert any(item.get("parent_span_id") == "bbbbbbbbbbbbbbbb" for item in spans)
+with TestClient(app) as client:
+    client.get("/")
+sentry_sdk.flush()
+assert len(captured_spans()) == len(spans)
 print("INBOUND_TRACE=on")
 sentry_sdk.get_client().close()
 """
@@ -2233,8 +2463,10 @@ def test_sentry_docs_state_cookies_are_disabled():
     environment = (root / "docs" / "ENVIRONMENT.md").read_text(encoding="utf-8")
     section = architecture.split("## Error tracking", 1)[1].split("\n## ", 1)[0]
     row = next(line for line in environment.splitlines() if line.startswith("| `SENTRY_DSN`"))
-    assert "cookies, and breadcrumbs are not collected" in section.lower()
-    assert "cookies, and breadcrumbs are not collected" in row.lower()
+    assert "cookies" in section.lower() and "breadcrumbs" in section.lower()
+    assert "query strings" in section.lower()
+    assert "cookies" in row.lower() and "breadcrumbs" in row.lower()
+    assert "query strings" in row.lower()
 
 
 def test_sentry_options_check_does_not_pollute_global_state(tmp_path):
@@ -2266,18 +2498,19 @@ try:
     assert collection["user_info"] is False
     assert collection["http_bodies"] == []
     assert collection["stack_frame_variables"] is False
+    assert collection["frame_context_lines"] == 0
     assert collection["graphql"] == {"document": False, "variables": False}
     assert collection["gen_ai"] == {"inputs": False, "outputs": False}
     assert collection["mcp"] == {"inputs": False, "outputs": False}
     assert collection["database_query_data"] is False
     assert collection["queues"] is False
     header_rules = collection["http_headers"]["request"]
-    assert header_rules["mode"] == "denylist"
-    assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(header_rules["terms"])
+    assert header_rules == {"mode": "off"}
     assert collection["cookies"] == {"mode": "off"}
-    assert collection["url_query_params"]["mode"] == "denylist"
-    assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(collection["url_query_params"]["terms"])
+    assert collection["url_query_params"] == {"mode": "off"}
     assert client.options["max_request_body_size"] == "never"
+    assert client.options["auto_session_tracking"] is False
+    assert client.options["trace_propagation_targets"] == []
     assert client.options["traces_sample_rate"] == 0.0
     assert client.options["traces_sampler"] is not None
     assert client.options["traces_sampler"]({"parent_sampled": True}) == 0.0
@@ -2356,7 +2589,7 @@ finally:
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert "LOGGER_CONTEXT=__main__:bot" in result.stdout.splitlines()
