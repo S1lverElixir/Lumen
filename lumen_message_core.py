@@ -2078,6 +2078,34 @@ async def _handle_message_core(
                         await status.clear_reply_markup()
 
 
+# Лог — публикация (AGENTS.md): str(ValidationError) печатает input_value, то есть
+# фрагменты текста из апдейта. Рантаймные исключения пишутся как раньше, а в валидационном
+# берём только путь поля и тип ошибки: схемный разрыв после апгрейда aiogram по ним видно.
+_MAX_LOG_SCHEMA_ERRORS = 8
+_MAX_LOG_SUMMARY_CHARS = 400
+
+
+def _exc_for_log(exc: BaseException) -> str:
+    """Одна физическая строка без значений из payload: loc+type вместо input_value."""
+    if type(exc).__name__ != "ValidationError" or not callable(getattr(exc, "errors", None)):
+        summary = str(exc) or type(exc).__name__
+    else:
+        try:
+            items = exc.errors(include_url=False, include_input=False, include_context=False)
+        except TypeError:  # pydantic без include_context
+            items = list(exc.errors())
+        parts = []
+        for item in items[:_MAX_LOG_SCHEMA_ERRORS]:
+            loc = ".".join(str(p) for p in item.get("loc", ()) if isinstance(p, (str, int)))[:80]
+            parts.append(f"{loc or '?'}:{item.get('type', '?')}")
+        if len(items) > _MAX_LOG_SCHEMA_ERRORS:
+            parts.append("+")
+        summary = (f"ValidationError[{len(items)}: {'; '.join(parts)}]" if parts
+                   else "ValidationError")
+    # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.
+    return " ".join(summary.split())[:_MAX_LOG_SUMMARY_CHARS]
+
+
 async def _process_raw_update(raw_update: dict) -> None:
     import bot
     if not isinstance(raw_update, dict):
@@ -2099,9 +2127,12 @@ async def _process_raw_update(raw_update: dict) -> None:
                  # (see _run_under_chat_lock).
                  await _run_under_chat_lock(msg_obj, lambda: bot._handle_message_core(msg_obj))
             except Exception as exc:
-                 log.warning("[guest] Guest processing failed: %s", exc)
+                 # Круг 19 (замер панели): pydantic ValidationError печатает
+                 # input_value — то есть текст апдейта. Только имя класса.
+                 log.warning("[guest] Guest processing failed: %s", _exc_for_log(exc))
             return
         upd = Update.model_validate(raw_update, context={"bot": bot})
         await bot.dp.feed_update(bot.bot, upd)
     except Exception as exc:
-        log.warning("[update] Raw update processing failed: %s", exc)
+        # Тот же круг 19: input_value из ValidationError — это текст пользователя.
+        log.warning("[update] Raw update processing failed: %s", _exc_for_log(exc))
