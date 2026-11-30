@@ -63,14 +63,14 @@ is returned in order — for the \"first request rejected, retry with a differen
         self.captured = captured if captured is not None else {}
         self.calls: list[dict[str, Any]] = []
 
-    def _take(self, method, url, payload, timeout, headers, data=None):
+    def _take(self, method, url, payload, timeout, headers, data=None, params=None):
         self.calls.append({"method": method, "url": url, "payload": payload, "timeout": timeout,
-                           "headers": headers, "data": data})
+                           "headers": headers, "data": data, "params": params})
         self.captured.update(method=method, url=url, payload=payload, timeout=timeout,
                              headers=headers, data=data)
         return self.resps.pop(0) if len(self.resps) > 1 else self.resps[0]
 
-    def get(self, url, timeout=None, headers=None):
+    def get(self, url, timeout=None, headers=None, params=None):
         return self._take("GET", url, None, timeout, headers)
 
     def post(self, url, *, json=None, data=None, timeout=None, headers=None):

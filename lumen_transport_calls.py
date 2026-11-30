@@ -307,7 +307,9 @@ def _tg_log_text(exc: BaseException | None) -> str:
     if struct_status is not None:
         return f"{name} HTTP {struct_status}"
     try:
-        detail = str(exc).strip()
+        # Круг 26 (критик C2): переводы строк внутри текста превращали одну запись в
+        # несколько строк bot.log; сворачиваем в одну до усечения.
+        detail = " ".join(str(exc).split())
     except BaseException:
         detail = ""
     # Круг 25 (F7): у исключения без аргументов двоеточие повисало в конце строки лога.

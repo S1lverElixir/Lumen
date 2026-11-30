@@ -25,6 +25,10 @@ class _MediaTooLargeError(RuntimeError):
         self.cap_bytes = cap_bytes
         super().__init__(f"file size {size_bytes} exceeds the {cap_bytes} byte download cap")
 
+class _MediaPathError(RuntimeError):
+    """getFile отдал пустой file_path: ни размер и ни сеть; имя класса и есть диагноз,
+    текст в лог не нужен (круг 26, критик C3)."""
+
 async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None = None, retries: int = 1) -> tuple[bytes, str]:
     # One getFile/download retry: a single proxy failure otherwise blinded the bot ("NOT_FOUND" in logs).
     import bot
@@ -34,7 +38,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             file = await asyncio.wait_for(bot.bot.get_file(file_id), timeout=bot.TELEGRAM_GET_FILE_TIMEOUT)
             file_path = getattr(file, "file_path", None) or getattr(file, "path", None)
             if not file_path:
-                raise RuntimeError("File path is empty")
+                raise _MediaPathError("File path is empty")
             declared_size = getattr(file, "file_size", None)
             if isinstance(declared_size, int) and declared_size > bot.TELEGRAM_DOWNLOAD_MAX_BYTES:
                 # An up-front large size: no download, with an honest refusal above.
@@ -63,7 +67,9 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
     # RuntimeError уезжает вверх по стеку в _exc_for_log, который печатает str():
     # текст в него закладывать нельзя, только класс и число.
     exc_str = bot._exc_struct_label(last_exc) if last_exc is not None else "unknown"
-    raise RuntimeError(f"Network error in download_telegram_file_bytes: {exc_str}") from None
+    # Круг 26 (критик C3): префикс «Network error» врал, когда причина не в сети (пустой
+    # file_path). Класс настоящей причины остаётся в структурной метке.
+    raise RuntimeError(f"Download failed in download_telegram_file_bytes: {exc_str}") from None
 
 async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     """Telegram response body with a cap: Content-Length lies or is absent —
