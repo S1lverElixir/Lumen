@@ -240,3 +240,20 @@ def test_startup_commands_failure_log_drops_error_text(monkeypatch, caplog):
     assert lines
     assert all("RuntimeError" in line for line in lines)
     assert "COMMANDS-NODE-DESC-27" not in caplog.text
+
+def test_queue_handler_formatter_redacts_registered_secret(monkeypatch):
+    # Круг 22 (критик r22Q опроверг «мёртвый форматтер»): QueueHandler.emit вызывает
+    # prepare() -> self.format(), поэтому именно форматтер на _LOG_QUEUE_HANDLER решает,
+    # что уйдёт в bot.log. Строка 254 в bot.py — единственная защита файла.
+    import logging
+
+    import bot as _bot
+
+    fake = "FAKE-SEKRIT-abcdef123456"
+    monkeypatch.setenv("GROQ_API_KEY", fake)
+    assert isinstance(_bot._LOG_QUEUE_HANDLER.formatter, _bot._SecretLogFormatter)
+    record = logging.LogRecord("bot", logging.WARNING, __file__, 1,
+                               "auth failed key=%s", (fake,), None)
+    prepared = _bot._LOG_QUEUE_HANDLER.prepare(record)
+    assert fake not in prepared.getMessage()
+    assert "<REDACTED>" in prepared.getMessage()
