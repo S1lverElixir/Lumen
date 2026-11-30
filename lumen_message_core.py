@@ -134,7 +134,9 @@ def _previous_user_text(state: dict) -> str:
     for entry in reversed(state.get("history") or []):
         if not isinstance(entry, dict) or entry.get("role") != "user":
             continue
-        text = (entry.get("content") or entry.get("text") or "").strip()
+        # Легаси v0/v1 держал здесь словарь провайдера: .strip() падал и
+        # глушил чат до перезапуска (круг 19).
+        text = lumen_memory.entry_plain_text(entry)
         if len(text) >= 12:
             return text[:300]
     return ""
@@ -808,15 +810,17 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
         question = hist[idx - 1]
         if not isinstance(answer, dict) or answer.get("role") != "assistant":
             continue
-        if not (answer.get("content") or "").strip():
+        answer_text = lumen_memory.entry_plain_text(answer)
+        if not answer_text:
             continue
         if not isinstance(question, dict) or question.get("role") != "user":
             continue
         if question.get("addressed") is False:
             continue
-        if not (question.get("content") or "").strip():
+        question_text = lumen_memory.entry_plain_text(question)
+        if not question_text:
             continue
-        return question["content"].strip() + _CONTINUE_INSTRUCTION
+        return question_text + _CONTINUE_INSTRUCTION
     return None
 
 

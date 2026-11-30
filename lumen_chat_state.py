@@ -25,6 +25,7 @@ from lumen_memory import (
     MAX_MEMORY_MESSAGES,
     MEMORY_KEEP_MESSAGES,
     MAX_MEMORY_PENDING,
+    entry_plain_text,
     summary_batch,
 )
 from lumen_state_storage import (
@@ -678,7 +679,8 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         return
     schema_version = s.get("schema_version", 0)
     log.debug('[state] Restoring chat %s (schema_version=%s)', cid, schema_version)
-    if not (type(schema_version) is int and schema_version in (0, 1)):
+    legacy_schema = type(schema_version) is int and schema_version in (0, 1)
+    if not legacy_schema:
         # Versions 0 and 1 used the legacy field set. Current snapshots are a
         # strict contract; silent normalization could publish a partial backup.
         if (not _is_json_integer(schema_version)
@@ -742,6 +744,8 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
             if ctx_sender:
                 entry["sender"] = ctx_sender
             history.append(entry)
+    if legacy_schema:
+        history = _normalize_legacy_history(history)
     raw_summary = s.get("memory_summary")
     summary = raw_summary.strip()[:8000] if isinstance(raw_summary, str) else ""
     raw_pending = s.get("memory_pending")
@@ -774,6 +778,48 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         "draw_versions": _restore_draw_versions(s.get("draw_versions")),
         "draw_redo": _restore_draw_versions(s.get("draw_redo")),
     }
+
+
+def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
+    """Легаси v0/v1 писал в content сырые объекты провайдера, а в media — не списки:
+    старые append-ы не приводили форму к контракту (круг 19). Такой снимок ронял
+    читателей истории на первом же сообщении, а следующая запись превращала его в
+    невалидный v2 -> карантин чата и 503 на /export_state для всего инстанса.
+    Чистая запись возвращается тем же объектом: нормализация не меняет легальные
+    str-истории и не создаёт тихой потери текста, кроме записей вне контракта."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for item in raw_history:
+        if not isinstance(item, dict):
+            dropped += 1
+            continue
+        role = item.get("role")
+        # Формата нет в контракте снимка: в модель такой роли передавать нельзя.
+        if not isinstance(role, str) or role not in ("user", "assistant", "model"):
+            dropped += 1
+            continue
+        media = item.get("media", ())
+        needs_text = any(not isinstance(item.get(f), str)
+                         for f in ("content", "text") if f in item)
+        needs_media = not isinstance(media, list)
+        has_text_field = "content" in item or "text" in item
+        if not needs_text and not needs_media and has_text_field:
+            out.append(item)
+            continue
+        entry = dict(item)
+        text = entry_plain_text(entry)
+        if "content" in entry or not has_text_field:
+            entry["content"] = text
+        if "text" in entry:
+            entry["text"] = text
+        if needs_media:
+            # Не-список медиа читатель recent_media превращал в TypeError.
+            entry.pop("media", None)
+        out.append(entry)
+    if dropped:
+        # Без текста пользователя: только счётчик (политика логов).
+        log.debug("[state] Legacy history: dropped %s entries outside contract", dropped)
+    return out
 
 
 def _restore_draw_versions(raw: Any) -> list[dict[str, Any]]:

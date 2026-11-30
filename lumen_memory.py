@@ -109,18 +109,33 @@ def _media_marker(media: Any) -> str:
     return f"[{label} ×{len(media)}]" if len(media) > 1 else f"[{label}]"
 
 
-def _entry_text(entry: dict[str, Any]) -> str:
-    """Reply text: keep lines as they are; parse legacy provider structures via bot."""
-    content = entry.get("content")
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, (dict, list)):
+def _plain_value(value: Any) -> str:
+    """Text of one history field: v0/v1 stored raw provider objects instead of strings."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (dict, list)):
         try:
             import bot
-            return bot._or_extract_text(content).strip()
+            return str(bot._or_extract_text(value)).strip()
         except Exception:
             return ""
     return ""
+
+
+def entry_plain_text(entry: Any) -> str:
+    """Текст реплики для любого читателя: content или text, строка или легаси-структура провайдера (круг 19). Пустая строка, если текста нет."""
+    if not isinstance(entry, dict):
+        return ""
+    for field in ("content", "text"):
+        text = _plain_value(entry.get(field))
+        if text:
+            return text
+    return ""
+
+
+def _entry_text(entry: dict[str, Any]) -> str:
+    """Reply text: keep lines as they are; parse legacy provider structures via bot."""
+    return _plain_value(entry.get("content"))
 
 
 def format_entry(entry: Any, *, now: float | None = None) -> str:
@@ -266,7 +281,11 @@ def recent_media(
             continue
         if not any_sender and sender_id is not None and entry.get("sender_id") != sender_id:
             continue
-        for ref in reversed(entry.get("media") or []):
+        refs = entry.get("media")
+        # Не-список в старом снапшоте давал TypeError в reversed() (круг 19).
+        if not isinstance(refs, list):
+            continue
+        for ref in reversed(refs):
             if not isinstance(ref, dict):
                 continue
             file_id = ref.get("file_id")
