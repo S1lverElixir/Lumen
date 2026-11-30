@@ -382,3 +382,29 @@ def test_v2_restore_still_normalizes_roles(monkeypatch):
         if not produced:
             raise AssertionError(f"restore died before normalizing: {exc!r}") from exc
     assert produced == [["user", "assistant"]]
+
+
+def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_guard_setup, monkeypatch):
+    # Круг 27 (панель C, находка C-1): до правки _MediaTooLargeError на ветке
+    # «нарисуй это» не ловился и уходил в глобальный @dp.errors - пользователь
+    # не получал ничего.
+    message = rate_guard_setup()
+    message.text = "нарисуй это"
+    message.photo = [SimpleNamespace(file_id="big", file_size=60 * 1024 * 1024,
+                                     width=64, height=64)]
+
+    async def too_big(*args, **kwargs):
+        raise bot._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
+
+    monkeypatch.setattr(bot, "_resolve_edit_references", too_big)
+    got: list[BaseException] = []
+    try:
+        asyncio.run(bot._handle_message_core(message))
+    except BaseException as exc:  # noqa: BLE001
+        got.append(exc)
+    assert not got, f"exception escaped the handler: {[type(e).__name__ for e in got]}"
+    assert bot._safe_reply.await_args is not None, "user got no answer at all"
+    assert bot._safe_reply.await_args.args[1] == bot._t(
+        123, "media_too_big", limit_mb=20
+    )
+    bot.inline_draw.assert_not_awaited()

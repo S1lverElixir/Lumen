@@ -1276,9 +1276,19 @@ async def _handle_message_core(
             # words from history: otherwise a request to draw someone else's picture
             # turned into generation from scratch (parity review 10.11.2026).
             if _explicit_media:
-                _anaphora_refs = await bot._resolve_edit_references(
-                    message, state, is_private=is_private, implicit=False,
-                )
+                try:
+                    _anaphora_refs = await bot._resolve_edit_references(
+                        message, state, is_private=is_private, implicit=False,
+                    )
+                except bot._MediaTooLargeError as exc:
+                    # Круг 27 (панель C, находка C-1): на ветке стиля (:1311) это исключение
+                    # ловился, а здесь нет - прикреплённый файл выше капа превращал
+                    # «нарисуй это» в молчание (исключение уходило в @dp.errors).
+                    await bot._safe_reply(message, bot._t(
+                        message.chat.id, "media_too_big",
+                        limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
+                    ))
+                    return
                 if _anaphora_refs:
                     await bot.inline_draw(message, clean_prompt, reference=_anaphora_refs)
                     return
