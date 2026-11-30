@@ -455,17 +455,23 @@ def _is_moderation_detail(detail: str) -> bool:
 
 def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) -> bytes:
     """Common decoding of a flux-2-klein response: success, budget, pacing, moderation."""
+    # Круг 22 (панель M + два критика): у поднятого исключения должен быть честный статус из ответа,
+    # иначе вызывающий код читает число из текста узла и паркует провайдера на ложном 503 (30.11.2026).
+    def _tag(e, st):
+        e._lumen_http_status = st
+        return e
+
     full_detail = _error_strings_full(data)
     detail = full_detail[:400]
     if status == 200 and not isinstance(data, dict):
-        raise ImageProviderError("Cloudflare вернул JSON не-объектом")
+        raise _tag(ImageProviderError("Cloudflare вернул JSON не-объектом"), status)
     if status == 402:
-        raise ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 402 {detail})")
+        raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 402 {detail})"), status)
     if status == 429:
         # Cloudflare also returns the same 429s when the daily Neuron budget is exhausted.
         if any(word in detail.lower() for word in ("allocation", "free tier", "daily")):
-            raise ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 429 {detail})")
-        raise ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after)
+            raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 429 {detail})"), status)
+        raise _tag(ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after), status)
     # Content filter (measurement 10.11.2026: code 3030 "Your output has been
     # flagged"): this is not a network failure; retries and fallback will not help,
     # so the user
@@ -475,11 +481,11 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
     if (status != 200 or (isinstance(data, dict) and not data.get("success", True)))             and _is_moderation_detail(full_detail):
         # Full, untruncated text: otherwise "flagged" beyond the 400 cap is invisible,
         # and 403/500 fell back to the reserve (review 17.11.2026).
-        raise ImageModerationError(f"Cloudflare отклонил содержимое по модерации: {full_detail[:200]}")
+        raise _tag(ImageModerationError(f"Cloudflare отклонил содержимое по модерации: {full_detail[:200]}"), status)
     if status != 200:
-        raise ImageProviderError(f"Cloudflare HTTP {status} {detail}".strip())
+        raise _tag(ImageProviderError(f"Cloudflare HTTP {status} {detail}".strip()), status)
     if not data.get("success", True):
-        raise ImageProviderError(f"Cloudflare: {detail}")
+        raise _tag(ImageProviderError(f"Cloudflare: {detail}"), status)
     result = data.get("result")
     image_b64 = result.get("image") if isinstance(result, dict) else None
     if not isinstance(image_b64, str) or not image_b64:
