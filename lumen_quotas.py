@@ -867,6 +867,16 @@ def _user_daily_peek(user_id: int | None) -> dict[str, Any] | None:
     return entry if isinstance(entry, dict) else None
 
 
+def _daily_field(entry: dict[str, Any] | None, field: str) -> int:
+    """Счётчик из снимка, который мог пережить битую запись. Как в трёх
+_user_daily_*_exhausted: не-число читается нулём, а не бросает из reserve/refund,
+куда peek вернулся без нормализации _user_daily_entry (круг 17, панель D)."""
+    try:
+        return int((entry or {}).get(field) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _user_daily_admission_blocked(user_id: int | None) -> bool:
     """Report a capacity or integrity refusal separately from a personal limit."""
     import bot
@@ -1024,9 +1034,9 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
     # Проверка лимитов читает без создания записи: отказ резерва оставлял нулевую запись и
     # надувал day_users, вопреки документированному инварианту peek (review 30.11.2026, круг 8).
     snapshot = _user_daily_peek(user_id)
-    used_total = int((snapshot or {}).get("total") or 0)
-    used_tts = int((snapshot or {}).get("tts") or 0)
-    used_draw = int((snapshot or {}).get("draw") or 0)
+    used_total = _daily_field(snapshot, "total")
+    used_tts = _daily_field(snapshot, "tts")
+    used_draw = _daily_field(snapshot, "draw")
     if total and used_total + total > _user_daily_limit(user_id, "total", snapshot):
         return None
     if tts and used_tts + tts > _user_daily_limit(user_id, "tts", snapshot):
@@ -1110,11 +1120,11 @@ def _refund_user_daily(
     reservation.total -= refund_total
     reservation.tts -= refund_tts
     reservation.draw -= refund_draw
-    entry["total"] = max(0, int(entry.get("total") or 0) - refund_total)
+    entry["total"] = max(0, _daily_field(entry, "total") - refund_total)
     if refund_tts:
-        entry["tts"] = max(0, int(entry.get("tts") or 0) - refund_tts)
+        entry["tts"] = max(0, _daily_field(entry, "tts") - refund_tts)
     if refund_draw:
-        entry["draw"] = max(0, int(entry.get("draw") or 0) - refund_draw)
+        entry["draw"] = max(0, _daily_field(entry, "draw") - refund_draw)
     bot.mark_quota_dirty()
 
 

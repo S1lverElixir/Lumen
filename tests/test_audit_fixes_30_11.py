@@ -3698,3 +3698,61 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
     assert "[telegram] call failed" in logged
     assert fragment not in logged
     assert "Рабочий чат" not in logged
+
+def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
+    # Битое поле счётчика в восстановленном снимке не должно оставлять человека без ответа:
+    # peek отдаёт словарь без нормализации _user_daily_entry, и голый int() бросал ValueError
+    # из _reserve_user_daily ещё до try в обработчике чата (круг 17, панель D; конвенция
+    # файла — «each conversion is wrapped in try/except»).
+    import lumen_quotas as lq
+
+    uid = 999888601
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
+        str(uid): {"total": "три", "gemini": None, "tts": [1], "draw": {"a": 1}, "bonus": "x"},
+    })
+    reservation = bot._reserve_user_daily(uid, total=1, tts=1)
+    assert reservation is not None
+    entry = bot.GLOBAL_QUOTA[lq.USER_DAILY_KEY][str(uid)]
+    # Мусор читается нулём (как в _user_daily_*_exhausted), поэтому резерв = 1, а не 1+мусор.
+    assert entry["total"] == 1
+    assert entry["tts"] == 1
+
+
+def test_refund_user_daily_survives_garbage_counters(monkeypatch):
+    # Тот же голый int() во _refund_user_daily: отложенный возврат слота падал в callback,
+    # и счётчик оставался списанным до полуночи за ответ, которого не было.
+    import lumen_quotas as lq
+
+    uid = 999888602
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {str(uid): {"total": 0}})
+    reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
+    assert reservation is not None
+    entry = bot.GLOBAL_QUOTA[lq.USER_DAILY_KEY][str(uid)]
+    entry["total"] = "три"
+    entry["tts"] = [1]
+    entry["draw"] = {"a": 1}
+    bot._refund_user_daily(uid, reservation=reservation, total=1, tts=1, draw=1)
+    assert entry["total"] == 0
+    assert entry["tts"] == 0
+    assert entry["draw"] == 0
+
+
+def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
+    # lumen_quotas.py:136-137: если _quota_day_reset_in_sec бросает (битая зона), троттл
+    # откатывается на _QUOTA_CHECK_THROTTLE_SEC; раньше эта ветка не была покрыта тестами.
+    import time as _time
+
+    import lumen_quotas as lq
+
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", _time.monotonic() - 1e6)
+    monkeypatch.setattr(lq, "_quota_rollover_due_mono", _time.monotonic() - 1e6)
+    monkeypatch.setattr(bot, "_quota_day_reset_in_sec", lambda: (_ for _ in ()).throw(RuntimeError("bad zone")))
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    before = _time.monotonic()
+    lq._reset_quota_if_new_day()
+    due = lq._quota_rollover_due_mono
+    assert before <= due <= before + lq._QUOTA_CHECK_THROTTLE_SEC + 1.0
