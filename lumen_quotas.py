@@ -583,7 +583,13 @@ def _record_quota_usage(provider: str, model_id: str, *, service: bool = False) 
         log.debug("[quota] Service call %s/%s not counted.", provider, model_id)
         return
     e = bot._quota_entry(provider, model_id)
-    e["used"] = int(e.get("used") or 0) + 1
+    # Круг 19 (R-F2): int(float("inf")) бросает OverflowError, и учёт расхода падал на
+    # успешном ответе. Читаем как в _daily_field: испорченный счётчик обнуляется, бот отвечает.
+    try:
+        used = int(e.get("used") or 0)
+    except (TypeError, ValueError, OverflowError):
+        used = 0
+    e["used"] = used + 1
     e["exhausted_at"] = None
     e["cooldown_until"] = None
     bot.mark_quota_dirty()
@@ -609,7 +615,7 @@ def _image_usage_total() -> int:
         if isinstance(entry, dict):
             try:
                 total += max(0, int(entry.get("used") or 0))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     return total
 
@@ -631,13 +637,18 @@ def _image_neurons_total() -> float:
             if neurons is None:
                 total += max(0, int(entry.get("used") or 0)) * IMAGE_UNIT_NEURONS
             else:
-                total += max(0.0, float(neurons))
-        except (TypeError, ValueError):
+                weight = float(neurons)
+                if not math.isfinite(weight):
+                    # Круг 19 (R-F2): Infinity в весе иначе запирает картинки до полуночи,
+                    # а NaN молча обнуляется max() и прячет расход. Оба идут в подсчёт по кадрам.
+                    raise ValueError("non-finite neuron weight")
+                total += max(0.0, weight)
+        except (TypeError, ValueError, OverflowError):
             # Broken neurons must not hide spending: count by the number of images
             # (review 17.11.2026).
             try:
                 total += max(0, int(entry.get("used") or 0)) * IMAGE_UNIT_NEURONS
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
     return total
 
@@ -698,11 +709,15 @@ The unit is one generation (104.2 Neuron); an edit passes its weight with megapi
     entry = bot._quota_entry(IMAGE_QUOTA_PROVIDER, provider)
     try:
         used = int(entry.get("used") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         used = 0
     try:
         neurons = float(entry.get("neurons") or 0.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        neurons = 0.0
+    if not math.isfinite(neurons) or neurons < 0:
+        # Круг 19 (R-F2): иначе запись уезжает в allow_nan=False и квота перестаёт
+        # сохраняться до смены дня для всех.
         neurons = 0.0
     entry["used"] = used + 1
     entry["neurons"] = neurons + max(0.0, float(units)) * IMAGE_UNIT_NEURONS
@@ -763,7 +778,9 @@ def _stats_entry() -> dict[str, Any]:
     for field in _STATS_FIELDS:
         try:
             stats[field] = max(0, int(stats.get(field) or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # Круг 19 (R-F2): _stats_entry вызывается на каждом входящем сообщении,
+            # OverflowError здесь остановил бы бота целиком.
             stats[field] = 0
     return stats
 
