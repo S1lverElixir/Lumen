@@ -370,6 +370,10 @@ export async function handleRequest(
   }
 
   if (upstreamResp.status >= 300 && upstreamResp.status < 400) {
+    // Тело апстрима читают только при status <= 299: отказ по редиректу обязан
+    // отменить поток явно, иначе воркер держит сокет до сборщика мусора.
+    // (круг 30, панель P3; R6-03 зафиксирован за /read, здесь тот же порядок)
+    await upstreamResp.body?.cancel();
     return new Response("Upstream redirect not followed", { status: 502 });
   }
   const respHeaders = buildResponseHeaders(upstreamResp.headers);

@@ -321,3 +321,22 @@ test("read: зависший DNS отсекается дедлайном, а н�
   assert.equal((raced as Response).status, 504);
   assert.ok(!fetched);
 });
+
+test("/fetch: редирект отменяет непрочитанное тело апстрима (R6-03)", async () => {
+  // Круг 30 (панель P3 + критики): ветка 3xx в handleRequest возвращала 502,
+  // не закрыв тело, в отличие от трёх отказов в handleReadPage.
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(c) { c.enqueue(new Uint8Array(16)); },
+    cancel() { cancelled = true; },
+  });
+  const fakeFetch = (async () => new Response(stream, {
+    status: 302, headers: { location: "https://evil.example/" },
+  })) as typeof fetch;
+  const resp = await handleRequest(
+    new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
+    fakeFetch, SECRET,
+  );
+  assert.equal(resp.status, 502);
+  assert.ok(cancelled, "R6-03: отказ на 3xx обязан отменить тело апстрима");
+});
