@@ -6693,6 +6693,37 @@ def test_answer_cut_by_output_cap_is_continued_too(rate_guard_setup, monkeypatch
     assert len(calls) == 2, [c[:60] for c in calls]
     assert "места обрыва" in calls[1]
     bot.chat_state.pop(123, None)
+def test_daily_refusals_do_not_create_chat_state(monkeypatch):
+    # Круг 28 (панель T + критики T2b/T2c): инвариант «отказ не создаёт чат» для
+    # rate-limit выполнен через _t_no_create, а дневные отказы звали bot._t и
+    # заводили запись на каждый новый чат: пользователь с исчерпанной квотой
+    # раздувал state и вытеснял живые чаты из LRU (регресс 26.09.2026).
+    import lumen_message_core as core
+
+    replies = []
+
+    async def fake_safe_reply(message, text, **kwargs):
+        replies.append(text)
+
+    monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
+    monkeypatch.setattr(bot, "_user_daily_total_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(bot, "_user_daily_reset_in", lambda: (1, 1))
+    monkeypatch.setattr(bot, "_user_daily_limit", lambda uid, kind, entry: 30)
+    unknown, known = 999899, 999898
+    bot.chat_state[known] = {"history": [], "lang": "ru"}
+    try:
+        asyncio.run(core._refuse_daily_total(_FakeIncomingMessage(unknown), 501, {"total": 30}))
+        asyncio.run(core._refuse_daily_gemini(_FakeIncomingMessage(unknown), 501, {"gemini": 30}))
+        assert unknown not in bot.chat_state, "отказ создал запись чата"
+        asyncio.run(core._refuse_daily_total(_FakeIncomingMessage(known), 502, {"total": 30}))
+        expected = bot._t_no_create(known, "user_daily_total", used=30, limit=30, hours=1, mins=1)
+        assert expected in replies, replies
+    finally:
+        bot.chat_state.pop(unknown, None)
+        bot.chat_state.pop(known, None)
+
+
 def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
     # Prod 11.11.2026: the smoke chat received a refusal, and the Space logs contained no line
     # — "the bot did not answer" and "the bot refused due to the limit" could not be distinguished. We log
@@ -6706,6 +6737,7 @@ def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
     monkeypatch.setattr(bot, "_user_daily_reset_in", lambda: (3, 12))
     monkeypatch.setattr(bot, "_user_daily_limit", lambda uid, kind, entry: 30)
     monkeypatch.setattr(bot, "_t", lambda chat_id, key, **kw: "лимит исчерпан")
+    monkeypatch.setattr(bot, "_t_no_create", lambda chat_id, key, **kw: "лимит исчерпан")
     replies = []
 
     async def fake_safe_reply(message, text, **kwargs):
