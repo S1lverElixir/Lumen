@@ -94,9 +94,11 @@ _SECRET_NAMES = (
 _MIN_SECRET_LEN = 4
 
 
-def _startup_exc_status(exc: BaseException) -> int | None:
+def _exc_struct_status(exc: BaseException) -> int | None:
     """Только целое из атрибутов: текст узла не должен управлять логом (круг 23, W-B L3)."""
-    for attr in ("_lumen_http_status", "status_code", "code"):
+    # status раньше code: у aiohttp ClientResponseError .code — deprecated alias, и его
+    # чтение поднимает DeprecationWarning в проде (проверено на aiohttp 3.14.5).
+    for attr in ("_lumen_http_status", "status_code", "status", "code"):
         try:
             value = getattr(exc, attr, None)
         except BaseException:
@@ -106,16 +108,16 @@ def _startup_exc_status(exc: BaseException) -> int | None:
     return None
 
 
-def _startup_exc_label(exc: BaseException) -> str:
+def _exc_struct_label(exc: BaseException) -> str:
     """Имя класса + число: 400/403/409/429 различимы, текст узла в лог не уходит.
-    Строже, чем транспортный _tg_log_text: стартап-сайты круга 22 договорились печатать
-    только имя класса, а диагностику возвращают атрибуты (круг 23)."""
+    Строже, чем транспортный _tg_log_text: старт (круг 22) и загрузка медиа (круг 25)
+    печатают только имя класса, диагностику возвращают атрибуты."""
     name = type(exc).__name__
     try:
         code = getattr(exc, "_lumen_tg_error_code", None)
     except BaseException:
         code = None
-    status = _startup_exc_status(exc)
+    status = _exc_struct_status(exc)
     tail = f" HTTP {status}" if status else ""
     if isinstance(code, int) and not isinstance(code, bool):
         tail += f" error_code={code}"
@@ -2411,7 +2413,7 @@ async def _webhook_startup() -> None:
         except Exception as exc:
             # Круг 22: telegram_api_call кладёт в RuntimeError description узла (а в сетевом
             # wrapper живут байты тела), поэтому в стартап-логах — только имена классов.
-            log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, _startup_exc_label(exc))
+            log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, _exc_struct_label(exc))
 
         try:
             await asyncio.wait_for(
@@ -2420,7 +2422,7 @@ async def _webhook_startup() -> None:
             )
             log.info("[webhook] Old webhook/polling cleared.")
         except Exception as exc:
-            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", _startup_exc_label(exc))
+            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", _exc_struct_label(exc))
 
         # setWebhook uses retries with exponential backoff: without them, a failure left
         # a silent, dead bot (audit D4, 30.09.2026). After exhaustion, propagate RuntimeError
@@ -2448,7 +2450,7 @@ async def _webhook_startup() -> None:
                 last_webhook_error = exc
                 log.warning(
                     "[webhook] setWebhook attempt %d/%d failed: %s",
-                    attempt, SETWEBHOOK_MAX_ATTEMPTS, _startup_exc_label(exc),
+                    attempt, SETWEBHOOK_MAX_ATTEMPTS, _exc_struct_label(exc),
                 )
                 if attempt < SETWEBHOOK_MAX_ATTEMPTS:
                     await asyncio.sleep(backoff)
@@ -2491,7 +2493,7 @@ async def _webhook_startup() -> None:
         commands_ok = False
         for cmd_payload, result in zip(cmd_payloads, results):
             if isinstance(result, BaseException):
-                log.warning("[webhook] setMyCommands failed (%s): %s", cmd_payload.get("language_code", "default"), _startup_exc_label(result))
+                log.warning("[webhook] setMyCommands failed (%s): %s", cmd_payload.get("language_code", "default"), _exc_struct_label(result))
             else:
                 commands_ok = True
         if commands_ok:

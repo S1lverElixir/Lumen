@@ -1660,7 +1660,8 @@ async def cmd_draw(message: Message) -> None:
                 ))
                 return
             except Exception as exc:
-                log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", exc)
+                # Круг 25 (B): под этим except лежит загрузка вложения, то есть текст узла.
+                log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", bot._exc_struct_label(exc))
         if reference:
             # An edit is always one: 'change ... 2 variants' does not turn into two edits.
             await bot.inline_draw_variants(message, prompt, variants=1, reference=reference)

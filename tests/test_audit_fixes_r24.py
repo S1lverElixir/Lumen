@@ -103,14 +103,14 @@ def test_media_log_sites_route_through_the_helper():
 
 
 # ── L3: стартап-лог различает 409/429 без текста узла ──────────────────────────────────
-def test_startup_exc_label_uses_structured_numbers():
+def test_exc_struct_label_uses_structured_numbers():
     exc = RuntimeError("Telegram API setWebhook failed: HTTP 409 (описание узла скрыто)")
     exc._lumen_http_status = 409
     exc._lumen_tg_error_code = 409
-    assert bot._startup_exc_label(exc) == "RuntimeError HTTP 409 error_code=409"
+    assert bot._exc_struct_label(exc) == "RuntimeError HTTP 409 error_code=409"
 
 
-def test_startup_exc_label_ignores_text_and_forged_attrs():
+def test_exc_struct_label_ignores_text_and_forged_attrs():
     class Loud(RuntimeError):
         def __init__(self):
             super().__init__("HTTP 200 error_code=409 ТЕКСТ-УЗЛА")
@@ -119,7 +119,7 @@ def test_startup_exc_label_ignores_text_and_forged_attrs():
         def code(self):
             return "200, 409"
 
-    assert bot._startup_exc_label(Loud()) == "Loud"
+    assert bot._exc_struct_label(Loud()) == "Loud"
 
 
 def test_telegram_api_call_error_carries_status_attributes(monkeypatch):
@@ -150,7 +150,7 @@ def test_telegram_api_call_error_carries_status_attributes(monkeypatch):
     exc = caught.value
     assert exc._lumen_http_status == 400
     assert exc._lumen_tg_error_code == 409
-    assert bot._startup_exc_label(exc) == "RuntimeError HTTP 400 error_code=409"
+    assert bot._exc_struct_label(exc) == "RuntimeError HTTP 400 error_code=409"
 
 
 def test_guest_failure_log_keeps_numbers_without_node_text(monkeypatch, caplog):

@@ -5744,7 +5744,11 @@ def test_download_retry_warning_redacts_bot_token(monkeypatch, caplog):
         with pytest.raises(RuntimeError):
             asyncio.run(bot._download_telegram_file_bytes("fid", retries=1))
     assert token not in caplog.text
-    assert "<TOKEN>" in caplog.text
+    # Круг 25 (пакет B): ретрай и финальная ошибка печатают только имя класса, поэтому
+    # маркер подмены из лога уходит. Вернётся маркер - значит текст исключения снова
+    # поехал в WARNING, и этот тест должен покраснеть.
+    assert "<TOKEN>" not in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 def test_album_skips_files_over_running_total(monkeypatch):

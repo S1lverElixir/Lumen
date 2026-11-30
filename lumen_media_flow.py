@@ -54,14 +54,15 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
         except Exception as exc:
             last_exc = exc
             if attempt < retries:
-                retry_msg = str(exc) or repr(exc) or type(exc).__name__
-                if bot.BOT_TOKEN:
-                    retry_msg = retry_msg.replace(bot.BOT_TOKEN, "<TOKEN>")
+                # Круг 25 (панель P-серия): str/repr несли в лог Reason узла и URL с file_path
+                # (bearer-токен файла); aiogram кладёт описание ноды в message. 404 остаётся
+                # различим как TelegramNotFoundError HTTP 404.
+                retry_msg = bot._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
                 await asyncio.sleep(0.5)
-    exc_str = str(last_exc) or repr(last_exc) or type(last_exc).__name__
-    if bot.BOT_TOKEN:
-        exc_str = exc_str.replace(bot.BOT_TOKEN, "<TOKEN>")
+    # RuntimeError уезжает вверх по стеку в _exc_for_log, который печатает str():
+    # текст в него закладывать нельзя, только класс и число.
+    exc_str = bot._exc_struct_label(last_exc) if last_exc is not None else "unknown"
     raise RuntimeError(f"Network error in download_telegram_file_bytes: {exc_str}") from None
 
 async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
@@ -261,5 +262,5 @@ async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
         # An honest refusal higher up the stack, not a silent None.
         raise
     except Exception as exc:
-        log.warning("[media] Download media failed for file_id %s: %s", file_id, exc)
+        log.warning("[media] Download media failed for file_id %s: %s", file_id, bot._exc_struct_label(exc))
         return None
