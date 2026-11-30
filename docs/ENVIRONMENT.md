@@ -211,7 +211,7 @@ These ceilings are fixed in code; change them only with a code edit:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SENTRY_DSN` | — | Enables Sentry error tracking if set. Local variables, request bodies, cookies, and breadcrumbs are not collected (they can contain prompts/history); every event is scrubbed of known secrets (`BOT_TOKEN`, API keys, `WEBHOOK_SECRET`, etc.) before it's sent. |
+| `SENTRY_DSN` | — | Enables Sentry error tracking if set. Local variables, source lines around a frame, request headers and bodies, cookies, query strings, and breadcrumbs are not collected (they can contain prompts/history). Free-form exception/log text is redacted to type + numeric HTTP status, known secrets are scrubbed, and tracing, trace propagation, session telemetry, and Google GenAI auto-capture are disabled. |
 | `BOT_LOG_PATH` | `/app/bot.log` | Log file path. Mainly relevant for tests; leave it alone in production. |
 | `LOG_LEVEL` | `INFO` | Standard logging level (`DEBUG`/`INFO`/`WARNING`/...). |
 | `DIAG_TOTAL_BUDGET_SEC` | `25s` | Total budget for the `/diag` network check across all probed hosts, so a hanging host cannot hang the diagnostic. |

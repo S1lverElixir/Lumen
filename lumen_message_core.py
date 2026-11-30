@@ -2006,16 +2006,32 @@ async def _handle_message_core(
         raise
     except Exception as exc:
         status_failed = True
+        try:
+            # Круг 13 (панель message-core): f-строка вычисляется на месте вызова, и str() у
+            # исключения провайдера бросает уже здесь — до ответа пользователю.
+            _err_desc = f"{type(exc).__name__}: {exc}"
+        except BaseException:
+            _err_desc = type(exc).__name__
         lumen_devtrace.record_failure(
             message.chat.id, user_text=clean_prompt, route=route,
-            error=f"{type(exc).__name__}: {exc}",
+            error=_err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )
         if isinstance(exc, (bot.GeminiAllModelsExhaustedError, bot.RouteBudgetExceededError, bot.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
             log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
-            log.exception("Chat AI processing failed:")
+            # Круг 11 (панель Sentry): санитайзер не тотален — он пробрасывает CancelledError и
+            # читает чужие свойства. Вызов стоит внутри except до ответа пользователю, поэтому
+            # без обёртки человек оставался вообще без сообщения (тот же wrap в lumen_tts.py).
+            try:
+                safe = bot._safe_exception(exc, "Chat AI processing failed")
+                log.error(
+                    "Chat AI processing failed:",
+                    exc_info=(RuntimeError, safe, exc.__traceback__),
+                )
+            except BaseException:
+                log.warning("Chat AI processing failed: %s", type(exc).__name__)
         head_model = route[0][1] if route else bot.DEFAULT_GEMINI_MODEL
         if isinstance(exc, bot.GeminiAllModelsExhaustedError):
             await bot._maybe_alert_gemini_exhausted()
@@ -2027,8 +2043,18 @@ async def _handle_message_core(
             with contextlib.suppress(Exception):
                 await status.delete()
             status = None
-        await bot._safe_reply(message, bot._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=bot._chat_lang(message.chat.id)))
+        try:
+            notice = bot._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=bot._chat_lang(message.chat.id))
+        except BaseException:
+            # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
+            # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).
+            notice = bot._t(message.chat.id, "model_err_fallback")
+        await bot._safe_reply(message, notice)
     finally:
+        # Круг 13 (панель message-core): флаг остановки снимается только на успешном пути, а на
+        # сбоящей ветке оставался в состоянии — следующий полный ответ помечался interrupted,
+        # «продолжить» возобновлял не тот вопрос, а devtrace врал про stopped.
+        state.pop("stopped_by_user", None)
         if daily_reservation is not None:
             _release_user_daily_reservation(uid, daily_reservation)
         if answer_count_token is not None:

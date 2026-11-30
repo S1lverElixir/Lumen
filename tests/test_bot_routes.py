@@ -2041,6 +2041,24 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
         bot.chat_state.pop(123, None)
 
 
+def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup, monkeypatch, caplog):
+    import logging
+
+    marker = "TERMINAL MUNITO BODY CANARY"
+    message = rate_guard_setup()
+    message.text = "привет"
+    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": []})
+    monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=bot.MunitoAPIError(marker, status_code=503)))
+    with caplog.at_level(logging.ERROR, logger="bot"):
+        asyncio.run(bot._handle_message_core(message))
+    errors = [record for record in caplog.records if "Chat AI processing failed" in record.message]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None
+    assert "MunitoAPIError HTTP 503" in str(errors[0].exc_info[1])
+    assert marker not in caplog.text
+    bot.chat_state.pop(123, None)
+
+
 def test_run_route_counts_fallback_and_total_failure(monkeypatch):
     # What this protects: counters of fallback switches and total route failure.
     # Regression: a provider refusal is not counted (a forgotten call in except), so
