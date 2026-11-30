@@ -3793,3 +3793,107 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
     # Третий release не должен ни задвоить возврат, ни уйти в минус.
     lq._release_user_daily_reservation(uid, reservation)
     assert (bucket[str(uid)]["total"], bucket[str(uid)]["tts"], bucket[str(uid)]["draw"]) == (0, 0, 0)
+
+def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog):
+    # Круг 18 (панель U): aiogram собирает TelegramBadRequest/ServerError из description тела
+    # ответа (check_response), поэтому «TelegramAPIError: …» в логе Space — сырые байты узла:
+    # URL-кодированный кусок токена, название группы, текст сообщения. Ветка ClientDecodeError
+    # была закрыта в круге 17, остальные API-ошибки оставались.
+    from urllib.parse import quote
+
+    from aiogram.exceptions import TelegramServerError
+
+    fake = "123456789:" + "Aa" * 15
+    monkeypatch.setattr(bot, "BOT_TOKEN", fake)
+
+    async def method(**kwargs):
+        raise TelegramServerError(
+            method="sendPhoto",
+            message=f"upstream {quote(fake, safe='')}/sendPhoto, чат «Рабочий чат», текст «привет»",
+        )
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "[telegram] call failed" in logged
+    assert fake not in logged
+    assert quote(fake, safe="") not in logged
+    assert "Рабочий чат" not in logged
+    assert "привет" not in logged
+    # Имя класса остаётся: по нему узел и опознают.
+    assert "TelegramServerError" in logged
+
+
+def test_tg_call_network_error_keeps_its_own_message(monkeypatch, caplog):
+    # Круг 18 (критик X1): гард по TelegramAPIError не должен заглушить TelegramNetworkError —
+    # его message собирает aiohttp из собственной ошибки соединения, а не из тела узла, и по этому
+    # тексту узел и отличают. (TelegramEntityTooLarge наследуется от него, но приходит из
+    # check_response с description узла и потому заглушается намеренно.)
+    from aiogram.exceptions import TelegramNetworkError
+
+    async def method(**kwargs):
+        raise TelegramNetworkError(method="sendPhoto", message="Connection timeout to host relay")
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "[telegram] call failed" in logged
+    assert "TelegramNetworkError: HTTP Client says - Connection timeout to host relay" in logged
+
+
+def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
+    # Круг 18 (панель U): хвост _tg_call читает «message is not modified» из текста узла без
+    # гарда по типу, поэтому 5xx с такой фразой обнулял счётчик битого релея и понижал исход до
+    # definite None: слот возвращался, принятое узлом медиа уходило повторно, узел не ротировался.
+    from aiogram.exceptions import TelegramServerError
+
+    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    for _ in range(4):
+        br.note_failure()
+
+    posts = []
+
+    async def method(**kwargs):
+        posts.append(kwargs)
+        raise TelegramServerError(method="editMessageText", message="oops, message is not modified")
+
+    res = asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=1, call_timeout=5.0))
+    assert bot._tg_outcome_unknown(res) is False
+    assert br.consecutive_failures == 4
+    assert len(posts) == 2
+
+
+def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
+    # Тот же круг: настоящая 400 «message is not modified» — семантический no-op, и стриминг
+    # на ней полагается (tests/test_bot_streaming.py). Гард по типу обязан оставить этот путь.
+    from aiogram.exceptions import TelegramBadRequest
+
+    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    for _ in range(4):
+        br.note_failure()
+
+    async def method(**kwargs):
+        raise TelegramBadRequest(method="editMessageText", message="message is not modified")
+
+    res = asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+    assert res is None
+    assert br.consecutive_failures == 0
+
+def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
+    # Круг 18 (панель Q): int(float("inf")) бросает OverflowError, которого не было в
+    # except-кортеже читателей счётчиков, а сырой отрицательный peek превращал tts/draw в минус
+    # и выдавал около 10000 лишних попыток за день.
+    import lumen_quotas as lq
+
+    uid = 999888701
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    bucket = bot.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
+    bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": float("-inf"), "draw": -9999, "bonus": 0}
+
+    reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
+    assert reservation is not None
+    entry = bucket[str(uid)]
+    assert (entry["total"], entry["tts"], entry["draw"]) == (1, 1, 1)
