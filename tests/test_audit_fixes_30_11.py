@@ -3978,3 +3978,20 @@ def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
     monkeypatch.setattr(lcs, "_state_load_failed", False)
     monkeypatch.setattr(bot, "_state_ready", True, raising=False)
     assert asyncio.run(lumen_admin.export_state(_AdminReq())).status_code == 503
+
+def test_cloudflare_error_status_is_structural_not_text():
+    # Круг 22 (панель M + критики r22M2/r22V2): тело «upstream status 503» при честном
+    # HTTP 200 читалось как статус, и провайдер парковался на ложном 503.
+    import lumen_images as li
+
+    body = {"success": False, "errors": [{"message": "upstream status 503"}]}
+    try:
+        li._cloudflare_image_result(200, None, body)
+        raise AssertionError("ожидался ImageProviderError")
+    except li.ImageProviderError as exc:
+        assert bot._exception_http_status(exc) == 200
+    try:
+        li._cloudflare_image_result(429, 30.0, {"errors": [{"message": "daily allocation"}]})
+        raise AssertionError("ожидался ImageBudgetExhaustedError")
+    except li.ImageBudgetExhaustedError as exc:
+        assert bot._exception_http_status(exc) == 429
