@@ -292,21 +292,26 @@ def _tg_log_text(exc: BaseException | None) -> str:
         # собственной ошибки соединения, а не из тела узла; TelegramEntityTooLarge, вопреки
         # наследованию, приходит из check_response с description узла.
         return name
-    if name == "APIError" and (type(exc).__module__ or "").startswith("google.genai"):
-        # Круг 23 (панель W-B, критики Y1/Y2): google-genai собирает str как
-        # f'{code} {status}. {details}', и в details живёт тело ответа провайдера — текст
-        # чужого сообщения или название группы. В лог идут имя класса и целое число из
-        # атрибутов; строковый code (errors.py отдаёт тело, когда статус falsy) не печатается.
-        for attr in ("_lumen_http_status", "status_code", "code"):
-            value = _tg_quiet_attr(exc, attr)
-            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
-                return f"{name} HTTP {value}"
-        return name
-    try:
-        text = f"{name}: {exc}"
-    except BaseException:
-        text = name
     import bot
+    # Круг 25 (панель P1, критики): структурный HTTP-статус есть у классов, чей str() целиком
+    # принадлежит узлу или провайдеру — aiohttp ClientResponseError (Reason + URL с bearer-
+    # токеном файла), MunitoAPIError (тело ответа провайдера), genai APIError (f'{code}
+    # {status}. {details}'). Для таких имена + число достаточно, текст в лог не идёт. Приоритет
+    # полей берётся из bot._exc_struct_status: status_code раньше code, иначе под aiohttp
+    # 3.14.5 читается deprecated alias и в проде встаёт DeprecationWarning.
+    struct_status = bot._exc_struct_status(exc)
+    if name == "APIError" and (type(exc).__module__ or "").startswith("google.genai"):
+        # Круг 23 (панель W-B, критики Y1/Y2): строковый code genai отдаёт вместо статуса,
+        # когда статус falsy, поэтому без числа остаётся только имя класса.
+        return f"{name} HTTP {struct_status}" if struct_status else name
+    if struct_status is not None:
+        return f"{name} HTTP {struct_status}"
+    try:
+        detail = str(exc).strip()
+    except BaseException:
+        detail = ""
+    # Круг 25 (F7): у исключения без аргументов двоеточие повисало в конце строки лога.
+    text = f"{name}: {detail}" if detail else name
     if bot.BOT_TOKEN:
         text = text.replace(bot.BOT_TOKEN, "<TOKEN>")
     return text[:300]

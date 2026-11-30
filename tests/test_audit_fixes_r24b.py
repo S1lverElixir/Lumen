@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import aiohttp
 import bot
 import lumen_media_flow
+import lumen_transport_calls as ltc
 import pytest
 import yarl
 from multidict import CIMultiDict
@@ -122,3 +123,37 @@ def test_media_log_sites_do_not_pass_bare_exception():
     assert "(cmd_draw): %s\", exc)" not in commands
     assert 'retry_msg = str(exc)' not in media
     assert 'exc_str = str(last_exc)' not in media
+
+
+# ── Круг 25, пакет C: структурный статус => имя класса + число, без текста узла ──────────
+def test_tg_log_text_clamps_provider_wrapper():
+    import bot as _bot
+
+    exc = _bot.MunitoAPIError("provider says: ЧУЖОЙ-ТЕКСТ-31", status_code=400, payload={})
+    assert ltc._tg_log_text(exc) == "MunitoAPIError HTTP 400"
+
+
+def test_tg_log_text_clamps_client_response_error_without_file_token():
+    out = ltc._tg_log_text(_cdn_error())
+    assert out == "ClientResponseError HTTP 403"
+    assert "SECRET-FILE-TOKEN" not in out
+
+
+def test_tg_log_text_keeps_text_for_our_own_errors():
+    # Без структурного статуса текст нужен оператору (сбой линка, таймаут, битый прокси).
+    assert ltc._tg_log_text(ValueError("нужный оператору текст")) == "ValueError: нужный оператору текст"
+
+
+def test_tg_log_text_has_no_dangling_colon():
+    out = ltc._tg_log_text(TimeoutError())
+    assert out == "TimeoutError"
+    assert not out.endswith(":")
+
+
+def test_routes_provider_status_is_structured_only():
+    # Поведение покрыто test_exc_struct_status_*; здесь держим сам выбор seams на живом
+    # сайте фолбэка, где число из текста провайдера раньше печаталось как HTTP-статус.
+    with open(REPO / "lumen_routes.py", encoding="utf-8") as fh:
+        src = fh.read()
+    assert "_exc_status = bot._exc_struct_status(exc)" in src
+    assert "_exc_status = bot._exception_http_status(exc)" not in src
