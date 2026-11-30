@@ -13,10 +13,11 @@ import socket
 import tempfile
 
 # Test configuration is authoritative, never inherited from the owner's shell or .env.
-# Путь к логу обязан быть уникальным на процесс: bot.py открывает RotatingFileHandler, и два
-# параллельных pytest (основной гейт во время волн ревью пишут в один и тот же файл) мешают друг
-# другу — ротация одного запуска обрезает лог другого, и тесты, читающие LOG_FILE_PATH или
-# caplog-записи файла, краснеют без дефекта в боевом коде (круг 17, замер 201 теста).
+# Путь к логу уникален на процесс: bot.py открывает RotatingFileHandler на BOT_LOG_PATH, а
+# test_bot_commands.py между тестами сохраняет и восстанавливает именно этот файл; при параллельных
+# pytest (основной гейт и панели ревью) два процесса делили один ротируемый файл. Диагноз
+# «красные тесты круга 17 из-за этого» не подтвердился: два одновременных прогона по 857 тестов на
+# старом общем пути зелёные (замер 30.11.2026), поэтому здесь только изоляция, а не фикс дефекта.
 _TEST_LOG_PATH = os.path.join(tempfile.gettempdir(), f"lumen_test_bot_{os.getpid()}.log")
 os.environ["BOT_LOG_PATH"] = _TEST_LOG_PATH
 
