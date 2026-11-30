@@ -46,7 +46,7 @@ When a search snippet is not enough, the bot can read the page itself through a 
 - **Claude-style live status.** In private and group chats search, media and link requests show a sparkle timeline ("Searching the web: <the query the model wrote>", found sources, a thinking timer) and finish with a collapsed "Thought for N seconds" block; simple answers no longer keep a final activity line. Private answers are plain messages, without Telegram reply quotes.
 - **Defenses against prompt injection and identity leaks.** A deterministic input filter plus output scrubbers keep the bot from revealing which model or provider actually answered.
 - **TikTok downloads** (usually without watermarks; a watermarked copy is the last resort): video, slideshows (including "live" photo slides), and original sound.
-- **Image generation** through Cloudflare Workers AI (FLUX.2-klein-4b), with Pollinations.ai as the fallback. Both are free tiers; every request carries a random seed and the safety filter on. The request is rewritten into a finished frame description before it leaves, so a short phrase is enough. Edits work on an attached or replied photo (two at once for «совмести это с этим»), «ещё вариант» and «сделай 3 варианта» give a series, the aspect ratio comes from plain words (16:9, «vertical», «poster», «phone wallpaper»), and «верни предыдущий вариант» undoes to the earlier picture without spending another slot.
+- **Image generation** through Cloudflare Workers AI (FLUX.2-klein-4b), with Pollinations.ai as the fallback. Both are free tiers; every request carries a random seed and the safety filter on. The request is rewritten into a finished frame description before it leaves, so a short phrase is enough. Edits work on an attached or replied photo (two at once when the message points at both), «ещё вариант» and «сделай 3 варианта» give a series, the aspect ratio comes from plain words (16:9, «vertical format», «poster», «phone wallpaper»), and «верни предыдущий вариант» undoes to the earlier picture without spending another slot.
 - **Text-to-speech** through Gemini TTS.
 - `/draw` and `/tts` also work as plain phrases at the start of a message ("draw a cat," "read this out loud"), no slash required.
 - **Clarifying buttons** for short taste requests without details ("посоветуй фильм" → genre buttons instead of a guess).
@@ -134,7 +134,7 @@ More owner-only commands stay out of the menu on purpose, since they surface int
 | `/ban <ID>` / `/unban <ID>` (or as a reply) | bot owner, DMs only | Block/unblock a user by Telegram ID. Banned users are fully ignored: no answers, no group context, no limit counters. Survives restarts. |
 | `/banlist` | bot owner, DMs only | Shows banned user IDs. |
 
-The bot keeps one chronological chat memory of up to 200 messages (group background, messages addressed to it and its answers, with author and time); older messages are folded into a long-term summary. Photos are kept as Telegram references, and up to two recent photos are attached as context. `/reset` (group admins/owner) clears the memory and its summary.
+The bot keeps one chronological chat memory of up to 200 messages (group background, messages addressed to it and its answers, with author and time); older messages are folded into a long-term summary. Photos are kept as Telegram references, and up to two recent photos are attached as context (four when the message itself references a photo). `/reset` (group admins/owner) clears the memory and its summary.
 
 ## Testing
 
