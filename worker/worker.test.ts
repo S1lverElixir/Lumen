@@ -12,6 +12,7 @@ import {
   isPrivateAddress,
   PROXY_AUTH_HEADER,
   resolveReadTarget,
+  resolveViaDoh,
   resolveTarget,
   warnOnTruncation,
 } from "./worker.ts";
@@ -339,4 +340,31 @@ test("/fetch: редирект отменяет непрочитанное те�
   );
   assert.equal(resp.status, 502);
   assert.ok(cancelled, "R6-03: отказ на 3xx обязан отменить тело апстрима");
+});
+
+test("DoH: отказной ответ резолвера отменяет непрочитанное тело", async () => {
+  // Круг 30 (панель P3 + критики): при !resp.ok тело не читалось вовсе.
+  let cancelled = false;
+  const stream = new ReadableStream({
+    cancel() { cancelled = true; },
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(stream, { status: 500 })) as typeof fetch;
+  try {
+    assert.deepEqual(await resolveViaDoh("example.com", "A"), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.ok(cancelled, "отказ DoH обязан отменить тело апстрима");
+});
+
+test("/fetch: 304 без тела тоже даёт 502", async () => {
+  // Круг 30: if-none-match проходит форвард-заголовки, источник отвечает 304 с null-телом,
+  // поэтому optional chaining в отмене тела обязателен.
+  const fakeFetch = (async () => new Response(null, { status: 304 })) as typeof fetch;
+  const resp = await handleRequest(
+    new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
+    fakeFetch, SECRET,
+  );
+  assert.equal(resp.status, 502);
 });

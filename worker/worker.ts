@@ -220,7 +220,13 @@ export async function resolveViaDoh(host: string, type: "A" | "AAAA"): Promise<s
     `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,
     { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(3_000) },
   );
-  if (!resp.ok) return [];
+  if (!resp.ok) {
+    // Тело здесь не читают, но воркер держал бы сокет до конца вызова (круг 30).
+    // cancel() на уже сброшенном теле бросает - вызывающий resolveReadTarget глотает
+    // исключение резолвера, итог для клиента тот же 502.
+    await resp.body?.cancel();
+    return [];
+  }
   const data = await resp.json() as { Answer?: Array<{ type: number; data: string }> };
   const wanted = type === "A" ? 1 : 28;
   return (data.Answer ?? []).filter((a) => a.type === wanted).map((a) => a.data);
