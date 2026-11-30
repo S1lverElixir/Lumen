@@ -3995,3 +3995,111 @@ def test_cloudflare_error_status_is_structural_not_text():
         raise AssertionError("ожидался ImageBudgetExhaustedError")
     except li.ImageBudgetExhaustedError as exc:
         assert bot._exception_http_status(exc) == 429
+
+
+# -- Круг 20 (панель покрытия r20T): два закрытых фикса круга 18 без регрессии --
+# Замер панели: откат чтения счётчиков в lumen_commands.py (круг 18, панель Q) и удаление
+# max(0, ...) в lumen_quotas._daily_field оставляют весь гейт зелёным. Ниже — тесты, которые
+# красные ровно на этих двух мутациях.
+
+def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
+    # Круг 18 (панель Q): advisory-проверка серии читала peek голым int(...), а int(float("inf"))
+    # бросает OverflowError, которого в except-кортеже не было, — падал весь входящий апдейт,
+    # а не только отказ по картинкам. Мусор обязан читаться нулём: «не блокировать», как и раньше.
+    import lumen_commands
+
+    uid, chat_id = 777531, 999931
+    incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12401)
+    monkeypatch.setattr(bot, "_image_budget_exhausted", lambda: False)
+    monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 5)
+    monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 30)
+    try:
+        bucket = bot.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
+        bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": 0, "draw": float("inf"), "bonus": 0}
+        assert lumen_commands._draw_series_refusal_certain(incoming) is False
+        # Тот же peek в минусе: читается нулём, исключения нет.
+        bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
+        assert lumen_commands._draw_series_refusal_certain(incoming) is False
+        # Настоящий расход clamp прятать не вправе (мутант «всегда 0» здесь краснеет).
+        bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 5, "bonus": 0}
+        assert lumen_commands._draw_series_refusal_certain(incoming) is True
+    finally:
+        _daily_cleanup(uid, chat_id, saved_day)
+
+
+def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
+    # Круг 18 (панель Q), вторая точка: в отказной ветке /tts счётчик читался тем же голым int().
+    # Infinity ронял озвучку целиком, а -9999 при узком лимите выглядел как «место есть» и уходил
+    # в синтез вместо отказа. Ожидание: один ответ в чат, ни одного отправленного голоса.
+    import lumen_chat_state as lcs
+
+    uid, chat_id = 777532, 999932
+    incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12402)
+    # Резерв уже отказал — дальше идёт та самая ветка с peek; без этой заглушки тест проверял бы
+    # не читателя счётчиков, а арифметику резерва.
+    fake_bot, notices = _tts_script(monkeypatch, ["ok", "ok"], 2)
+    monkeypatch.setattr(bot, "_reserve_user_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 30)
+    monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 1)
+    monkeypatch.setattr(lcs, "_quota_load_failed", False, raising=False)
+
+    def fake_t(chat_id_, key, **kw):
+        return f"<{key}>"
+
+    monkeypatch.setattr(bot, "_t", fake_t)
+    monkeypatch.setattr(bot, "_model_error_text", lambda kind, lang: "<fallback>")
+    try:
+        bucket = bot.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
+        bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": float("inf"), "draw": 0, "bonus": 0}
+        asyncio.run(bot.inline_tts(incoming, "text"))
+        assert notices == ["<user_daily_tts>"], notices
+        assert fake_bot.calls == 0
+        notices[:] = []
+        bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
+        asyncio.run(bot.inline_tts(incoming, "text"))
+        # Отрицательный остаток = исчерпанный, а не «бесконечный запас попыток».
+        assert notices == ["<user_daily_tts>"], notices
+        assert fake_bot.calls == 0
+    finally:
+        _daily_cleanup(uid, chat_id, saved_day)
+
+
+def test_daily_field_negative_counter_is_zero():
+    # Круг 18 (панель Q), сам clamp в _daily_field. Тест круга 18 идёт через _reserve_user_daily,
+    # где запись сначала нормализует _user_daily_entry, поэтому удаление max(0, ...) гейт не
+    # краснит — здесь clamp закрепляется напрямую, без нормализации на входе.
+    assert lq._daily_field({"tts": -9999}, "tts") == 0
+    assert lq._daily_field({"draw": -2.7}, "draw") == 0
+    assert lq._daily_field({"total": -9999}, "total") == 0
+    # Обратная сторона: clamp не обязан прятать настоящий расход и не должен бросать —
+    # OverflowError от Infinity и мусорное поле читаются нулём.
+    assert lq._daily_field({"total": 3}, "total") == 3
+    assert lq._daily_field({"gemini": float("inf")}, "gemini") == 0
+    assert lq._daily_field({"total": "три"}, "total") == 0
+    assert lq._daily_field(None, "total") == 0
+
+
+def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
+    # Круг 18 (панель Q) через живой peek: без clamp в _daily_field проверка резерва
+    # (-9999 + 2 > 1) читается как «место есть», и человек получает тысячи лишних попыток плюс
+    # списание квоты за озвучку, которую узкий лимит уже закрыл.
+    import lumen_chat_state as lcs
+
+    uid = 999888703
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    monkeypatch.setattr(lcs, "_quota_load_failed", False, raising=False)
+    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
+    monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 1)
+    monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 1)
+    bucket = bot.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
+    bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
+    assert bot._reserve_user_daily(uid, total=2, tts=2) is None
+    # Отказ не создаёт и не нормализует запись (инвариант peek).
+    assert lq._user_daily_peek(uid)["total"] == -9999
+    assert bot._reserve_user_daily(uid, draw=2) is None
+    assert lq._user_daily_peek(uid)["draw"] == -9999
+    # Чистая запись при том же лимите: один слот выдаётся, два — нет.
+    bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
+    assert bot._reserve_user_daily(uid, total=2, tts=2) is None
+    assert bot._reserve_user_daily(uid, total=1, tts=1) is not None
