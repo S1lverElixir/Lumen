@@ -451,3 +451,25 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
         123, "media_too_big", limit_mb=20
     )
     bot.inline_draw.assert_not_awaited()
+
+
+def test_guest_refusal_leaves_no_chat_state_record(monkeypatch):
+    # Круг 30 (панель X + критики): заголовок inline-ответа брался через _t, и
+    # гостевой отказ создавал запись чата вместо того, чтобы остаться без следа.
+    import lumen_chat_state as cs
+    import lumen_message_core as core
+
+    async def fake_api(method, payload=None, **kwargs):
+        return {"ok": True}
+
+    monkeypatch.setattr(bot, "telegram_api_call", fake_api)
+    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
+    monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 991)
+
+    chat_id = 99111777301
+    assert chat_id not in cs.chat_state
+    guest = SimpleNamespace(chat=SimpleNamespace(id=chat_id, type="private"),
+                            guest_query_id="g30")
+    assert asyncio.run(core._reject_rate_limited_message(guest)) is True
+    assert chat_id not in cs.chat_state, "отказ гостю создал запись чата"
+    assert chat_id not in cs._dirty_chat_ids, "отказ гостю пометил индекс грязным"

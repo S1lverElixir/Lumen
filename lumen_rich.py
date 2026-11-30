@@ -55,7 +55,10 @@ async def _answer_guest_text(message: Message, text: str) -> None:
     payload = _truncate_html_to_fit(text, bot.TG_MAX_LEN)
     res_id = hashlib.sha1(payload.encode("utf-8", errors="ignore")).hexdigest()[:32]
     res_art = InlineQueryResultArticle(
-        id=res_id, title=bot._t(message.chat.id, "inline_answer_title"),
+        # Круг 30 (панель X): язык берётся через _t_no_create - обычный _t дёргает
+        # get_state и создаёт запись чата, то есть отказ гостю возвращал ровно тот
+        # мусорный индекс, против которого и введён _t_no_create.
+        id=res_id, title=bot._t_no_create(message.chat.id, "inline_answer_title"),
         input_message_content=InputTextMessageContent(message_text=payload, parse_mode="HTML",
                                                        link_preview_options=NO_LINK_PREVIEW),
     )
