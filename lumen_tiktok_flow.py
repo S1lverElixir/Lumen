@@ -285,15 +285,20 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # Slashes and control characters from someone else's title → "_" (AUD-E-005),
          # otherwise the multipart filename is corrupted.
          safe_title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", cleaned_title[:60]).strip() or "track"
+         # Круг 27 (панель C, находка C-4): у Telegram жёсткие лимиты подписи аудио -
+         # title 128 символов, performer 64. aiogram их не проверяет, запрос уходит целиком
+         # и Telegram отвечает 400 -> _tg_call возвращает None -> трек молча не доходит.
+         send_title = cleaned_title[:128]
+         send_performer = performer_name[:64] if performer_name else performer_name
          # Via _tg_call: breaker gate, timeout and RetryAfter instead of direct send_audio.
          # None instead of an exception: the rest of the logic is the same as it was in except.
          sent_audio = await bot._tg_call(
               bot.bot.send_audio,
               chat_id=message.chat.id,
               audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
-              title=cleaned_title,
-              performer=performer_name,
-              duration=music_duration if music_duration > 0 else None,
+              title=send_title,
+              performer=send_performer,
+              duration=music_duration if 0 < music_duration <= 3600 else None,
               thumbnail=thumbnail_file,
               reply_to_message_id=message.message_id,
               call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
@@ -310,9 +315,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    bot.bot.send_audio,
                    chat_id=message.chat.id,
                    audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
-                   title=cleaned_title,
-                   performer=performer_name,
-                   duration=music_duration if music_duration > 0 else None,
+                   title=send_title,
+                   performer=send_performer,
+                   duration=music_duration if 0 < music_duration <= 3600 else None,
                    reply_to_message_id=message.message_id,
                    call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
                    retries=0,

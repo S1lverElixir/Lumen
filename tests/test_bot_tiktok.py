@@ -2931,3 +2931,39 @@ def _dns_public_by_default(monkeypatch):
     (audit 17.11.2026, F-177). The user-visible hostname stays
     unchanged."""
     monkeypatch.setattr(socket, "getaddrinfo", _fake_public_dns)
+
+
+def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
+    # Круг 27 (панель C, находка C-4): Telegram отвергает title длиннее 128, performer
+    # длиннее 64 и duration больше 3600 - запрос возвращает None, и пользователь не
+    # получает трек вообще (в логе только warning без причины).
+    incoming = _FakeIncomingMessage(999611)
+    incoming.message_id = 12345
+    incoming.from_user = SimpleNamespace(language_code="ru")
+    media_data = {
+        "music": "https://example.com/sound.mp3",
+        "music_info": {"title": "T" * 300, "author": "A" * 200, "cover": ""},
+        "author": {"nickname": "N", "unique_id": "n"},
+    }
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        return b"fake-bytes"
+
+    async def fake_probe(path):
+        return 99999
+
+    fake_bot = _FakeAudioBot()
+    original = (bot._download_url_bin, bot._write_mp3_tags, bot.bot, bot._probe_audio_duration)
+    bot._download_url_bin = fake_download
+    bot._write_mp3_tags = lambda *a, **k: None
+    bot.bot = fake_bot
+    bot._probe_audio_duration = fake_probe
+    try:
+        asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "N", {}))
+    finally:
+        (bot._download_url_bin, bot._write_mp3_tags, bot.bot,
+         bot._probe_audio_duration) = original
+    assert fake_bot.sent_audio is not None, "track never reached send_audio"
+    assert len(fake_bot.sent_audio["title"]) <= 128, len(fake_bot.sent_audio["title"])
+    assert len(fake_bot.sent_audio["performer"]) <= 64, len(fake_bot.sent_audio["performer"])
+    assert fake_bot.sent_audio["duration"] is None, fake_bot.sent_audio["duration"]
