@@ -627,6 +627,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
     try:
         async with session.post(url, json=pruned, timeout=timeout) as resp:
             data = await resp.json(content_type=None)
+            http_status = resp.status
     except Exception as exc:
         try:
             exc_str = str(exc) or repr(exc) or type(exc).__name__
@@ -646,11 +647,16 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         # The proxy completed the round trip and returned valid JSON. Telegram's "ok: false"
         # is an API-level rejection, not a proxy-link failure, so count the breaker as success.
         bot._tg_proxy_breaker.note_success()
-        # Text gets only the code and description, not the entire response dictionary.
-        if isinstance(data, dict):
-            detail = f"{data.get('error_code', '?')} {data.get('description', '')}".strip()
-        else:
-            detail = repr(data)[:300]
-        raise RuntimeError(f"Telegram API {method} failed: {detail}")
+        # Круг 19 (панель X1): description — произвольный текст узла (текст чужого сообщения,
+        # имя группы, URL-кодированный осколок токена), а вызывающие места печатают str(exc)
+        # в warning. В тексте остаётся только method, HTTP-статус и числовой error_code:
+        # 400/403/429 различимы для отладки старта, текст узла не уходит ни в файл, ни в stdout.
+        code = data.get("error_code") if isinstance(data, dict) else None
+        # bool — подкласс int: True как error_code невалиден и в лог не попадёт.
+        code_text = str(code) if isinstance(code, int) and not isinstance(code, bool) else "?"
+        raise RuntimeError(
+            f"Telegram API {method} failed: HTTP {http_status}, error_code={code_text} "
+            "(описание узла скрыто: может содержать текст чужого сообщения/осколок токена)"
+        )
     bot._tg_proxy_breaker.note_success()
     return data["result"]
