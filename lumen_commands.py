@@ -1394,6 +1394,7 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     # the old order (summary before refusal), while a false “yes” rolls back only
     # retelling that inline_draw will build itself when the skip value is set.
     import bot
+    import lumen_quotas as lq
     uid = bot._user_key_for_message(message)
     if uid is None or bot._is_owner(uid):
         return False
@@ -1403,11 +1404,10 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     if entry is None:
         # No entry — fallback will create a zero one; refusal is not guaranteed.
         return False
-    try:
-        used_draw = int(entry.get("draw") or 0)
-        used_total = int(entry.get("total") or 0)
-    except (TypeError, ValueError):
-        return False
+    # Круг 18 (панель Q): мусорный счётчик читается нулём — как и раньше это значит «не блокировать»,
+    # но Infinity больше не бросает OverflowError из advisory-проверки серии.
+    used_draw = lq._daily_field(entry, "draw")
+    used_total = lq._daily_field(entry, "total")
     return (used_draw >= bot._user_daily_limit(uid, "draw", entry)
             or used_total >= bot._user_daily_limit(uid, "total", entry))
 
@@ -1876,6 +1876,7 @@ def _refund_tts_left(uid, reservation, keep: int) -> None:
 
 async def inline_tts(message: Message, text: str) -> None:
     import bot
+    import lumen_quotas as lq
     chunks = _split_tts_chunks(text, bot.TTS_MAX_CHARS)
     if not chunks:
         return
@@ -1903,11 +1904,10 @@ async def inline_tts(message: Message, text: str) -> None:
             )
             return
         _tts_entry = bot._user_daily_peek(uid)
-        try:
-            _tts_over_total = int((_tts_entry or {}).get("total") or 0) + len(chunks) > bot._user_daily_limit(uid, "total", _tts_entry)
-            _tts_over_tts = int((_tts_entry or {}).get("tts") or 0) + len(chunks) > bot._user_daily_limit(uid, "tts", _tts_entry)
-        except (TypeError, ValueError):
-            _tts_over_total = _tts_over_tts = False
+        # Круг 18 (панель Q): общий читатель счётчиков вместо int() с try/except — у Infinity
+        # int() бросает OverflowError, которого в кортеже не было, и отказ ронял /tts целиком.
+        _tts_over_total = lq._daily_field(_tts_entry, "total") + len(chunks) > bot._user_daily_limit(uid, "total", _tts_entry)
+        _tts_over_tts = lq._daily_field(_tts_entry, "tts") + len(chunks) > bot._user_daily_limit(uid, "tts", _tts_entry)
         if bot._user_daily_total_exhausted(uid, _tts_entry) or _tts_over_total:
             hours, mins = bot._user_daily_reset_in()
             # Daily /stats counter: a limit refusal means there will be no speech.

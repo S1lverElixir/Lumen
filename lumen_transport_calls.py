@@ -282,6 +282,16 @@ def _tg_log_text(exc: BaseException | None) -> str:
         # (круг 17, критик K3). Для диагностики узла достаточно имени класса и службы aiogram.
         msg = _tg_quiet_attr(exc, "message")
         return f"{name}: {msg}"[:300] if isinstance(msg, str) else name
+    if isinstance(exc, TelegramAPIError) and (
+        not isinstance(exc, TelegramNetworkError) or isinstance(exc, TelegramEntityTooLarge)
+    ):
+        # description из тела ответа aiogram кладёт в .message (check_response), и узел пишет в
+        # него что угодно: URL-кодированный кусок токена, название группы, текст сообщения
+        # (круг 18, панели U/X1). Имя класса уже кодирует статус (400/403/429/5xx), его хватает для
+        # опознания узла. TelegramNetworkError остаётся с текстом: его message собирает aiohttp из
+        # собственной ошибки соединения, а не из тела узла; TelegramEntityTooLarge, вопреки
+        # наследованию, приходит из check_response с description узла.
+        return name
     try:
         text = f"{name}: {exc}"
     except BaseException:
@@ -575,13 +585,21 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
                 # beyond the route budget (audit 10.2026). Retrying after the cap is still allowed.
                 wait = _tg_retry_after_sec(exc) or 0.5 * (attempt + 1)
                 await asyncio.sleep(min(wait, bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC))
-    if last_exc is not None and not unknown_outcome and "message is not modified" in _tg_failure_text(last_exc):
+    if (
+        last_exc is not None
+        and not unknown_outcome
+        and isinstance(last_exc, _TG_CLIENT_ERRORS)
+        and "message is not modified" in _tg_failure_text(last_exc)
+    ):
         # "message is not modified" is a valid API response (a semantic no-op), not a
         #     failure: count it as success, or repeated edit_text calls would inflate the counter.
         # unknown_outcome сильнее этой подсказки: тело ответа принадлежит узлу, и aiohttp вшивает
         # его байты в ClientPayloadError, поэтому фраза может появиться в заведомо неизвестном
         # исходе. Понизить unknown до None значило бы вернуть слот и повторно отправить принятое
         # медиа, а note_success обнулил бы счётчик битого узла (круг 16, критик 1).
+        # Круг 18 (панель U): настоящая «message is not modified» приходит 400-кой, поэтому фразу
+        # читаем только у клиентских ошибок из _TG_CLIENT_ERRORS: у 5xx тело тоже узла, и его
+        # байты не должны обнулять счётчик битого релея и понижать исход до definite None.
         bot._tg_proxy_breaker.note_success()
         return None
     if last_exc is not None and not failure_counted and _tg_proxy_garbage(last_exc):

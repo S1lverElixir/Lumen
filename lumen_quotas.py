@@ -158,7 +158,7 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
                 continue
             try:
                 bonus = int(entry.get("bonus") or 0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 # Garbage in bonus does not crash the daily reset; count it as zero.
                 bonus = 0
             if bonus > 0:
@@ -796,7 +796,7 @@ def _user_daily_entry_is_idle(value: Any) -> bool:
         try:
             if int(value.get(field) or 0) > 0:
                 return False
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return False
     return True
 
@@ -853,7 +853,7 @@ def _user_daily_entry(user_id: int | None) -> dict[str, Any]:
     for field in ("total", "gemini", "tts", "draw", "bonus"):
         try:
             entry[field] = max(0, int(entry.get(field) or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             entry[field] = 0
     return entry
 
@@ -870,12 +870,14 @@ def _user_daily_peek(user_id: int | None) -> dict[str, Any] | None:
 
 
 def _daily_field(entry: dict[str, Any] | None, field: str) -> int:
-    """Счётчик из снимка, который мог пережить битую запись. Как в трёх
-_user_daily_*_exhausted: не-число читается нулём, а не бросает из reserve/refund,
-куда peek вернулся без нормализации _user_daily_entry (круг 17, панель D)."""
+    """Счётчик из снимка, который мог пережить битую запись: не-число и отрицание читаются
+нулём. Бросать из reserve/refund нельзя — туда peek вернулся без нормализации
+_user_daily_entry (круг 17, панель D), а Infinity проходит через json.loads и ронял
+int() OverflowError'ом, и тот же самый отрицательный остаток выдавал лишние попытки
+(круг 18, панель Q)."""
     try:
-        return int((entry or {}).get(field) or 0)
-    except (TypeError, ValueError):
+        return max(0, int((entry or {}).get(field) or 0))
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -923,11 +925,7 @@ unlimited."""
         entry = _user_daily_peek(user_id)
     if entry is None:
         return False
-    try:
-        used = int(entry.get("total") or 0)
-    except (TypeError, ValueError):
-        used = 0
-    return used >= _user_daily_limit(user_id, "total", entry)
+    return _daily_field(entry, "total") >= _user_daily_limit(user_id, "total", entry)
 
 
 def _user_daily_gemini_exhausted(user_id: int | None, entry: dict[str, Any] | None = None) -> bool:
@@ -938,11 +936,7 @@ def _user_daily_gemini_exhausted(user_id: int | None, entry: dict[str, Any] | No
         entry = _user_daily_peek(user_id)
     if entry is None:
         return False
-    try:
-        used = int(entry.get("gemini") or 0)
-    except (TypeError, ValueError):
-        used = 0
-    return used >= _user_daily_limit(user_id, "gemini", entry)
+    return _daily_field(entry, "gemini") >= _user_daily_limit(user_id, "gemini", entry)
 
 
 def _user_daily_tts_exhausted(user_id: int | None, entry: dict[str, Any] | None = None) -> bool:
@@ -953,11 +947,7 @@ def _user_daily_tts_exhausted(user_id: int | None, entry: dict[str, Any] | None 
         entry = _user_daily_peek(user_id)
     if entry is None:
         return False
-    try:
-        used = int(entry.get("tts") or 0)
-    except (TypeError, ValueError):
-        used = 0
-    return used >= _user_daily_limit(user_id, "tts", entry)
+    return _daily_field(entry, "tts") >= _user_daily_limit(user_id, "tts", entry)
 
 
 def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool = False) -> None:
@@ -1049,11 +1039,11 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
         entry = _user_daily_entry(user_id)
     except _UserDailyCapacityError:
         return None
-    entry["total"] = int(entry.get("total") or 0) + total
+    entry["total"] = _daily_field(entry, "total") + total
     if tts:
-        entry["tts"] = used_tts + tts
+        entry["tts"] = _daily_field(entry, "tts") + tts
     if draw:
-        entry["draw"] = used_draw + draw
+        entry["draw"] = _daily_field(entry, "draw") + draw
     bot.mark_quota_dirty()
     return _UserDailyReservation(user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw)
 
