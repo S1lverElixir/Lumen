@@ -3623,3 +3623,18 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
     digit = asyncio.run(_gather_two(one))
     assert bot._tg_outcome_unknown(digit) is True
     assert br.consecutive_failures == 1
+
+
+def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
+    # Позитивный контроль: на реальном loopback-узле, принявшем POST и ответившем 200 +
+    # html-страницей «error 403», aiogram поднимает именно ClientDecodeError. Без разбора это
+    # выглядело бы как клиентская ошибка 403 -> definite None -> возврат слота и дубль медиа.
+    page = b"<html>nginx error 403 forbidden</html>"
+    crlf = (b"\r\n")
+    reply = (b"HTTP/1.1 200 OK" + crlf + b"Content-Type: text/html" + crlf
+             + b"Connection: close" + crlf + b"Content-Length: " + str(len(page)).encode()
+             + crlf + crlf + page)
+    st, br, res = _r16_wire(monkeypatch, reply, rst=False)
+    assert bot._tg_outcome_unknown(res) is True
+    assert st["posts"] == 1
+    assert br.consecutive_failures == 1

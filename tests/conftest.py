@@ -5,6 +5,7 @@ At module level, bot.py reads environment variables (BOT_TOKEN, GEMINI_API_KEY, 
 This needs no network and creates no real Bot()/genai.Client(); those are created only inside main(), which tests never call.
 """
 import asyncio
+import atexit
 import errno
 import ipaddress
 import os
@@ -12,7 +13,24 @@ import socket
 import tempfile
 
 # Test configuration is authoritative, never inherited from the owner's shell or .env.
-os.environ["BOT_LOG_PATH"] = os.path.join(tempfile.gettempdir(), "lumen_test_bot.log")
+# Путь к логу обязан быть уникальным на процесс: bot.py открывает RotatingFileHandler, и два
+# параллельных pytest (основной гейт во время волн ревью пишут в один и тот же файл) мешают друг
+# другу — ротация одного запуска обрезает лог другого, и тесты, читающие LOG_FILE_PATH или
+# caplog-записи файла, краснеют без дефекта в боевом коде (круг 17, замер 201 теста).
+_TEST_LOG_PATH = os.path.join(tempfile.gettempdir(), f"lumen_test_bot_{os.getpid()}.log")
+os.environ["BOT_LOG_PATH"] = _TEST_LOG_PATH
+
+
+def _remove_test_log() -> None:
+    # Ротация создаёт .1/.2/.3 — убираем всё, чтобы temp не рос от каждой волны ревью.
+    for suffix in ("", ".1", ".2", ".3"):
+        try:
+            os.unlink(_TEST_LOG_PATH + suffix)
+        except OSError:
+            pass
+
+
+atexit.register(_remove_test_log)
 os.environ["BOT_TOKEN"] = "test-token-not-real"
 os.environ["GEMINI_API_KEY"] = "test-key-not-real"
 os.environ["GROUP_WAKE_ENABLED"] = "1"
