@@ -456,7 +456,13 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout_sec),
         ) as probe:
-            async with probe.get(url, headers={PROXY_AUTH_HEADER: LUMEN_PROXY_SECRET}) as resp:
+            # Круг 29 (панель P3 + критики): aiohttp по умолчанию ходит за 302 и
+            # повторяет кастомные заголовки уже другому хосту - то есть отдаёт
+            # LUMEN_PROXY_SECRET туда, куда релея перенаправили. Для продакшена
+            # редирект аутентифицированного релея = узел недоступен
+            # (lumen_telegram_transport.py), поэтому и здесь no-redirect.
+            async with probe.get(url, headers={PROXY_AUTH_HEADER: LUMEN_PROXY_SECRET},
+                                 allow_redirects=False) as resp:
                 return resp.status == 200
     except Exception:
         return False

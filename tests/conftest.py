@@ -209,6 +209,7 @@ def _bot_global_state_guard():
     deleted_chat_ids_snapshot = set(_chat_state_module._deleted_chat_ids)
     created_during_outage_snapshot = set(_chat_state_module._created_during_outage)
     webhook_denied_snapshot = _admin_module._webhook_denied_count
+    webhook_denied_last_snapshot = _admin_module._webhook_denied_last_log
     yield
     _bot_module._media_semaphores.clear()
     _bot_module._media_semaphores.update(media_semaphores_snapshot)
@@ -219,6 +220,7 @@ def _bot_global_state_guard():
     _chat_state_module._created_during_outage.clear()
     _chat_state_module._created_during_outage.update(created_during_outage_snapshot)
     _admin_module._webhook_denied_count = webhook_denied_snapshot
+    _admin_module._webhook_denied_last_log = webhook_denied_last_snapshot
     _pace_module._edit_gate_ts.clear()
     _pace_module._edit_gate_ts.update(pace_gate_ts_snapshot)
     _pace_module._edit_gate_interval.clear()
