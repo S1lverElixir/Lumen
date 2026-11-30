@@ -610,7 +610,10 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
         log.debug("[state] Skip chat %s shutdown save: remote snapshot was never restored.", chat_id)
         return False
     try:
-        payload = json.dumps(_serialize_chat_state(state), ensure_ascii=False)
+        # Круг 19 (R-F2, критик B): тот же контракт, что у записи квоты. Dumps с NaN пишет
+        # литерал, который следующий load отвергает, и чат уходит в _chat_snapshot_unloaded
+        # до перезапуска. Отклонить запись дешевле, чем испортить снимок.
+        payload = json.dumps(_serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
         _order, generation = _reserve_state_write(chat_id)
         return _save_chat_payload(chat_id, payload, generation=generation, order=_order)
     except Exception as exc:
@@ -1324,7 +1327,7 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
         # and live state in to_thread could mutate between iterations (broken snapshot).
         try:
-            payload = json.dumps(bot._serialize_chat_state(state), ensure_ascii=False)
+            payload = json.dumps(bot._serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
         except Exception as exc:
             log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
             return False
@@ -1367,7 +1370,7 @@ def _save_chat_payload_locked(chat_id: int, payload: str) -> bool:
             if not isinstance(snapshot, dict):
                 raise ValueError("replacement snapshot is not an object")
             snapshot["replacement_generation"] = replacement_generation
-            payload = json.dumps(snapshot, ensure_ascii=False)
+            payload = json.dumps(snapshot, ensure_ascii=False, allow_nan=False)
         bot._storage_write_text(_chat_storage_key(chat_id), bot._chat_storage_path(chat_id), payload)
         _note_storage_write()
         return True

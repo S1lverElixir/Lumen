@@ -599,7 +599,8 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
         # медиа, а note_success обнулил бы счётчик битого узла (круг 16, критик 1).
         # Круг 18 (панель U): настоящая «message is not modified» приходит 400-кой, поэтому фразу
         # читаем только у клиентских ошибок из _TG_CLIENT_ERRORS: у 5xx тело тоже узла, и его
-        # байты не должны обнулять счётчик битого релея и понижать исход до definite None.
+        # байты не должны обнулять счётчик битого релея и глушить warning-строку о сбое.
+        # Для чистого 5xx исход и до гейда был None: мера круга 18 — счётчик и лог (круг 19, критик U2).
         bot._tg_proxy_breaker.note_success()
         return None
     if last_exc is not None and not failure_counted and _tg_proxy_garbage(last_exc):

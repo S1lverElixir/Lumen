@@ -16,6 +16,9 @@ from unittest.mock import MagicMock
 import pytest
 
 import bot
+import lumen_admin
+import lumen_chat_state as lcs
+import lumen_quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
 
 
@@ -3897,3 +3900,81 @@ def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
     assert reservation is not None
     entry = bucket[str(uid)]
     assert (entry["total"], entry["tts"], entry["draw"]) == (1, 1, 1)
+
+
+# ── Круг 19 (R-F2): не-числа в снимке хранилища ──────────────────────────────
+# Решающий голос: «бот сам пишет NaN в квоту» опровергнуто — писатели квоты уже с
+# allow_nan=False, а load отвергает литералы. Остаётся defense-in-depth: дампы снапшота
+# чата и int()/float() читатели. Достижимо внешней порчей хранилища (тяжесть низкая),
+# но падать или запирать фичу бот не должен.
+
+
+class _AdminReq:
+    headers = {}
+
+
+def test_chat_snapshot_writers_reject_non_finite(monkeypatch):
+    captured = []
+    monkeypatch.setattr(lcs, "_state_load_failed", False)
+    monkeypatch.setattr(bot, "_storage_write_text",
+                        lambda key, path, payload: captured.append(payload) or True)
+    assert lcs._save_chat_to_storage(777002, {"history": [], "last_drawn_at": float("nan"),
+                                              "last_activity": 0.0}) is False
+    assert captured == []
+    assert asyncio.run(lcs._save_chat_to_storage_limited(
+        777003, {"history": [], "last_activity": float("inf")})) is False
+    assert captured == []
+
+
+def test_stats_entry_survives_infinity(monkeypatch):
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    bot.GLOBAL_QUOTA["stats"] = {"messages_received": float("inf")}
+    assert lq._stats_entry()["messages_received"] == 0
+
+
+def test_image_usage_total_survives_infinity():
+    bot.GLOBAL_QUOTA["image"] = {"cf": {"used": float("inf"), "neurons": 1.0}}
+    assert lq._image_usage_total() == 0
+
+
+def test_image_neurons_total_infinity_falls_back_to_frames():
+    # Infinity не должен запирать картинки до полуночи, а NaN — прятать расход:
+    # оба идут в уже задокументированный подсчёт по числу кадров.
+    bot.GLOBAL_QUOTA["image"] = {"cf": {"used": 1, "neurons": float("inf")}}
+    assert lq._image_neurons_total() == pytest.approx(lq.IMAGE_UNIT_NEURONS)
+    bot.GLOBAL_QUOTA["image"] = {"cf": {"used": 2, "neurons": float("nan")}}
+    assert lq._image_neurons_total() == pytest.approx(2 * lq.IMAGE_UNIT_NEURONS)
+
+
+def test_record_quota_usage_survives_infinity(monkeypatch):
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    bot.GLOBAL_QUOTA["gemini"] = {"m1": {"used": float("inf"), "exhausted_at": None,
+                                         "cooldown_until": None}}
+    lq._record_quota_usage("gemini", "m1")
+    assert bot.GLOBAL_QUOTA["gemini"]["m1"]["used"] == 1
+
+
+def test_note_image_success_never_persists_non_finite(monkeypatch):
+    monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
+    bot.GLOBAL_QUOTA["image"] = {"cf": {"used": float("inf"), "neurons": float("inf")}}
+    lq._note_image_success("cf", units=1.0)
+    entry = bot.GLOBAL_QUOTA["image"]["cf"]
+    assert entry["used"] == 1
+    assert entry["neurons"] == pytest.approx(lq.IMAGE_UNIT_NEURONS)
+    # Заряженная запись обязана сериализоваться: иначе квота не сохраняется до полуночи.
+    json.dumps({"image": {"cf": entry}}, allow_nan=False)
+
+
+def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
+    # Штатная защита, а не краш: валидатор отвергает Infinity, резервы закрыты,
+    # /export_state просит ретрай, чтобы cron не закоммитил пустой снимок.
+    raw = json.dumps({"gemini": {}, "user_daily": {"1": {"total": 1}}, "stats": {}})
+    raw = raw.replace('"total": 1', '"total": Infinity')
+    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
+    assert lq.load_global_quota() is False
+    assert lcs._quota_load_failed is True
+    assert lq._reserve_user_daily(123456, total=1) is None
+    monkeypatch.setattr(lumen_admin, "_check_admin_key", lambda request: True)
+    monkeypatch.setattr(lcs, "_state_load_failed", False)
+    monkeypatch.setattr(bot, "_state_ready", True, raising=False)
+    assert asyncio.run(lumen_admin.export_state(_AdminReq())).status_code == 503
