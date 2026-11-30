@@ -352,3 +352,33 @@ def test_ca_particle_and_leading_noise_do_not_reach_prompt():
     # Промпт, осознанно начинающийся со скобки или цифры, остаётся как был.
     assert lumen_message_core._strip_trigger_content(
         "нарисуй 42 кота", "нарисуй", message) == "42 кота"
+
+
+def test_v2_restore_still_normalizes_roles(monkeypatch):
+    # Круг 26 (критики C8/C9): до правки нормализация вызывалась только для legacy_schema,
+    # и v2-снимок с ролью "model" уходил в провайдера как выдуманный ход пользователя.
+    import lumen_chat_state as cs
+
+    real = cs._normalize_legacy_history
+    produced: list[list[str]] = []
+
+    def spy(raw):
+        out = real(raw)
+        produced.append([entry["role"] for entry in out])
+        return out
+
+    monkeypatch.setattr(cs, "_normalize_legacy_history", spy)
+    monkeypatch.setattr(cs, "_validate_chat_snapshot", lambda *a, **kw: True, raising=False)
+    payload = {
+        "schema_version": 2,
+        "history": [
+            {"role": "user", "content": "вопрос", "media": [], "ts": 1.0},
+            {"role": "model", "content": "ответ бота", "media": [], "ts": 2.0},
+        ],
+    }
+    try:
+        cs._restore_single_chat(424242, payload)
+    except Exception as exc:  # noqa: BLE001 - нам важен сам факт вызова нормализации
+        if not produced:
+            raise AssertionError(f"restore died before normalizing: {exc!r}") from exc
+    assert produced == [["user", "assistant"]]

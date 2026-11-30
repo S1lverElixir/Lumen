@@ -744,8 +744,11 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
             if ctx_sender:
                 entry["sender"] = ctx_sender
             history.append(entry)
-    if legacy_schema:
-        history = _normalize_legacy_history(history)
+    # Круг 26 (критики C8/C9): роль "model" проходит валидатор v2
+    # (lumen_state_storage.py:280) и в сборщике payload читается как ход пользователя -
+    # провайдер получает выдуманную реплику. Нормализация идемпотентна для чистых
+    # записей, поэтому вызываем её для любой схемы, а не только для легаси v0/v1.
+    history = _normalize_legacy_history(history)
     raw_summary = s.get("memory_summary")
     summary = raw_summary.strip()[:8000] if isinstance(raw_summary, str) else ""
     raw_pending = s.get("memory_pending")
