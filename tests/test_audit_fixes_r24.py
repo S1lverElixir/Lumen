@@ -310,3 +310,31 @@ def test_validation_error_summary_reads_real_pydantic_error():
     summary = lumen_message_core._exc_for_log(caught.value)
     assert "ValidationError" in summary
     assert "count" in summary
+
+
+# ── Круг 26, пакет F: частица «-ка» и огромное целое в размере кандидата ────────────────
+def test_ca_particle_leaves_no_dangling_separator():
+    message = SimpleNamespace(reply_to_message=None)
+    # Круг 26 (панель P3): до правки здесь оставалось «-ка», «!» и «-то потом».
+    assert lumen_message_core._strip_trigger_content(
+        "нарисуй ка-ка", "нарисуй", message) == ""
+    assert lumen_message_core._strip_trigger_content(
+        "нарисуй ка!", "нарисуй", message) == ""
+    assert lumen_message_core._strip_trigger_content(
+        "нарисуй ка-то потом", "нарисуй", message) == "то потом"
+    assert lumen_message_core._strip_trigger_content(
+        "порисуй-ка, кота", "порисуй", message) == "кота"
+    assert lumen_message_core._strip_trigger_content(
+        "нарисуй -минимализм", "нарисуй", message) == "минимализм"
+
+
+def test_tiktok_huge_int_size_is_capped():
+    import lumen_tiktok
+
+    cands = lumen_tiktok._tiktok_video_candidates({
+        "play": "https://example.com/a.mp4", "size": 10 ** 400,
+    })
+    size = cands[0]["size"]
+    # Лог-аргумент «%.1f» на исходном числе падал OverflowError (lumen_tiktok_flow.py:621).
+    assert "%.1f" % (size / (1024 * 1024))
+    assert size <= 10 ** 12
