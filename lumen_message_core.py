@@ -950,7 +950,10 @@ def _strip_trigger_content(
     repetitions: "another version" replying to a text answer means text, not an image with
     that caption (review 10.11.2026).
     """
-    content = re.sub(r'^[:\s\-\,]+', '', clean_prompt[len(trigger):].strip()).strip()
+    # Круг 26 (критик C9): класс лидирующего мусора шире двоеточия и запятой - узел
+    # рисования одинаково плохо читает «!! кота» и «-- кота», а буквы, цифры и эмодзи
+    # в начале промпта этот класс не трогает.
+    content = re.sub(r'^[:\s\-,—–!?]+', '', clean_prompt[len(trigger):].strip()).strip()
     # Круг 23 (панель D1 + критики Y1/Y2): «порисуй-ка кота» резался по голому «порисуй»,
     # и частица оставалась в теле: на платный провайдер уходило «ка кота».
     # Круг 26 (панель P3): после среза частицы оставался висячий разделитель -
@@ -958,8 +961,9 @@ def _strip_trigger_content(
     # правке, и в озвучке. Режем разделители и частицу до неподвижной точки: каждая итерация
     # строго короче, зациклиться нельзя, форма «ка-ка» вычитается целиком.
     while True:
-        stripped = re.sub(r'^[:\s\-\,]+', '', content).strip()
-        stripped = re.sub(r'^ка\b[\s,]*', '', stripped, count=1).strip()
+        stripped = re.sub(r'^[:\s\-,—–!?]+', '', content).strip()
+        # Хвост после частицы тоже мусорный: «нарисуй ка. кота» и «нарисуй ка!! кота».
+        stripped = re.sub(r'^ка\b[\s,.:;!?—–-]*', '', stripped, count=1).strip()
         if stripped == content:
             break
         content = stripped

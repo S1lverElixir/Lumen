@@ -338,3 +338,17 @@ def test_tiktok_huge_int_size_is_capped():
     # Лог-аргумент «%.1f» на исходном числе падал OverflowError (lumen_tiktok_flow.py:621).
     assert "%.1f" % (size / (1024 * 1024))
     assert size <= 10 ** 12
+
+
+def test_ca_particle_and_leading_noise_do_not_reach_prompt():
+    # Круг 26 (критик C9): до расширения класса «рисуй-ка!! кота» уезжало как «!! кота».
+    message = SimpleNamespace(reply_to_message=None)
+    assert lumen_message_core._strip_trigger_content(
+        "рисуй-ка!! кота", "рисуй", message) == "кота"
+    assert lumen_message_core._strip_trigger_content(
+        "нарисуй ка: кота", "нарисуй", message) == "кота"
+    assert lumen_message_core._strip_trigger_content(
+        "изобрази -! кота", "изобрази", message) == "кота"
+    # Промпт, осознанно начинающийся со скобки или цифры, остаётся как был.
+    assert lumen_message_core._strip_trigger_content(
+        "нарисуй 42 кота", "нарисуй", message) == "42 кота"
