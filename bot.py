@@ -2289,9 +2289,12 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             _profile_res = await _tg_call(getattr(bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not _tg_outcome_unknown(_profile_res)
         except Exception as exc:
+            # str(exc) здесь — единственный путь, где текст узла мог бы попасть в лог
+            # в обход _tg_log_text: _tg_call не бросает, а возвращает None/_TG_UNKNOWN,
+            # поэтому это страховка, а не правка активной утечки (круг 20).
             log.warning(
                 "[webhook] %s failed (%s): %s",
-                method_name, kwargs.get("language_code", DEFAULT_LANG), exc,
+                method_name, kwargs.get("language_code", DEFAULT_LANG), type(exc).__name__,
             )
             ok = False
         if not ok:

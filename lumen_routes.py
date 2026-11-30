@@ -275,13 +275,23 @@ async def _chat_completion_chain(
             # 429 goes into cooldown, like streaming above: Munito has windowed limits
             # (200 requests per 30-second window), and a daily quota that was worth
             # keep it closed until morning; it has none.
+            exc_class = exc.__class__.__name__
+            kind = "other"
+            status = None
             try:
-                _txt = bot._error_text(exc).strip() or exc.__class__.__name__
-                if bot._classify_model_error(bot._error_status(exc, _txt), _txt) == "rate_limit":
+                _txt = bot._error_text(exc).strip() or exc_class
+                status = bot._error_status(exc, _txt)
+                kind = bot._classify_model_error(status, _txt)
+                if kind == "rate_limit":
                     bot._mark_rate_limited(provider, model_trial)
             except Exception:
                 pass
-            log.warning("[%s] Model %s failed: %s. Switching to next candidate...", label, model_trial, str(last_exc) or last_exc.__class__.__name__)
+            # Логи — публикация (AGENTS.md): str() у google-genai APIError равен
+            # "429 RESOURCE_EXHAUSTED. {тело ответа провайдера}", и в публичный stdout
+            # Space попадали эхо промпта и чужие ключи (круг 20). В строке остаются только
+            # класс, HTTP-статус и род сбоя — тот же набор, что в gemini-ветке ниже.
+            reason = f"{kind}/{status}" if status else f"{kind}/{exc_class}"
+            log.warning("[%s] Model %s failed (%s). Switching to next candidate...", label, model_trial, reason)
 
     if last_exc:
         raise last_exc
