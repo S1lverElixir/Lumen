@@ -824,12 +824,14 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
                 if isinstance(part, str):
                     chunks.append(part)
                 elif isinstance(part, dict):
-                    value = part.get("text") or part.get("data")
+                    value = part.get("text")
                     if isinstance(value, str):
                         chunks.append(value)
             text = "".join(chunks).strip()
-        if "content" in entry or not has_text_field:
-            entry["content"] = text
+        # Круг 28 (панель B2 + критик V1): запись {"role", "text"} принимается
+        # контрактом, но строители контекста читают только content - без этого
+        # присваивания восстановленная реплика исчезала из контекста молча.
+        entry["content"] = text
         if "text" in entry:
             entry["text"] = text
         if needs_media:
