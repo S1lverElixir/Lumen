@@ -2613,3 +2613,35 @@ def test_stop_callback_stops_only_for_the_author(monkeypatch):
     finally:
         bot._end_stream_stop_scope(77)
         bot._STREAM_STOPS.clear()
+
+
+def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
+    # Круг 30 (панель Y + критики): отмена, пришедшая внутрь await _remember_turn,
+    # попадала в ветку CancelledError уже с записанной парой реплик и дописывала
+    # её второй раз, помечая полный ответ прерванным.
+    chat_id = 999328
+    fake_stream = _fake_gemini_stream(["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."])
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content_stream = fake_stream
+    incoming = _FakeIncomingMessage(chat_id)
+
+    async def cancelled_trim(history, state):
+        raise asyncio.CancelledError
+
+    original_client = bot.client
+    bot.client = fake_client
+    monkeypatch.setattr(bot, "_trim_history", cancelled_trim)
+    try:
+        try:
+            asyncio.run(bot._try_gemini_streaming(
+                chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
+        except asyncio.CancelledError:
+            pass
+        hist = bot.chat_state[chat_id]["history"]
+        roles = [entry["role"] for entry in hist]
+        assert roles.count("user") == 1, hist
+        assert roles.count("assistant") == 1, hist
+        assert bot.chat_state[chat_id].get("interrupted") is not True, hist
+    finally:
+        bot.client = original_client
+        bot.chat_state.pop(chat_id, None)

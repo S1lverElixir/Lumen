@@ -545,6 +545,9 @@ async def _run_streaming_reply(
     paint_task: asyncio.Future | None = None
     first_task = asyncio.ensure_future(piece_agen.__anext__())
     read_task: asyncio.Future | None = None
+    # Круг 30 (панель Y): ход записан синхронно внутри _remember_turn - после этого
+    # нельзя дописывать его заново в ветке отмены.
+    turn_committed = False
     try:
         if reuse_placeholder is not None:
             # Fallback model after an early stream failure: the same bubble,
@@ -757,6 +760,7 @@ async def _run_streaming_reply(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     final_answer, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                 )
+                turn_committed = True
                 await _remember_turn(state, history_text, user_text, final_answer, history_meta)
                 bot._record_quota_usage(provider, model_id)
                 return final_answer, None
@@ -814,6 +818,7 @@ async def _run_streaming_reply(
                             parse_mode=ParseMode.HTML, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                         )
                     final_answer = _history_safe_answer(full_text.strip())
+                    turn_committed = True
                     await _remember_turn(state, history_text, user_text, final_answer, history_meta)
                     bot._record_quota_usage(provider, model_id)
                     return final_answer, None
@@ -1144,18 +1149,23 @@ async def _run_streaming_reply(
         # после рестарта «продолжи» его отрицал. Пишем только синхронно — await
         # здесь прерывается повторной отменой, а снимок уходит финальным
         # _flush_state_now уже после дренажа задач.
-        state["interrupted"] = True
-        try:
-            lumen_memory.append_user_from_meta(
-                state,
-                _history_user_text(history_text if history_text is not None else user_text),
-                history_meta,
-            )
-            if not _is_empty_like(full_text):
-                state["stream_interrupted"] = True
-                lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()))
-        except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
-            pass
+        # Круг 30 (панель Y + критики): отмена, пришедшая внутрь await
+        # _remember_turn, попадала сюда уже с записанной парой реплик; повторный
+        # append дублил ход, а флаги помечали полный ответ прерванным, и «продолжи»
+        # перечитывал готовое.
+        if not turn_committed:
+            state["interrupted"] = True
+            try:
+                lumen_memory.append_user_from_meta(
+                    state,
+                    _history_user_text(history_text if history_text is not None else user_text),
+                    history_meta,
+                )
+                if not _is_empty_like(full_text):
+                    state["stream_interrupted"] = True
+                    lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()))
+            except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
+                pass
         bot.mark_state_dirty(chat_id)
         raise
     finally:
