@@ -157,3 +157,20 @@ def test_routes_provider_status_is_structured_only():
         src = fh.read()
     assert "_exc_status = bot._exc_struct_status(exc)" in src
     assert "_exc_status = bot._exception_http_status(exc)" not in src
+
+
+# ── Круг 26, пакет E: метка сохраняет паузу 429 и не берёт текст из атрибута ────────────
+def test_exc_struct_label_keeps_retry_after_number():
+    from aiogram.exceptions import TelegramRetryAfter
+
+    # retry_after - обязательный аргумент конструктора aiogram 3.34, а не производное поле.
+    exc = TelegramRetryAfter("sendMessage", "Too Much Traffic", 37)
+    out = bot._exc_struct_label(exc)
+    assert "TelegramRetryAfter" in out
+    assert "retry_after=37" in out
+
+
+def test_exc_struct_label_ignores_non_integer_retry_after():
+    exc = RuntimeError("Telegram API call failed: описание узла скрыто")
+    exc.retry_after = "ЧУЖОЙ-ТЕКСТ-13"
+    assert bot._exc_struct_label(exc) == "RuntimeError"
