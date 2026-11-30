@@ -1137,6 +1137,27 @@ async def _run_streaming_reply(
             state["interrupted"] = True
             state["stream_interrupted"] = True
             bot.mark_state_dirty(chat_id)
+    except asyncio.CancelledError:
+        # Круг 28 (панель F + критики F1/F2): жёсткая отмена задачи на graceful
+        # shutdown (bot._drain_inflight_tasks) миновала ветку Exception, и ход
+        # пропадал из истории целиком: человек видел половину ответа на экране, а
+        # после рестарта «продолжи» его отрицал. Пишем только синхронно — await
+        # здесь прерывается повторной отменой, а снимок уходит финальным
+        # _flush_state_now уже после дренажа задач.
+        state["interrupted"] = True
+        try:
+            lumen_memory.append_user_from_meta(
+                state,
+                _history_user_text(history_text if history_text is not None else user_text),
+                history_meta,
+            )
+            if not _is_empty_like(full_text):
+                state["stream_interrupted"] = True
+                lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()))
+        except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
+            pass
+        bot.mark_state_dirty(chat_id)
+        raise
     finally:
         if not keep_placeholder_live:
             bot._consume_stream_stop(chat_id)

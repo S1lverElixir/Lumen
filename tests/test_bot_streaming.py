@@ -2316,6 +2316,44 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
         bot.chat_state.pop(chat_id, None)
 
 
+def test_hard_cancel_keeps_the_partial_stream_turn():
+    # Круг 28 (панель F + критики F1/F2): отмена задачи при рестарте миновала
+    # ветку Exception, и ход исчезал из истории целиком.
+    chat_id = 999327
+    incoming = _FakeIncomingMessage(chat_id)
+    first_chunk = asyncio.Event()
+
+    async def pieces():
+        yield "Первый кусок текста. "
+        first_chunk.set()
+        await asyncio.Event().wait()
+
+    async def scenario():
+        task = asyncio.create_task(bot._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-cancel",
+            piece_agen=pieces(), deadline=time.monotonic() + 30,
+        ))
+        await asyncio.wait_for(first_chunk.wait(), 5)
+        await asyncio.sleep(0.3)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("cancellation did not propagate")
+
+    try:
+        asyncio.run(scenario())
+        hist = bot.chat_state[chat_id]["history"]
+        assert [entry["role"] for entry in hist] == ["user", "assistant"], hist
+        assert "Первый кусок текста." in hist[1]["content"], hist
+        assert bot.chat_state[chat_id]["interrupted"] is True
+        assert bot.chat_state[chat_id]["stream_interrupted"] is True
+    finally:
+        bot.chat_state.pop(chat_id, None)
+        bot._STREAM_STOPS.pop(chat_id, None)
+
+
 def test_stop_control_moves_below_each_continuation(monkeypatch):
     # A long answer creates continuation bubbles. Stop must remain the last
     # message, otherwise the new bubble pushes the button off-screen again.
