@@ -490,3 +490,18 @@ def test_cloudflare_moderation_flag_in_result_dict_at_odd_status_is_terminal(cf_
     payload = {"success": False, "result": {"error": "flagged by moderation"}}
     with pytest.raises(lumen_images.ImageModerationError):
         asyncio.run(cf_configured._cloudflare_image_result(500, None, payload))
+
+
+def test_retry_after_header_cannot_be_infinite_or_year_long():
+    # Заголовок провайдера без капа навсегда бронировал cooldown (float("inf"),
+    # HTTP-date на годы) и через Infinity в бэкапе валил /export_state.
+    class _R:
+        def __init__(self, headers):
+            self.headers = headers
+
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "inf"})) is None
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "1e999"})) is None
+    capped = lumen_images._retry_after_sec(_R({"Retry-After": "Wed, 01 Jan 3000 00:00:00 GMT"}))
+    assert capped == lumen_images._RETRY_AFTER_MAX_SEC
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "30"})) == 30.0
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "  "})) is None
