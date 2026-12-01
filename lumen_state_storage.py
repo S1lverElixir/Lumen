@@ -17,6 +17,7 @@ import os
 import re
 import urllib.parse
 import urllib.request as _urllib_request
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -84,7 +85,10 @@ def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> 
     # An external process could remove the chats/ directory; recreate it, or the
     # write fails.
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_suffix(".tmp")
+    # Уникальный tmp на запись: на shutdown синхронный финальный флаш мог писать
+    # в тот же .tmp, что и незавершённый to_thread периодического флаша, —
+    # перемешанный JSON валил загрузку состояния в _state_load_failed.
+    temp_path = path.with_name(f"{path.name}.tmp{uuid.uuid4().hex[:8]}")
     with open(temp_path, "w", encoding="utf-8") as f:
         f.write(text)
         # fsync before rename: otherwise a hard kill lost the latest snapshot even though the file

@@ -33,6 +33,15 @@ log = logging.getLogger("bot")
 # Space described all endpoints and their parameters for free (audit 26.09.2026).
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+
+@app.middleware("http")
+async def _no_store_middleware(request: Request, call_next) -> Any:
+    # These endpoints serve keys and chat histories, so no intermediary may cache them;
+    # before this, none of these responses carried Cache-Control at all (review 16.11.2026).
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
 def _check_bearer_token(request: Request, expected: str) -> bool:
     """Bearer header only: a secret in the URL appears in logs/history/Referer (CWE-598)."""
     auth_header = request.headers.get("Authorization", "")
@@ -44,14 +53,29 @@ def _check_admin_key(request: Request) -> bool:
     import bot
     return _check_bearer_token(request, bot.ADMIN_PANEL_KEY)
 
+_ADMIN_DENIED_LOG_INTERVAL_SEC = 60.0
+_admin_denied_count = 0
+# -1e9 rather than 0: on a fresh host monotonic() starts below 60, so the first burst
+# would stay silent for a minute — the same bug class as the webhook counter.
+_admin_denied_last_log = -1e9
+
+
 def _log_denied(request: Request, what: str) -> None:
     """An attempt without the correct key is visible in logs: previously, brute force against
     /admin_keys or /export_state left no trace, and the response was 200 with body
-    {"error": ...} (audit 26.09.2026)."""
+    {"error": ...} (audit 26.09.2026). Bursts collapse into one line per 60s: without
+    authentication, brute force would otherwise write a log line per request."""
+    global _admin_denied_count, _admin_denied_last_log
+    now = time.monotonic()
+    _admin_denied_count += 1
+    if now - _admin_denied_last_log < _ADMIN_DENIED_LOG_INTERVAL_SEC:
+        return
     log.warning(
-        '[admin] Denied %s: no valid Authorization: Bearer <key> from %s',
-        what, getattr(getattr(request, "client", None), "host", "?"),
+        '[admin] Denied %d request(s): no valid Authorization: Bearer <key> (last: %s from %s)',
+        _admin_denied_count, what, getattr(getattr(request, "client", None), "host", "?"),
     )
+    _admin_denied_count = 0
+    _admin_denied_last_log = now
 
 def _forbidden() -> JSONResponse:
     return JSONResponse(
@@ -63,7 +87,10 @@ def _redact_secret(value: str) -> str:
     """Fingerprint: the last characters for comparison across restarts; it cannot be used."""
     if not value:
         return "<empty>"
-    return "…" + value[-6:] if len(value) > 6 else "…" + value
+    if len(value) <= 6:
+        # Returning a short value whole is the secret itself, not a fingerprint.
+        return "<short>"
+    return "…" + value[-6:]
 
 def _check_bot_token_auth(request: Request) -> bool:
     """Like _check_admin_key, but the master secret is BOT_TOKEN; only for /admin_keys (otherwise circular)."""
@@ -463,8 +490,10 @@ async def export_state(request: Request) -> Any:
 
 
 @app.get("/devtrace")
-async def devtrace(request: Request, n: int = 200) -> Any:
+async def devtrace(request: Request, n: str = "200") -> Any:
     """Tail of the JSONL request/response trace for debugging; gated by ADMIN_PANEL_KEY."""
+    # n arrives as a str and is parsed below: FastAPI's int validation ran before the key
+    # check, so a bad n answered 422 without ever recording a denial (review 16.11.2026).
     if not _check_admin_key(request):
         _log_denied(request, "GET /devtrace")
         return _forbidden()

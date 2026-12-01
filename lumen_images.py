@@ -187,7 +187,9 @@ def _retry_after_sec(resp: aiohttp.ClientResponse) -> float | None:
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
-    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    # Same daily cap as the numeric branch: an HTTP-date years ahead would park the
+    # provider forever, and the header is not ours (review 16.11.2026).
+    return min(max(0.0, (when - datetime.now(timezone.utc)).total_seconds()), 86400.0)
 
 
 async def _read_capped_image(resp: aiohttp.ClientResponse) -> bytes | None:
