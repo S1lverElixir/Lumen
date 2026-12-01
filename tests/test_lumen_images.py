@@ -550,3 +550,20 @@ def test_cloudflare_moderation_flag_in_result_dict_at_odd_status_is_terminal(cf_
     payload = {"success": False, "result": {"error": "flagged by moderation"}}
     with pytest.raises(lumen_images.ImageModerationError):
         asyncio.run(cf_configured._cloudflare_image_result(500, None, payload))
+
+
+def test_retry_after_header_cannot_be_infinite_or_year_long():
+    # A provider header used to park a cooldown forever: float("inf"), a year-long
+    # HTTP-date, and Infinity in the snapshot breaking /export_state. Garbage numbers
+    # are capped at the daily bound, NaN means "no useful wait" rather than "no header",
+    # which would classify a 402 as an exhausted budget (review 16.11.2026, 17.11.2026).
+    class _R:
+        def __init__(self, headers):
+            self.headers = headers
+
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "inf"})) == 86400.0
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "1e999"})) == 86400.0
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "Wed, 01 Jan 3000 00:00:00 GMT"})) == 86400.0
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "nan"})) == 0.0
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "30"})) == 30.0
+    assert lumen_images._retry_after_sec(_R({"Retry-After": "  "})) is None

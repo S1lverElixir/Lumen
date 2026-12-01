@@ -292,12 +292,20 @@ def test_export_state_refuses_while_state_is_loading():
 
 def test_export_state_logs_denied_attempt(caplog):
     import logging
+    import lumen_admin
+    # Отказы логируются гроздьями раз в 60с: сбрасываем окно, иначе соседний
+    # тест уже израсходовал его и WARNING не выйдет.
+    lumen_admin._admin_denied_count = 0
+    # Окно уводим в прошлое монотонным паттерном: 0.0 на свежем хосте
+    # (monotonic() < 60) молча глушило бы первую гроздь — флак в CI.
+    lumen_admin._admin_denied_last_log = time.monotonic() - lumen_admin._ADMIN_DENIED_LOG_INTERVAL_SEC - 1.0
     original = bot.ADMIN_PANEL_KEY
     bot.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
             asyncio.run(bot.export_state(_FakeAdminRequest(headers={})))
-        assert any("[admin] Denied GET /export_state" in r.getMessage() for r in caplog.records)
+        # Формат гроздевой записи: Denied N request(s): ... (last: GET /export_state ...)
+        assert any("Denied" in r.getMessage() and "GET /export_state" in r.getMessage() for r in caplog.records)
     finally:
         bot.ADMIN_PANEL_KEY = original
 
@@ -556,7 +564,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
     original_secret = bot.WEBHOOK_SECRET
     original_bot_obj = bot.bot
     original_process = bot._process_raw_update
-    bot.WEBHOOK_SECRET = "real-webhook-secret"
+    bot.WEBHOOK_SECRET = _fake_webhook_secret()
     bot.bot = object()
     bot._inflight_tasks.clear()
     filler: set = set()
@@ -1473,3 +1481,14 @@ def test_export_state_refuses_after_failed_startup_load(flag):
         bot.ADMIN_PANEL_KEY = original_key
         lcs._state_load_failed = original_state
         lcs._quota_load_failed = original_quota
+
+
+def test_redact_secret_never_echoes_short_value():
+    # A short value returned whole is the secret itself, not a fingerprint.
+    import lumen_admin
+
+    assert lumen_admin._redact_secret("") == "<empty>"
+    assert lumen_admin._redact_secret("abc") == "<short>"
+    assert lumen_admin._redact_secret("ab") == "<short>"
+    long_value = "abcdefghij"
+    assert lumen_admin._redact_secret(long_value) == "…" + long_value[-6:]

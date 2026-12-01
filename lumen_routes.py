@@ -107,7 +107,8 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
         raise
     except Exception as exc:
         exc_str = str(exc) or repr(exc) or exc.__class__.__name__
-        if bot.MUNITO_API_KEY and len(bot.MUNITO_API_KEY) > 8:
+        if bot.MUNITO_API_KEY:
+            # Без капа по длине: ключ короче 9 символов раньше не красился вовсе.
             exc_str = exc_str.replace(bot.MUNITO_API_KEY, "<KEY>")
         raise bot.MunitoAPIError(f"Munito network error: {exc_str}") from exc
 
