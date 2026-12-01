@@ -342,12 +342,18 @@ def _note_image_success(provider: str, *, units: float = 1.0) -> None:
     bot.mark_quota_dirty()
 
 
+# Второй рубеж капа Retry-After (первый — _retry_after_sec в lumen_images.py):
+# значение прилетает исключением и из старых записей, в бэкапе нет места Infinity.
+_IMAGE_RETRY_AFTER_MAX_SEC = 3600.0
+
+
 def _note_image_rate_limited(provider: str, *, retry_after_sec: float | None = None) -> None:
-    """Пауза на провайдера: Retry-After сервиса, но не меньше IMAGE_PROVIDER_COOLDOWN_SEC."""
+    """Пауза на провайдера: Retry-After сервиса, но не меньше IMAGE_PROVIDER_COOLDOWN_SEC
+    и не больше часа — чужой заголовок не бронирует cooldown на дни."""
     import bot
     entry = bot._quota_entry(IMAGE_QUOTA_PROVIDER, provider)
     wait = max(float(bot.IMAGE_PROVIDER_COOLDOWN_SEC), float(retry_after_sec or 0.0))
-    entry["cooldown_until"] = time.time() + wait
+    entry["cooldown_until"] = time.time() + min(wait, _IMAGE_RETRY_AFTER_MAX_SEC)
     bot.mark_quota_dirty()
 
 

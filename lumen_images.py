@@ -139,6 +139,11 @@ def _error_strings(payload: Any) -> str:
     return " ".join(out)[:400]
 
 
+# Кап Retry-After: бесконечный/годовой заголовок навсегда бронировал бы cooldown
+# провайдера и через Infinity в сериализованном бэкапе ломал /export_state.
+_RETRY_AFTER_MAX_SEC = 3600.0
+
+
 def _retry_after_sec(resp: aiohttp.ClientResponse) -> float | None:
     """Retry-After бывает и секундами, и HTTP-date (RFC 9110). Голое float() на дате
     давало None, и 402 без кода FREE_LIMIT ложно становился «бюджет выбран до завтра»."""
@@ -146,9 +151,13 @@ def _retry_after_sec(resp: aiohttp.ClientResponse) -> float | None:
     if not raw:
         return None
     try:
-        return max(0.0, float(raw))
+        value = float(raw)
     except ValueError:
         pass
+    else:
+        if not math.isfinite(value):
+            return None
+        return min(max(0.0, value), _RETRY_AFTER_MAX_SEC)
     try:
         when = parsedate_to_datetime(raw)
     except (TypeError, ValueError):
@@ -157,7 +166,7 @@ def _retry_after_sec(resp: aiohttp.ClientResponse) -> float | None:
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
-    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    return min(max(0.0, (when - datetime.now(timezone.utc)).total_seconds()), _RETRY_AFTER_MAX_SEC)
 
 
 async def _read_capped_image(resp: aiohttp.ClientResponse) -> bytes | None:
@@ -431,9 +440,9 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
         raise ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after)
     # Фильтр содержания (замер 10.11.2026: код 3030 "Your output has been
     # flagged"): это не сетевой сбой, повтор и резерв не помогут — человеку
-    # честнее «ошибка генерации, переформулируй». Тот же флаг приходит и телом
-    # (обёртка Workers AI) при любом статусе, поэтому проверка до ветки статусов:
-    # иначе sana дорисовывала отклонённое содержимое (ревью 10.11.2026).
+    # честнее «ошибка генерации, переформулируй». Флаг приходит и телом
+    # (обёртка Workers AI), но 402/429 классифицируются выше и при таких
+    # статусах теряются; на практике модерация приходит с 400 (ревью 10.11.2026).
     if _is_moderation_detail(detail) and (
         status == 400 or (isinstance(data, dict) and not data.get("success", True))
     ):
