@@ -914,7 +914,14 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
                 fetched = await bot._fetch_media(reply_fid, reply_mime)
                 if fetched:
                     # Media from a reply also enters history: a verbal reference must find the file.
-                    bot._save_media_to_history(reply_src, state, asking_user_id)
+                    # Корзина — у владельца фото, не у ответившего: иначе последующее «добавь
+                    # звезду» без реплая правило чужой снимок (зеркало lumen_media_flow,
+                    # ревью 10.11.2026; круг 33 E-4).
+                    _reply_owner = getattr(message.reply_to_message, "from_user", None)
+                    bot._save_media_to_history(
+                        reply_src, state,
+                        _reply_owner.id if _reply_owner is not None else asking_user_id,
+                    )
                     media_tuple = fetched
 
     # Search #3 among the author's media, not the last item in the chat: the
@@ -1993,6 +2000,12 @@ async def _handle_message_core(
                         preserve_grounded_head=needs_freshness,
                     )
                     web_search_failed = False
+                    # Круг 33 (r33A-2): автодописка удалась — снимаем маркер обрыва, иначе
+                    # финальный блок считает ответ оборванным и поднимает interrupted у уже
+                    # полного текста; с персистентностью interrupted (r33A) это пережило бы
+                    # и рестарт. Повторный обрыв внутри самой дописки не теряется:
+                    # lumen_streaming поднимает interrupted напрямую (строка 1146).
+                    state.pop("stream_interrupted", None)
                 except Exception as exc:
                     log.warning("[stream] Auto-continuation failed, keeping the partial answer: %s",
                                 exc.__class__.__name__)

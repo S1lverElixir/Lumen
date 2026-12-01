@@ -773,6 +773,9 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         # The language survives a restart: the serializer writes it, and restoration
         # previously lost (production bug: /lang reset on every deploy).
         "lang": normalize_lang(s.get("lang")),
+        # Язык переживает рестарт по той же причине; старые снапшоты без поля дают False,
+        # а полностью завершённый ход сбрасывает флаг ещё до записи снапшота (r33A).
+        "interrupted": bool(s.get("interrupted", False)),
         # Context for image editing/regeneration (the serializer writes it; old snapshots get nothing).
         "last_drawn_message_id": _restore_int_field(s, "last_drawn_message_id"),
         "last_drawn_at": _restore_last_drawn_at(s),

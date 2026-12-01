@@ -1410,6 +1410,25 @@ def test_probe_url_treats_telegram_401_as_reachable_proxy():
     assert res["ok"] is True and res["status"] == 401
 
 
+class _RedirectProbeSession:
+    def __init__(self):
+        self.kwargs = None
+
+    def get(self, url, **kwargs):
+        self.kwargs = kwargs
+        raise RuntimeError("net down")
+
+
+def test_probe_url_does_not_follow_redirects():
+    # Круг 33 (r33D): проба ходила за редиректом и повторяла кастомные заголовки
+    # (X-Lumen-Proxy-Secret, Authorization) уже другому хосту из Location.
+    session = _RedirectProbeSession()
+    res = asyncio.run(bot.probe_url(session, "http://relay.example/ping"))
+    assert session.kwargs is not None
+    assert session.kwargs.get("allow_redirects") is False, "редирект должен быть закрыт"
+    assert res["ok"] is False and "net down" in res["error"]
+
+
 def test_probe_url_returns_ok_shape_and_redacts_secret_on_error():
     # Shared /diag and /selftest probe: success is a status, failure is text without a secret.
     class _FakeResp:
