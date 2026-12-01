@@ -252,13 +252,14 @@ def _deadline_within_message(seconds: float) -> float:
 
 class _SecretLogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord, _secrets=_current_log_secrets,
-               _suppress=contextlib.suppress, _chat=_LOG_CHAT,
-               _base=logging.Formatter.format) -> str:
-        # Связки вместо глобалов: на финализации интерпретатора контекстный менеджер
-        # и дамп чата уже None, и сам with падал с AttributeError.
+               _chat=_LOG_CHAT, _base=logging.Formatter.format) -> str:
+        # Связки вместо глобалов: на финализации интерпретатора дамп чата уже None.
         # Круг 30 (r30L1/r30L2): handleError печатает Message: ... немаскированным,
         # поэтому при любой неудаче отдаём заглушку, а не сырую строку.
-        with _suppress(Exception):
+        # Круг 32 (r32K1b/K1c): suppress глушил и имя исключения, так что упавший
+        # форматтер был неотличим от испорченной строки; try/except даёт причину
+        # и тот же отказ от глобалов на финализации.
+        try:
             text = _base(self, record)
             chat = _chat.get()
             if chat:
@@ -266,7 +267,8 @@ class _SecretLogFormatter(logging.Formatter):
             for secret in _secrets():
                 text = text.replace(secret, "<REDACTED>")
             return text
-        return "<log line unavailable>"
+        except Exception as exc:
+            return f"<log line unavailable: {type(exc).__name__}>"
 
 
 class _PublicLogFormatter(logging.Formatter):
@@ -304,6 +306,10 @@ def _setup_logging() -> logging.Logger:
     file_handler.setFormatter(fmt)
 
     _LOG_QUEUE_HANDLER.setFormatter(_SecretLogFormatter())
+    # Круг 32: обработчик живёт один на процесс, а стоп-фильтр навешивается в
+    # _stop_logging и сам не снимается. Без очистки повторный запуск оставлял лог
+    # мёртвым молча: записи уходили в фильтр, ошибки не было.
+    del _LOG_QUEUE_HANDLER.filters[:]
 
     global _LOG_LISTENER
     # Before startup, stop the old QueueListener: otherwise threads multiply on one queue and hang the exit after "N passed" (sentinel race, 04.09.2026).

@@ -132,3 +132,27 @@ def test_log_formatters_survive_cleared_globals(monkeypatch):
     assert line and "abcd1234" not in line  # не бросает и не отдаёт голый секрет
     pub = _PublicLogFormatter().format(rec)
     assert "123456789" not in pub and "#" in pub
+
+
+def test_logging_revives_after_stop_and_setup():
+    # Круг 32: _setup_logging переиспользует тот же обработчик очереди; если
+    # стоп-фильтр остался после _stop_logging, второй запуск глушит лог без ошибки.
+    handler = bot._LOG_QUEUE_HANDLER
+    bot._stop_logging()
+    assert handler.filters
+    bot._setup_logging()
+    assert bot._LOG_QUEUE_HANDLER is handler
+    assert not bot._LOG_QUEUE_HANDLER.filters
+
+
+def test_log_formatter_keeps_the_reason_of_failure():
+    # Круг 32 (r32K1b/K1c): заглушка без имени исключения прятала сломанный
+    # форматтер; на корректной паре (msg, args) её быть не должно.
+    rec = logging.LogRecord("bot", logging.WARNING, __file__, 1,
+                            "token=abcd1234 chat 123456789", (), None)
+    fmt = bot._SecretLogFormatter("%(message)s")
+    broken = fmt.format(rec, _secrets=lambda: [5])
+    assert broken.startswith("<log line unavailable:") and "TypeError" in broken, broken
+    assert "abcd1234" not in broken
+    clean = fmt.format(rec)
+    assert "unavailable" not in clean and "123456789" in clean, clean
