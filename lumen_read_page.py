@@ -178,7 +178,7 @@ def _relay_readable() -> bool:
     return (time.monotonic() - _RELAY_STALE_AT) >= _RELAY_RECHECK_SEC
 
 
-def _note_relay_stale(*, status: int = 404) -> None:
+def _note_relay_stale(*, status: int = 404, origin: str = "") -> None:
     """One log per transition: the stale window must not spam the log on every move."""
     global _RELAY_STALE_AT
     first = not _RELAY_STALE_AT or _relay_readable()
@@ -190,8 +190,10 @@ def _note_relay_stale(*, status: int = 404) -> None:
     # ревизии), а 404 = маршрута /read нет. Одна строка на оба случая отправляла
     # оператора искать маршрут там, где не соврал только ротированный секрет.
     # Хост называется, потому что TELEGRAM_API_BASE_URL ротируется, а таймер паузы один.
+    # Круг 32: хост берётся из origin этого же запроса, иначе между ответом и записью в
+    # лог релей успевает повернуться, и оператору назовут узел, который не отвечал.
     cause = "does not accept our proxy secret" if status == 401 else "has no /read route"
-    host = (urlparse(proxy_origin()).hostname or "")[:64]
+    host = (urlparse(origin or proxy_origin()).hostname or "")[:64]
     log.warning("[read-page] relay %s %s (HTTP %d); page reading is paused for %d min",
                 host, cause, status, int(_RELAY_RECHECK_SEC // 60))
 
@@ -407,7 +409,7 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
             if resp.status in (401, 404):
                 # Relay of the old revision: 404 means no route, 401 means a secret check
                 # before routing. Wait half an hour, then retry.
-                _note_relay_stale(status=resp.status)
+                _note_relay_stale(status=resp.status, origin=origin)
                 return None
             if resp.status != 200:
                 log.info("[read-page] relay status %s", resp.status)

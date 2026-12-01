@@ -525,3 +525,13 @@ def test_relay_401_and_404_name_different_causes(monkeypatch, caplog):
         assert not lumen_read_page._relay_readable()
         reset_read_page_counters_for_tests()
         reset_relay_state_for_tests()
+
+
+def test_relay_log_names_the_origin_that_answered(monkeypatch, caplog):
+    # Круг 32: перечитанный proxy_origin() называл другой узел, если релей повернулся
+    # во время запроса. Строка обязана именовать хост из origin этого запроса.
+    lumen_read_page.reset_relay_state_for_tests()
+    monkeypatch.setattr(lumen_read_page, "proxy_origin", lambda: "https://relay-b.example")
+    lumen_read_page._note_relay_stale(status=401, origin="https://relay-a.example")
+    assert "relay-a.example" in caplog.text
+    assert "relay-b" not in caplog.text
