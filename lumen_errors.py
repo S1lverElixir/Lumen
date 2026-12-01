@@ -105,7 +105,9 @@ def _classify_model_error(status: int | None, text: str) -> str:
         return "paid"
     if status in {401, 403} or any(tok in low for tok in ("unauthorized", "forbidden", "permission", "blocked")):
         return "forbidden"
-    if status in {400, 404} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
+    # Круг 33 (r33B-2): «голый» 503 от Envoy/ALB приходит без слова unavailable,
+    # и модель не парковалась — ровно инцидент 05.10.2026 из докстринга. 500 остаётся other.
+    if status in {400, 404, 503} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
         return "unavailable"
     return "other"
 

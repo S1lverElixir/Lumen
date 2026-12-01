@@ -186,3 +186,30 @@ def test_recent_media_zero_limit_returns_nothing():
     assert lumen_memory.recent_media(state, "photo", window=30, max_items=0) == []
     assert lumen_memory.recent_media(state, "photo", window=None, max_items=0) == []
     assert len(lumen_memory.recent_media(state, "photo", window=30, max_items=1)) == 1
+
+def test_recent_media_skips_duplicate_file_ids():
+    # Круг 33 (r33E-2): один и тот же снимок в истории дважды не должен занимать оба слота.
+    state = {"history": [
+        {"role": "user", "content": "раз", "sender_id": 7,
+         "media": [{"file_id": "other", "mime": "image/jpeg"}]},
+        {"role": "user", "content": "два", "sender_id": 7,
+         "media": [{"file_id": "same", "mime": "image/jpeg"}]},
+        {"role": "user", "content": "три", "sender_id": 7,
+         "media": [{"file_id": "same", "mime": "image/jpeg"}]},
+    ]}
+    found = lumen_memory.recent_media(state, "photo", window=None, max_items=2, sender_id=7,
+                                      any_sender=False)
+    assert [ref["file_id"] for _entry, ref in found] == ["other", "same"]
+
+
+def test_recent_media_without_sender_id_returns_nothing_in_group():
+    # Круг 33 (r33E-3): фильтр «только свой» при неизвестном авторе не должен превращаться
+    # в «любой участник группы».
+    state = {"history": [
+        {"role": "user", "content": "чужое", "sender_id": 11,
+         "media": [{"file_id": "chuzhoe", "mime": "image/jpeg"}]},
+    ]}
+    assert lumen_memory.recent_media(state, "photo", window=None, max_items=2, sender_id=None,
+                                     any_sender=False) == []
+
+

@@ -210,6 +210,25 @@ def test_enforce_pending_picks_cap_evicts_closest_to_expiry():
         bot._pending_picks.update(original_picks)
 
 
+def test_interrupted_flag_survives_snapshot_roundtrip(monkeypatch):
+    # Круг 33 (r33A): поле не сериализовалось, и после деплоя «продолжи» отрицало ответ,
+    # который человек видел оборванным на экране.
+    import lumen_chat_state as lcs
+
+    state = {
+        "history": [
+            {"role": "user", "content": "вопрос"},
+            {"role": "assistant", "content": "обрезанный ответ"},
+        ],
+        "interrupted": True,
+    }
+    snap = bot._serialize_chat_state(state)
+    assert snap["interrupted"] is True, snap.get("interrupted")
+    monkeypatch.setattr(lcs, "chat_state", {})
+    lcs._restore_single_chat(424242, snap)
+    assert lcs.chat_state[424242]["interrupted"] is True
+
+
 def test_storage_write_and_read_local_file_roundtrip(tmp_path):
     # USE_UPSTASH=False (the default in tests) means the local file must be used
     assert bot.USE_UPSTASH is False
@@ -5511,6 +5530,39 @@ def test_resolve_incoming_media_saves_reply_attachment_to_history():
         bot.chat_state.pop(chat_id, None)
 
 
+def test_resolve_incoming_media_reply_to_foreign_photo_lands_in_owner_bucket():
+    # Круг 33 (r33E-4): реплай на чужое фото клал file_id в корзину ответившего, и
+    # последующее «добавь звезду» без реплая правило чужой снимок.
+    chat_id = 999963
+    state = bot.get_state(chat_id)
+    try:
+        msg = _FakeIncomingMessage(chat_id)
+        msg.from_user = SimpleNamespace(id=88)
+        msg.reply_to_message = SimpleNamespace(
+            from_user=SimpleNamespace(id=77),
+            photo=[SimpleNamespace(file_id="reply_fid", mime_type="image/png")],
+            video=None, animation=None, video_note=None, voice=None,
+            audio=None, document=None, sticker=None, text=None, caption=None,
+        )
+
+        async def fake_fetch_media(file_id, mime):
+            return (b"bytes", mime)
+
+        original_fetch = bot._fetch_media
+        bot._fetch_media = fake_fetch_media
+        try:
+            _, media_tuple = asyncio.run(
+                bot._resolve_incoming_media(msg, state, "что там", is_private=False)
+            )
+            assert media_tuple == (b"bytes", "image/png")
+            assert ("reply_fid", "image/png") in list(state["recent_media_ids"].get("77", []))
+            assert ("reply_fid", "image/png") not in list(state["recent_media_ids"].get("88", []))
+        finally:
+            bot._fetch_media = original_fetch
+    finally:
+        bot.chat_state.pop(chat_id, None)
+
+
 def test_resolve_incoming_media_uses_attachment_bytes_without_disk(monkeypatch):
     # Protects the direct path for attachment bytes: previously the downloaded file was written to tmp
     # and was read back: an extra round trip of up to 20MB per attachment.
@@ -6633,6 +6685,36 @@ def test_draw_context_restart_quarantines_dirty_types(field, raw):
         assert cid not in bot.chat_state
     finally:
         bot.chat_state.pop(cid, None)
+
+
+def test_successful_auto_continuation_does_not_mark_answer_interrupted(rate_guard_setup, monkeypatch):
+    # Круг 33 (r33A-2): после успешной автодописки stream_interrupted доживал до финального
+    # блока, и полный ответ помечался interrupted — «продолжи» предлагали на готовый текст.
+    message = rate_guard_setup()
+    message.text = "расскажи про устройство ФРС"
+    state = _continue_state()
+    state["stream_interrupted"] = True
+    monkeypatch.setattr(bot, "get_state", lambda cid: state)
+
+    calls = []
+
+    async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(ai_prompt)
+        if len(calls) == 1:
+            # Первый вызов оборван: маркеры ставит lumen_streaming.
+            state["stream_interrupted"] = True
+            state["interrupted"] = True
+        return ("Первая часть ответа. " * 20 if len(calls) == 1 else "вторая часть"), True
+
+    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(bot, "_safe_reply", AsyncMock())
+    monkeypatch.setattr(bot, "_edit_message_quietly", AsyncMock(return_value=True))
+    asyncio.run(bot._handle_message_core(message))
+
+    assert len(calls) == 2, [c[:60] for c in calls]
+    assert not state.get("interrupted"), state.get("interrupted")
+    assert not state.get("stream_interrupted"), state.get("stream_interrupted")
+    bot.chat_state.pop(123, None)
 
 
 def test_cut_stream_is_continued_automatically_once(rate_guard_setup, monkeypatch):

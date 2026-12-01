@@ -171,6 +171,9 @@ def _serialize_chat_state(
         # The chat's system-message language (see lumen_lang.py, /lang in bot.py).
         # Old snapshots without the field correspond to “en” — see _chat_lang in bot.py.
         "lang": state.get("lang", "en"),
+        # Флаг оборванного хода: без него после деплоя «продолжи» отрицает ответ,
+        # который человек видел на экране оборванным (круг 33, r33A).
+        "interrupted": bool(state.get("interrupted", False)),
         # Edit/repeat context for the last image: without it, after deployment
         # “add a star” and the “Another option” button cannot find the generation (review 10.11.2026).
         "last_drawn_message_id": state.get("last_drawn_message_id"),

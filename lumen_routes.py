@@ -61,6 +61,23 @@ def _attempt_timeout(bot: Any, deadline: float | None) -> float:
         return bot.ROUTE_MODEL_TIMEOUT_SEC
     return max(0.5, min(bot.ROUTE_MODEL_TIMEOUT_SEC, deadline - time.monotonic()))
 
+def _munito_error_message(payload: Any) -> str:
+    # Круг 33 (r33B-1): OpenAI-совместимые шлюзы кладут в "error" и объект, и голую
+    # строку ("Too Many Requests"), и null, а страница балансировщика вообще не JSON.
+    # .get(...) на строке бросал AttributeError, он уходил в сетевой except ниже, и статус
+    # терялся: 429 без status_code не даёт ни остывания, ни карантина.
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, dict):
+            return str(err.get("message") or "")
+        if isinstance(err, str):
+            return err
+        return ""
+    if isinstance(payload, str):
+        return payload.strip()[:200]
+    return ""
+
+
 async def _munito_request(path: str, method: str = "GET", *, json_body: dict | None = None, deadline: float | None = None) -> Any:
     """Direct request to Munito AI (OpenAI-compatible API): one-attempt budget and
     removal of the key from error text. Whisper calls Groq separately and directly
@@ -79,8 +96,11 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
             timeout=aiohttp.ClientTimeout(total=_attempt_timeout(bot, deadline), connect=10.0)
         ) as resp:
             if resp.status >= 400:
-                payload = await resp.json(content_type=None)
-                msg = payload.get("error", {}).get("message") or f"HTTP {resp.status}"
+                try:
+                    payload = await resp.json(content_type=None)
+                except Exception:
+                    payload = None
+                msg = _munito_error_message(payload) or f"HTTP {resp.status}"
                 raise bot.MunitoAPIError(msg, status_code=resp.status, payload=payload)
             return await resp.json(content_type=None)
     except bot.MunitoAPIError:
@@ -564,7 +584,7 @@ def _build_gemini_call_config(
 
     return contents, gconfig
 
-async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents: list, gconfig, deadline: float | None = None) -> str:
+async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents: list, gconfig, deadline: float | None = None, out: dict[str, Any] | None = None) -> str:
     """Gemini response text: resp.text first, otherwise manual parsing of candidates/parts (including a retry WITHOUT tools on MALFORMED_FUNCTION_CALL)."""
     import bot
     ans = ""
@@ -576,7 +596,12 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
     if not ans:
         reasons = []
         for cand in (getattr(resp, "candidates", []) or []):
-            reasons.append(str(getattr(cand, "finish_reason", "UNKNOWN")))
+            reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
+            reasons.append(reason)
+            # Круг 33 (r33B-3): без записи в provenance обрезка по потолку вывода была
+            # неотличима от полного ответа — нет ни «обрезано», ни автопродолжения.
+            if out is not None and "finish_reason" not in out:
+                out["finish_reason"] = "length" if reason == "MAX_TOKENS" else reason
             content = getattr(cand, "content", None)
             if content:
                 parts = getattr(content, "parts", []) or []
@@ -715,7 +740,8 @@ async def ask_gemini(
                 bot.client.aio.models.generate_content(model=curr_model_id, contents=call_contents, config=gconfig),
                 timeout=_attempt_timeout(bot, deadline),
             )
-            ans = await bot._extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline)
+            gem_out: dict[str, Any] = {}
+            ans = await bot._extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline, out=gem_out)
             ans = _strip_provider_artifacts(ans)
             if _is_empty_like(ans):
                 # Empty response — try the next model (prod 17.09.2026: a user saw the literal “Empty response”).
@@ -798,7 +824,8 @@ async def ask_gemini(
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("gemini", curr_model_id)
     if provenance is not None:
-        provenance.update(provider="gemini", model=curr_model_id)
+        # Тот же контракт, что у Munito: строка "length" для обрезки по потолку вывода.
+        provenance.update(provider="gemini", model=curr_model_id, finish_reason=str(gem_out.get("finish_reason") or ""))
     return ans
 
 async def _build_gemini_turn_contents(

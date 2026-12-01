@@ -274,6 +274,9 @@ def recent_media(
     if not isinstance(history, list):
         return []
     skip = set(skip_file_ids or [])
+    # Круг 33 (r33E-2): репост или альбом дают один file_id несколько раз, и без дедупа
+    # оба слота бюджета занимала одна фотография — лишний download и лишние image-токены.
+    taken: set[str] = set()
     found: list[tuple[dict[str, Any], dict[str, str]]] = []
     seen_entries = 0
     for entry in reversed(history):
@@ -284,7 +287,9 @@ def recent_media(
             break
         if entry.get("role") != "user":
             continue
-        if not any_sender and sender_id is not None and entry.get("sender_id") != sender_id:
+        # Круг 33 (r33E-3): анонимный пост админа в группе даёт sender_id=None, и старый
+        # фильтр «только свой» при неизвестном авторе превращался в «любой участник».
+        if not any_sender and (sender_id is None or entry.get("sender_id") != sender_id):
             continue
         refs = entry.get("media")
         # Не-список в старом снапшоте давал TypeError в reversed() (круг 19).
@@ -295,11 +300,12 @@ def recent_media(
                 continue
             file_id = ref.get("file_id")
             mime = str(ref.get("mime") or "")
-            if not file_id or file_id in skip:
+            if not file_id or file_id in skip or file_id in taken:
                 continue
             if category and not _mime_matches_media_category(mime, category):
                 continue
             found.append((entry, ref))
+            taken.add(file_id)
             if len(found) >= max_items:
                 return list(reversed(found))
     return list(reversed(found))
