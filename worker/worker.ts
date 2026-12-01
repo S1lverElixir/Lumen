@@ -196,7 +196,7 @@ export function isPrivateAddress(ip: string): boolean {
   const site = n >> 118n;
   if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 и fec0::/10
   if ((n >> 120n) === 0xffn) return true; // ff00::/8 multicast
-  if ((n >> 64n) === 0x100n) return true; // 100::/64 discard
+  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: старшие 64 бита (01.12.2026, круг 33)
   // R6-05: special-purpose внутри 2000::/3 (IANA IPv6 Address Registry) — раньше
   // проходили как публичные и пропускали SSRF-проверку /read.
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
@@ -220,7 +220,13 @@ export async function resolveViaDoh(host: string, type: "A" | "AAAA"): Promise<s
     `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,
     { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(3_000) },
   );
-  if (!resp.ok) return [];
+  if (!resp.ok) {
+    // Тело здесь не читают, но воркер держал бы сокет до конца вызова (круг 30).
+    // cancel() на уже сброшенном теле бросает - вызывающий resolveReadTarget глотает
+    // исключение резолвера, итог для клиента тот же 502.
+    await resp.body?.cancel();
+    return [];
+  }
   const data = await resp.json() as { Answer?: Array<{ type: number; data: string }> };
   const wanted = type === "A" ? 1 : 28;
   return (data.Answer ?? []).filter((a) => a.type === wanted).map((a) => a.data);
@@ -370,6 +376,10 @@ export async function handleRequest(
   }
 
   if (upstreamResp.status >= 300 && upstreamResp.status < 400) {
+    // Тело апстрима читают только при status <= 299: отказ по редиректу обязан
+    // отменить поток явно, иначе воркер держит сокет до сборщика мусора.
+    // (круг 30, панель P3; R6-03 зафиксирован за /read, здесь тот же порядок)
+    await upstreamResp.body?.cancel();
     return new Response("Upstream redirect not followed", { status: 502 });
   }
   const respHeaders = buildResponseHeaders(upstreamResp.headers);

@@ -25,6 +25,10 @@ class _MediaTooLargeError(RuntimeError):
         self.cap_bytes = cap_bytes
         super().__init__(f"file size {size_bytes} exceeds the {cap_bytes} byte download cap")
 
+class _MediaPathError(RuntimeError):
+    """getFile отдал пустой file_path: ни размер и ни сеть; имя класса и есть диагноз,
+    текст в лог не нужен (круг 26, критик C3)."""
+
 async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None = None, retries: int = 1) -> tuple[bytes, str]:
     # One getFile/download retry: a single proxy failure otherwise blinded the bot ("NOT_FOUND" in logs).
     import bot
@@ -34,7 +38,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             file = await asyncio.wait_for(bot.bot.get_file(file_id), timeout=bot.TELEGRAM_GET_FILE_TIMEOUT)
             file_path = getattr(file, "file_path", None) or getattr(file, "path", None)
             if not file_path:
-                raise RuntimeError("File path is empty")
+                raise _MediaPathError("File path is empty")
             declared_size = getattr(file, "file_size", None)
             if isinstance(declared_size, int) and declared_size > bot.TELEGRAM_DOWNLOAD_MAX_BYTES:
                 # An up-front large size: no download, with an honest refusal above.
@@ -54,15 +58,19 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
         except Exception as exc:
             last_exc = exc
             if attempt < retries:
-                retry_msg = str(exc) or repr(exc) or type(exc).__name__
-                if bot.BOT_TOKEN:
-                    retry_msg = retry_msg.replace(bot.BOT_TOKEN, "<TOKEN>")
+                # Круг 25 (панель P-серия): str/repr несли в лог Reason узла и URL с file_path;
+                # aiogram кладёт описание ноды в message. Статус остаётся различим по имени
+                # класса (в aiogram 3.34 это TelegramNotFound, а не TelegramNotFoundError),
+                # а пауза - по retry_after=N (круг 26, панель PB).
+                retry_msg = bot._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
                 await asyncio.sleep(0.5)
-    exc_str = str(last_exc) or repr(last_exc) or type(last_exc).__name__
-    if bot.BOT_TOKEN:
-        exc_str = exc_str.replace(bot.BOT_TOKEN, "<TOKEN>")
-    raise RuntimeError(f"Network error in download_telegram_file_bytes: {exc_str}") from None
+    # RuntimeError уезжает вверх по стеку в _exc_for_log, который печатает str():
+    # текст в него закладывать нельзя, только класс и число.
+    exc_str = bot._exc_struct_label(last_exc) if last_exc is not None else "unknown"
+    # Круг 26 (критик C3): префикс «Network error» врал, когда причина не в сети (пустой
+    # file_path). Класс настоящей причины остаётся в структурной метке.
+    raise RuntimeError(f"Download failed in download_telegram_file_bytes: {exc_str}") from None
 
 async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     """Telegram response body with a cap: Content-Length lies or is absent —
@@ -261,5 +269,5 @@ async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
         # An honest refusal higher up the stack, not a silent None.
         raise
     except Exception as exc:
-        log.warning("[media] Download media failed for file_id %s: %s", file_id, exc)
+        log.warning("[media] Download media failed for file_id %s: %s", file_id, bot._exc_struct_label(exc))
         return None

@@ -1,0 +1,115 @@
+"""tests/test_log_privacy_routes.py — лог как публикация (AGENTS.md).
+
+Строки о сбоях модели/узла не должны нести свободный текст провайдера: у google-genai
+``str(APIError)`` равен ``"{code} {status}. {details}"``, где details — сырое тело ответа,
+то есть эхо промпта и сторонние ключи (круг 20). Тесты гоняют реальные функции через
+реальный логгер ``bot``; сети нет.
+"""
+import asyncio
+import logging
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from google.genai import errors as genai_errors
+
+import bot
+import lumen_routes
+
+MARKER = "MARKER-PROMPT-ECHO-7c1f"
+LEAK_URL = "https://dl.example/f?token=sk-third-party-9"
+
+
+def _provider_error() -> genai_errors.APIError:
+    # Настоящий класс из установленного google-genai: __init__ собирает str из тела ответа.
+    return genai_errors.APIError(code=429, response_json={
+        "error": {
+            "code": 429,
+            "status": "RESOURCE_EXHAUSTED",
+            # Перенос строки проверяет, что в лог не уходит физически вторая строка.
+            "message": f"Echo of user input: {MARKER}\nalso {LEAK_URL}",
+        }
+    })
+
+
+def _messages():
+    return [{"role": "system", "content": "sys"}, {"role": "user", "content": "user"}]
+
+
+def _chain_with(boom):
+    with pytest.raises(genai_errors.APIError):
+        asyncio.run(lumen_routes._chat_completion_chain(
+            _messages(), ["model-a"], "model-a", request_fn=boom, provider="munito",
+        ))
+
+
+def test_chat_completion_chain_does_not_log_provider_body(caplog):
+    async def boom(payload, deadline):
+        raise _provider_error()
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        _chain_with(boom)
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert not any(MARKER in line for line in lines), lines
+    assert not any(LEAK_URL in line for line in lines), lines
+    # Диагностика сохранена: провайдер-тег, модель, род сбоя и числовой HTTP-статус.
+    failed = [line for line in lines if "failed" in line and "model-a" in line]
+    assert failed and "rate_limit/429" in failed[0], failed
+    assert len(failed) == 1, failed
+
+
+def test_chat_completion_chain_logs_class_when_status_unknown(caplog):
+    async def boom(payload, deadline):
+        raise RuntimeError(f"backend hiccup about {MARKER}")
+
+    with pytest.raises(RuntimeError):
+        with caplog.at_level(logging.WARNING, logger="bot"):
+            asyncio.run(lumen_routes._chat_completion_chain(
+                _messages(), ["model-a"], "model-a", request_fn=boom, provider="munito",
+            ))
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert not any(MARKER in line for line in lines), lines
+    assert any("other/RuntimeError" in line for line in lines), lines
+
+
+def test_chat_completion_chain_still_marks_rate_limit(monkeypatch, caplog):
+    # Лог починен — поведение маршрута трогать нельзя: 429 по-прежнему уходит в кулдаун.
+    marks = []
+    monkeypatch.setattr(bot, "_mark_rate_limited", lambda p, m: marks.append((p, m)))
+
+    async def boom(payload, deadline):
+        raise _provider_error()
+
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        _chain_with(boom)
+
+    assert marks == [("munito", "model-a")]
+
+
+def test_register_bot_profile_logs_class_not_exception_text(monkeypatch, caplog):
+    class HostileTgError(Exception):
+        def __str__(self):
+            return f"- {MARKER} {LEAK_URL}"
+
+    async def dying_call(method, *args, **kwargs):
+        raise HostileTgError()
+
+    monkeypatch.setattr(bot, "_tg_call", dying_call)
+    monkeypatch.setattr(bot, "_profile_sleep", lambda *_a, **_k: asyncio.sleep(0))
+    monkeypatch.setattr(
+        bot, "bot",
+        SimpleNamespace(**{m: AsyncMock() for m, _ in bot._profile_payloads()}),
+    )
+    bot._profile_queue.clear()
+    try:
+        with caplog.at_level(logging.INFO, logger="bot"):
+            assert asyncio.run(bot._register_bot_profile(limit=1)) == 0
+    finally:
+        bot._profile_queue.clear()
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert not any(MARKER in line for line in lines), lines
+    assert not any(LEAK_URL in line for line in lines), lines
+    assert any("HostileTgError" in line for line in lines), lines

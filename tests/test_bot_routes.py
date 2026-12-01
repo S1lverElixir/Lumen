@@ -25,6 +25,7 @@ from tests.bot_test_helpers import (
     (402, "", "paid"),
     (403, "", "forbidden"),
     (404, "", "unavailable"),
+    (503, "", "unavailable"),
     (500, "some random error", "other"),
 ])
 def test_classify_model_error(status, text, expected):
@@ -1616,7 +1617,10 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
     assert len(lines) == 1
     assert "fake-groq-key-123" not in lines[0]
-    assert "<KEY>" in lines[0]
+    # Круг 22: замена ключа не закрывала утечку (str(exc) включает тело узла),
+    # поэтому в строке остаётся только имя класса.
+    assert "RuntimeError" in lines[0]
+    assert "connection failed" not in lines[0]
 
 
 def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
@@ -2039,6 +2043,24 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
         assert after.get("all_failed", 0) == before.get("all_failed", 0)
     finally:
         bot.chat_state.pop(123, None)
+
+
+def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup, monkeypatch, caplog):
+    import logging
+
+    marker = "TERMINAL MUNITO BODY CANARY"
+    message = rate_guard_setup()
+    message.text = "привет"
+    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": []})
+    monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=bot.MunitoAPIError(marker, status_code=503)))
+    with caplog.at_level(logging.ERROR, logger="bot"):
+        asyncio.run(bot._handle_message_core(message))
+    errors = [record for record in caplog.records if "Chat AI processing failed" in record.message]
+    assert len(errors) == 1
+    assert errors[0].exc_info is not None
+    assert "MunitoAPIError HTTP 503" in str(errors[0].exc_info[1])
+    assert marker not in caplog.text
+    bot.chat_state.pop(123, None)
 
 
 def test_run_route_counts_fallback_and_total_failure(monkeypatch):
@@ -2482,3 +2504,68 @@ def test_run_route_empty_stream_after_stop_does_not_spend_slot(monkeypatch):
         assert recorded == []
     finally:
         bot.chat_state.pop(chat_id, None)
+
+class _MunitoErrorResp:
+    def __init__(self, status, payload, broken_json=False):
+        self.status = status
+        self._payload = payload
+        self._broken_json = broken_json
+
+    async def json(self, content_type=None):
+        if self._broken_json:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _MunitoErrorSession:
+    def __init__(self, resp):
+        self._resp = resp
+
+    def request(self, method, url, **kwargs):
+        return self._resp
+
+
+@pytest.mark.parametrize(
+    ("payload", "broken_json"),
+    [({"error": "Too Many Requests"}, False), ({"error": None}, False), ("<html>bad gateway</html>", True)],
+)
+def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json):
+    # Круг 33 (r33B-1): без статуса 429 не даёт остывания, и каждый следующий ход
+    # снова бьёт в тот же отказ провайдера.
+    resp = _MunitoErrorResp(429, payload, broken_json)
+
+    async def fake_session():
+        return _MunitoErrorSession(resp)
+
+    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-munito-key-longer-than-8")
+    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    with pytest.raises(bot.MunitoAPIError) as info:
+        asyncio.run(bot._munito_request("chat/completions", "POST", json_body={}))
+    assert info.value.status_code == 429
+    assert bot._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
+
+def test_gemini_max_tokens_reaches_provenance_out_param():
+    # Круг 33 (r33B-3): раньше собранные finish_reason выбрасывались, и downstream
+    # сравнение с "length" никогда не срабатывало для Gemini.
+    from types import SimpleNamespace
+
+    resp = SimpleNamespace(
+        text="",
+        candidates=[SimpleNamespace(
+            finish_reason="MAX_TOKENS",
+            content=SimpleNamespace(parts=[SimpleNamespace(text="обрезанный ответ", function_call=None, function_response=None)]),
+        )],
+    )
+    out: dict = {}
+    ans = asyncio.run(bot._extract_gemini_answer_text(
+        resp, model_id="gemini-test", call_contents=[], gconfig=None, out=out))
+    assert ans == "обрезанный ответ"
+    assert out["finish_reason"] == "length"
+
+

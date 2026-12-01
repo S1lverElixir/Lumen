@@ -1133,7 +1133,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
         lumen_chat_state._quota_dirty = orig_quota_dirty
 
 
-@pytest.mark.parametrize("startup_error", [RuntimeError("boom"), SystemExit(0), SystemExit(1)])
+@pytest.mark.parametrize("startup_error", [RuntimeError("boom CANARY"), SystemExit(0), SystemExit(1)])
 def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     # The startup task already logs a warning after retry exhaustion; main must
     # emit the single terminal Sentry event with the exception context.
@@ -1196,7 +1196,12 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
         while logged is not None:
             logged_chain.append(logged)
             logged = logged.__cause__
-        assert startup_error in logged_chain
+        assert logged_chain
+        assert all(isinstance(item, RuntimeError) for item in logged_chain)
+        assert all("Startup error:" in str(item) for item in logged_chain)
+        assert type(startup_error).__name__ in str(logged_chain[-1])
+        assert startup_error not in logged_chain
+        assert "CANARY" not in caplog.text
     finally:
         bot.bot, bot.client = orig_bot, orig_client
         bot._dirty_chat_ids.clear()
@@ -1268,7 +1273,13 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
         while late_cause is not None:
             late_chain.append(late_cause)
             late_cause = late_cause.__cause__
-        assert startup_error in late_chain
+        assert late_chain
+        assert all(isinstance(item, RuntimeError) for item in late_chain)
+        assert all("Startup error:" in str(item) for item in late_chain)
+        assert "RuntimeError" in str(late_chain[0])
+        assert "CancelledError" in str(late_chain[-1])
+        assert startup_error not in late_chain
+        assert "late startup boom" not in caplog.text
     finally:
         bot.bot, bot.client = orig_bot, orig_client
         bot._dirty_chat_ids.clear()
@@ -1397,6 +1408,25 @@ def test_probe_url_treats_telegram_401_as_reachable_proxy():
 
     res = asyncio.run(bot.probe_url(_FakeSession(), "http://x"))
     assert res["ok"] is True and res["status"] == 401
+
+
+class _RedirectProbeSession:
+    def __init__(self):
+        self.kwargs = None
+
+    def get(self, url, **kwargs):
+        self.kwargs = kwargs
+        raise RuntimeError("net down")
+
+
+def test_probe_url_does_not_follow_redirects():
+    # Круг 33 (r33D): проба ходила за редиректом и повторяла кастомные заголовки
+    # (X-Lumen-Proxy-Secret, Authorization) уже другому хосту из Location.
+    session = _RedirectProbeSession()
+    res = asyncio.run(bot.probe_url(session, "http://relay.example/ping"))
+    assert session.kwargs is not None
+    assert session.kwargs.get("allow_redirects") is False, "редирект должен быть закрыт"
+    assert res["ok"] is False and "net down" in res["error"]
 
 
 def test_probe_url_returns_ok_shape_and_redacts_secret_on_error():

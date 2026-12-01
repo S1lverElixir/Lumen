@@ -86,6 +86,9 @@ DRAW_INTENTS = [
     "визитка для кофейни", "превью для ютуба", "карикатуру на отца", "набросок замка",
     "emblem for a gaming clan", "poster for a gig", "thumbnail for the video",
     "сделай картинку с логотипом кота", "обложку книги про Марса",
+    # Круг 18 (панели T/W1/W2): голый императив «рисуй» — самая частая форма, и он был только
+    # в списке на «нарисуй», поэтому «рисуй кота» уходило в текст.
+    "рисуй кота", "рисуйте закат", "порисуй кота", "ну рисуй уже", "кот в шляпе, рисуй",
 ]
 
 NOT_DRAW_INTENTS = [
@@ -123,6 +126,8 @@ NOT_DRAW_INTENTS = [
     "картинка не загружается в браузере", "image not loading", "обложка альбома была лучшей",
     "картинка в галерее не видна", "this poster is ugly", "стикер был классный",
     "логотип не работает на тёмном фоне", "the sticker doesn't work",
+    # Приставки «до-/пере-/при-» остаются правкой существующей картинки, а «нарисуйка» — словом.
+    "дорисуй хвост", "перерисуй кота", "пририсуй усы", "нарисуйка", "дорисуй картинку",
 ]
 
 
@@ -175,6 +180,7 @@ def test_repeat_phrases_stay_repeat(text):
     assert _match_trigger_with_fillers(low, REPEAT_TRIGGER_PREFIXES)[0], text
 
 
+
 def test_new_artifact_vs_existing_image():
     # "draw a cat" must not be read as the pronoun "it": this is a new request,
     # rather than an edit (parity review 10.11.2026).
@@ -209,6 +215,16 @@ def test_intent_does_not_eat_first_letter_of_verb():
     ("нужен логотип кофейни", "нужен логотип кофейни"),
     # A verb from the middle of the phrase is cut: the model receives the plot.
     ("кот в шляпе, нарисуй", "кот в шляпе"),
+    # Круг 18 (панели T/W1/W2): «рисуй» без приставки — самая частая форма запроса.
+    ("рисуй кота", "кота"),
+    # Круг 19 (панель H): дефисная форма не должна оставлять «ка» в промпте, а «порисуйте»
+    # не было ни в списках, ни в регулярке — запрос уходил в текстовую модель.
+    ("рисуй-ка кота", "кота"),
+    ("порисуйте закат", "закат"),
+    ("кот в шляпе, рисуй-ка", "кот в шляпе"),
+    ("порисуй кота", "кота"),
+    ("рисуйте закат", "закат"),
+    ("кот в шляпе, рисуй", "кот в шляпе"),
 ])
 def test_core_routes_natural_requests_to_draw(rate_guard_setup, text, expected):
     # A matcher not wired into message_core is useless: verify that the request

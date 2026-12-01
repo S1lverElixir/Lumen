@@ -36,6 +36,13 @@ import aiohttp
 import sentry_sdk
 import uvicorn
 from sentry_sdk.integrations.logging import LoggingIntegration
+try:
+    # Нужно по имени в disabled_integrations ниже. Переименование класса внутри SDK
+    # уже роняло процесс на импорте (29.11.2026), поэтому импорт необязательный
+    # (review 30.11.2026).
+    from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
+except ImportError:
+    GoogleGenAIIntegration = None
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ChatType, ParseMode
@@ -75,13 +82,67 @@ _SECRET_NAMES = (
     "MUNITO_API_KEY",
     "_ADMIN_SECRET_SEED", "WEBHOOK_SECRET", "ADMIN_PANEL_KEY",
     "UPSTASH_REDIS_REST_TOKEN", "LUMEN_PROXY_SECRET", "CLOUDFLARE_API_TOKEN",
+    # Читаются из окружения и уходят в заголовки/URL, но здесь их не было — AGENTS.md
+    # требует регистрировать каждую секретную переменную (review 30.11.2026).
+    "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY",
+    "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
 )
+# Порог отсекает только совсем короткие значения: токен в один символ съедал обычные
+# буквы в диагностике («token» → «t<REDACTED>en»). На 8 он распространялся и на реальные
+# ключи, и короткая секрета не маскировалась нигде — ни в /logs, ни в Sentry, при том что
+# переменная зарегистрирована в _SECRET_NAMES (review 30.11.2026, круг 10).
+_MIN_SECRET_LEN = 4
 
 
-def _current_log_secrets() -> tuple[str, ...]:
-    values = [value for name in _SECRET_NAMES
-              for value in (globals().get(name), os.getenv(name, ""))
-              if isinstance(value, str) and value]
+def _exc_struct_status(exc: BaseException) -> int | None:
+    """Только целое из атрибутов: текст узла не должен управлять логом (круг 23, W-B L3)."""
+    # status раньше code: у aiohttp ClientResponseError .code — deprecated alias, и его
+    # чтение поднимает DeprecationWarning в проде (проверено на aiohttp 3.14.5).
+    for attr in ("_lumen_http_status", "status_code", "status", "code"):
+        try:
+            value = getattr(exc, attr, None)
+        except BaseException:
+            continue
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    return None
+
+
+def _exc_struct_label(exc: BaseException) -> str:
+    """Имя класса + число: 400/403/409/429 различимы, текст узла в лог не уходит.
+    Строже, чем транспортный _tg_log_text: старт (круг 22) и загрузка медиа (круг 25)
+    печатают только имя класса, диагностику возвращают атрибуты."""
+    name = type(exc).__name__
+    try:
+        code = getattr(exc, "_lumen_tg_error_code", None)
+    except BaseException:
+        code = None
+    status = _exc_struct_status(exc)
+    tail = f" HTTP {status}" if status else ""
+    if isinstance(code, int) and not isinstance(code, bool):
+        tail += f" error_code={code}"
+    # Круг 26 (панель PB, критик C2): TelegramRetryAfter несёт паузу в атрибуте, и без неё
+    # 429 в логе переставал быть полезным - не видно, сколько мы собирались ждать. Целое из
+    # атрибута, текста узла в строке не появляется.
+    try:
+        retry_after = getattr(exc, "retry_after", None)
+    except BaseException:
+        retry_after = None
+    if (
+        isinstance(retry_after, int) and not isinstance(retry_after, bool)
+        and 0 <= retry_after <= 86400
+    ):
+        tail += f" retry_after={retry_after}"
+    return f"{name}{tail}" if tail else name
+
+
+def _current_log_secrets(_names=_SECRET_NAMES, _getenv=os.getenv,
+                         _min_len=_MIN_SECRET_LEN) -> tuple[str, ...]:
+    # Круг 30 (r30L1/r30L2): на финализации интерпретатора os и _SECRET_NAMES уже None,
+    # и маска молча переставала работать именно тогда, когда строка уходит в stdout.
+    values = [value for name in _names
+              for value in (globals().get(name), _getenv(name, ""))
+              if isinstance(value, str) and len(value) >= _min_len]
     return tuple(sorted(set(values), key=len, reverse=True))
 
 
@@ -190,18 +251,24 @@ def _deadline_within_message(seconds: float) -> float:
 
 
 class _SecretLogFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord, _secrets=_current_log_secrets) -> str:
-        # Secrets through a closure, not a global: during interpreter finalization
-        # module globals were already None, and formatting failed with TypeError.
-        # Suppress teardown leftovers: a clean line is better than a noisy traceback.
-        text = super().format(record)
-        with contextlib.suppress(Exception):
-            chat = _LOG_CHAT.get()
+    def format(self, record: logging.LogRecord, _secrets=_current_log_secrets,
+               _chat=_LOG_CHAT, _base=logging.Formatter.format) -> str:
+        # Связки вместо глобалов: на финализации интерпретатора дамп чата уже None.
+        # Круг 30 (r30L1/r30L2): handleError печатает Message: ... немаскированным,
+        # поэтому при любой неудаче отдаём заглушку, а не сырую строку.
+        # Круг 32 (r32K1b/K1c): suppress глушил и имя исключения, так что упавший
+        # форматтер был неотличим от испорченной строки; try/except даёт причину
+        # и тот же отказ от глобалов на финализации.
+        try:
+            text = _base(self, record)
+            chat = _chat.get()
             if chat:
                 text = f"[{chat}] {text}"
             for secret in _secrets():
                 text = text.replace(secret, "<REDACTED>")
-        return text
+            return text
+        except Exception as exc:
+            return f"<log line unavailable: {type(exc).__name__}>"
 
 
 class _PublicLogFormatter(logging.Formatter):
@@ -209,9 +276,12 @@ class _PublicLogFormatter(logging.Formatter):
     a stable hash. The file log retains full IDs for analysis (audit 28.10.2026)."""
     _ID_RE = re.compile(r"(?<!\d)(-?\d{6,})(?!\d)")
 
-    def format(self, record: logging.LogRecord) -> str:
-        text = super().format(record)
-        return self._ID_RE.sub(lambda m: "#" + hashlib.sha1(m.group(1).encode()).hexdigest()[:8], text)
+    def format(self, record: logging.LogRecord, _sha1=hashlib.sha1,
+               _base=logging.Formatter.format) -> str:
+        # Тот же класс, что у _SecretLogFormatter: глобал hashlib на финализации уже None,
+        # и публичный лог Space ронял форматтер вместо хэширования id (круг 30, r30L1).
+        text = _base(self, record)
+        return self._ID_RE.sub(lambda m: "#" + _sha1(m.group(1).encode()).hexdigest()[:8], text)
 
 
 def _setup_logging() -> logging.Logger:
@@ -236,6 +306,10 @@ def _setup_logging() -> logging.Logger:
     file_handler.setFormatter(fmt)
 
     _LOG_QUEUE_HANDLER.setFormatter(_SecretLogFormatter())
+    # Круг 32: обработчик живёт один на процесс, а стоп-фильтр навешивается в
+    # _stop_logging и сам не снимается. Без очистки повторный запуск оставлял лог
+    # мёртвым молча: записи уходили в фильтр, ошибки не было.
+    del _LOG_QUEUE_HANDLER.filters[:]
 
     global _LOG_LISTENER
     # Before startup, stop the old QueueListener: otherwise threads multiply on one queue and hang the exit after "N passed" (sentinel race, 04.09.2026).
@@ -264,6 +338,11 @@ def _stop_logging() -> None:
     if listener is not None:
         with contextlib.suppress(Exception):
             listener.stop()
+    handler = globals().get("_LOG_QUEUE_HANDLER")
+    if handler is not None:
+        # Круг 30 (r30L2): disabled у обработчика в 3.13 никто не проверяет, а emit()
+        # на мёртвых глобалах печатает "--- Logging error ---" на весь CI-лог.
+        handler.addFilter(lambda record: False)
 
 atexit.register(_stop_logging)
 
@@ -398,7 +477,13 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout_sec),
         ) as probe:
-            async with probe.get(url, headers={PROXY_AUTH_HEADER: LUMEN_PROXY_SECRET}) as resp:
+            # Круг 29 (панель P3 + критики): aiohttp по умолчанию ходит за 302 и
+            # повторяет кастомные заголовки уже другому хосту - то есть отдаёт
+            # LUMEN_PROXY_SECRET туда, куда релея перенаправили. Для продакшена
+            # редирект аутентифицированного релея = узел недоступен
+            # (lumen_telegram_transport.py), поэтому и здесь no-redirect.
+            async with probe.get(url, headers={PROXY_AUTH_HEADER: LUMEN_PROXY_SECRET},
+                                 allow_redirects=False) as resp:
                 return resp.status == 200
     except Exception:
         return False
@@ -530,36 +615,412 @@ def _redactable_secrets() -> tuple[str, ...]:
     """Reject /logs from Sentry (in debug mode, all Upstash keys and chat contents went there along with the logs)."""
     return _current_log_secrets()
 
-def _sentry_scrub_secrets(event: dict, hint: dict) -> dict | None:
-    """Sentry before_send hook: scrubs secrets. Defined unconditionally so it can be tested without a real DSN."""
-    payload = json.dumps(event, default=str, ensure_ascii=False)
-    for secret in _redactable_secrets():
-        payload = payload.replace(secret, "<REDACTED>")
-        # JSON escapes quotes/backslashes/control characters: the exact secret string
-        # it is not found then and goes to Sentry (review 17.11.2026).
-        escaped = json.dumps(secret, ensure_ascii=False)[1:-1]
-        if escaped != secret:
-            payload = payload.replace(escaped, "<REDACTED>")
-    return json.loads(payload)
+def _scrub_sentry_value(value: Any, secrets: tuple[str, ...]) -> Any:
+    """Redact inside parsed JSON so quotes/control characters cannot break an event."""
+    if isinstance(value, str):
+        for secret in secrets:
+            # The same secret reaches an event raw, JSON-escaped and repr-escaped;
+            # replacing one form left the others (review 30.11.2026).
+            for variant in dict.fromkeys((
+                secret,
+                json.dumps(secret, ensure_ascii=False)[1:-1],
+                repr(secret)[1:-1],
+            )):
+                if variant:
+                    value = value.replace(variant, "<REDACTED>")
+        return value
+    if isinstance(value, list):
+        return [_scrub_sentry_value(item, secrets) for item in value]
+    if isinstance(value, dict):
+        # Ключи меняются только при полном совпадении: подстрочная замена переименовывала
+        # служебные поля события («exception» → «excep<REDACTED>ion»), и SDK молча
+        # терял все отчёты на KeyError event_id (review 30.11.2026).
+        return {
+            ("<REDACTED>" if isinstance(key, str) and key in secrets else key):
+                _scrub_sentry_value(item, secrets)
+            for key, item in value.items()
+        }
+    return value
 
+
+def _safe_http_status(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        # 429.9 is not an HTTP code; truncating it would invent one.
+        return None
+    try:
+        status = int(value)
+    except (TypeError, ValueError, OverflowError):
+        # int(inf) raises OverflowError, and an escaping exception here drops the whole
+        # event: Sentry swallows before_send errors (client._process_event).
+        return None
+    return status if 100 <= status <= 599 else None
+
+
+def _quiet_attr(obj: Any, name: str) -> Any:
+    """Provider classes may raise from properties; status lookup must not lose the event."""
+    try:
+        return getattr(obj, name, None)
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        # SystemExit из свойства выходил наружу и обрывал путь логирования: часовой тик
+        # убивал цикл обслуживания, а чат-обработок пропускал ответ пользователю, и вебхук
+        # отдавал 500 (review 30.11.2026, круг 7).
+        return None
+
+
+# Explicit forms only ("HTTP 429", "status code=429"); lumen_errors._error_status remains
+# the last, looser resort.
+_EXPLICIT_STATUS_RES = (
+    re.compile(r"\bHTTP(?:/\d(?:\.\d)?)?\s*[:=]?\s*([45]\d{2})\b", re.IGNORECASE),
+    re.compile(r"\bstatus(?:\s+code)?\s*[:=]?\s*([45]\d{2})\b", re.IGNORECASE),
+)
+
+
+def _exception_http_status(exc: BaseException, text: str | None = None) -> int | None:
+    """One status priority for routing classification, safe logs and Sentry: structured
+    response/exception field, then an explicit code in the text (review 30.11.2026)."""
+    status = _safe_http_status(_quiet_attr(exc, "_lumen_http_status"))
+    if status is not None:
+        return status
+    response = _quiet_attr(exc, "response")
+    for source in (response, exc):
+        if source is None:
+            continue
+        for attribute in ("status_code", "http_status", "status", "code"):
+            status = _safe_http_status(_quiet_attr(source, attribute))
+            if status is not None:
+                return status
+    if text is None:
+        try:
+            text = _error_text(exc)
+        except Exception:
+            text = ""
+    for pattern in _EXPLICIT_STATUS_RES:
+        match = pattern.search(text or "")
+        if match is not None:
+            status = _safe_http_status(match.group(1))
+            if status is not None:
+                return status
+    try:
+        return _safe_http_status(_error_status(exc, text or ""))
+    except Exception:
+        return None
+
+
+def _exception_cause(exc: BaseException) -> BaseException | None:
+    """The cause sentry_sdk.utils.exceptions_from_error follows: __cause__ only when the
+    implicit context is suppressed, otherwise __context__."""
+    return exc.__cause__ if exc.__suppress_context__ else exc.__context__
+
+
+# Cap for both the flattening walk and the safe-copy builder, counted in TREE NODES. The SDK
+# serializes every group member, so a depth-only cap let a wide group ship more values than
+# the chain had, and the index mapping in _sentry_scrub_secrets shifted by the group width:
+# types and HTTP statuses landed on the wrong stack traces. Beyond the cap nodes are lost
+# together with their restored type, which is a cosmetic loss at worst, but the lengths must
+# stay equal (review 30.11.2026, круг 13, панель Sentry).
+_EXCEPTION_CHAIN_LIMIT = 50
+
+
+def _exception_group_children(exc: BaseException) -> tuple[BaseException, ...]:
+    """Children the SDK serializer flattens into exception.values."""
+    if isinstance(exc, BaseExceptionGroup):
+        return tuple(exc.exceptions)
+    children = _quiet_attr(exc, "exceptions")
+    if children is None or isinstance(children, (str, bytes, bytearray)):
+        return ()
+    # Круг 15 (панель Sentry): SDK итерует ЛЮБОЙ iterable в .exceptions и отбрасывает
+    # не-исключения по одному, а прежний фильтр «весь список только из исключений» терял
+    # подслог у генератора и у смешанного списка — обход становился короче values, и
+    # индексная сверка съезжала. Поток ограничен тем же бюджетом, что и обход: свой
+    # __iter__ может выдать миллион узлов или бросить в середине, а raise в before_send
+    # лишает события целиком.
+    picked: list[BaseException] = []
+    try:
+        for child in children:
+            if isinstance(child, BaseException):
+                picked.append(child)
+                if len(picked) >= _EXCEPTION_CHAIN_LIMIT:
+                    break
+    except Exception:
+        return ()
+    return tuple(picked)
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    """Flatten like the SDK (self, then cause, then group children, duplicates skipped) and
+    reverse: values[0] is the deepest cause, the last value is the raised exception. The
+    previous forward order bound types and statuses to the wrong stack traces.
+
+    Iterative with a node cap: a recursive walk raised RecursionError on a long chain, and a
+    raise inside before_send makes Sentry drop the event without a trace (review 30.11.2026).
+    Real chains here are flat (max 8 raise...from sites, none in a loop)."""
+    flattened: list[BaseException] = []
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack and len(flattened) < _EXCEPTION_CHAIN_LIMIT:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        flattened.append(current)
+        if not _exception_node_ships(current):
+            # Круг 15 (панель Sentry, критик D2): у falsy-узла SDK не спрашивает ни причины,
+            # ни детей, поэтому его поддерево в событии отсутствует, а наш обход вез его целиком.
+            continue
+        cause = _exception_cause(current)
+        # Круг 11 (панель Sentry): SDK сериализует КАЖДОГО члена группы независимо от
+        # truthiness (utils.py:925), поэтому фильтрация по `if child` сдвигала индексную
+        # сверку типов в _sentry_scrub_secrets и роняла статус falsy-исключения.
+        children = [child for child in _exception_group_children(current) if child is not None]
+        # The SDK skips a falsey link (`if causing_exception:`); an object with a custom
+        # __bool__ is common among wrapper errors. Keeping it shifted the index mapping of
+        # original types in _sentry_scrub_secrets (review 30.11.2026).
+        stack.extend(reversed(children))
+        if cause is not None and _exception_node_ships(cause):
+            stack.append(cause)
+    flattened.reverse()
+    return flattened
+
+
+def _exception_node_ships(node: BaseException) -> bool:
+    """Сериализует ли SDK поддерево этого узла. Тот же вопрос он задаёт через `exc_value and ...`
+    (utils.py:885, 899, 908, 923): у falsy-узла ни причины, ни детей не спрашивают, а общее
+    условие с if causing_exception отсекает ещё и falsy-звено. Хостильный __bool__ не должен
+    бросать: обход обязан оставаться тотальным (круг 15, панель Sentry, критик D2)."""
+    try:
+        return bool(node)
+    except BaseException:
+        return True
+
+
+def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
+    """Keep exception shape and numeric status, never provider/user message text. A repeated
+    object is dropped exactly as the SDK drops it, so the safe chain keeps the same length."""
+    def build(
+        current: BaseException, seen: set[int], budget: list[int], depth: int = 0,
+    ) -> BaseException | None:
+        if (
+            id(current) in seen
+            or depth >= _EXCEPTION_CHAIN_LIMIT
+            or budget[0] >= _EXCEPTION_CHAIN_LIMIT
+        ):
+            # Тот же предел, что у _exception_chain, и тратится в той же preorder-позиции
+            # (сначала пропуск дубликата, затем слот): только так обе выборки совпадают
+            # позиция в позицию при широкой группе, где глубина мала, а детей больше лимита
+            # (круг 13, панель Sentry). Строгий >= держит длины равными: строгий > давал
+            # значение лишним ещё в круге 10.
+            return None
+        budget[0] += 1
+        seen.add(id(current))
+        status = _exception_http_status(current)
+        message = f"{prefix}: {type(current).__name__}"
+        if status is not None:
+            message += f" HTTP {status}"
+        if isinstance(current, SystemExit) and isinstance(current.code, int):
+            message += f" code={current.code}"
+        # Cause before children: the serializer visits them in this order. Тот же гейт, что в
+        # _exception_chain: у falsy-узла SDK ни причины, ни детей не спрашивает (круг 15).
+        ships = _exception_node_ships(current)
+        cause = _exception_cause(current) if ships else None
+        safe_cause = (
+            build(cause, seen, budget, depth + 1)
+            if cause is not None and _exception_node_ships(cause)
+            else None
+        )
+        children = [
+            safe_child
+            for safe_child in (
+                build(child, seen, budget, depth + 1)
+                for child in (_exception_group_children(current) if ships else ())
+                if child is not None
+            )
+            if safe_child is not None
+        ]
+        # An empty group is not constructible: when every child was already seen, only the
+        # group node remains, which is what the serialized original produces too.
+        safe: BaseException = BaseExceptionGroup(message, children) if children else RuntimeError(message)
+        safe.__traceback__ = current.__traceback__
+        safe._lumen_original_type = type(current)
+        safe._lumen_http_status = status
+        if safe_cause is not None:
+            safe.__cause__ = safe_cause
+        return safe
+
+    try:
+        built = build(exc, set(), [0])
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        # Hostile properties and pathological chains must not replace the error being
+        # reported or break a caller's logging path: every safe-log site relies on this
+        # function being total (review 30.11.2026). BaseException, потому что свойство
+        # провайдера может бросить и SystemExit.
+        return RuntimeError(f"{prefix}: {type(exc).__name__}")
+    return built or RuntimeError(f"{prefix}: {type(exc).__name__}")
+
+
+def _safe_startup_exception(exc: BaseException) -> BaseException:
+    return _safe_exception(exc, "Startup error")
+
+
+def _scrub_event_frames(event: dict) -> None:
+    """Zero locals and source lines in EVERY stacktrace an event can carry: exception values,
+    the threads interface, and the top-level frames that attach_stacktrace adds to
+    exception-less events. The old loop covered only exception values, so a
+    log.error("...: %s", exc) event kept frame vars and source lines — exactly the layer the
+    data_collection options are supposed to back up (review 30.11.2026)."""
+    traces: list[Any] = [event.get("stacktrace"), event.get("raw_stacktrace")]
+    for holder_key in ("exception", "threads"):
+        holder = event.get(holder_key)
+        entries = holder.get("values") if isinstance(holder, dict) else None
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict):
+                traces.append(entry.get("stacktrace"))
+                traces.append(entry.get("raw_stacktrace"))
+    for trace in traces:
+        frames = trace.get("frames") if isinstance(trace, dict) else None
+        if not isinstance(frames, list):
+            continue
+        for frame in frames:
+            if isinstance(frame, dict):
+                frame["vars"] = None
+                frame["pre_context"] = None
+                frame["context_line"] = None
+                frame["post_context"] = None
+
+
+def _sentry_scrub_secrets(event: dict, hint: dict) -> dict | None:
+    """Drop free-form error text and secrets while retaining useful exception shape.
+
+    Must never raise: Sentry swallows a callback error and loses the event completely
+    (client._process_event, lost_reason callback_error), and a half-scrubbed event that
+    raises must not be shipped either. Privacy wins over telemetry (review 30.11.2026)."""
+    try:
+        return _scrub_event_secrets(event, hint)
+    except BaseException:
+        # Круг 11: _quiet_attr намеренно пробрасывает CancelledError, а SDK-обёртка
+        # capture_internal_exceptions тоже не гарантирует молчания — событие просто
+        # теряется, приватность важнее телеметрии.
+        # warning, not error: LoggingIntegration captures only ERROR and above, so this
+        # line cannot re-enter before_send.
+        log.warning("[sentry] Could not scrub an event — dropped instead of shipped.")
+        return None
+
+
+def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
+    secrets = _redactable_secrets()
+    event = _scrub_sentry_value(event, secrets)
+    originals: list[BaseException] = []
+    exc_info = hint.get("exc_info")
+    if exc_info and len(exc_info) > 1 and isinstance(exc_info[1], BaseException):
+        originals = _exception_chain(exc_info[1])
+    exception = event.get("exception")
+    values = exception.get("values") if isinstance(exception, dict) else None
+    if not isinstance(values, list):
+        # Shapes such as {"exception": None} come from integration code, not from ours; the
+        # previous direct chain raised and lost the event.
+        values = []
+    else:
+        # Круг 15 (критик D1): не-словарь сериализатор отправляет как есть, и его сырой текст
+        # уходил в Sentry. Пропускать нельзя — меняем на месте на заглушку.
+        for position, entry in enumerate(values):
+            if not isinstance(entry, dict):
+                values[position] = {"type": "Exception", "value": "Exception (details redacted)"}
+        if isinstance(exception, dict):
+            exception["values"] = values
+    # Круг 15 (панель Sentry): originals — наш обход, обрезанный с _EXCEPTION_CHAIN_LIMIT,
+    # а values у SDK без лимита. При событии НЕ из _safe_exception (LoggingIntegration ловит
+    # exc_info библиотек) сверка с головы смещала все метки: 61 value против 50 originals
+    # давали 61 неверный тип из 61. Соотносим с корня — последний value это поднятое
+    # исключение, оно же последний узел обхода; узлы за кэпом остаются со своим SDK-типом.
+    # Сверка хвостом допустима в двух формах: длины один-в-один, либо наш обход упёрся в кэп,
+    # а SDK дошёл до конца (тогда отсечённые узлы — префикс reversed-списка). При любом другом
+    # расхождении перезаписать тип нельзя: чужая метка хуже SDK-типа, а HTTP-статус и вовсе
+    # припишется не тому узлу (круг 15, критик D1).
+    matched = len(originals) == len(values) or len(originals) == _EXCEPTION_CHAIN_LIMIT < len(values)
+    for offset, value in enumerate(reversed(values)):
+        original = None
+        if matched and offset < len(originals):
+            original = originals[len(originals) - 1 - offset]
+        original_type = (
+            getattr(original, "_lumen_original_type", type(original)) if original is not None else None
+        )
+        label = original_type.__name__ if original_type is not None else value.get("type", "Exception")
+        if original_type is not None:
+            value["type"] = label
+            module = getattr(original_type, "__module__", None)
+            if module:
+                value["module"] = module
+        status = _exception_http_status(original) if original is not None else None
+        value["value"] = f"{label} (details redacted)"
+        if status is not None:
+            value["value"] += f" HTTP {status}"
+    _scrub_event_frames(event)
+    if values:
+        # The last value is the exception that was raised (Sentry order), not the cause.
+        # Интеграции кладут в values и не-словари: values[-1].get ронял scrub, а raise в
+        # before_send лишает события целиком (круг 15, панель Sentry).
+        summary = values[-1].get("value", "Exception (details redacted)")
+    else:
+        summary = "Log message redacted"
+    logentry = event.get("logentry")
+    if isinstance(logentry, dict):
+        # formatted alone was redacted: message and params carried the raw format string
+        # and its arguments into Sentry (review 30.11.2026).
+        logentry["message"] = "Log message redacted"
+        logentry["params"] = []
+        logentry["formatted"] = summary
+    if isinstance(event.get("message"), str):
+        event["message"] = "Message redacted"
+    # No call site uses logging extras, contexts or tags today; a future one must not ship
+    # free text (contexts carried os/runtime metadata only).
+    event.pop("extra", None)
+    event.pop("contexts", None)
+    event.pop("tags", None)
+    request = event.get("request")
+    if isinstance(request, dict):
+        # Collection is off; this also covers an integration that attaches data anyway.
+        for key in ("headers", "cookies", "query_string", "data", "env"):
+            request.pop(key, None)
+    return event
 def _sentry_init_options() -> dict:
     # Sentry 3 removed send_default_pii/include_local_variables. Keep the old
     # privacy level explicitly: prompts, histories and request data stay local
     # (HF startup crash after the 3.0.0 bump, 29.11.2026).
-    sensitive_terms = ["forwarded", "-ip", "remote-", "via", "-user"]
     return {
         "before_send": _sentry_scrub_secrets,
         # HTTP integrations create breadcrumbs independently of LoggingIntegration.
         # Disable them globally so search queries and user identifiers never leave the process.
         "max_breadcrumbs": 0,
+        # In Sentry 3 logs, spans and metrics go through their own before_send_* hooks that
+        # never call before_send: with the logs pipeline enabled, raw messages would ship
+        # unscrubbed. This bot needs none of them (review 30.11.2026).
+        "before_send_log": lambda *_args: None,
+        "before_send_span": lambda *_args: None,
+        "before_send_metric": lambda *_args: None,
         # Sentry 3 no longer installs LoggingIntegration by default; handled
         # failures are reported through log.error/log.exception.
         "integrations": [LoggingIntegration(event_level=logging.ERROR, level=None, breadcrumb_level=None)],
+        # Google GenAI auto-capture runs before Lumen can sanitize provider bodies.
+        "disabled_integrations": [GoogleGenAIIntegration] if GoogleGenAIIntegration is not None else [],
+        "auto_session_tracking": False,
         # Error tracking only (tracing disabled to preserve Sentry's 5000 events/month quota).
         "traces_sample_rate": 0.0,
         # An inbound sentry-trace with sampled=1 overrides traces_sample_rate in
         # Sentry 3, so the sampler must explicitly reject every trace.
         "traces_sampler": lambda _sampling_context: 0.0,
+        # Sampling off does not disable outbound sentry-trace/baggage headers.
+        "trace_propagation_targets": [],
+        # Pinned explicitly (the SDK default is True): exception-less events — log.error with
+        # a format string but no exc_info — are identifiable only by their caller location.
+        # Those frames lose locals and source lines in _scrub_event_frames (review 30.11.2026).
+        "attach_stacktrace": True,
         "data_collection": {
             "user_info": False,
             "http_bodies": [],
@@ -568,18 +1029,29 @@ def _sentry_init_options() -> dict:
             "mcp": {"inputs": False, "outputs": False},
             "database_query_data": False,
             "queues": False,
-            "http_headers": {"request": {"mode": "denylist", "terms": sensitive_terms}},
+            # Headers carry the webhook secret token and arbitrary client data; a denylist
+            # left every other header in the event (review 30.11.2026).
+            "http_headers": {"request": {"mode": "off"}},
             "cookies": {"mode": "off"},
-            "url_query_params": {"mode": "denylist", "terms": sensitive_terms},
+            "url_query_params": {"mode": "off"},
             "stack_frame_variables": False,
+            # Sentry 3 ships 5 source lines around every frame even with locals off:
+            # after the 3.0.0 bump the raise site and prompt files reached Sentry (review 30.11.2026).
+            "frame_context_lines": 0,
         },
         "max_request_body_size": "never",
     }
 
 SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 if SENTRY_DSN:
-    sentry_sdk.init(dsn=SENTRY_DSN, **_sentry_init_options())
-    log.info('[setup] Sentry error tracking enabled.')
+    try:
+        sentry_sdk.init(dsn=SENTRY_DSN, **_sentry_init_options())
+        log.info('[setup] Sentry error tracking enabled.')
+    except Exception as exc:
+        # A renamed option in an SDK bump used to raise here and crash the container at import
+        # (29.11.2026). Telemetry must never take the bot down. The message carries only the
+        # exception class: SENTRY_DSN is a secret and must not reach the log.
+        log.error('[setup] Sentry init failed (%s) — error tracking disabled.', type(exc).__name__)
 
 OWNER_ID: int | None = None
 for env_name in ("OWNER_ID", "BOT_OWNER_ID", "ADMIN_ID", "TELEGRAM_OWNER_ID"):
@@ -1673,7 +2145,22 @@ PICK_BUTTONS_ENABLED = os.getenv("PICK_BUTTONS_ENABLED", "1") == "1"
 
 @dp.errors()
 async def global_error_handler(event: Any) -> bool:
-    log.error("Global error handler caught exception", exc_info=event.exception)
+    # Raw text carries provider and user data, and this record reaches both BOT_LOG_PATH
+    # (served by /logs) and Space stdout (review 30.11.2026).
+    try:
+        safe = _safe_exception(event.exception, "Update error")
+        log.error(
+            "Global error handler caught exception",
+            exc_info=(type(safe), safe, safe.__traceback__),
+        )
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        # A hostile property on the exception object (KeyboardInterrupt from status_code)
+        # escaped the sanitizer, the webhook answered 500, and Telegram replayed the same
+        # update for hours (review 30.11.2026). Nothing is printed about the cause: the same
+        # object may carry user text.
+        log.error("Global error handler caught exception")
     return True
 
 @dp.message()
@@ -1871,9 +2358,12 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             _profile_res = await _tg_call(getattr(bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not _tg_outcome_unknown(_profile_res)
         except Exception as exc:
+            # str(exc) здесь — единственный путь, где текст узла мог бы попасть в лог
+            # в обход _tg_log_text: _tg_call не бросает, а возвращает None/_TG_UNKNOWN,
+            # поэтому это страховка, а не правка активной утечки (круг 20).
             log.warning(
                 "[webhook] %s failed (%s): %s",
-                method_name, kwargs.get("language_code", DEFAULT_LANG), exc,
+                method_name, kwargs.get("language_code", DEFAULT_LANG), type(exc).__name__,
             )
             ok = False
         if not ok:
@@ -1960,7 +2450,9 @@ async def _webhook_startup() -> None:
                 BOT_USERNAME = me_data["username"].strip().lstrip("@")
                 log.info("[webhook] Dynamically fetched BOT_USERNAME: @%s", BOT_USERNAME)
         except Exception as exc:
-            log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, exc)
+            # Круг 22: telegram_api_call кладёт в RuntimeError description узла (а в сетевом
+            # wrapper живут байты тела), поэтому в стартап-логах — только имена классов.
+            log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, _exc_struct_label(exc))
 
         try:
             await asyncio.wait_for(
@@ -1969,7 +2461,7 @@ async def _webhook_startup() -> None:
             )
             log.info("[webhook] Old webhook/polling cleared.")
         except Exception as exc:
-            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", exc)
+            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", _exc_struct_label(exc))
 
         # setWebhook uses retries with exponential backoff: without them, a failure left
         # a silent, dead bot (audit D4, 30.09.2026). After exhaustion, propagate RuntimeError
@@ -1997,7 +2489,7 @@ async def _webhook_startup() -> None:
                 last_webhook_error = exc
                 log.warning(
                     "[webhook] setWebhook attempt %d/%d failed: %s",
-                    attempt, SETWEBHOOK_MAX_ATTEMPTS, exc,
+                    attempt, SETWEBHOOK_MAX_ATTEMPTS, _exc_struct_label(exc),
                 )
                 if attempt < SETWEBHOOK_MAX_ATTEMPTS:
                     await asyncio.sleep(backoff)
@@ -2040,7 +2532,7 @@ async def _webhook_startup() -> None:
         commands_ok = False
         for cmd_payload, result in zip(cmd_payloads, results):
             if isinstance(result, BaseException):
-                log.warning("[webhook] setMyCommands failed (%s): %s", cmd_payload.get("language_code", "default"), result)
+                log.warning("[webhook] setMyCommands failed (%s): %s", cmd_payload.get("language_code", "default"), _exc_struct_label(result))
             else:
                 commands_ok = True
         if commands_ok:
@@ -2081,9 +2573,13 @@ async def _webhook_startup() -> None:
             if today != _last_daily_check_date:
                 _last_daily_check_date = today
                 _check_unconfirmed_model_quotas()
-        except Exception:
+        except Exception as exc:
             # A failed tick does not kill the loop: otherwise cleanup and quotas would stall forever.
-            log.exception("[webhook] Hourly maintenance tick failed, next tick in an hour")
+            safe = _safe_exception(exc, "Hourly maintenance tick failed")
+            log.error(
+                "[webhook] Hourly maintenance tick failed, next tick in an hour:",
+                exc_info=(RuntimeError, safe, exc.__traceback__),
+            )
 
 async def _drain_inflight_tasks() -> None:
     """Gives background update tasks a chance to finish cleanly during shutdown
@@ -2196,9 +2692,10 @@ async def main() -> None:
             exc = startup_task.exception()
             if exc is not None:
                 startup_error_logged = exc
+                safe_exc = _safe_startup_exception(exc)
                 log.error(
-                    "[webhook] Startup failed, stopping the server: %s", exc,
-                    exc_info=(type(exc), exc, exc.__traceback__),
+                    "[webhook] Startup failed, stopping the server: %s", safe_exc,
+                    exc_info=(RuntimeError, safe_exc, safe_exc.__traceback__),
                 )
                 server.should_exit = True
                 with contextlib.suppress(Exception, asyncio.CancelledError):
@@ -2225,13 +2722,20 @@ async def main() -> None:
         if startup_task.done() and not startup_task.cancelled():
             pending_startup_error = startup_task.exception()
             if pending_startup_error is not None and pending_startup_error is not startup_error_logged:
+                safe_exc = _safe_startup_exception(pending_startup_error)
                 log.error(
-                    "[webhook] Startup failed during shutdown: %s", pending_startup_error,
-                    exc_info=(type(pending_startup_error), pending_startup_error, pending_startup_error.__traceback__),
+                    "[webhook] Startup failed during shutdown: %s", safe_exc,
+                    exc_info=(RuntimeError, safe_exc, safe_exc.__traceback__),
                 )
                 unhandled_startup_error = pending_startup_error
-        with contextlib.suppress(asyncio.CancelledError):
-             await flush_task
+        # Круг 11 (панель Sentry): BaseException подавлял и CancelledError — жёсткая отмена
+        # терялась, а задача flush оставалась висеть. Ограничение ожидания сохраняем.
+        # Ожидание ограничено: цикл отмены в _flush_dirty_state держит задачу до
+        # конца gather'а удалений (по 10 с на запрос), и без лимита финальный flush
+        # не успевал запуститься до SIGKILL именно при деградировавшем хранилище
+        # (review 30.11.2026, круг 10).
+        with contextlib.suppress(BaseException):
+             await asyncio.wait_for(flush_task, 5.0)
         with contextlib.suppress(asyncio.CancelledError):
              await media_watchdog
         # Give unfinished updates a chance to finish BEFORE resetting state/closing sessions (otherwise chat_state edits were lost and the connection dropped — LUMEN-2).

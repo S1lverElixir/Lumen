@@ -1590,10 +1590,17 @@ def test_reference_cache_returns_a_copy():
 def test_sentry_scrub_handles_json_escaped_secret(monkeypatch):
     secret = r'abc"def"+chr(92)+"ghi'
     monkeypatch.setattr(bot, "_redactable_secrets", lambda: (secret,))
-    event = {"message": f"token {secret} leaked"}
+    # before_send drops `extra` wholesale now, so the escape handling is checked on the
+    # scrubber itself; the event-level contract is checked below (review 30.11.2026).
+    note = f"token {secret} leaked"
+    for payload in (note, json.dumps({"note": note}), repr({"note": note})):
+        scrubbed = bot._scrub_sentry_value(payload, (secret,))
+        assert "<REDACTED>" in scrubbed
+        assert "abc" not in scrubbed
+    event = {"message": "boom", "extra": {"note": note}}
     out = bot._sentry_scrub_secrets(event, {})
-    assert "<REDACTED>" in out["message"]
-    assert "abc" not in out["message"]
+    assert "extra" not in out
+    assert secret not in json.dumps(out, ensure_ascii=False)
 
 
 def test_five_snippets_fit_the_prompt_block():

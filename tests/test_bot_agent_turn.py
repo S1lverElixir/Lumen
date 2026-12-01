@@ -34,12 +34,16 @@ def _run_core(message, monkeypatch, *, captured=None):
     asyncio.run(bot._handle_message_core(message))
 
 
-def _turn(snippets=None, queries=None, failed=False):
+def _turn(snippets=None, queries=None, failed=False, pages=None):
     result = lumen_agent.AgentTurnResult()
     result.snippets = list(snippets or [])
     result.queries = list(queries or [])
     result.by_url = {(s.get("url") or f"k{i}"): s for i, s in enumerate(result.snippets)}
-    result.searched = bool(result.snippets)
+    # Прочитанные страницы - отдельный канал доказательств; без них фейк не умеет
+    # воспроизвести ход "цикл только читал, search вернул пусто" (круг 29, панель S).
+    result.pages = list(pages or [])
+    result.reads = len(result.pages)
+    result.searched = bool(result.snippets or result.pages)
     result.failed = failed
     result.searches = len(result.queries)
     return result
@@ -316,6 +320,139 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
     assert {"query": "тренер сборной Беларуси"} in fake_status.phase_kwargs
     assert fake_status.done == [("progress_search_done", {"count": 3})], "закрытый этап должен быть один"
     assert fake_status.sources == ["src0.by", "src1.by", "src2.by"]
+    bot.chat_state.pop(123, None)
+
+
+def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup, monkeypatch):
+    # Круг 29 (панель S + критики 4:0): сниппетов нет, но цикл прочитал страницу.
+    # Модель получает её текст и ссылается на адрес, а пузырёк клялся "ничего не нашёл".
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "кто сейчас главный тренер сборной Беларуси?"
+    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    fake_status = _FakeStatus()
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        fake_status.started = (key, timed)
+        return fake_status
+
+    async def fake_turn(**kw):
+        return _turn(queries=["тренер сборной Беларуси"], pages=[
+            {"url": "https://example.org/coach", "text": "Сейчас тренер — Иван Петров."}])
+
+    async def no_fetch(*a, **kw):
+        raise AssertionError("раз цикл вернул страницу, резервный fetch не нужен")
+
+    captured: dict = {}
+    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    _run_core(message, monkeypatch, captured=captured)
+
+    assert "https://example.org/coach" in captured["prompt"], captured["prompt"][:200]
+    assert fake_status.done == [("progress_search_done", {"count": 1})], fake_status.done
+    assert fake_status.sources == ["example.org"], fake_status.sources
+    bot.chat_state.pop(123, None)
+
+
+def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monkeypatch):
+    # Круг 31 (решающий критик, случай c): цикл не запускал ни одного поиска
+    # (queries=0, searches=0), только прочитал страницу по адресу из ответа бота.
+    # "Поиск в интернете · нашёл N" лжёт о действии; этап закрывается как
+    # "Ссылка прочитана", источники при этом остаются в пузыре.
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "кто сейчас главный тренер сборной Беларуси?"
+    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    fake_status = _FakeStatus()
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        fake_status.started = (key, timed)
+        return fake_status
+
+    async def fake_turn(**kw):
+        return _turn(pages=[{"url": "https://old-news.org/article"},
+                            {"url": "https://forum.by/thread"}])
+
+    async def no_fetch(*a, **kw):
+        raise AssertionError("раз цикл вернул страницу, резервный fetch не нужен")
+
+    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    _run_core(message, monkeypatch)
+
+    assert fake_status.done == [("progress_link_done", {})], fake_status.done
+    assert fake_status.sources == ["old-news.org", "forum.by"], fake_status.sources
+    bot.chat_state.pop(123, None)
+
+
+def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup, monkeypatch):
+    # Круг 31 (решающий критик, случай a): 1 сниппет + 2 прочитанные страницы.
+    # Модель получила три доказательства, старая формула "или" писала "нашёл 1"
+    # напротив трёх строк доменов.
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "кто сейчас главный тренер сборной Беларуси?"
+    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    fake_status = _FakeStatus()
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        fake_status.started = (key, timed)
+        return fake_status
+
+    async def fake_turn(**kw):
+        return _turn(queries=["тренер сборной Беларуси"],
+                     snippets=[{"url": "https://a.com/x", "publisher": "a.com"}],
+                     pages=[{"url": "https://b.com/y"}, {"url": "https://c.com/z"}])
+
+    async def no_fetch(*a, **kw):
+        raise AssertionError("резервный fetch не запускается, когда цикл принёс источники")
+
+    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    _run_core(message, monkeypatch)
+
+    assert fake_status.done == [("progress_search_done", {"count": 3})], fake_status.done
+    assert fake_status.sources == ["a.com", "b.com", "c.com"], fake_status.sources
+    bot.chat_state.pop(123, None)
+
+
+def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypatch):
+    # Круг 31 (решающий критик, случай b): "нашёл 6" - это результаты поиска,
+    # а строки ниже - уникальные домены с потолком 5 (lumen_status.set_sources).
+    # Фейк теперь делегирует реальному дедупу, поэтому потолок виден в тесте;
+    # сверять count с числом строк нельзя: 9 сниппетов с трёх доменов стали бы "нашёл 3".
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "кто сейчас главный тренер сборной Беларуси?"
+    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    fake_status = _FakeStatus()
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        fake_status.started = (key, timed)
+        return fake_status
+
+    async def fake_turn(**kw):
+        return _turn(queries=["тренер сборной Беларуси"],
+                     snippets=[{"url": f"https://h{i}.com/a", "publisher": f"h{i}.com"}
+                               for i in range(6)])
+
+    async def no_fetch(*a, **kw):
+        raise AssertionError("резервный fetch не запускается, когда цикл принёс источники")
+
+    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    _run_core(message, monkeypatch)
+
+    assert fake_status.done == [("progress_search_done", {"count": 6})], fake_status.done
+    assert fake_status.sources == [f"h{i}.com" for i in range(5)], fake_status.sources
     bot.chat_state.pop(123, None)
 
 

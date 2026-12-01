@@ -470,3 +470,68 @@ def test_read_page_old_day_refund_cannot_touch_new_day(monkeypatch):
     finally:
         bot._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
+
+
+def _relay_status_response(monkeypatch, status, host="relay-one.example"):
+    """Помогатор: read_page идёт на фейковое соединение и получает только status."""
+    import asyncio
+    import bot
+
+    lumen_read_page.reset_read_page_counters_for_tests()
+    lumen_read_page.reset_relay_state_for_tests()
+    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", f"https://{host}/fetch/api.telegram.org")
+    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+
+    class _Resp:
+        headers = {}
+
+        def __init__(self, code):
+            self.status = code
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _Session:
+        def get(self, *args, **kwargs):
+            return _Resp(status)
+
+    async def fake_session():
+        return _Session()
+
+    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    return asyncio
+
+
+def test_relay_401_and_404_name_different_causes(monkeypatch, caplog):
+    # Круг 30 (P3-3): причина 401 и 404 различаются в логе, пауза и таймер - нет.
+    from lumen_read_page import reset_read_page_counters_for_tests, reset_relay_state_for_tests
+
+    for code, expected, forbidden in (
+            (401, "does not accept our proxy secret", "has no /read route"),
+            (404, "has no /read route", "does not accept our proxy secret")):
+        asyncio = _relay_status_response(monkeypatch, code)
+        with caplog.at_level("WARNING", logger="bot"):
+            assert asyncio.run(lumen_read_page.read_page("https://example.com/a")) is None
+        lines = [r.getMessage() for r in caplog.records if "[read-page]" in r.getMessage()]
+        assert lines, f"HTTP {code}: нет строки о паузе релея"
+        assert expected in lines[-1], lines[-1]
+        assert forbidden not in lines[-1], lines[-1]
+        assert "relay-one.example" in lines[-1], lines[-1]
+        assert "example.com/a" not in lines[-1], "адрес страницы не должен уходить в лог"
+        # Пауза одинаковая для обеих причин: следующий вызов не идёт в сеть.
+        assert not lumen_read_page._relay_readable()
+        reset_read_page_counters_for_tests()
+        reset_relay_state_for_tests()
+
+
+def test_relay_log_names_the_origin_that_answered(monkeypatch, caplog):
+    # Круг 32: перечитанный proxy_origin() называл другой узел, если релей повернулся
+    # во время запроса. Строка обязана именовать хост из origin этого запроса.
+    lumen_read_page.reset_relay_state_for_tests()
+    monkeypatch.setattr(lumen_read_page, "proxy_origin", lambda: "https://relay-b.example")
+    lumen_read_page._note_relay_stale(status=401, origin="https://relay-a.example")
+    assert "relay-a.example" in caplog.text
+    assert "relay-b" not in caplog.text

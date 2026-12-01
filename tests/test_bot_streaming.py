@@ -2316,6 +2316,44 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
         bot.chat_state.pop(chat_id, None)
 
 
+def test_hard_cancel_keeps_the_partial_stream_turn():
+    # Круг 28 (панель F + критики F1/F2): отмена задачи при рестарте миновала
+    # ветку Exception, и ход исчезал из истории целиком.
+    chat_id = 999327
+    incoming = _FakeIncomingMessage(chat_id)
+    first_chunk = asyncio.Event()
+
+    async def pieces():
+        yield "Первый кусок текста. "
+        first_chunk.set()
+        await asyncio.Event().wait()
+
+    async def scenario():
+        task = asyncio.create_task(bot._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-cancel",
+            piece_agen=pieces(), deadline=time.monotonic() + 30,
+        ))
+        await asyncio.wait_for(first_chunk.wait(), 5)
+        await asyncio.sleep(0.3)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("cancellation did not propagate")
+
+    try:
+        asyncio.run(scenario())
+        hist = bot.chat_state[chat_id]["history"]
+        assert [entry["role"] for entry in hist] == ["user", "assistant"], hist
+        assert "Первый кусок текста." in hist[1]["content"], hist
+        assert bot.chat_state[chat_id]["interrupted"] is True
+        assert bot.chat_state[chat_id]["stream_interrupted"] is True
+    finally:
+        bot.chat_state.pop(chat_id, None)
+        bot._STREAM_STOPS.pop(chat_id, None)
+
+
 def test_stop_control_moves_below_each_continuation(monkeypatch):
     # A long answer creates continuation bubbles. Stop must remain the last
     # message, otherwise the new bubble pushes the button off-screen again.
@@ -2575,3 +2613,120 @@ def test_stop_callback_stops_only_for_the_author(monkeypatch):
     finally:
         bot._end_stream_stop_scope(77)
         bot._STREAM_STOPS.clear()
+
+
+def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
+    # Круг 30 (панель Y + критики): отмена, пришедшая внутрь await _remember_turn,
+    # попадала в ветку CancelledError уже с записанной парой реплик и дописывала
+    # её второй раз, помечая полный ответ прерванным.
+    chat_id = 999328
+    fake_stream = _fake_gemini_stream(["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."])
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content_stream = fake_stream
+    incoming = _FakeIncomingMessage(chat_id)
+
+    async def cancelled_trim(history, state):
+        raise asyncio.CancelledError
+
+    original_client = bot.client
+    bot.client = fake_client
+    monkeypatch.setattr(bot, "_trim_history", cancelled_trim)
+    try:
+        try:
+            asyncio.run(bot._try_gemini_streaming(
+                chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
+        except asyncio.CancelledError:
+            pass
+        hist = bot.chat_state[chat_id]["history"]
+        roles = [entry["role"] for entry in hist]
+        assert roles.count("user") == 1, hist
+        assert roles.count("assistant") == 1, hist
+        assert bot.chat_state[chat_id].get("interrupted") is not True, hist
+    finally:
+        bot.client = original_client
+        bot.chat_state.pop(chat_id, None)
+
+
+def test_stream_leak_commit_is_not_written_to_history_twice():
+    # Круг 32 (панель r32T): сбой после ранней записи хода уводил исполнение в хвост
+    # потоковой функции, и тот же вопрос с тем же ответом попадал в историю второй раз.
+    chat_id = 999801
+    incoming = _FakeIncomingMessage(chat_id)
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content_stream = _fake_gemini_stream(
+        ["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."]
+    )
+    original_client = bot.client
+    original_quota = bot._record_quota_usage
+    quota_calls = []
+
+    def _flaky_quota(*args, **kwargs):
+        quota_calls.append(1)
+        if len(quota_calls) == 1:
+            raise RuntimeError("probe: quota store exploded")
+
+    bot.client = fake_client
+    bot._record_quota_usage = _flaky_quota
+    try:
+        asyncio.run(bot._try_gemini_streaming(
+            chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
+        roles = [entry["role"] for entry in bot.chat_state[chat_id]["history"]]
+        assert roles.count("user") == 1, roles
+        assert roles.count("assistant") == 1, roles
+        # Списание квоты не должно потеряться из-за того, что ход уже записан.
+        assert len(quota_calls) == 2, quota_calls
+    finally:
+        bot._record_quota_usage = original_quota
+        bot.client = original_client
+        bot.chat_state.pop(chat_id, None)
+
+
+def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch):
+    # Круг 32 (панель I, 3/3): сбой сразу после ранней записи хода (невысланный пузырь
+    # продолжения) уводил исполнение в общий обработчик, и тот второй правкой сносил метку
+    # «не удалось отправить» и ставил «обрыв» на полном ответе: «продолжи» перечитывал готовое.
+    chat_id = 999802
+    incoming = _FakeIncomingMessage(chat_id)
+    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    original_bot = bot.bot
+    original_quota = bot._record_quota_usage
+    quota_calls = []
+
+    class _NoContinuationBot:
+        async def send_message(self, **kwargs):
+            return None
+
+    def _flaky_quota(*args, **kwargs):
+        quota_calls.append(1)
+        if len(quota_calls) == 1:
+            raise RuntimeError("probe: quota store exploded")
+
+    bot.bot = _NoContinuationBot()
+    bot._record_quota_usage = _flaky_quota
+
+    async def big_pieces():
+        yield "а" * 3000
+        yield "б" * 3000
+
+    try:
+        answer, _ = asyncio.run(bot._run_streaming_reply(
+            chat_id, "Расскажи длинно", incoming, provider="munito",
+            model_id="probe-send-fail", piece_agen=big_pieces()))
+        state = bot.chat_state[chat_id]
+        assert answer and len(answer) == 6000
+        assert not state.get("stream_interrupted"), state.get("stream_interrupted")
+        assert not state.get("interrupted"), state.get("interrupted")
+        note_fail = bot._t(chat_id, "stream_note_send_fail")
+        note_cut = bot._t(chat_id, "stream_note_interrupted")
+        texts = [text for msg in incoming.sent for text, _mode in msg.edits]
+        assert texts, incoming.sent
+        assert not any(note_cut in str(text) for text in texts), str(texts[-1])[:160]
+        assert any(note_fail in str(text) for text in texts), str(texts[-1])[:160]
+        # Списания квоты терять нельзя: первый вызов упал, второй обязан пройти.
+        assert len(quota_calls) == 2, quota_calls
+        roles = [entry["role"] for entry in state["history"]]
+        assert roles.count("user") == 1 and roles.count("assistant") == 1, roles
+    finally:
+        bot._record_quota_usage = original_quota
+        bot.bot = original_bot
+        bot.chat_state.pop(chat_id, None)

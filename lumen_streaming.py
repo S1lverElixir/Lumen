@@ -545,6 +545,9 @@ async def _run_streaming_reply(
     paint_task: asyncio.Future | None = None
     first_task = asyncio.ensure_future(piece_agen.__anext__())
     read_task: asyncio.Future | None = None
+    # Круг 30 (панель Y): ход записан синхронно внутри _remember_turn - после этого
+    # нельзя дописывать его заново в ветке отмены.
+    turn_committed = False
     try:
         if reuse_placeholder is not None:
             # Fallback model after an early stream failure: the same bubble,
@@ -757,6 +760,7 @@ async def _run_streaming_reply(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     final_answer, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                 )
+                turn_committed = True
                 await _remember_turn(state, history_text, user_text, final_answer, history_meta)
                 bot._record_quota_usage(provider, model_id)
                 return final_answer, None
@@ -814,6 +818,7 @@ async def _run_streaming_reply(
                             parse_mode=ParseMode.HTML, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                         )
                     final_answer = _history_safe_answer(full_text.strip())
+                    turn_committed = True
                     await _remember_turn(state, history_text, user_text, final_answer, history_meta)
                     bot._record_quota_usage(provider, model_id)
                     return final_answer, None
@@ -1117,7 +1122,11 @@ async def _run_streaming_reply(
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-        else:
+        # Круг 32 (панель I, 3/3): если ход уже записан ранней веткой (утечка личности или
+        # невысланный пузырь продолжения), ответ целиком и в истории, и на экране. Правка
+        # ниже целилась бы в чужой уже показанный пузырь (инвариант строки 811) и помечала бы
+        # полный ответ прерванным, поэтому ветка пропускается целиком.
+        elif not turn_committed:
             with contextlib.suppress(Exception):
                 # Set the marker on the TAIL from the frozen boundary: a full recalculation
                 # shift boundaries and move displayed text between bubbles
@@ -1137,6 +1146,32 @@ async def _run_streaming_reply(
             state["interrupted"] = True
             state["stream_interrupted"] = True
             bot.mark_state_dirty(chat_id)
+    except asyncio.CancelledError:
+        # Круг 28 (панель F + критики F1/F2): жёсткая отмена задачи на graceful
+        # shutdown (bot._drain_inflight_tasks) миновала ветку Exception, и ход
+        # пропадал из истории целиком: человек видел половину ответа на экране, а
+        # после рестарта «продолжи» его отрицал. Пишем только синхронно — await
+        # здесь прерывается повторной отменой, а снимок уходит финальным
+        # _flush_state_now уже после дренажа задач.
+        # Круг 30 (панель Y + критики): отмена, пришедшая внутрь await
+        # _remember_turn, попадала сюда уже с записанной парой реплик; повторный
+        # append дублил ход, а флаги помечали полный ответ прерванным, и «продолжи»
+        # перечитывал готовое.
+        if not turn_committed:
+            state["interrupted"] = True
+            try:
+                lumen_memory.append_user_from_meta(
+                    state,
+                    _history_user_text(history_text if history_text is not None else user_text),
+                    history_meta,
+                )
+                if not _is_empty_like(full_text):
+                    state["stream_interrupted"] = True
+                    lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()))
+            except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
+                pass
+        bot.mark_state_dirty(chat_id)
+        raise
     finally:
         if not keep_placeholder_live:
             bot._consume_stream_stop(chat_id)
@@ -1189,7 +1224,12 @@ async def _run_streaming_reply(
     bot._record_model_outcome(provider, model_id,
                               bad=_detect_garbled_mix(full_text.strip()) and not _is_garbled_echo(full_text.strip(), user_text))
     final_answer = _history_safe_answer(final_answer)
-    await _remember_turn(state, history_text, user_text, final_answer, history_meta)
+    # Круг 32 (r32T1/r32T3): ветки identity-leak и send-fail записывают ход сами и только
+    # потом возвращают управление; если между записью и return возникало не-отменочное
+    # исключение, общий обработчик доходил сюда и та же пара ложилась в историю повторно.
+    # Флаг уже стоит в обеих ранних ветках, проверка та же, что в ветке отмены.
+    if not turn_committed:
+        await _remember_turn(state, history_text, user_text, final_answer, history_meta)
     bot._record_quota_usage(provider, model_id)
     # Judge smoothness over the typing window, not the whole answer: the first chunk might
     # arrive at second 15, yielding frames=4 — not jumps, but a short tail after

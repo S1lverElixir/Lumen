@@ -171,6 +171,59 @@ def test_gemini_tts_synthesis_has_timeout_and_does_not_use_threads():
     assert calls, "async client must be used"
 
 
+def test_gemini_tts_primary_typeerror_is_logged_when_fallback_succeeds(caplog):
+    import logging
+    from lumen_tts import _gemini_tts_bytes as synth
+
+    primary = TypeError("PRIMARY CANARY")
+
+    class _Interactions:
+        async def create(self, **kwargs):
+            raise primary
+
+    class _Models:
+        async def generate_content(self, **kwargs):
+            return _fake_tts_response(b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 64)
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=_Interactions(), models=_Models()))
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        result = asyncio.run(synth(
+            client, "текст", tts_models=["m1"],
+            is_rate_limit_error=lambda e: False,
+            on_model_exhausted=lambda m: None,
+            on_model_success=lambda m: None,
+        ))
+    assert result[2] == "m1"
+    assert any("Primary Interactions API failed (TypeError)" in record.message for record in caplog.records)
+    assert "PRIMARY CANARY" not in caplog.text
+
+
+def test_gemini_tts_primary_typeerror_becomes_fallback_failure_cause():
+    from lumen_tts import _gemini_tts_bytes as synth
+
+    primary = TypeError("PRIMARY CAUSE CANARY")
+    fallback = RuntimeError("FALLBACK CANARY")
+
+    class _Interactions:
+        async def create(self, **kwargs):
+            raise primary
+
+    class _Models:
+        async def generate_content(self, **kwargs):
+            raise fallback
+
+    client = SimpleNamespace(aio=SimpleNamespace(interactions=_Interactions(), models=_Models()))
+    with pytest.raises(RuntimeError) as exc_info:
+        asyncio.run(synth(
+            client, "текст", tts_models=["m1"],
+            is_rate_limit_error=lambda e: False,
+            on_model_exhausted=lambda m: None,
+            on_model_success=lambda m: None,
+        ))
+    assert exc_info.value is fallback
+    assert exc_info.value.__cause__ is primary
+
+
 def test_gemini_tts_passes_http_timeout_to_sdk():
     # Second line of defense: the timeout is set in http_options even if the outer wait_for does not fire.
     import asyncio as _asyncio
@@ -222,6 +275,19 @@ def _wav_client():
     return fake_client
 
 
+def _mp3_client():
+    """MP3-двойка: Telegram принимает голос только в OGG/MP3, и фолбэк без ffmpeg законен
+    лишь для них; WAV больше не доходит до отправки (review 30.11.2026, круг 10)."""
+    fake_mp3_bytes = b"ID3\x03\x00" + b"\x00" * 64
+
+    def fake_generate_content(*, model, contents, config=None):
+        return _fake_tts_response(fake_mp3_bytes)
+
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
+    return fake_client
+
+
 def test_split_tts_chunks_short_text_unchanged():
     from lumen_commands import _split_tts_chunks
     assert _split_tts_chunks("Привет, мир", 800) == ["Привет, мир"]
@@ -262,7 +328,7 @@ def test_inline_tts_sends_long_text_in_parts():
 
     original_client = bot.client
     original_bot = bot.bot
-    bot.client = _wav_client()
+    bot.client = _mp3_client()
     counting = _CountingVoiceBot()
     bot.bot = counting
     try:
@@ -536,7 +602,8 @@ def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
 
 def test_inline_tts_records_user_daily_on_success(monkeypatch):
     # New: successful TTS increases total+tts (paired with test_inline_tts_records_quota_usage_on_success).
-    fake_wav_bytes = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 64
+    # MP3, а не WAV: WAV-фолбэк больше не доходит до отправки (круг 10).
+    fake_wav_bytes = b"ID3\x03\x00" + b"\x00" * 64
 
     def fake_generate_content(*, model, contents, config=None):
         return _fake_tts_response(fake_wav_bytes)
@@ -573,7 +640,7 @@ def test_inline_tts_charges_each_synthesized_chunk():
 
     original_client = bot.client
     original_bot = bot.bot
-    bot.client = _wav_client()
+    bot.client = _mp3_client()
     counting = _CountingVoiceBot()
     bot.bot = counting
     try:

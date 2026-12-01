@@ -25,6 +25,7 @@ from lumen_memory import (
     MAX_MEMORY_MESSAGES,
     MEMORY_KEEP_MESSAGES,
     MAX_MEMORY_PENDING,
+    entry_plain_text,
     summary_batch,
 )
 from lumen_state_storage import (
@@ -610,7 +611,10 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
         log.debug("[state] Skip chat %s shutdown save: remote snapshot was never restored.", chat_id)
         return False
     try:
-        payload = json.dumps(_serialize_chat_state(state), ensure_ascii=False)
+        # Круг 19 (R-F2, критик B): тот же контракт, что у записи квоты. Dumps с NaN пишет
+        # литерал, который следующий load отвергает, и чат уходит в _chat_snapshot_unloaded
+        # до перезапуска. Отклонить запись дешевле, чем испортить снимок.
+        payload = json.dumps(_serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
         _order, generation = _reserve_state_write(chat_id)
         return _save_chat_payload(chat_id, payload, generation=generation, order=_order)
     except Exception as exc:
@@ -675,7 +679,8 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         return
     schema_version = s.get("schema_version", 0)
     log.debug('[state] Restoring chat %s (schema_version=%s)', cid, schema_version)
-    if not (type(schema_version) is int and schema_version in (0, 1)):
+    legacy_schema = type(schema_version) is int and schema_version in (0, 1)
+    if not legacy_schema:
         # Versions 0 and 1 used the legacy field set. Current snapshots are a
         # strict contract; silent normalization could publish a partial backup.
         if (not _is_json_integer(schema_version)
@@ -739,6 +744,11 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
             if ctx_sender:
                 entry["sender"] = ctx_sender
             history.append(entry)
+    # Круг 26 (критики C8/C9): роль "model" проходит валидатор v2
+    # (lumen_state_storage.py:280) и в сборщике payload читается как ход пользователя -
+    # провайдер получает выдуманную реплику. Нормализация идемпотентна для чистых
+    # записей, поэтому вызываем её для любой схемы, а не только для легаси v0/v1.
+    history = _normalize_legacy_history(history)
     raw_summary = s.get("memory_summary")
     summary = raw_summary.strip()[:8000] if isinstance(raw_summary, str) else ""
     raw_pending = s.get("memory_pending")
@@ -763,6 +773,9 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         # The language survives a restart: the serializer writes it, and restoration
         # previously lost (production bug: /lang reset on every deploy).
         "lang": normalize_lang(s.get("lang")),
+        # Язык переживает рестарт по той же причине; старые снапшоты без поля дают False,
+        # а полностью завершённый ход сбрасывает флаг ещё до записи снапшота (r33A).
+        "interrupted": bool(s.get("interrupted", False)),
         # Context for image editing/regeneration (the serializer writes it; old snapshots get nothing).
         "last_drawn_message_id": _restore_int_field(s, "last_drawn_message_id"),
         "last_drawn_at": _restore_last_drawn_at(s),
@@ -771,6 +784,67 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         "draw_versions": _restore_draw_versions(s.get("draw_versions")),
         "draw_redo": _restore_draw_versions(s.get("draw_redo")),
     }
+
+
+def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
+    """Легаси v0/v1 писал в content сырые объекты провайдера, а в media — не списки:
+    старые append-ы не приводили форму к контракту (круг 19). Такой снимок ронял
+    читателей истории на первом же сообщении, а следующая запись превращала его в
+    невалидный v2 -> карантин чата и 503 на /export_state для всего инстанса.
+    Легаси-запись копируется: тот же объект возвращается только записи с уже готовым
+    списком media, текстовым полем и ролью из контракта; тихой потери текста нет."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for item in raw_history:
+        if not isinstance(item, dict):
+            dropped += 1
+            continue
+        role = item.get("role")
+        # Формата нет в контракте снимка: в модель такой роли передавать нельзя.
+        if not isinstance(role, str) or role not in ("user", "assistant", "model"):
+            dropped += 1
+            continue
+        media = item.get("media", ())
+        needs_text = any(not isinstance(item.get(f), str)
+                         for f in ("content", "text") if f in item)
+        needs_media = not isinstance(media, list)
+        has_text_field = "content" in item or "text" in item
+        # Круг 23 (панель W-B + критики Z1/X3): passthrough возвращал запись как есть,
+        # включая роль "model", которую строители payload читают как assistant: реплика
+        # становилась пустой и съедала слот из бюджета 200 сообщений. Такую роль нормализуем.
+        if not needs_text and not needs_media and has_text_field and role != "model":
+            out.append(item)
+            continue
+        entry = dict(item)
+        if role == "model":
+            entry["role"] = "assistant"
+        text = entry_plain_text(entry)
+        if not text and isinstance(entry.get("content"), list):
+            # Круг 23 (панель W-B F1 + критик Z1): чанки {"type": "text", "text": "..."} не
+            # читались ни entry_plain_text, ни format_entry, и реплика ложилась пустой.
+            chunks = []
+            for part in entry["content"]:
+                if isinstance(part, str):
+                    chunks.append(part)
+                elif isinstance(part, dict):
+                    value = part.get("text")
+                    if isinstance(value, str):
+                        chunks.append(value)
+            text = "".join(chunks).strip()
+        # Круг 28 (панель B2 + критик V1): запись {"role", "text"} принимается
+        # контрактом, но строители контекста читают только content - без этого
+        # присваивания восстановленная реплика исчезала из контекста молча.
+        entry["content"] = text
+        if "text" in entry:
+            entry["text"] = text
+        if needs_media:
+            # Не-список медиа читатель recent_media превращал в TypeError.
+            entry.pop("media", None)
+        out.append(entry)
+    if dropped:
+        # Без текста пользователя: только счётчик (политика логов).
+        log.warning("[state] Legacy history: dropped %s entries outside contract", dropped)
+    return out
 
 
 def _restore_draw_versions(raw: Any) -> list[dict[str, Any]]:
@@ -1324,7 +1398,7 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
         # and live state in to_thread could mutate between iterations (broken snapshot).
         try:
-            payload = json.dumps(bot._serialize_chat_state(state), ensure_ascii=False)
+            payload = json.dumps(bot._serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
         except Exception as exc:
             log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
             return False
@@ -1367,7 +1441,7 @@ def _save_chat_payload_locked(chat_id: int, payload: str) -> bool:
             if not isinstance(snapshot, dict):
                 raise ValueError("replacement snapshot is not an object")
             snapshot["replacement_generation"] = replacement_generation
-            payload = json.dumps(snapshot, ensure_ascii=False)
+            payload = json.dumps(snapshot, ensure_ascii=False, allow_nan=False)
         bot._storage_write_text(_chat_storage_key(chat_id), bot._chat_storage_path(chat_id), payload)
         _note_storage_write()
         return True
@@ -2241,7 +2315,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     over = len(history) > MAX_TOTAL_MEMORY_MESSAGES
     if not over and not pending:
         return
-    # The background writes without the chat lock: a second summary for the same state would only duplicate the call.
+    # Круг 32 (r32N2): пассивный фон с 18.11.2026 идёт под тем же локом чата, поэтому
+    # флаг здесь страхует только от повторного trim того же состояния внутри одного прогона.
     if state.get("memory_trimming"):
         return
     # A failed summary must not slow every subsequent response: retry on a timer.
@@ -2276,7 +2351,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
         summary = await asyncio.wait_for(_summarize_text(digest), timeout=budget)
     except Exception as exc:
         summary = ""
-        log.warning("[history] Summarization over budget/failed, keeping %d message(s) pending: %s", len(old), exc)
+        # Круг 22: в str(exc) у genai/Munito ошибок — текст модели и дайджест переписки.
+        log.warning("[history] Summarization over budget/failed, keeping %d message(s) pending: %s", len(old), exc.__class__.__name__)
     finally:
         state.pop("memory_trimming", None)
     # /reset during a summary advanced the generation: old facts must not be returned.
@@ -2332,7 +2408,8 @@ async def _summarize_text(text: str) -> str:
                 bot._record_quota_usage("gemini", gemini_model, service=True)
                 return answer
         except Exception as exc:
-            log.warning("[history] Summary via %s failed, trying Munito: %s", gemini_model, exc)
+            # Круг 22: только имя класса — тело genai-ошибки может цитировать дайджест.
+            log.warning("[history] Summary via %s failed, trying Munito: %s", gemini_model, exc.__class__.__name__)
     if not _munito_active() or time.monotonic() >= deadline:
         return ""
     model = _MUNITO_ORDER[0]
@@ -2356,5 +2433,5 @@ async def _summarize_text(text: str) -> str:
             bot._record_quota_usage("munito", model, service=True)
             return answer
     except Exception as exc:
-        log.warning("[history] Summary via munito/%s failed: %s", model, exc)
+        log.warning("[history] Summary via munito/%s failed: %s", model, exc.__class__.__name__)
     return ""
