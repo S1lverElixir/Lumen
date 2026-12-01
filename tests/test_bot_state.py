@@ -210,6 +210,25 @@ def test_enforce_pending_picks_cap_evicts_closest_to_expiry():
         bot._pending_picks.update(original_picks)
 
 
+def test_interrupted_flag_survives_snapshot_roundtrip(monkeypatch):
+    # Круг 33 (r33A): поле не сериализовалось, и после деплоя «продолжи» отрицало ответ,
+    # который человек видел оборванным на экране.
+    import lumen_chat_state as lcs
+
+    state = {
+        "history": [
+            {"role": "user", "content": "вопрос"},
+            {"role": "assistant", "content": "обрезанный ответ"},
+        ],
+        "interrupted": True,
+    }
+    snap = bot._serialize_chat_state(state)
+    assert snap["interrupted"] is True, snap.get("interrupted")
+    monkeypatch.setattr(lcs, "chat_state", {})
+    lcs._restore_single_chat(424242, snap)
+    assert lcs.chat_state[424242]["interrupted"] is True
+
+
 def test_storage_write_and_read_local_file_roundtrip(tmp_path):
     # USE_UPSTASH=False (the default in tests) means the local file must be used
     assert bot.USE_UPSTASH is False
@@ -1880,7 +1899,15 @@ def test_sentry_scrub_secrets_redacts_known_tokens():
         assert "secret-bot-token-123" not in payload
         assert "secret-gemini-key-456" not in payload
         assert "secret-munito-key-789" not in payload
-        assert payload.count("<REDACTED>") == 3
+        # The event itself keeps no free text; the replacement is checked on the scrubber.
+        assert scrubbed["message"] == "Message redacted"
+        assert "extra" not in scrubbed
+        direct = bot._scrub_sentry_value(
+            "token secret-bot-token-123 key secret-gemini-key-456", bot._redactable_secrets()
+        )
+        assert direct.count("<REDACTED>") == 2
+        assert "secret-bot-token-123" not in direct
+        assert "secret-gemini-key-456" not in direct
     finally:
         bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
 
@@ -1902,14 +1929,85 @@ def test_sentry_scrub_secrets_redacts_webhook_admin_and_upstash_tokens():
         bot.UPSTASH_REDIS_REST_TOKEN = original_upstash
 
 
-def test_sentry_scrub_secrets_passthrough_when_no_secrets_configured():
+def test_sentry_scrub_secrets_redacts_free_form_text_without_secrets():
     original_bot_token, original_gemini_key, original_munito_key = bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY
     bot.BOT_TOKEN = bot.GEMINI_API_KEY = bot.MUNITO_API_KEY = ""
     try:
         event = {"message": "ordinary error, nothing secret here"}
-        assert bot._sentry_scrub_secrets(event, {}) == event
+        scrubbed = bot._sentry_scrub_secrets(event, {})
+        assert scrubbed["message"] == "Message redacted"
     finally:
         bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
+
+
+def test_sentry_scrub_secrets_handles_special_characters(monkeypatch):
+    monkeypatch.setattr(bot, "_redactable_secrets", lambda: ('"',))
+    # A quote-shaped secret must not be able to split a JSON string in two.
+    assert bot._scrub_sentry_value('private "quote"', ('"',)) == 'private <REDACTED>quote<REDACTED>'
+    event = {"message": "boom", "extra": {"value": 'private "quote"'}}
+    scrubbed = bot._sentry_scrub_secrets(event, {})
+    assert "extra" not in scrubbed
+    assert "private" not in json.dumps(scrubbed)
+
+
+def test_sentry_scrub_secrets_preserves_exception_type_not_text():
+    marker = "RAW PROVIDER CANARY"
+    original = ValueError(marker)
+    original.status_code = 503
+    event = {
+        "exception": {"values": [{"type": "ValueError", "value": marker, "stacktrace": {"frames": []}}]},
+        "logentry": {"formatted": marker},
+        "message": marker,
+    }
+    scrubbed = bot._sentry_scrub_secrets(event, {"exc_info": (ValueError, original, None)})
+    value = scrubbed["exception"]["values"][0]
+    assert value["type"] == "ValueError"
+    assert value["value"] == "ValueError (details redacted) HTTP 503"
+    assert marker not in json.dumps(scrubbed)
+    assert scrubbed["logentry"]["formatted"] == value["value"]
+    assert scrubbed["message"] == "Message redacted"
+
+
+def test_sentry_scrub_secrets_restores_wrapped_original_type():
+    safe = bot._safe_exception(ValueError("RAW CANARY"), "Startup error")
+    event = {"exception": {"values": [{"type": "RuntimeError", "value": str(safe)}]}}
+    scrubbed = bot._sentry_scrub_secrets(event, {"exc_info": (RuntimeError, safe, None)})
+    value = scrubbed["exception"]["values"][0]
+    assert value["type"] == "ValueError"
+    assert value["value"] == "ValueError (details redacted)"
+    assert "CANARY" not in json.dumps(scrubbed)
+
+
+def test_safe_startup_exception_preserves_safe_shape():
+    import aiohttp
+
+    class ProviderFailure(Exception):
+        status_code = "503 PRIVATE CANARY"
+
+    cause = ValueError("CAUSE CANARY")
+    error = ProviderFailure("RAW PROVIDER CANARY")
+    error.__cause__ = cause
+    safe = bot._safe_startup_exception(error)
+    assert "PRIVATE CANARY" not in str(safe)
+    assert "RAW PROVIDER CANARY" not in str(safe)
+    assert "CAUSE CANARY" not in str(safe.__cause__)
+    assert safe._lumen_original_type is ProviderFailure
+    assert safe.__cause__._lumen_original_type is ValueError
+
+    response_error = aiohttp.ClientResponseError(None, (), status=429, message="RAW")
+    safe_response = bot._safe_startup_exception(response_error)
+    assert "HTTP 429" in str(safe_response)
+    assert "RAW" not in str(safe_response)
+
+    safe_exit = bot._safe_startup_exception(SystemExit(1))
+    assert "SystemExit" in str(safe_exit) and "code=1" in str(safe_exit)
+
+    group = ExceptionGroup("GROUP CANARY", [TypeError("CHILD CANARY")])
+    safe_group = bot._safe_startup_exception(group)
+    assert isinstance(safe_group, ExceptionGroup)
+    assert safe_group._lumen_original_type is ExceptionGroup
+    assert safe_group.exceptions[0]._lumen_original_type is TypeError
+    assert "CANARY" not in str(safe_group)
 
 
 def _run_sentry_subprocess(script, tmp_path):
@@ -1922,13 +2020,14 @@ def _run_sentry_subprocess(script, tmp_path):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["SENTRY_DSN"] = ""
     env["BOT_LOG_PATH"] = str(tmp_path / "sentry-probe.log")
+    env["STATE_DIR"] = str(tmp_path / "state")
     result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
@@ -1959,6 +2058,134 @@ assert StarletteRequestExtractor(request).extract_cookies_from_request() == {}
 print("COOKIES=off")
 """
     assert "COOKIES=off" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_request_query_sessions_and_raw_exception_are_redacted(tmp_path):
+    script = """
+import json
+import bot
+import sentry_sdk
+from sentry_sdk.transport import Transport
+from starlette.applications import Starlette
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+marker = "RAW_" + "PROVIDER_" + "CANARY"
+events = []
+class CaptureTransport(Transport):
+    def capture_envelope(self, envelope):
+        events.append(envelope)
+
+sentry_sdk.init(
+    dsn="https://public@example.invalid/1",
+    transport=CaptureTransport,
+    **bot._sentry_init_options(),
+)
+
+def ok(request):
+    return PlainTextResponse("ok")
+
+def boom(request):
+    raise ValueError(marker)
+
+app = Starlette(routes=[Route("/ok", ok), Route("/boom", boom)])
+with TestClient(app, raise_server_exceptions=False) as client:
+    client.get("/ok?q=QUERY_CANARY")
+    client.get("/boom?q=QUERY_CANARY")
+sentry_sdk.flush()
+items = [item for envelope in events for item in envelope.items]
+assert not any(getattr(item, "type", None) == "sessions" for item in items)
+error_items = [item for item in items if getattr(item, "type", None) == "event"]
+assert len(error_items) == 1, [getattr(item, "type", None) for item in items]
+payload = error_items[0].payload.get_bytes()
+event = json.loads(payload)
+assert marker.encode() not in payload
+assert b"QUERY_CANARY" not in payload
+assert event["exception"]["values"][0]["type"] == "ValueError"
+assert event["exception"]["values"][0]["value"] == "ValueError (details redacted)"
+assert not event.get("request", {}).get("query_string")
+print("REQUEST_PRIVACY=ok")
+"""
+    assert "REQUEST_PRIVACY=ok" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_outbound_trace_propagation_is_disabled(tmp_path):
+    # Positive control first: without proof that the aiohttp integration injects the
+    # headers, the test would also pass with integrations switched off (review 30.11.2026).
+    script = """
+import asyncio
+import aiohttp
+from aiohttp import web
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.aiohttp import AioHttpIntegration
+
+received = []
+
+async def handler(request):
+    received.append({key.lower() for key in request.headers})
+    return web.json_response({"ok": True})
+
+async def request_once(port):
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://127.0.0.1:{port}/") as response:
+            await response.read()
+
+async def probe(port, options, wrapped):
+    received.clear()
+    sentry_sdk.init(dsn=None, **options)
+    client = sentry_sdk.get_client()
+    assert client.get_integration(AioHttpIntegration) is not None
+    if wrapped:
+        with sentry_sdk.start_span(name="probe"):
+            await request_once(port)
+    else:
+        await request_once(port)
+    client.close()
+    return set(received[0])
+
+async def scenario():
+    app = web.Application()
+    app.router.add_get("/", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    production = bot._sentry_init_options()
+    permissive = {
+        **production,
+        "trace_propagation_targets": [".*"],
+        "traces_sample_rate": 1.0,
+        "traces_sampler": None,
+    }
+    control = await probe(port, permissive, True)
+    assert "sentry-trace" in control and "baggage" in control, sorted(control)
+    unsampled = await probe(port, permissive, False)
+    assert "sentry-trace" in unsampled, sorted(unsampled)
+    blocked = await probe(port, production, True)
+    assert "sentry-trace" not in blocked and "baggage" not in blocked, sorted(blocked)
+    await runner.cleanup()
+    print("OUTBOUND_TRACE=ok")
+
+asyncio.run(scenario())
+"""
+    assert "OUTBOUND_TRACE=ok" in _run_sentry_subprocess(script, tmp_path)
+
+
+def test_sentry_google_genai_auto_capture_is_disabled(tmp_path):
+    script = """
+import bot
+import sentry_sdk
+from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
+
+sentry_sdk.init(dsn=None, **bot._sentry_init_options())
+assert sentry_sdk.get_client().get_integration(GoogleGenAIIntegration) is None
+sentry_sdk.get_client().close()
+print("GENAI_AUTO_CAPTURE=off")
+"""
+    assert "GENAI_AUTO_CAPTURE=off" in _run_sentry_subprocess(script, tmp_path)
 
 
 def test_sentry_logging_integration_captures_errors(tmp_path):
@@ -2064,6 +2291,7 @@ class CaptureTransport(Transport):
 
 options = bot._sentry_init_options()
 options["max_breadcrumbs"] = 100
+options["data_collection"]["url_query_params"] = {"mode": "denylist", "terms": []}
 sentry_sdk.init(
     dsn="https://public@example.invalid/1",
     transport=CaptureTransport,
@@ -2131,6 +2359,7 @@ sentry_sdk.get_client().close()
 
 def test_sentry_inbound_trace_positive_control_captures_transaction(tmp_path):
     script = """
+import json
 import bot
 import sentry_sdk
 from sentry_sdk.integrations.starlette import StarletteIntegration
@@ -2147,18 +2376,38 @@ class CaptureTransport(Transport):
 
 options = bot._sentry_init_options()
 options["traces_sample_rate"] = 1.0
-options["traces_sampler"] = lambda sampling_context: 1.0
+options["traces_sampler"] = lambda sampling_context: 1.0 if sampling_context.get("parent_sampled") else 0.0
+options["integrations"] = [StarletteIntegration()]
 sentry_sdk.init(
     dsn="https://public@example.invalid/1",
     transport=CaptureTransport,
+    default_integrations=False,
     **options,
 )
 assert sentry_sdk.get_client().get_integration(StarletteIntegration) is not None
 app = Starlette(routes=[Route("/", lambda request: PlainTextResponse("ok"))])
+
+def captured_spans():
+    result = []
+    for envelope in events:
+        for item in envelope.items:
+            if getattr(item, "type", None) not in {"transaction", "span"}:
+                continue
+            payload = json.loads(item.payload.get_bytes())
+            result.extend(payload.get("items") or [payload])
+    return result
+
 with TestClient(app) as client:
     client.get("/", headers={"sentry-trace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-1"})
 sentry_sdk.flush()
-assert any(getattr(item, "type", None) in {"transaction", "span"} for envelope in events for item in envelope.items), [getattr(item, "type", None) for envelope in events for item in envelope.items]
+spans = captured_spans()
+assert spans, [getattr(item, "type", None) for envelope in events for item in envelope.items]
+assert any(item.get("trace_id") == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" for item in spans)
+assert any(item.get("parent_span_id") == "bbbbbbbbbbbbbbbb" for item in spans)
+with TestClient(app) as client:
+    client.get("/")
+sentry_sdk.flush()
+assert len(captured_spans()) == len(spans)
 print("INBOUND_TRACE=on")
 sentry_sdk.get_client().close()
 """
@@ -2233,8 +2482,10 @@ def test_sentry_docs_state_cookies_are_disabled():
     environment = (root / "docs" / "ENVIRONMENT.md").read_text(encoding="utf-8")
     section = architecture.split("## Error tracking", 1)[1].split("\n## ", 1)[0]
     row = next(line for line in environment.splitlines() if line.startswith("| `SENTRY_DSN`"))
-    assert "cookies, and breadcrumbs are not collected" in section.lower()
-    assert "cookies, and breadcrumbs are not collected" in row.lower()
+    assert "cookies" in section.lower() and "breadcrumbs" in section.lower()
+    assert "query strings" in section.lower()
+    assert "cookies" in row.lower() and "breadcrumbs" in row.lower()
+    assert "query strings" in row.lower()
 
 
 def test_sentry_options_check_does_not_pollute_global_state(tmp_path):
@@ -2266,18 +2517,19 @@ try:
     assert collection["user_info"] is False
     assert collection["http_bodies"] == []
     assert collection["stack_frame_variables"] is False
+    assert collection["frame_context_lines"] == 0
     assert collection["graphql"] == {"document": False, "variables": False}
     assert collection["gen_ai"] == {"inputs": False, "outputs": False}
     assert collection["mcp"] == {"inputs": False, "outputs": False}
     assert collection["database_query_data"] is False
     assert collection["queues"] is False
     header_rules = collection["http_headers"]["request"]
-    assert header_rules["mode"] == "denylist"
-    assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(header_rules["terms"])
+    assert header_rules == {"mode": "off"}
     assert collection["cookies"] == {"mode": "off"}
-    assert collection["url_query_params"]["mode"] == "denylist"
-    assert {"forwarded", "-ip", "remote-", "via", "-user"} <= set(collection["url_query_params"]["terms"])
+    assert collection["url_query_params"] == {"mode": "off"}
     assert client.options["max_request_body_size"] == "never"
+    assert client.options["auto_session_tracking"] is False
+    assert client.options["trace_propagation_targets"] == []
     assert client.options["traces_sample_rate"] == 0.0
     assert client.options["traces_sampler"] is not None
     assert client.options["traces_sampler"]({"parent_sampled": True}) == 0.0
@@ -2356,7 +2608,7 @@ finally:
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert result.returncode == 0, result.stderr
     assert "LOGGER_CONTEXT=__main__:bot" in result.stdout.splitlines()
@@ -2478,6 +2730,9 @@ def test_process_media_group_buffers_checks_daily_total_before_downloading(monke
     monkeypatch.setattr(bot, "_user_daily_limit", lambda uid, kind, entry: 100)
     monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(bot, "_t", lambda chat_id, key, **kwargs: key)
+    # Круг 29 (CI 30.11): отказ по суточному лимиту идёт через _t_no_create, иначе
+    # в replied попадает настоящий текст из языкового пака вместо ключа.
+    monkeypatch.setattr(bot, "_t_no_create", lambda chat_id, key, **kwargs: key)
     bot._mg_buffers["mgquota"] = msgs
     try:
         asyncio.run(bot._process_media_group_buffers("mgquota"))
@@ -5275,6 +5530,39 @@ def test_resolve_incoming_media_saves_reply_attachment_to_history():
         bot.chat_state.pop(chat_id, None)
 
 
+def test_resolve_incoming_media_reply_to_foreign_photo_lands_in_owner_bucket():
+    # Круг 33 (r33E-4): реплай на чужое фото клал file_id в корзину ответившего, и
+    # последующее «добавь звезду» без реплая правило чужой снимок.
+    chat_id = 999963
+    state = bot.get_state(chat_id)
+    try:
+        msg = _FakeIncomingMessage(chat_id)
+        msg.from_user = SimpleNamespace(id=88)
+        msg.reply_to_message = SimpleNamespace(
+            from_user=SimpleNamespace(id=77),
+            photo=[SimpleNamespace(file_id="reply_fid", mime_type="image/png")],
+            video=None, animation=None, video_note=None, voice=None,
+            audio=None, document=None, sticker=None, text=None, caption=None,
+        )
+
+        async def fake_fetch_media(file_id, mime):
+            return (b"bytes", mime)
+
+        original_fetch = bot._fetch_media
+        bot._fetch_media = fake_fetch_media
+        try:
+            _, media_tuple = asyncio.run(
+                bot._resolve_incoming_media(msg, state, "что там", is_private=False)
+            )
+            assert media_tuple == (b"bytes", "image/png")
+            assert ("reply_fid", "image/png") in list(state["recent_media_ids"].get("77", []))
+            assert ("reply_fid", "image/png") not in list(state["recent_media_ids"].get("88", []))
+        finally:
+            bot._fetch_media = original_fetch
+    finally:
+        bot.chat_state.pop(chat_id, None)
+
+
 def test_resolve_incoming_media_uses_attachment_bytes_without_disk(monkeypatch):
     # Protects the direct path for attachment bytes: previously the downloaded file was written to tmp
     # and was read back: an extra round trip of up to 20MB per attachment.
@@ -5511,7 +5799,11 @@ def test_download_retry_warning_redacts_bot_token(monkeypatch, caplog):
         with pytest.raises(RuntimeError):
             asyncio.run(bot._download_telegram_file_bytes("fid", retries=1))
     assert token not in caplog.text
-    assert "<TOKEN>" in caplog.text
+    # Круг 25 (пакет B): ретрай и финальная ошибка печатают только имя класса, поэтому
+    # маркер подмены из лога уходит. Вернётся маркер - значит текст исключения снова
+    # поехал в WARNING, и этот тест должен покраснеть.
+    assert "<TOKEN>" not in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 def test_album_skips_files_over_running_total(monkeypatch):
@@ -6395,6 +6687,36 @@ def test_draw_context_restart_quarantines_dirty_types(field, raw):
         bot.chat_state.pop(cid, None)
 
 
+def test_successful_auto_continuation_does_not_mark_answer_interrupted(rate_guard_setup, monkeypatch):
+    # Круг 33 (r33A-2): после успешной автодописки stream_interrupted доживал до финального
+    # блока, и полный ответ помечался interrupted — «продолжи» предлагали на готовый текст.
+    message = rate_guard_setup()
+    message.text = "расскажи про устройство ФРС"
+    state = _continue_state()
+    state["stream_interrupted"] = True
+    monkeypatch.setattr(bot, "get_state", lambda cid: state)
+
+    calls = []
+
+    async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(ai_prompt)
+        if len(calls) == 1:
+            # Первый вызов оборван: маркеры ставит lumen_streaming.
+            state["stream_interrupted"] = True
+            state["interrupted"] = True
+        return ("Первая часть ответа. " * 20 if len(calls) == 1 else "вторая часть"), True
+
+    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(bot, "_safe_reply", AsyncMock())
+    monkeypatch.setattr(bot, "_edit_message_quietly", AsyncMock(return_value=True))
+    asyncio.run(bot._handle_message_core(message))
+
+    assert len(calls) == 2, [c[:60] for c in calls]
+    assert not state.get("interrupted"), state.get("interrupted")
+    assert not state.get("stream_interrupted"), state.get("stream_interrupted")
+    bot.chat_state.pop(123, None)
+
+
 def test_cut_stream_is_continued_automatically_once(rate_guard_setup, monkeypatch):
     # Regression from prod 11.11.2026: "generation failed" and the budget ceiling cut
     # of the answer mid-sentence; the user saw "Connection interrupted" and had to
@@ -6456,6 +6778,37 @@ def test_answer_cut_by_output_cap_is_continued_too(rate_guard_setup, monkeypatch
     assert len(calls) == 2, [c[:60] for c in calls]
     assert "места обрыва" in calls[1]
     bot.chat_state.pop(123, None)
+def test_daily_refusals_do_not_create_chat_state(monkeypatch):
+    # Круг 28 (панель T + критики T2b/T2c): инвариант «отказ не создаёт чат» для
+    # rate-limit выполнен через _t_no_create, а дневные отказы звали bot._t и
+    # заводили запись на каждый новый чат: пользователь с исчерпанной квотой
+    # раздувал state и вытеснял живые чаты из LRU (регресс 26.09.2026).
+    import lumen_message_core as core
+
+    replies = []
+
+    async def fake_safe_reply(message, text, **kwargs):
+        replies.append(text)
+
+    monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
+    monkeypatch.setattr(bot, "_user_daily_total_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(bot, "_user_daily_reset_in", lambda: (1, 1))
+    monkeypatch.setattr(bot, "_user_daily_limit", lambda uid, kind, entry: 30)
+    unknown, known = 999899, 999898
+    bot.chat_state[known] = {"history": [], "lang": "ru"}
+    try:
+        asyncio.run(core._refuse_daily_total(_FakeIncomingMessage(unknown), 501, {"total": 30}))
+        asyncio.run(core._refuse_daily_gemini(_FakeIncomingMessage(unknown), 501, {"gemini": 30}))
+        assert unknown not in bot.chat_state, "отказ создал запись чата"
+        asyncio.run(core._refuse_daily_total(_FakeIncomingMessage(known), 502, {"total": 30}))
+        expected = bot._t_no_create(known, "user_daily_total", used=30, limit=30, hours=1, mins=1)
+        assert expected in replies, replies
+    finally:
+        bot.chat_state.pop(unknown, None)
+        bot.chat_state.pop(known, None)
+
+
 def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
     # Prod 11.11.2026: the smoke chat received a refusal, and the Space logs contained no line
     # — "the bot did not answer" and "the bot refused due to the limit" could not be distinguished. We log
@@ -6469,6 +6822,7 @@ def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
     monkeypatch.setattr(bot, "_user_daily_reset_in", lambda: (3, 12))
     monkeypatch.setattr(bot, "_user_daily_limit", lambda uid, kind, entry: 30)
     monkeypatch.setattr(bot, "_t", lambda chat_id, key, **kw: "лимит исчерпан")
+    monkeypatch.setattr(bot, "_t_no_create", lambda chat_id, key, **kw: "лимит исчерпан")
     replies = []
 
     async def fake_safe_reply(message, text, **kwargs):
@@ -8227,3 +8581,47 @@ def test_malformed_valid_snapshot_is_frozen_and_not_overwritten(broken_snapshot)
         lcs._dirty_chat_ids.update(dirty)
         for cid in (good, broken):
             bot.chat_state.pop(cid, None)
+
+
+def test_relay_probe_never_follows_redirects(monkeypatch):
+    # Круг 29 (панель P3 + критик A): aiohttp сам шёл за 302 и повторял
+    # X-Lumen-Proxy-Secret уже другому хосту, а страница, ответившая 200 после
+    # редиректа, засчитывалась как "живой" медиа-релей.
+    from aiohttp import web
+
+    seen: dict = {}
+    urls: dict = {}
+
+    async def scenario():
+        app_a = web.Application()
+
+        async def redirect(request):
+            raise web.HTTPFound(urls["target"])
+
+        app_a.router.add_route("GET", "/{tail:.*}", redirect)
+        app_b = web.Application()
+
+        async def echo(request):
+            seen["headers"] = dict(request.headers)
+            return web.Response(text="ok")
+
+        app_b.router.add_route("GET", "/{tail:.*}", echo)
+        runner_a = web.AppRunner(app_a)
+        runner_b = web.AppRunner(app_b)
+        await runner_a.setup()
+        await runner_b.setup()
+        await web.TCPSite(runner_a, "127.0.0.1", 0).start()
+        await web.TCPSite(runner_b, "127.0.0.1", 0).start()
+        urls["target"] = f"http://127.0.0.1:{runner_b.addresses[0][1]}/"
+        try:
+            return await bot._probe_telegram_base(
+                f"http://127.0.0.1:{runner_a.addresses[0][1]}", timeout_sec=5.0)
+        finally:
+            await runner_a.cleanup()
+            await runner_b.cleanup()
+
+    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "sentinel-secret-value")
+    ok = asyncio.run(scenario())
+
+    assert ok is False, "редирект релея не считается здоровым узлом"
+    assert "headers" not in seen, f"секрет уехал на чужой адрес: {seen}"

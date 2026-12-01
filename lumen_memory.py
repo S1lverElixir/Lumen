@@ -109,18 +109,33 @@ def _media_marker(media: Any) -> str:
     return f"[{label} ×{len(media)}]" if len(media) > 1 else f"[{label}]"
 
 
-def _entry_text(entry: dict[str, Any]) -> str:
-    """Reply text: keep lines as they are; parse legacy provider structures via bot."""
-    content = entry.get("content")
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, (dict, list)):
+def _plain_value(value: Any) -> str:
+    """Text of one history field: v0/v1 stored raw provider objects instead of strings."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (dict, list)):
         try:
             import bot
-            return bot._or_extract_text(content).strip()
+            return str(bot._or_extract_text(value)).strip()
         except Exception:
             return ""
     return ""
+
+
+def entry_plain_text(entry: Any) -> str:
+    """Текст реплики для любого читателя: content или text, строка или легаси-структура провайдера (круг 19). Пустая строка, если текста нет."""
+    if not isinstance(entry, dict):
+        return ""
+    for field in ("content", "text"):
+        text = _plain_value(entry.get(field))
+        if text:
+            return text
+    return ""
+
+
+def _entry_text(entry: dict[str, Any]) -> str:
+    """Reply text: keep lines as they are; parse legacy provider structures via bot."""
+    return _plain_value(entry.get("content"))
 
 
 def format_entry(entry: Any, *, now: float | None = None) -> str:
@@ -250,10 +265,18 @@ def recent_media(
     sender_id: int | None = None, any_sender: bool = True,
 ) -> list[tuple[dict[str, Any], dict[str, str]]]:
     """Most recent media of the required type: (reply, link), oldest to newest."""
+    # Круг 32 (r32N): проверка len(found) >= max_items стоит после append, поэтому
+    # PHOTO_CONTEXT_MAX=0 (его допускает _env_positive) означал «одно фото», а не «выключено»,
+    # хотя соседний PHOTO_CONTEXT_WINDOW=0 уже на первой итерации даёт пустой список.
+    if max_items <= 0:
+        return []
     history = state.get("history") if isinstance(state, dict) else None
     if not isinstance(history, list):
         return []
     skip = set(skip_file_ids or [])
+    # Круг 33 (r33E-2): репост или альбом дают один file_id несколько раз, и без дедупа
+    # оба слота бюджета занимала одна фотография — лишний download и лишние image-токены.
+    taken: set[str] = set()
     found: list[tuple[dict[str, Any], dict[str, str]]] = []
     seen_entries = 0
     for entry in reversed(history):
@@ -264,18 +287,25 @@ def recent_media(
             break
         if entry.get("role") != "user":
             continue
-        if not any_sender and sender_id is not None and entry.get("sender_id") != sender_id:
+        # Круг 33 (r33E-3): анонимный пост админа в группе даёт sender_id=None, и старый
+        # фильтр «только свой» при неизвестном авторе превращался в «любой участник».
+        if not any_sender and (sender_id is None or entry.get("sender_id") != sender_id):
             continue
-        for ref in reversed(entry.get("media") or []):
+        refs = entry.get("media")
+        # Не-список в старом снапшоте давал TypeError в reversed() (круг 19).
+        if not isinstance(refs, list):
+            continue
+        for ref in reversed(refs):
             if not isinstance(ref, dict):
                 continue
             file_id = ref.get("file_id")
             mime = str(ref.get("mime") or "")
-            if not file_id or file_id in skip:
+            if not file_id or file_id in skip or file_id in taken:
                 continue
             if category and not _mime_matches_media_category(mime, category):
                 continue
             found.append((entry, ref))
+            taken.add(file_id)
             if len(found) >= max_items:
                 return list(reversed(found))
     return list(reversed(found))

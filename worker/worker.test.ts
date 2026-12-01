@@ -12,6 +12,7 @@ import {
   isPrivateAddress,
   PROXY_AUTH_HEADER,
   resolveReadTarget,
+  resolveViaDoh,
   resolveTarget,
   warnOnTruncation,
 } from "./worker.ts";
@@ -31,7 +32,7 @@ test("target resolution keeps the allowlist and path rules", () => {
 
 test("private addresses cover the usual ranges", () => {
   // R6-05: special-purpose внутри 2000::/3 из IANA registry.
-  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1"]) {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
   assert.equal(isPrivateAddress("93.184.216.34"), false);
@@ -320,4 +321,50 @@ test("read: зависший DNS отсекается дедлайном, а н�
   assert.notEqual(raced, "hang", "зависший резолв не должен переживать дедлайн");
   assert.equal((raced as Response).status, 504);
   assert.ok(!fetched);
+});
+
+test("/fetch: редирект отменяет непрочитанное тело апстрима (R6-03)", async () => {
+  // Круг 30 (панель P3 + критики): ветка 3xx в handleRequest возвращала 502,
+  // не закрыв тело, в отличие от трёх отказов в handleReadPage.
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(c) { c.enqueue(new Uint8Array(16)); },
+    cancel() { cancelled = true; },
+  });
+  const fakeFetch = (async () => new Response(stream, {
+    status: 302, headers: { location: "https://evil.example/" },
+  })) as typeof fetch;
+  const resp = await handleRequest(
+    new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
+    fakeFetch, SECRET,
+  );
+  assert.equal(resp.status, 502);
+  assert.ok(cancelled, "R6-03: отказ на 3xx обязан отменить тело апстрима");
+});
+
+test("DoH: отказной ответ резолвера отменяет непрочитанное тело", async () => {
+  // Круг 30 (панель P3 + критики): при !resp.ok тело не читалось вовсе.
+  let cancelled = false;
+  const stream = new ReadableStream({
+    cancel() { cancelled = true; },
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(stream, { status: 500 })) as typeof fetch;
+  try {
+    assert.deepEqual(await resolveViaDoh("example.com", "A"), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.ok(cancelled, "отказ DoH обязан отменить тело апстрима");
+});
+
+test("/fetch: 304 без тела тоже даёт 502", async () => {
+  // Круг 30: if-none-match проходит форвард-заголовки, источник отвечает 304 с null-телом,
+  // поэтому optional chaining в отмене тела обязателен.
+  const fakeFetch = (async () => new Response(null, { status: 304 })) as typeof fetch;
+  const resp = await handleRequest(
+    new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
+    fakeFetch, SECRET,
+  );
+  assert.equal(resp.status, 502);
 });

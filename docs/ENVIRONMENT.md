@@ -113,8 +113,8 @@ Before publishing, configure the same `LUMEN_PROXY_SECRET` on HF and every Deno 
 | `ROUTE_TOTAL_BUDGET_SEC` | `40s` | Total time budget for the whole routing chain of one message, across all providers (Gemini and Munito). |
 | `MESSAGE_TOTAL_BUDGET_SEC` | `90s` | Ceiling for one message end to end (chat lock wait, external search, routing and post-hoc retry); each stage takes the smaller of its own timeout and the remaining message budget. Since 16.11.2026 the live-stream extension is clamped by this ceiling too: a stream cannot outlive it (`lumen_streaming._stream_deadline`), which the code previously missed. |
 | `DRAW_TOTAL_BUDGET_SEC` | `120s` | Same idea, for the `/draw` chain across image providers (including the wait for a free generation slot). |
-| `IMAGE_DAILY_LIMIT` | `80` | Process-wide cap on generated images per quota day. Headroom under the ~96 images FLUX.2-klein-4b allows for 10,000 free Neurons (edits also pay ~21 Neurons per input megapixel); past it `/draw` refuses before calling anyone, instead of every next user re-banging a spent provider. A picture the provider refused on content moderation counts too: the model computed it before the filter rejected the output, so the Neurons are already gone (review 10.11.2026). |
-| `IMAGE_DAILY_NEURONS` | `8300` | The enforced image budget, counted in provider Neurons rather than pictures (audit 16.11.2026: a 12 MP edit weighs ≈ 3.4 units of 104.2 Neurons, so 80 pictures could burn the 10,000-Neuron free tier at the 28th heavy edit while `/stats` looked healthy). 8300 = 80 × 104.2 with headroom; an old snapshot without weights is counted as `used × 104.2`. `IMAGE_DAILY_LIMIT` stays the picture count shown to people and in `/stats`. |
+| `IMAGE_DAILY_LIMIT` | `80` | Process-wide cap on generated images per quota day. Headroom under the ~96 images FLUX.2-klein-4b allows for 10,000 free Neurons (edits also pay ~21 Neurons per input megapixel); the refusal is actually driven by `IMAGE_DAILY_NEURONS`: no code path compares the picture count with 80, so this value only sizes the refusal text and the `/stats` line (review 30.11.2026, круг 20). A picture the provider refused on content moderation counts too: the model computed it before the filter rejected the output, so the Neurons are already gone (review 10.11.2026). |
+| `IMAGE_DAILY_NEURONS` | `8300` | The enforced image budget, counted in provider Neurons rather than pictures (audit 16.11.2026: a 12 MP edit weighs ≈ 3.4 units of 104.2 Neurons, so 80 pictures could burn the 10,000-Neuron free tier at the 28th heavy edit while `/stats` looked healthy). 80 * 104.2 = 8336, so 8300 admits 79 pictures of full weight and refuses the 80th (замер круга 20, 30.11.2026); an old snapshot without weights is counted as `used × 104.2`. `IMAGE_DAILY_LIMIT` stays the picture count shown to people and in `/stats`. |
 | `IMAGE_GLOBAL_CONCURRENCY` | `2` | Simultaneous generations across all chats. Each accepted image is capped at `IMAGE_MAX_BYTES`, so without this parallel `/draw` calls had no memory ceiling. |
 | `IMAGE_QUEUE_TIMEOUT_SEC` | `10s` | How long a `/draw` waits for a free generation slot before saying the service is busy. Deliberately far below `DRAW_TOTAL_BUDGET_SEC`: a person gives up on a picture sooner than a queue would serve it. |
 | `DRAW_EDIT_CONTEXT_TTL_SEC` | `600s` | After a generated picture, weak edit verbs ("add a star", "remove the text") apply to that picture without replying to it. Past the window such phrases go to the normal text model, so "make me coffee" never paints over an old photo. |
@@ -162,9 +162,13 @@ Before publishing, configure the same `LUMEN_PROXY_SECRET` on HF and every Deno 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PHOTO_CONTEXT_WINDOW` | `30` | Recent-message window searched for photos attached as context. |
-| `PHOTO_CONTEXT_MAX` | `2` | Recent photos attached to an ordinary turn. |
+| `PHOTO_CONTEXT_WINDOW` | `30` | Recent-message window searched for photos attached as context. `0` disables attaching past photos completely. |
+| `PHOTO_CONTEXT_MAX` | `2` | Recent photos attached to an ordinary turn. `0` means none; a turn that points at media still attaches up to `PHOTO_CONTEXT_MAX_REFERENCED`, so switch it to `0` too (or `PHOTO_CONTEXT_WINDOW=0`) to disable photo context completely. |
 | `PHOTO_CONTEXT_MAX_REFERENCED` | `4` | Recent photos attached when the message explicitly refers to media. Extra photos cost image tokens and one Telegram download each. |
+
+Parsing of all three: an empty or non-numeric value falls back to the default, a negative one is clamped to `0` (`lumen_memory._env_positive`), so `0` is the kill switch for each row above.
+
+Related limits with no environment knob: the follow-up instruction window `PENDING_INSTRUCTION_WINDOW_SEC` = 300 s and `PENDING_INSTRUCTION_WINDOW_MSGS` = 3 (`lumen_memory.py`), the per-user photo history `MAX_MEDIA_RECENT_IDS` = 8 and `MAX_MEDIA_BUCKETS_PER_CHAT` = 500 (`lumen_chat_state.py`), and the six-message window an edit reference searches (`window=6` in `lumen_media_flow.py`).
 
 ## Persistent storage
 
@@ -211,7 +215,7 @@ These ceilings are fixed in code; change them only with a code edit:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SENTRY_DSN` | — | Enables Sentry error tracking if set. Local variables, request bodies, cookies, and breadcrumbs are not collected (they can contain prompts/history); every event is scrubbed of known secrets (`BOT_TOKEN`, API keys, `WEBHOOK_SECRET`, etc.) before it's sent. |
+| `SENTRY_DSN` | — | Enables Sentry error tracking if set. Local variables, source lines around a frame, request headers and bodies, cookies, query strings, and breadcrumbs are not collected (they can contain prompts/history). Free-form exception/log text is redacted to type + numeric HTTP status, known secrets are scrubbed, and tracing, trace propagation, session telemetry, and Google GenAI auto-capture are disabled. |
 | `BOT_LOG_PATH` | `/app/bot.log` | Log file path. Mainly relevant for tests; leave it alone in production. |
 | `LOG_LEVEL` | `INFO` | Standard logging level (`DEBUG`/`INFO`/`WARNING`/...). |
 | `DIAG_TOTAL_BUDGET_SEC` | `25s` | Total budget for the `/diag` network check across all probed hosts, so a hanging host cannot hang the diagnostic. |

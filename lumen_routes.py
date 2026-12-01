@@ -61,6 +61,23 @@ def _attempt_timeout(bot: Any, deadline: float | None) -> float:
         return bot.ROUTE_MODEL_TIMEOUT_SEC
     return max(0.5, min(bot.ROUTE_MODEL_TIMEOUT_SEC, deadline - time.monotonic()))
 
+def _munito_error_message(payload: Any) -> str:
+    # Круг 33 (r33B-1): OpenAI-совместимые шлюзы кладут в "error" и объект, и голую
+    # строку ("Too Many Requests"), и null, а страница балансировщика вообще не JSON.
+    # .get(...) на строке бросал AttributeError, он уходил в сетевой except ниже, и статус
+    # терялся: 429 без status_code не даёт ни остывания, ни карантина.
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, dict):
+            return str(err.get("message") or "")
+        if isinstance(err, str):
+            return err
+        return ""
+    if isinstance(payload, str):
+        return payload.strip()[:200]
+    return ""
+
+
 async def _munito_request(path: str, method: str = "GET", *, json_body: dict | None = None, deadline: float | None = None) -> Any:
     """Direct request to Munito AI (OpenAI-compatible API): one-attempt budget and
     removal of the key from error text. Whisper calls Groq separately and directly
@@ -79,8 +96,11 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
             timeout=aiohttp.ClientTimeout(total=_attempt_timeout(bot, deadline), connect=10.0)
         ) as resp:
             if resp.status >= 400:
-                payload = await resp.json(content_type=None)
-                msg = payload.get("error", {}).get("message") or f"HTTP {resp.status}"
+                try:
+                    payload = await resp.json(content_type=None)
+                except Exception:
+                    payload = None
+                msg = _munito_error_message(payload) or f"HTTP {resp.status}"
                 raise bot.MunitoAPIError(msg, status_code=resp.status, payload=payload)
             return await resp.json(content_type=None)
     except bot.MunitoAPIError:
@@ -275,13 +295,23 @@ async def _chat_completion_chain(
             # 429 goes into cooldown, like streaming above: Munito has windowed limits
             # (200 requests per 30-second window), and a daily quota that was worth
             # keep it closed until morning; it has none.
+            exc_class = exc.__class__.__name__
+            kind = "other"
+            status = None
             try:
-                _txt = bot._error_text(exc).strip() or exc.__class__.__name__
-                if bot._classify_model_error(bot._error_status(exc, _txt), _txt) == "rate_limit":
+                _txt = bot._error_text(exc).strip() or exc_class
+                status = bot._error_status(exc, _txt)
+                kind = bot._classify_model_error(status, _txt)
+                if kind == "rate_limit":
                     bot._mark_rate_limited(provider, model_trial)
             except Exception:
                 pass
-            log.warning("[%s] Model %s failed: %s. Switching to next candidate...", label, model_trial, str(last_exc) or last_exc.__class__.__name__)
+            # Логи — публикация (AGENTS.md): str() у google-genai APIError равен
+            # "429 RESOURCE_EXHAUSTED. {тело ответа провайдера}", и в публичный stdout
+            # Space попадали эхо промпта и чужие ключи (круг 20). В строке остаются только
+            # класс, HTTP-статус и род сбоя — тот же набор, что в gemini-ветке ниже.
+            reason = f"{kind}/{status}" if status else f"{kind}/{exc_class}"
+            log.warning("[%s] Model %s failed (%s). Switching to next candidate...", label, model_trial, reason)
 
     if last_exc:
         raise last_exc
@@ -469,14 +499,15 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
         ) as resp:
             if resp.status >= 400:
                 body = await resp.read()
-                log.warning("[groq] Whisper HTTP %s: %r", resp.status, body[:200])
+                # Круг 22: тело ответа — текст узла (оно уже уходило в логи с фрагментами
+                # переписки); в лог идут только код и размер.
+                log.warning("[groq] Whisper HTTP %s: %d byte(s) of provider body", resp.status, len(body))
                 return None
             data = await resp.json(content_type=None)
     except Exception as exc:
-        exc_str = str(exc) or repr(exc) or exc.__class__.__name__
-        if bot.GROQ_API_KEY:
-            exc_str = exc_str.replace(bot.GROQ_API_KEY, "<KEY>")
-        log.warning("[groq] Whisper request failed: %s", exc_str)
+        # Круг 22: str(exc) у aiohttp включает байты тела узла (тексты, куски заголовков),
+        # и замена одного GROQ_API_KEY это не закрывает — остаётся только имя класса.
+        log.warning("[groq] Whisper request failed: %s", exc.__class__.__name__)
         return None
     text = (data.get("text") or "").strip() if isinstance(data, dict) else ""
     if not text:
@@ -553,7 +584,7 @@ def _build_gemini_call_config(
 
     return contents, gconfig
 
-async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents: list, gconfig, deadline: float | None = None) -> str:
+async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents: list, gconfig, deadline: float | None = None, out: dict[str, Any] | None = None) -> str:
     """Gemini response text: resp.text first, otherwise manual parsing of candidates/parts (including a retry WITHOUT tools on MALFORMED_FUNCTION_CALL)."""
     import bot
     ans = ""
@@ -565,7 +596,12 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
     if not ans:
         reasons = []
         for cand in (getattr(resp, "candidates", []) or []):
-            reasons.append(str(getattr(cand, "finish_reason", "UNKNOWN")))
+            reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
+            reasons.append(reason)
+            # Круг 33 (r33B-3): без записи в provenance обрезка по потолку вывода была
+            # неотличима от полного ответа — нет ни «обрезано», ни автопродолжения.
+            if out is not None and "finish_reason" not in out:
+                out["finish_reason"] = "length" if reason == "MAX_TOKENS" else reason
             content = getattr(cand, "content", None)
             if content:
                 parts = getattr(content, "parts", []) or []
@@ -621,7 +657,8 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                         # ask_gemini will move to the next model.
                         log.warning("[gemini] Retry after MALFORMED_FUNCTION_CALL skipped: route budget is exhausted, trying the next model.")
                 except Exception as retry_exc:
-                    log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc)
+                    # Круг 22: str(genai APIError) содержит тело ответа модели.
+                    log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc.__class__.__name__)
                     # The retry failed — return empty: the route will move to the next model,
                     # rather than stopping at the first broken one.
             # A block (SAFETY/RECITATION) is not an answer: an empty string advances the chain
@@ -703,7 +740,8 @@ async def ask_gemini(
                 bot.client.aio.models.generate_content(model=curr_model_id, contents=call_contents, config=gconfig),
                 timeout=_attempt_timeout(bot, deadline),
             )
-            ans = await bot._extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline)
+            gem_out: dict[str, Any] = {}
+            ans = await bot._extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline, out=gem_out)
             ans = _strip_provider_artifacts(ans)
             if _is_empty_like(ans):
                 # Empty response — try the next model (prod 17.09.2026: a user saw the literal “Empty response”).
@@ -786,7 +824,8 @@ async def ask_gemini(
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("gemini", curr_model_id)
     if provenance is not None:
-        provenance.update(provider="gemini", model=curr_model_id)
+        # Тот же контракт, что у Munito: строка "length" для обрезки по потолку вывода.
+        provenance.update(provider="gemini", model=curr_model_id, finish_reason=str(gem_out.get("finish_reason") or ""))
     return ans
 
 async def _build_gemini_turn_contents(
@@ -1144,7 +1183,21 @@ async def _run_route(
                 if not ai_prompt.endswith(bot._NO_MEDIA_NOTE):
                     ai_prompt += bot._NO_MEDIA_NOTE
                 media_note_added = True
-            log.warning('[router] Provider %s failed completely (%s), trying the next one on the route, if any.', provider, exc)
+            # Круг 22: exc — текст провайдера (у genai APIError в str живёт тело ответа);
+            # в лог идут имя класса и HTTP-статус, только если он уже есть в атрибутах.
+            # Круг 23 (панель W-B, критики Y1/Y2): у genai code может быть строкой из тела
+            # ответа (errors.py отдаёт тело, когда статус falsy), а getattr бросает на
+            # частично собранных объектах. Канонический приоритет уже живёт в
+            # bot._exception_http_status. Круг 25 (панель P1): утверждение про
+            # _safe_http_status было неверно — при пустых атрибутах _exception_http_status
+            # добирается до числа, вырванного регуляркой из str(exc), то есть из текста,
+            # который написал провайдер, и такое число уезжало в лог как факт. Здесь только
+            # структурные поля, и getattr не должен уронить обработку фолбэка.
+            try:
+                _exc_status = bot._exc_struct_status(exc)
+            except BaseException:
+                _exc_status = None
+            log.warning('[router] Provider %s failed completely (%s%s), trying the next one on the route, if any.', provider, exc.__class__.__name__, f" HTTP {_exc_status}" if _exc_status else "")
             # Daily /stats counter: someone later in the route can answer it.
             if any(ids for _, ids in runs[run_index + 1:]):
                 bot._record_stats_event("fallbacks")

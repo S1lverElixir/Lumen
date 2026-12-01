@@ -30,7 +30,21 @@ def _is_empty_like(text: Any) -> bool:
 log = logging.getLogger("bot")
 
 def _error_text(e: Exception) -> str:
-    return " ".join(p for p in [str(e), str(getattr(e, "message", "")), str(getattr(e, "detail", ""))] if p).strip()
+    # Круг 13 (панель message-core): str() и свойства ошибок провайдера могут бросать
+    # не-AttributeError — тот же класс totality, что уже закрыт в _tg_failure_text. Здесь срыв
+    # стоил дороже логов: функция вызывается из except-хвоста обработчика чата, и человек
+    # оставался без сервисного ответа.
+    parts = []
+    for read in (
+        lambda: str(e),
+        lambda: str(getattr(e, "message", "")),
+        lambda: str(getattr(e, "detail", "")),
+    ):
+        try:
+            parts.append(read())
+        except BaseException:
+            continue
+    return " ".join(p for p in parts if p).strip()
 
 # Only explicit patterns ("HTTP 503", "status_code=429", "error 400"): a bare number
 # in text ('429 tokens') is not treated as a status; this caused false classification.
@@ -39,14 +53,38 @@ _STATUS_RE = re.compile(
     r"|error(?:[_ \-]?code)?|ошибка|code|код)[_ \-]*[:=]?\s*(\d{3})\b"
 )
 
-def _error_status(e: Exception, text: str) -> int | None:
+_HTTP_STATUS_RANGE = range(100, 600)
+
+
+def _http_status_of(obj: object) -> int | None:
     for a in ("status_code", "status", "code", "http_status"):
-        val = getattr(e, a, None)
+        # getattr с default глушит только AttributeError: свойство, бросающее другое исключение,
+        # улетало наружу из сборки ответа (круг 13, панель message-core).
         try:
-            if val is not None:
-                return int(val)
-        except Exception:
-            pass
+            val = getattr(obj, a, None)
+            if val is None:
+                continue
+            code = int(val)
+        except BaseException:
+            continue
+        # Круг 15 (панель errors): у google-genai в .status лежит close-код канала (1008),
+        # а HTTP-код — в .code. Без проверки диапазона первое попавшееся число становилось
+        # статусом: rate_limit терялся, кулдаун не ставился, пользователь видел общую фразу,
+        # и то же исключение получало разный статус в bot._exception_http_status.
+        if code in _HTTP_STATUS_RANGE:
+            return code
+    return None
+
+
+def _error_status(e: Exception, text: str) -> int | None:
+    code = _http_status_of(e)
+    if code is not None:
+        return code
+    response = getattr(e, "response", None)
+    if response is not None and response is not e:
+        code = _http_status_of(response)
+        if code is not None:
+            return code
     m = _STATUS_RE.search(text or "")
     if m:
         try:
@@ -67,7 +105,9 @@ def _classify_model_error(status: int | None, text: str) -> str:
         return "paid"
     if status in {401, 403} or any(tok in low for tok in ("unauthorized", "forbidden", "permission", "blocked")):
         return "forbidden"
-    if status in {400, 404} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
+    # Круг 33 (r33B-2): «голый» 503 от Envoy/ALB приходит без слова unavailable,
+    # и модель не парковалась — ровно инцидент 05.10.2026 из докстринга. 500 остаётся other.
+    if status in {400, 404, 503} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
         return "unavailable"
     return "other"
 

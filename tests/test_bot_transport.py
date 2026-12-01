@@ -650,12 +650,15 @@ def test_telegram_api_call_network_error_keeps_cause(monkeypatch):
     assert "sendMessage" in str(exc_info.value)
 
 
-def test_telegram_api_call_ok_false_reports_description(monkeypatch):
-    # Regression A8-03: the text contains code+description, not the entire response
-    # dictionary.
+def test_telegram_api_call_ok_false_hides_node_text(monkeypatch):
+    # Круг 19 (панель X1): раньше текст содержал code+description узла; description —
+    # произвольный текст узла, который вызывающие места печатают в warning. Теперь
+    # остаются только method, HTTP-статус и числовой error_code.
     body = {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
 
     class _Resp:
+        status = 400
+
         async def __aenter__(self):
             return self
 
@@ -680,9 +683,77 @@ def test_telegram_api_call_ok_false_reports_description(monkeypatch):
     finally:
         _restore_breaker_state(saved)
     msg = str(exc_info.value)
-    assert "Bad Request: chat not found" in msg
+    assert "sendMessage" in msg
     assert "400" in msg
+    assert "Bad Request: chat not found" not in msg
     assert "'ok'" not in msg
+
+
+def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
+    # Круг 19 (панель X1): враждебный узел на loopback кладёт в description текст чужого
+    # сообщения и URL-кодированный осколок BOT_TOKEN; вызывающие места (bot.py try_setup,
+    # lumen_rich._answer_guest_text) печатают str(exc) в log.warning. Проверяем всю цепочку:
+    # тело узла -> RuntimeError -> запись лога, отформатированная штатными форматтерами.
+    import logging
+    from aiohttp import web
+
+    frag = bot.BOT_TOKEN.replace(":", "%3A").replace("-", "%2D")
+    node_body = {
+        "ok": False,
+        "error_code": 400,
+        "description": f'webhook url "u=%3C{frag}%3E" bad, текст сообщения: Привет, Люмен',
+    }
+
+    async def _node(request):
+        return web.json_response(node_body)
+
+    class _Cap(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.records = []
+
+        def emit(self, record):
+            self.records.append(record)
+
+    async def _scenario():
+        app = web.Application()
+        app.router.add_post("/{tail:.*}", _node)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", f"http://127.0.0.1:{port}")
+        cap = _Cap()
+        bot.log.addHandler(cap)
+        try:
+            with pytest.raises(RuntimeError) as exc_info:
+                await bot.telegram_api_call("setWebhook", {"url": "https://example/hook"})
+            # Ровно то же обращение, что в bot.py try_setup (набор attempt/N failed):
+            bot.log.warning("[webhook] setWebhook attempt 1/3 failed: %s", exc_info.value)
+        finally:
+            bot.log.removeHandler(cap)
+            await runner.cleanup()
+        return exc_info.value, cap.records
+
+    saved = _save_breaker_state()
+    try:
+        exc, records = asyncio.run(_scenario())
+    finally:
+        _restore_breaker_state(saved)
+
+    text = str(exc)
+    assert "Привет, Люмен" not in text
+    assert frag not in text
+    assert "%3A" not in text and "%3C" not in text and "%2D" not in text
+    # Диагностика сохранена: метод и числовой код остаются для отладки старта и flood 429.
+    assert "setWebhook" in text and "400" in text
+    assert records, "вызывающее место должно было оставить warning"
+    for record in records:
+        for fmt in (bot._PublicLogFormatter("%(message)s"), bot._SecretLogFormatter("%(message)s")):
+            line = fmt.format(record)
+            assert "Привет, Люмен" not in line
+            assert frag not in line
 
 
 def test_message_deadline_caps_stage_budget():

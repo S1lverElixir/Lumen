@@ -30,7 +30,11 @@ _BREAK_TAGS = frozenset((
 ))
 # Evidence-frame markers are cut from the page text; otherwise, someone else's page
 # closes the "[/Fetched page]" block and now speaks on behalf of the prompt (audit 16.11.2026).
-_FRAME_MARK_RE = re.compile(r"(?i)\[\s*/?\s*fetched\s*page[^\]\n]{0,200}\]?")
+# Круг 23 (панель r23RP + критик Z2): квантификаторы пробела вокруг "/?" перебирали
+# длину на длинном пробеле: 6000 символов U+3000 стоили 125 мс, 60000 — 16.7 с, и
+# event loop стоял (чат-хендлеры живут в одном цикле). Атомарные группы
+# (Python 3.11+, ci.yml:33) дают тот же язык без возврата.
+_FRAME_MARK_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 # Strip format and zero-width characters BEFORE the template: otherwise "[﻿fetched page]" and
 # "fetched<ZWSP>page" passed as data and closed the frame (audit 16.11.2026).
 _FORMAT_CHARS_RE = re.compile(
@@ -174,14 +178,24 @@ def _relay_readable() -> bool:
     return (time.monotonic() - _RELAY_STALE_AT) >= _RELAY_RECHECK_SEC
 
 
-def _note_relay_stale() -> None:
+def _note_relay_stale(*, status: int = 404, origin: str = "") -> None:
     """One log per transition: the stale window must not spam the log on every move."""
     global _RELAY_STALE_AT
     first = not _RELAY_STALE_AT or _relay_readable()
     _RELAY_STALE_AT = time.monotonic()
-    if first:
-        log.warning("[read-page] relay has no /read yet (401/404); page reading is paused for %d min",
-                    int(_RELAY_RECHECK_SEC // 60))
+    if not first:
+        return
+    # Круг 30 (r30W2 + r30L5): релеи проверяют секрет ДО маршрутизации, поэтому 401 =
+    # этот хост не принимает наш секрет (в том числе секрет не выставлен на старой
+    # ревизии), а 404 = маршрута /read нет. Одна строка на оба случая отправляла
+    # оператора искать маршрут там, где не соврал только ротированный секрет.
+    # Хост называется, потому что TELEGRAM_API_BASE_URL ротируется, а таймер паузы один.
+    # Круг 32: хост берётся из origin этого же запроса, иначе между ответом и записью в
+    # лог релей успевает повернуться, и оператору назовут узел, который не отвечал.
+    cause = "does not accept our proxy secret" if status == 401 else "has no /read route"
+    host = (urlparse(origin or proxy_origin()).hostname or "")[:64]
+    log.warning("[read-page] relay %s %s (HTTP %d); page reading is paused for %d min",
+                host, cause, status, int(_RELAY_RECHECK_SEC // 60))
 
 
 def reset_relay_state_for_tests() -> None:
@@ -395,14 +409,17 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
             if resp.status in (401, 404):
                 # Relay of the old revision: 404 means no route, 401 means a secret check
                 # before routing. Wait half an hour, then retry.
-                _note_relay_stale()
+                _note_relay_stale(status=resp.status, origin=origin)
                 return None
             if resp.status != 200:
                 log.info("[read-page] relay status %s", resp.status)
                 return None
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in _ALLOWED_TYPES:
-                log.info("[read-page] unsupported content type %s", ctype or "-")
+                # Круг 23 (критик Z2, defense-in-depth): заголовок третьей стороны мог нести управляющие
+                # байты (ESC) и подделывать следующую строку лога; %r печатает их escape-последовательностью,
+                # капа 64 хватает для диагностики.
+                log.info("[read-page] unsupported content type %.64r", ctype or "-")
                 return None
             # Body with a cap: the relay already cuts it at 2 MB, so Python must not trust
             # by a word (review 17.11.2026). Duplicates without content follow the old path.

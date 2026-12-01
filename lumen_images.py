@@ -420,6 +420,18 @@ def _cloudflare_model_url(model: str) -> str:
     )
 
 
+# Круг 22 (панель M + критики): у поднятого исключения должен быть честный статус из
+# ответа, иначе вызывающий код читает число из текста узла и паркует провайдера на ложном
+# 503 (30.11.2026). Круг 23 (панель W-C): хелпер поднят на уровень модуля, потому что тега
+# не хватало _cloudflare_request и всем путям Pollinations.
+def _tag(e, st):
+    try:
+        e._lumen_http_status = st if isinstance(st, int) and not isinstance(st, bool) else None
+    except BaseException:
+        pass
+    return e
+
+
 async def _cloudflare_request(
     session: aiohttp.ClientSession, url: str, *, form: aiohttp.FormData,
     timeout_sec: float | None,
@@ -437,7 +449,7 @@ async def _cloudflare_request(
         retry_after = _retry_after_sec(resp)
         body = await _read_capped_image(resp)
         if body is None:
-            raise ImageProviderError("Cloudflare вернул тело больше капа")
+            raise _tag(ImageProviderError("Cloudflare вернул тело больше капа"), status)
         data: Any = None
         with contextlib.suppress(ValueError, TypeError):
             data = json.loads(body)
@@ -458,14 +470,14 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
     full_detail = _error_strings_full(data)
     detail = full_detail[:400]
     if status == 200 and not isinstance(data, dict):
-        raise ImageProviderError("Cloudflare вернул JSON не-объектом")
+        raise _tag(ImageProviderError("Cloudflare вернул JSON не-объектом"), status)
     if status == 402:
-        raise ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 402 {detail})")
+        raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 402 {detail})"), status)
     if status == 429:
         # Cloudflare also returns the same 429s when the daily Neuron budget is exhausted.
         if any(word in detail.lower() for word in ("allocation", "free tier", "daily")):
-            raise ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 429 {detail})")
-        raise ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after)
+            raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 429 {detail})"), status)
+        raise _tag(ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after), status)
     # Content filter (measurement 10.11.2026: code 3030 "Your output has been
     # flagged"): this is not a network failure; retries and fallback will not help,
     # so the user
@@ -475,11 +487,11 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
     if (status != 200 or (isinstance(data, dict) and not data.get("success", True)))             and _is_moderation_detail(full_detail):
         # Full, untruncated text: otherwise "flagged" beyond the 400 cap is invisible,
         # and 403/500 fell back to the reserve (review 17.11.2026).
-        raise ImageModerationError(f"Cloudflare отклонил содержимое по модерации: {full_detail[:200]}")
+        raise _tag(ImageModerationError(f"Cloudflare отклонил содержимое по модерации: {full_detail[:200]}"), status)
     if status != 200:
-        raise ImageProviderError(f"Cloudflare HTTP {status} {detail}".strip())
+        raise _tag(ImageProviderError(f"Cloudflare HTTP {status} {detail}".strip()), status)
     if not data.get("success", True):
-        raise ImageProviderError(f"Cloudflare: {detail}")
+        raise _tag(ImageProviderError(f"Cloudflare: {detail}"), status)
     result = data.get("result")
     image_b64 = result.get("image") if isinstance(result, dict) else None
     if not isinstance(image_b64, str) or not image_b64:
@@ -574,15 +586,15 @@ async def _pollinations_text_to_image(session: aiohttp.ClientSession, prompt: st
             ctype = (resp.headers.get("Content-Type") or "").lower()
             body = await _read_capped_image(resp)
             if body is None:
-                raise ImageProviderError("Pollinations вернул изображение больше капа")
+                raise _tag(ImageProviderError("Pollinations вернул изображение больше капа"), status)
             return _take_image_bytes(body, ctype, "Pollinations")
         retry_after = _retry_after_sec(resp)
         detail = await _error_detail(resp)
         if status == 429:
-            raise ImageRateLimitedError(f"Pollinations HTTP 429 {detail}".strip(), retry_after_sec=retry_after)
+            raise _tag(ImageRateLimitedError(f"Pollinations HTTP 429 {detail}".strip(), retry_after_sec=retry_after), status)
         if status == 402:
             # FREE_LIMIT — the per-IP rate, i.e., overload protection; without it — an exhausted budget.
             if "FREE_LIMIT" in detail or retry_after is not None:
-                raise ImageRateLimitedError(f"Pollinations HTTP 402 {detail}".strip(), retry_after_sec=retry_after)
-            raise ImageBudgetExhaustedError(f"Pollinations HTTP 402 {detail}".strip())
-        raise ImageProviderError(f"Pollinations.ai HTTP {status}")
+                raise _tag(ImageRateLimitedError(f"Pollinations HTTP 402 {detail}".strip(), retry_after_sec=retry_after), status)
+            raise _tag(ImageBudgetExhaustedError(f"Pollinations HTTP 402 {detail}".strip()), status)
+        raise _tag(ImageProviderError(f"Pollinations.ai HTTP {status}"), status)
