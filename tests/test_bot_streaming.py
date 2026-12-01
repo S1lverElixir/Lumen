@@ -2679,3 +2679,54 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
         bot._record_quota_usage = original_quota
         bot.client = original_client
         bot.chat_state.pop(chat_id, None)
+
+
+def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch):
+    # Круг 32 (панель I, 3/3): сбой сразу после ранней записи хода (невысланный пузырь
+    # продолжения) уводил исполнение в общий обработчик, и тот второй правкой сносил метку
+    # «не удалось отправить» и ставил «обрыв» на полном ответе: «продолжи» перечитывал готовое.
+    chat_id = 999802
+    incoming = _FakeIncomingMessage(chat_id)
+    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    original_bot = bot.bot
+    original_quota = bot._record_quota_usage
+    quota_calls = []
+
+    class _NoContinuationBot:
+        async def send_message(self, **kwargs):
+            return None
+
+    def _flaky_quota(*args, **kwargs):
+        quota_calls.append(1)
+        if len(quota_calls) == 1:
+            raise RuntimeError("probe: quota store exploded")
+
+    bot.bot = _NoContinuationBot()
+    bot._record_quota_usage = _flaky_quota
+
+    async def big_pieces():
+        yield "а" * 3000
+        yield "б" * 3000
+
+    try:
+        answer, _ = asyncio.run(bot._run_streaming_reply(
+            chat_id, "Расскажи длинно", incoming, provider="munito",
+            model_id="probe-send-fail", piece_agen=big_pieces()))
+        state = bot.chat_state[chat_id]
+        assert answer and len(answer) == 6000
+        assert not state.get("stream_interrupted"), state.get("stream_interrupted")
+        assert not state.get("interrupted"), state.get("interrupted")
+        note_fail = bot._t(chat_id, "stream_note_send_fail")
+        note_cut = bot._t(chat_id, "stream_note_interrupted")
+        texts = [text for msg in incoming.sent for text, _mode in msg.edits]
+        assert texts, incoming.sent
+        assert not any(note_cut in str(text) for text in texts), str(texts[-1])[:160]
+        assert any(note_fail in str(text) for text in texts), str(texts[-1])[:160]
+        # Списания квоты терять нельзя: первый вызов упал, второй обязан пройти.
+        assert len(quota_calls) == 2, quota_calls
+        roles = [entry["role"] for entry in state["history"]]
+        assert roles.count("user") == 1 and roles.count("assistant") == 1, roles
+    finally:
+        bot._record_quota_usage = original_quota
+        bot.bot = original_bot
+        bot.chat_state.pop(chat_id, None)

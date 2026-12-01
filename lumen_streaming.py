@@ -1122,7 +1122,11 @@ async def _run_streaming_reply(
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-        else:
+        # Круг 32 (панель I, 3/3): если ход уже записан ранней веткой (утечка личности или
+        # невысланный пузырь продолжения), ответ целиком и в истории, и на экране. Правка
+        # ниже целилась бы в чужой уже показанный пузырь (инвариант строки 811) и помечала бы
+        # полный ответ прерванным, поэтому ветка пропускается целиком.
+        elif not turn_committed:
             with contextlib.suppress(Exception):
                 # Set the marker on the TAIL from the frozen boundary: a full recalculation
                 # shift boundaries and move displayed text between bubbles
