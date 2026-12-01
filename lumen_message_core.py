@@ -466,10 +466,15 @@ async def _process_media_group_buffers(mgid: str) -> None:
     # An album uses the same per-chat lock and safeguards as a regular
     # messages (see _run_under_chat_lock). A passive group album is silent background work.
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])
-    await _run_under_chat_lock(
-        main_msg, lambda: _process_media_group_buffers_locked(messages),
-        background=_album_passes_to_background(main_msg),
-    )
+    try:
+        await _run_under_chat_lock(
+            main_msg, lambda: _process_media_group_buffers_locked(messages),
+            background=_album_passes_to_background(main_msg),
+        )
+    except Exception as exc:
+        # A raw create_task: dp.errors never sees it, so an unhandled exception dropped the
+        # whole album leaving only "Task exception was never retrieved" (review 16.11.2026).
+        log.error("[album] Media group processing failed: %s", _exc_for_log(exc))
 
 def _album_passes_to_background(main_msg: Any) -> bool:
     """A group album without addressing the bot is passive background, like a single
