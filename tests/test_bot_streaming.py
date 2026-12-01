@@ -2645,3 +2645,37 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
     finally:
         bot.client = original_client
         bot.chat_state.pop(chat_id, None)
+
+
+def test_stream_leak_commit_is_not_written_to_history_twice():
+    # Круг 32 (панель r32T): сбой после ранней записи хода уводил исполнение в хвост
+    # потоковой функции, и тот же вопрос с тем же ответом попадал в историю второй раз.
+    chat_id = 999801
+    incoming = _FakeIncomingMessage(chat_id)
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content_stream = _fake_gemini_stream(
+        ["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."]
+    )
+    original_client = bot.client
+    original_quota = bot._record_quota_usage
+    quota_calls = []
+
+    def _flaky_quota(*args, **kwargs):
+        quota_calls.append(1)
+        if len(quota_calls) == 1:
+            raise RuntimeError("probe: quota store exploded")
+
+    bot.client = fake_client
+    bot._record_quota_usage = _flaky_quota
+    try:
+        asyncio.run(bot._try_gemini_streaming(
+            chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
+        roles = [entry["role"] for entry in bot.chat_state[chat_id]["history"]]
+        assert roles.count("user") == 1, roles
+        assert roles.count("assistant") == 1, roles
+        # Списание квоты не должно потеряться из-за того, что ход уже записан.
+        assert len(quota_calls) == 2, quota_calls
+    finally:
+        bot._record_quota_usage = original_quota
+        bot.client = original_client
+        bot.chat_state.pop(chat_id, None)

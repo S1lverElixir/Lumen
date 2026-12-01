@@ -1220,7 +1220,12 @@ async def _run_streaming_reply(
     bot._record_model_outcome(provider, model_id,
                               bad=_detect_garbled_mix(full_text.strip()) and not _is_garbled_echo(full_text.strip(), user_text))
     final_answer = _history_safe_answer(final_answer)
-    await _remember_turn(state, history_text, user_text, final_answer, history_meta)
+    # Круг 32 (r32T1/r32T3): ветки identity-leak и send-fail записывают ход сами и только
+    # потом возвращают управление; если между записью и return возникало не-отменочное
+    # исключение, общий обработчик доходил сюда и та же пара ложилась в историю повторно.
+    # Флаг уже стоит в обеих ранних ветках, проверка та же, что в ветке отмены.
+    if not turn_committed:
+        await _remember_turn(state, history_text, user_text, final_answer, history_meta)
     bot._record_quota_usage(provider, model_id)
     # Judge smoothness over the typing window, not the whole answer: the first chunk might
     # arrive at second 15, yielding frames=4 — not jumps, but a short tail after
