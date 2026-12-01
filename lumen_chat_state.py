@@ -2312,7 +2312,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     over = len(history) > MAX_TOTAL_MEMORY_MESSAGES
     if not over and not pending:
         return
-    # The background writes without the chat lock: a second summary for the same state would only duplicate the call.
+    # Круг 32 (r32N2): пассивный фон с 18.11.2026 идёт под тем же локом чата, поэтому
+    # флаг здесь страхует только от повторного trim того же состояния внутри одного прогона.
     if state.get("memory_trimming"):
         return
     # A failed summary must not slow every subsequent response: retry on a timer.
