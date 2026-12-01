@@ -1217,3 +1217,29 @@ def test_search_credit_refund_at_rollover_boundary_preserves_next_day_credit():
             lumen_search._search_api_user_calls.clear()
             lumen_search._search_api_user_calls.update(users)
             lumen_search._search_api_user_day = user_day
+
+
+def test_intent_terms_reach_beyond_cyrillic_and_latin():
+    # Measured 12.11.2026: “what time is sunrise tomorrow” armed the free open-meteo layer
+    # in two languages out of 25, a currency rate in three. The inline regexes are
+    # Cyrillic/Latin only, so the layer stayed silent on a perfectly local question.
+    import lumen_search_terms
+
+    arabic = "متى شروق الشمس غدا"
+    assert not (lumen_search._WEATHER_RE.search(arabic) or lumen_search._SKY_ASK_RE.search(arabic))
+    assert lumen_search.detect_intents(arabic)["weather"] is True
+
+    for intent, phrases in {
+        "weather": ("wie wird das Wetter morgen in Berlin",),
+        "fx": ("a quanto esta el dolar hoy",),
+        "crypto": ("bitcoin fiyatı ne kadar",),
+        "news": ("dernières actualités aujourd'hui",),
+    }.items():
+        for text in phrases:
+            assert lumen_search.detect_intents(text)[intent] is True, text
+
+    # ASCII words are matched on whole words only: “wind” inside “Windows”, “euro” inside
+    # “neurology” and “bitcoin” inside “bitcoiner” must not arm a free layer.
+    assert not lumen_search_terms.matches("weather", "the Windows update")
+    assert not lumen_search_terms.matches("fx", "neurology exam results")
+    assert not lumen_search_terms.matches("crypto", "bitcoiner meme")
