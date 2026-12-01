@@ -434,3 +434,8 @@ Both apps must end up with the same file; the token is the `DENO_DEPLOY_TOKEN` r
   in the previous day and the next rollover deletes it. The reset only acts when the calendar day
   actually changed, so it cannot wipe cooldowns or per-user counters mid-day; the test suite keeps
   bucket isolation with an autouse fixture (review 30.11.2026, круг 8).
+- The logging queue is process-wide and intentionally unbounded: `bot._LOG_QUEUE_HANDLER` is
+  reused by every `_setup_logging`, `QueueListener.stop()` has no timeout, and a stalled writer
+  thread therefore costs shutdown time instead of dropping records. The stop filter is cleared at
+  startup and a formatter failure names its exception type, so neither a restarted logger nor a
+  broken format line can fail silently (round 32, 01.12.2026; the exit cost is accepted, not fixed).
