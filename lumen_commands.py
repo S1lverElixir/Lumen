@@ -1360,47 +1360,52 @@ async def cmd_reset(message: Message) -> None:
             bot._t(message.chat.id, "reset_deny")
         )
         return
-    state = bot.get_state(message.chat.id)
-    state["history"] = []
-    # Сводка и очередь на неё — та же память: после /reset старое не должно всплывать.
-    # Поколение гасит сводку, которая уже летит в сеть и вернулась бы после сброса.
-    state["memory_summary"] = ""
-    state["memory_pending"] = []
-    state["memory_epoch"] = int(state.get("memory_epoch") or 0) + 1
-    state.pop("memory_trimming", None)
-    state.pop("memory_retry_at", None)
-    # Старое раздельное поле фона (ctx) после миграции обычно пустое, но /reset
-    # обязан чистить и его, если снимок пришёл из прежней версии.
-    legacy_ctx = state.get("ctx")
-    if hasattr(legacy_ctx, "clear"):
-        legacy_ctx.clear()
-    # Сброс должен забывать и ссылки на медиа/имена: иначе старые файлы
-    # всплывали после /reset (аудит 28.10.2026).
-    state.get("recent_media_ids", {}).clear()
-    state.get("user_names", {}).clear()
-    # Контекст рисования — тоже память чата: после «забудь всё» кнопка и слово
-    # «ещё вариант» не должны возвращать забытое описание (ревью 10.11.2026).
-    # Якорь кнопки читаем до сброса: после него снимать клавиатуру было бы уже
-    # не с чего, и старое фото жило бы с рабочей кнопкой вечно (ревью 10.11.2026).
-    _prev_drawn = state.get("last_drawn_message_id")
-    _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
-    if _prev_drawn and _markup_editor is not None:
+    async def _apply_reset() -> None:
+        # Сброс под локом чата: идущий маршрут держит старый history в локальных
+        # переменных и по завершении дописал бы пару уже в новый список.
+        state = bot.get_state(message.chat.id)
+        state["history"] = []
+        # Сводка и очередь на неё — та же память: после /reset старое не должно всплывать.
+        # Поколение гасит сводку, которая уже летит в сеть и вернулась бы после сброса.
+        state["memory_summary"] = ""
+        state["memory_pending"] = []
+        state["memory_epoch"] = int(state.get("memory_epoch") or 0) + 1
+        state.pop("memory_trimming", None)
+        state.pop("memory_retry_at", None)
+        # Старое раздельное поле фона (ctx) после миграции обычно пустое, но /reset
+        # обязан чистить и его, если снимок пришёл из прежней версии.
+        legacy_ctx = state.get("ctx")
+        if hasattr(legacy_ctx, "clear"):
+            legacy_ctx.clear()
+        # Сброс должен забывать и ссылки на медиа/имена: иначе старые файлы
+        # всплывали после /reset (аудит 28.10.2026).
+        state.get("recent_media_ids", {}).clear()
+        state.get("user_names", {}).clear()
+        # Контекст рисования — тоже память чата: после «забудь всё» кнопка и слово
+        # «ещё вариант» не должны возвращать забытое описание (ревью 10.11.2026).
+        # Якорь кнопки читаем до сброса: после него снимать клавиатуру было бы уже
+        # не с чего, и старое фото жило бы с рабочей кнопкой вечно (ревью 10.11.2026).
+        _prev_drawn = state.get("last_drawn_message_id")
+        _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
+        if _prev_drawn and _markup_editor is not None:
+            await bot._tg_call(
+                _markup_editor,
+                chat_id=message.chat.id, message_id=_prev_drawn,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+                call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+            )
+        for _draw_key in (
+            "last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id",
+            "draw_versions", "draw_redo",
+        ):
+            state.pop(_draw_key, None)
+        bot.mark_state_dirty(message.chat.id)
         await bot._tg_call(
-            _markup_editor,
-            chat_id=message.chat.id, message_id=_prev_drawn,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-            call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+            message.reply,
+            bot._t(message.chat.id, "reset_done")
         )
-    for _draw_key in (
-        "last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id",
-        "draw_versions", "draw_redo",
-    ):
-        state.pop(_draw_key, None)
-    bot.mark_state_dirty(message.chat.id)
-    await bot._tg_call(
-        message.reply,
-        bot._t(message.chat.id, "reset_done")
-    )
+
+    await bot._run_under_chat_lock(message, _apply_reset)
 
 # ── Язык системных сообщений (/lang) — ответы ИИ не трогает (см. RESPONSE LANGUAGE в system_prompt.py). Права как у /reset; кнопки без флагов/эмодзи/галочек, текущий язык — в заголовке, меню по алфавиту кода.
 async def cmd_lang(message: Message) -> None:
