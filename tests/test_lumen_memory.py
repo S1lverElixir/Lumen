@@ -175,3 +175,14 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
         assert images(off) == 0
     finally:
         bot.chat_state.pop(chat_id, None)
+
+
+def test_recent_media_zero_limit_returns_nothing():
+    # Круг 32 (r32N1): ноль в лимите фото — это «не подмешивать», а не «одно».
+    state = {"history": [
+        {"role": "user", "content": "q1", "media": [{"file_id": "f1", "mime": "image/jpeg"}]},
+        {"role": "user", "content": "q2", "media": [{"file_id": "f2", "mime": "image/jpeg"}]},
+    ]}
+    assert lumen_memory.recent_media(state, "photo", window=30, max_items=0) == []
+    assert lumen_memory.recent_media(state, "photo", window=None, max_items=0) == []
+    assert len(lumen_memory.recent_media(state, "photo", window=30, max_items=1)) == 1

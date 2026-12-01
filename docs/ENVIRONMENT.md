@@ -162,8 +162,8 @@ Before publishing, configure the same `LUMEN_PROXY_SECRET` on HF and every Deno 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PHOTO_CONTEXT_WINDOW` | `30` | Recent-message window searched for photos attached as context. |
-| `PHOTO_CONTEXT_MAX` | `2` | Recent photos attached to an ordinary turn. |
+| `PHOTO_CONTEXT_WINDOW` | `30` | Recent-message window searched for photos attached as context. `0` disables attaching past photos completely. |
+| `PHOTO_CONTEXT_MAX` | `2` | Recent photos attached to an ordinary turn. `0` means none; a turn that points at media still attaches up to `PHOTO_CONTEXT_MAX_REFERENCED`, so switch it to `0` too (or `PHOTO_CONTEXT_WINDOW=0`) to disable photo context completely. |
 | `PHOTO_CONTEXT_MAX_REFERENCED` | `4` | Recent photos attached when the message explicitly refers to media. Extra photos cost image tokens and one Telegram download each. |
 
 ## Persistent storage
