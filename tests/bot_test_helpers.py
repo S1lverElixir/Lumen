@@ -87,7 +87,13 @@ class _FakeStatus:
         self.done.append((key, kwargs))
 
     def set_sources(self, hosts):
-        self.sources = list(hosts)
+        # Круг 31 (критик S2): фейк обязан видеть то же, что пузырь. Реальный
+        # StatusMessage.set_sources дедуплицирует хосты и режет до 5 строк
+        # (lumen_status.py:143-155); без этого теста слепнут на count/rows расхождении.
+        from lumen_status import StatusMessage
+        real = StatusMessage(message=None, lang="ru")
+        real.set_sources(list(hosts))
+        self.sources = list(real._sources)
 
     async def set_phase(self, key, *, timed=False, **kwargs):
         self.phases.append((key, timed))
