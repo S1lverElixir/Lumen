@@ -395,6 +395,15 @@ def test_fetch_dsp_track_metadata_resolves_real_title_artist_cover():
         def __init__(self, status, body):
             self.status = status
             self._body = body
+            # Код читает страницу с капом через content.read (ревью 16.11.2026).
+            self.content = self._Content(body)
+
+        class _Content:
+            def __init__(self, body):
+                self._body = body
+
+            async def read(self, _n):
+                return self._body.encode("utf-8")
 
         async def __aenter__(self):
             return self
@@ -497,6 +506,15 @@ def test_tiktok_dsp_no_song_id_does_not_disable_future_lookups():
 
         def __init__(self, body):
             self._body = body
+            # Код читает страницу с капом через content.read (ревью 16.11.2026).
+            self.content = self._Content(body)
+
+        class _Content:
+            def __init__(self, body):
+                self._body = body
+
+            async def read(self, _n):
+                return self._body.encode("utf-8")
 
         async def __aenter__(self):
             return self

@@ -122,7 +122,7 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
         if not raw_url:
             continue
         if not isinstance(raw_url, str):
-            log.warning("[tiktok] Skipping non-string URL for %s: %r.", url_key, raw_url)
+            log.warning("[tiktok] Skipping non-string URL for %s (%s).", url_key, type(raw_url).__name__)
             continue
         if raw_url.startswith("//"):
             # Протокол-относительный URL чиним как https, иначе ниже склеилось бы в битый "https://www.tikwm.com//host/path".
@@ -139,7 +139,7 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
             log.warning("[tiktok] Skipping unparsable URL for %s.", url_key)
             continue
         if scheme not in ("http", "https"):
-            log.warning("[tiktok] Skipping non-HTTP(S) URL for %s: %r.", url_key, raw_url)
+            log.warning("[tiktok] Skipping non-HTTP(S) URL for %s: %s.", url_key, _log_safe_url(raw_url))
             continue
         try:
             size_bytes = int(media_data.get(size_key) or 0)
@@ -256,7 +256,8 @@ async def _fetch_tikwm_media_data(
                             saw_403 = True
                         if r.status != 403 or body:
                             all_attempts_403_empty = False
-                        log.warning("[tikwm] Endpoint %s returned status %s: %r", _log_safe_url(api_url), r.status, body[:300])
+                        # Тело ответа провайдера в лог не пишем (лог — публикация): статус и размер.
+                        log.warning("[tikwm] Endpoint %s returned status %s (%d bytes, body suppressed)", _log_safe_url(api_url), r.status, len(body))
             except Exception as e:
                 all_attempts_403_empty = False
                 log.warning("[tikwm] Request failed for endpoint %s: %s", _log_safe_url(api_url), e)
@@ -397,15 +398,15 @@ _DOWNLOAD_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 def _checked_redirect_url(current_url: str, location: str | None) -> str | None:
     if not location:
-        log.warning("[download] Redirect without a Location header for %r.", current_url)
+        log.warning("[download] Redirect without a Location header for %s.", _log_safe_url(current_url))
         return None
     next_url = urllib.parse.urljoin(current_url, location)
     parts = urllib.parse.urlsplit(next_url)
     if parts.scheme.lower() not in ("http", "https"):
-        log.warning("[download] Refusing redirect to non-HTTP(S) URL %r.", next_url)
+        log.warning("[download] Refusing redirect to non-HTTP(S) URL %s.", _log_safe_url(next_url))
         return None
     if not _host_resolves_to_public(parts.hostname):
-        log.warning("[download] Refusing redirect to non-public host %r.", next_url)
+        log.warning("[download] Refusing redirect to non-public host %s.", _log_safe_url(next_url))
         return None
     return next_url
 
@@ -416,7 +417,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
     # вызывающего (видео режем лимитом отправки Telegram, а не общим 75МБ).
     # Не-строка вместо ссылки раньше роняла urlsplit и весь пост.
     if not isinstance(url, str):
-        log.warning("[download] Refusing non-string URL %r.", url)
+        log.warning("[download] Refusing non-string URL (%s).", type(url).__name__)
         return None
     cap = cap_bytes if cap_bytes is not None else TIKTOK_DOWNLOAD_MAX_BYTES
     # Разбор — ВНУТРИ защиты: urlsplit бросает ValueError на адресе с "]" в хосте
@@ -459,7 +460,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
                 final_url = getattr(resp, "url", None)
                 final_host = urllib.parse.urlsplit(str(final_url)).hostname if final_url is not None else None
                 if final_host is not None and not await asyncio.to_thread(_host_resolves_to_public, final_host):
-                    log.warning("[download] Refusing redirect to non-public host %r.", final_host)
+                    log.warning("[download] Refusing redirect to non-public host %s.", _log_safe_url(final_host))
                     return None
                 # Content-Length — быстрый отказ ДО скачивания (сервер может соврать/не прислать — ниже та же проверка потоково по факту).
                 content_length = resp.headers.get("Content-Length")
@@ -655,7 +656,7 @@ async def _resolve_tiktok_short(session: aiohttp.ClientSession, url: str) -> str
     }
     # Стартовый URL от пользователя: внутренний адрес режем до первого запроса.
     if not await asyncio.to_thread(_host_resolves_to_public, urllib.parse.urlsplit(url).hostname):
-        log.warning("[tiktok] Refusing to resolve non-public start URL %r.", url)
+        log.warning("[tiktok] Refusing to resolve non-public start URL %s.", _log_safe_url(url))
         return url
     # Редиректы разбираем вручную через _checked_redirect_url: aiohttp
     # с allow_redirects=True сходил бы на следующий хоп до проверки хоста.
@@ -694,7 +695,7 @@ async def _resolve_tiktok_short(session: aiohttp.ClientSession, url: str) -> str
                 if not _looks_like_resolved_tiktok_url(resolved):
                     # Битый URL после GET тоже логируем — иначе остаётся только малопонятный 403 уже на стороне TikWM.
                     log.warning(
-                        "[tiktok] Resolving short link %s didn't yield anything that looks like a post URL via either HEAD or GET (result: %s) — passing it through as-is, TikWM may reject it.", url, resolved,
+                        "[tiktok] Resolving short link %s didn't yield anything that looks like a post URL via either HEAD or GET (result: %s) — passing it through as-is, TikWM may reject it.", _log_safe_url(url), _log_safe_url(resolved),
                     )
                 return resolved
     except Exception as e:
@@ -711,6 +712,9 @@ async def _resolve_tiktok_short(session: aiohttp.ClientSession, url: str) -> str
 _DSP_TRACK_CACHE: dict[str, dict[str, str] | None] = {}
 _DSP_DISABLED_UNTIL = 0.0
 _DSP_PAGE_TIMEOUT_SEC = 6.0
+# Страница TikTok/iTunes читается с капом: таймаут ограничивает время, не объём,
+# а эти ответы — единственные тела без капа в проекте (ревью 16.11.2026).
+_LOOKUP_PAGE_MAX_BYTES = 2 * 1024 * 1024
 _DSP_PAGE_UAS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -755,7 +759,8 @@ async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, uni
     global _DSP_DISABLED_UNTIL
     if not video_id or not unique_id or time.monotonic() < _DSP_DISABLED_UNTIL:
         return None
-    url = f"https://www.tiktok.com/@{urllib.parse.quote(unique_id.lstrip('@'))}/video/{video_id}?lang=en"
+    # video_id из чужого JSON, в отличие от unique_id, экранируем: иначе он искажает путь.
+    url = f"https://www.tiktok.com/@{urllib.parse.quote(unique_id.lstrip('@'))}/video/{urllib.parse.quote(video_id, safe='')}?lang=en"
     hydration_seen = False
     for ua in _DSP_PAGE_UAS:
         try:
@@ -766,7 +771,7 @@ async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, uni
             ) as resp:
                 if resp.status != 200:
                     continue
-                html = await resp.text(errors="ignore")
+                html = (await resp.content.read(_LOOKUP_PAGE_MAX_BYTES)).decode("utf-8", errors="ignore")
             if '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"' in html:
                 hydration_seen = True
             song_id = _extract_tt2dsp_song_id(html)
@@ -800,7 +805,7 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
             if resp.status != 200:
                 # 429/5xx — временный сбой: не кэшируем отрицательный итог.
                 return None, True
-            payload = json.loads(await resp.text(errors="ignore"))
+            payload = json.loads((await resp.content.read(_LOOKUP_PAGE_MAX_BYTES)).decode("utf-8", errors="ignore"))
     except Exception as exc:
         log.info("[tiktok-music] iTunes lookup failed: %s", exc)
         return None, True

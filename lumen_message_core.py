@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from aiogram.enums import ChatType, ParseMode
 from aiogram.types import Message, Update
+from pydantic import ValidationError
 
 from lumen_message_parse import (
     DRAW_TRIGGER_PREFIXES,
@@ -407,7 +408,12 @@ async def _process_media_group_buffers(mgid: str) -> None:
     # Альбом — под тем же per-chat lock и с теми же защитами, что у обычного
     # сообщения (см. _run_under_chat_lock).
     main_msg = messages[0]
-    await _run_under_chat_lock(main_msg, lambda: _process_media_group_buffers_locked(messages))
+    try:
+        await _run_under_chat_lock(main_msg, lambda: _process_media_group_buffers_locked(messages))
+    except Exception as exc:
+        # Сырая create_task, dp.errors не видит: необработанное исключение
+        # молча теряло весь альбом ("Task exception was never retrieved").
+        log.error("[album] Media group processing failed: %s", _loggable_update_error(exc))
 
 async def _process_media_group_buffers_locked(messages: list) -> None:
     """Тело обработки альбома под per-chat lock (см. выше)."""
@@ -1867,6 +1873,14 @@ async def _handle_message_core(
                 await status.stop()
 
 
+def _loggable_update_error(exc: Exception) -> Any:
+    # pydantic v2 ValidationError несёт input_value — фрагменты полей апдейта
+    # (пользовательский текст) в лог нельзя, лог — публикация. Тип достаточен.
+    if isinstance(exc, ValidationError):
+        return type(exc).__name__
+    return exc
+
+
 async def _process_raw_update(raw_update: dict) -> None:
     import bot
     if not isinstance(raw_update, dict):
@@ -1888,9 +1902,9 @@ async def _process_raw_update(raw_update: dict) -> None:
                  # (см. _run_under_chat_lock).
                  await _run_under_chat_lock(msg_obj, lambda: bot._handle_message_core(msg_obj))
             except Exception as exc:
-                 log.warning("[guest] Guest processing failed: %s", exc)
+                 log.warning("[guest] Guest processing failed: %s", _loggable_update_error(exc))
             return
         upd = Update.model_validate(raw_update, context={"bot": bot})
         await bot.dp.feed_update(bot.bot, upd)
     except Exception as exc:
-        log.warning("[update] Raw update processing failed: %s", exc)
+        log.warning("[update] Raw update processing failed: %s", _loggable_update_error(exc))
