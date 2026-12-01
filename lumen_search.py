@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import aiohttp
 
 from lumen_router_config import GEMINI_MODELS, _looks_like_freshness_query
+import lumen_search_terms
 
 log = logging.getLogger("bot")
 
@@ -505,10 +506,10 @@ def detect_intents(text: str) -> dict[str, bool]:
     ошибиться здесь безопасно — лишний источник просто не найдёт совпадений."""
     t = text or ""
     return {
-        "news": _looks_like_news_query(t),
-        "crypto": bool(_CRYPTO_RE.search(t)),
-        "fx": bool(_FX_RE.search(t)) or bool(re.search(r"\b(?:курс|стоимость)\b.{0,24}\b(?:доллар|евро|рубл|юан|лир|тенге|гривн)", t, re.I)),
-        "weather": bool(_WEATHER_RE.search(t) or _SKY_ASK_RE.search(t)),
+        "news": _looks_like_news_query(t) or lumen_search_terms.matches("news", t),
+        "crypto": bool(_CRYPTO_RE.search(t)) or lumen_search_terms.matches("crypto", t),
+        "fx": bool(_FX_RE.search(t)) or bool(re.search(r"\b(?:курс|стоимость)\b.{0,24}\b(?:доллар|евро|рубл|юан|лир|тенге|гривн)", t, re.I)) or lumen_search_terms.matches("fx", t),
+        "weather": bool(_WEATHER_RE.search(t) or _SKY_ASK_RE.search(t)) or lumen_search_terms.matches("sky", t) or lumen_search_terms.matches("weather", t),
         "entity": bool(_ENTITY_RE.search(t)),
     }
 
@@ -1298,7 +1299,7 @@ async def _weather_snippets(session: aiohttp.ClientSession, text: str, deadline:
     if not cities:
         return []
     budget = aiohttp.ClientTimeout(total=max(0.2, deadline - time.monotonic()))
-    need_moon = bool(_MOON_ASK_RE.search(text or ""))
+    need_moon = bool(_MOON_ASK_RE.search(text or "")) or lumen_search_terms.matches("sky", text or "")
     daily_fields = "temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset"
     if need_moon:
         daily_fields += ",moonrise,moonset,moon_phase"
