@@ -265,6 +265,11 @@ def recent_media(
     sender_id: int | None = None, any_sender: bool = True,
 ) -> list[tuple[dict[str, Any], dict[str, str]]]:
     """Most recent media of the required type: (reply, link), oldest to newest."""
+    # Круг 32 (r32N): проверка len(found) >= max_items стоит после append, поэтому
+    # PHOTO_CONTEXT_MAX=0 (его допускает _env_positive) означал «одно фото», а не «выключено»,
+    # хотя соседний PHOTO_CONTEXT_WINDOW=0 уже на первой итерации даёт пустой список.
+    if max_items <= 0:
+        return []
     history = state.get("history") if isinstance(state, dict) else None
     if not isinstance(history, list):
         return []
