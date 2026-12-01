@@ -196,7 +196,7 @@ export function isPrivateAddress(ip: string): boolean {
   const site = n >> 118n;
   if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 и fec0::/10
   if ((n >> 120n) === 0xffn) return true; // ff00::/8 multicast
-  if ((n >> 64n) === 0x100n) return true; // 100::/64 discard
+  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: старшие 64 бита (01.12.2026, круг 33)
   // R6-05: special-purpose внутри 2000::/3 (IANA IPv6 Address Registry) — раньше
   // проходили как публичные и пропускали SSRF-проверку /read.
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
