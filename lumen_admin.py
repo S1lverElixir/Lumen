@@ -9,6 +9,7 @@ import contextlib
 import copy
 import hmac
 import logging
+import math
 import os
 import time
 from collections import deque
@@ -28,6 +29,14 @@ log = logging.getLogger("bot")
 # Space описывали все эндпоинты и их параметры бесплатно (аудит 26.09.2026).
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
+@app.middleware("http")
+async def _no_store_middleware(request: Request, call_next) -> Any:
+    # Эндпоинты отдают секреты и истории чатов: ни один посредник не должен их
+    # кэшировать, Cache-Control на этих ответах раньше не встречался вовсе.
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
 def _check_bearer_token(request: Request, expected: str) -> bool:
     """Только Bearer-заголовок: секрет в URL светится в логах/истории/Referer (CWE-598)."""
     auth_header = request.headers.get("Authorization", "")
@@ -39,14 +48,28 @@ def _check_admin_key(request: Request) -> bool:
     import bot
     return _check_bearer_token(request, bot.ADMIN_PANEL_KEY)
 
+_ADMIN_DENIED_LOG_INTERVAL_SEC = 60.0
+_admin_denied_count = 0
+# -1e9, а не 0: на свежем хосте monotonic() < 60, и первая гроздь отказов
+# молчала бы минуту — тот же класс бага, что у вебхука (ревью 17.11.2026).
+_admin_denied_last_log = -1e9
+
 def _log_denied(request: Request, what: str) -> None:
     """Попытка без верного ключа видна в логах: раньше брутфорс /admin_keys или
     /export_state не оставлял следов, а ответ был 200 с телом {"error": ...}
-    (аудит 26.09.2026)."""
+    (аудит 26.09.2026). Гроздья раз в 60с (как у вебхука): без аутентификации
+    брутфорс иначе пишет по строке лога на каждый запрос."""
+    global _admin_denied_count, _admin_denied_last_log
+    now = time.monotonic()
+    _admin_denied_count += 1
+    if now - _admin_denied_last_log < _ADMIN_DENIED_LOG_INTERVAL_SEC:
+        return
     log.warning(
-        '[admin] Denied %s: no valid Authorization: Bearer <key> from %s',
-        what, getattr(getattr(request, "client", None), "host", "?"),
+        '[admin] Denied %d request(s): no valid Authorization: Bearer <key> (last: %s from %s)',
+        _admin_denied_count, what, getattr(getattr(request, "client", None), "host", "?"),
     )
+    _admin_denied_count = 0
+    _admin_denied_last_log = now
 
 def _forbidden() -> JSONResponse:
     return JSONResponse(
@@ -58,7 +81,22 @@ def _redact_secret(value: str) -> str:
     """Отпечаток: последние символы для сверки между рестартами, воспользоваться нельзя."""
     if not value:
         return "<empty>"
-    return "…" + value[-6:] if len(value) > 6 else "…" + value
+    if len(value) <= 6:
+        # Короткое значение целиком вернуло бы секрет — это не отпечаток.
+        return "<short>"
+    return "…" + value[-6:]
+
+
+def _json_safe_finite(value: Any) -> Any:
+    """Не-finite float (например, бесконечный cooldown, попавший в состояние до
+    капа Retry-After) валит JSONResponse (allow_nan=False) — бэкап важнее точности."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _json_safe_finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_finite(item) for item in value]
+    return value
 
 def _check_bot_token_auth(request: Request) -> bool:
     """Как _check_admin_key, но мастер-секрет BOT_TOKEN; только для /admin_keys (иначе круг)."""
@@ -365,15 +403,18 @@ async def export_state(request: Request) -> Any:
     chats = {str(cid): _serialize_chat_state(state) for cid, state in list(bot.chat_state.items())}
     # Квота вложенная (счётчики per-model) — только deepcopy отцепляет её целиком.
     quota = copy.deepcopy(dict(bot.GLOBAL_QUOTA))
-    return {
+    payload = {
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "chats": chats,
         "global_quota": quota,
     }
+    return _json_safe_finite(payload)
 
 
 @app.get("/devtrace")
-async def devtrace(request: Request, n: int = 200) -> Any:
+async def devtrace(request: Request, n: str = "200") -> Any:
+    # n строкой и парсится после гейта: валидация int FastAPI шла ДО auth и
+    # отвечала 422 без записи в _log_denied (ревью 16.11.2026).
     """Хвост JSONL-следа запросов и ответов для разбора багов; гейт ADMIN_PANEL_KEY."""
     if not _check_admin_key(request):
         _log_denied(request, "GET /devtrace")

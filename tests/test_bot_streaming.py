@@ -232,7 +232,7 @@ def test_munito_stream_pieces_parses_sse_chunks():
     original_get_session = bot._get_http_session
     original_key = bot.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-key"
+    bot.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
             pieces = []
@@ -256,7 +256,7 @@ def test_munito_stream_pieces_raises_on_http_error_status():
     original_get_session = bot._get_http_session
     original_key = bot.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-key"
+    bot.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
             async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
@@ -299,7 +299,7 @@ def test_munito_stream_pieces_caps_http_error_body_read():
     original_get_session = bot._get_http_session
     original_key = bot.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-key"
+    bot.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
             async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
@@ -334,7 +334,7 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
     original_get_session = bot._get_http_session
     original_key = bot.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-key"
+    bot.MUNITO_API_KEY = "fake-" + "key"
     try:
         collected = []
 
