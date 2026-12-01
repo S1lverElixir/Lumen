@@ -166,6 +166,10 @@ Before publishing, configure the same `LUMEN_PROXY_SECRET` on HF and every Deno 
 | `PHOTO_CONTEXT_MAX` | `2` | Recent photos attached to an ordinary turn. `0` means none; a turn that points at media still attaches up to `PHOTO_CONTEXT_MAX_REFERENCED`, so switch it to `0` too (or `PHOTO_CONTEXT_WINDOW=0`) to disable photo context completely. |
 | `PHOTO_CONTEXT_MAX_REFERENCED` | `4` | Recent photos attached when the message explicitly refers to media. Extra photos cost image tokens and one Telegram download each. |
 
+Parsing of all three: an empty or non-numeric value falls back to the default, a negative one is clamped to `0` (`lumen_memory._env_positive`), so `0` is the kill switch for each row above.
+
+Related limits with no environment knob: the follow-up instruction window `PENDING_INSTRUCTION_WINDOW_SEC` = 300 s and `PENDING_INSTRUCTION_WINDOW_MSGS` = 3 (`lumen_memory.py`), the per-user photo history `MAX_MEDIA_RECENT_IDS` = 8 and `MAX_MEDIA_BUCKETS_PER_CHAT` = 500 (`lumen_chat_state.py`), and the six-message window an edit reference searches (`window=6` in `lumen_media_flow.py`).
+
 ## Persistent storage
 
 | Variable | Default | Purpose |
