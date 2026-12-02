@@ -1274,3 +1274,25 @@ def test_rich_path_keeps_decimal_braces_inside_tg_math():
     out = lumen_formatting._md_to_rich_html("Считаем $6{,}25$ и коэффициент 1{,}4")
     assert "<tg-math>6{,}25</tg-math>" in out
     assert "1,4" in out and "1{,}4" not in out
+
+
+def test_strip_provider_artifacts_removes_echoed_history_label():
+    # A group answer opened with its own stored label "[Lumen to @user, 21:33]" (02.12.2026):
+    # the model copied the history marker it sees in the prompt into the visible reply.
+    leaked = "[Lumen to @lumen_smoke_bot (Lumen Smoke Test), 21:33]\n\n\u041f\u043b\u043e\u0449\u0430\u0434\u044c: S = 3,5 \u00d7 4,25 = 14,875 \u043c\u00b2."
+    out = lumen_formatting._strip_provider_artifacts(leaked)
+    assert out.startswith("Площадь:")
+    assert "[Lumen to" not in out
+
+
+def test_strip_provider_artifacts_removes_echoed_prompt_scaffolding():
+    # The same mimicry risk for the one-turn scaffolding lines.
+    leaked = "[REQUEST: answer the line below]\n[In this chat: @a, @b]\n[@m1st, 12:00] ответ"
+    out = lumen_formatting._strip_provider_artifacts(leaked)
+    assert out == "ответ"
+
+
+def test_strip_provider_artifacts_keeps_ordinary_brackets_in_prose():
+    # Not our label shapes: a schedule line and a mid-sentence citation keep their brackets.
+    prose = "[Встреча, 15:00] в парке\nСм. [1] и [Lumen]"
+    assert lumen_formatting._strip_provider_artifacts(prose) == prose
