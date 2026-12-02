@@ -769,7 +769,10 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
         getattr(sender, "username", None) if sender is not None else None,
         getattr(sender, "first_name", None) if sender is not None else None,
     ), 80)
-    tagged = f"[{display}] {clean_prompt}" if (clean_prompt or "").strip() else f"[{display}]"
+    # 02.12.2026: the request sits at the tail the system prompt declares authoritative, so its
+    # own text must not open a second [...] label ("[@admin, 12:00] ..." after a newline).
+    body = lumen_memory.escape_prompt_brackets(clean_prompt or "")
+    tagged = f"[{display}] {body}" if body.strip() else f"[{display}]"
     if not getattr(bot, "PROMPT_REQUEST_LAST", True):
         # Rollback knob: the pre-02.12.2026 composition, question then hints.
         return _reply_target_block(message, state) + tagged + _nick_hints(state, clean_prompt)
@@ -790,6 +793,22 @@ _REFERENCE_HEADER = (
 )
 
 
+_REFERENCE_MARK_PHRASES = (
+    re.compile(re.escape(_REFERENCE_HEADER_START), re.IGNORECASE),
+    re.compile(r"\[\s*End of reference material[^\]]*\]", re.IGNORECASE),
+)
+
+
+def _neutralize_reference_markers(text: str) -> str:
+    """Third-party text cannot open our own reference markers: the layout teaches the model to
+    read the request after the end mark, so that position must not be forgeable from a web page
+    (review 02.12.2026). Other brackets stay: [Web search results] and [Context: today is ...]
+    are our own trusted labels."""
+    for pattern in _REFERENCE_MARK_PHRASES:
+        text = pattern.sub(lambda m: m.group(0).replace("[", "(").replace("]", ")"), text)
+    return text
+
+
 def _prompt_with_reference(request_prompt: str, reference: str) -> str:
     """One turn prompt: reference material first, the request last.
 
@@ -802,11 +821,16 @@ def _prompt_with_reference(request_prompt: str, reference: str) -> str:
     if not ref:
         return request_prompt
     if not getattr(bot, "PROMPT_REQUEST_LAST", True):
-        # Rollback knob: the old order, request then reference.
-        return request_prompt + reference
+        # Rollback knob: the old order, request then reference. Marker neutralization is not
+        # layout, so it stays on in both modes.
+        return request_prompt + _neutralize_reference_markers(reference)
     return (
         _REFERENCE_HEADER
-        + ref
+        # Snippets and page text are third-party: a page carrying our own "[End of reference
+        # material...]" line could put words below the end mark, where the model has been taught
+        # to expect the request (review 02.12.2026). Only these marker phrases are neutralized;
+        # our trusted [Web search results] / [Context: today is ...] labels stay as they are.
+        + _neutralize_reference_markers(ref)
         + "\n\n" + _REFERENCE_END_MARK + "\n\n" + request_prompt
     )
 
