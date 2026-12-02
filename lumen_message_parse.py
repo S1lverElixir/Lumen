@@ -586,9 +586,12 @@ _NO_MEDIA_NOTE = (
     "Ничего не выдумывай.]"
 )
 
-# The line that closes the reference block built by bot._prompt_with_reference. History must keep
+# Marks that close the reference block built by bot._prompt_with_reference. History must keep
 # the person's own question, so everything up to this sentinel is cut (group, 02.12.2026).
 _REFERENCE_END_MARK = "[End of reference material. The request is the text below.]"
+# Both marks must be present for the cut: one person can paste our own debug line into a message,
+# and then their real question must not disappear from memory (review 02.12.2026).
+_REFERENCE_HEADER_START = "[Reference material for this turn:"
 
 
 def _history_user_text(user_text: str) -> str:
@@ -598,7 +601,7 @@ def _history_user_text(user_text: str) -> str:
     When the request comes last (PROMPT_REQUEST_LAST), date, snippets and page text sit before
     the sentinel: third-party text must not survive a turn, so the stored text starts after it."""
     end = user_text.find(_REFERENCE_END_MARK)
-    if end != -1:
+    if end != -1 and user_text.startswith(_REFERENCE_HEADER_START):
         tail = user_text[end + len(_REFERENCE_END_MARK):].lstrip("\n")
         if tail:
             return tail
