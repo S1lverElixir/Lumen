@@ -730,3 +730,36 @@ def test_search_marker_never_reaches_the_chat_inside_an_answer():
     assert lumen_routes._raise_if_search_requested("Обычный ответ", "munito", "m-x") == "Обычный ответ"
     with pytest.raises(lumen_routes._SearchRequested):
         lumen_routes._raise_if_search_requested("[[SEARCH]]", "munito", "m-x")
+def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup, monkeypatch):
+    # 02.12.2026, группа: сниппеты и служебные блоки дописывались ПОСЛЕ вопроса, и последние
+    # токены, которые читала модель, были чужим веб-текстом — ответ уезжал в предыдущую тему.
+    import time
+    from types import SimpleNamespace
+
+    state = {
+        "history": [
+            {"role": "user", "content": "у меня стипендия ушла на ии", "sender": "@ando",
+             "sender_id": 22, "ts": time.time(), "addressed": False},
+        ],
+        "memory_summary": "", "memory_pending": [], "recent_media_ids": {}, "user_names": {},
+    }
+    message = rate_guard_setup()
+    message.text = "сколько сейчас курс доллара к белорусскому рублю"
+    message.chat = SimpleNamespace(id=-1007, type=bot.ChatType.SUPERGROUP)
+    message.from_user = SimpleNamespace(id=456, username="SilverElixir", first_name="SilverElixir")
+    monkeypatch.setattr(bot, "message_mentions_bot", lambda m: True)
+    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(bot, "_user_key_for_message", lambda m: "u456")
+
+    async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
+        return [{"title": "Курс", "url": "https://example.com/rate", "snippet": "2.9"}]
+
+    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    prompt = _run_core_capturing_prompt(message, monkeypatch)
+    bot.chat_state.pop(-1007, None)
+    assert "Web search results" in prompt
+    assert prompt.rstrip().splitlines()[-1].startswith("[@SilverElixir]")
+    assert prompt.index("Web search results") < prompt.index("[REQUEST")
+    # История группы идёт отдельными сообщениями (см. parity-тест), а здесь фон виден
+    # только как список участников: просящий назван первым.
+    assert "[In this chat: @SilverElixir, @ando]" in prompt

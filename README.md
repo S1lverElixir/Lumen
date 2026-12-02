@@ -134,7 +134,7 @@ More owner-only commands stay out of the menu on purpose, since they surface int
 | `/ban <ID>` / `/unban <ID>` (or as a reply) | bot owner, DMs only | Block/unblock a user by Telegram ID. Banned users are fully ignored: no answers, no group context, no limit counters. Survives restarts. |
 | `/banlist` | bot owner, DMs only | Shows banned user IDs. |
 
-The bot keeps one chronological chat memory of up to 200 messages (group background, messages addressed to it and its answers, with author and time); older messages are folded into a long-term summary. Photos are kept as Telegram references, and up to two recent photos are attached as context (four when the message itself references a photo). `/reset` (group admins/owner) clears the memory and its summary.
+The bot keeps one chronological chat memory of up to 200 messages (group background, messages addressed to it and its answers, with author and time; its own answers also record whom they answered); older messages are folded into a long-term summary, where every fact stays on the line of the person it belongs to. In a group the bot answers the person who called it and uses other people's messages only when that request leans on them. Photos are kept as Telegram references, and up to two recent photos are attached as context (four when the message itself references a photo). `/reset` (group admins/owner) clears the memory and its summary.
 
 ## Testing
 
