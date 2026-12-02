@@ -1235,3 +1235,20 @@ def test_underscores_inside_bold_and_pipe_after_url():
     assert _md_to_html("__total_cost__") == "<b>total_cost</b>"
     table = "| a | b |" + chr(10) + "|---|---|" + chr(10) + "| https://x.com/a|z |"
     assert _md_to_rich_html(table).count("<td>") == 2
+def test_scrub_latex_keeps_telegram_usernames_intact():
+    # Правило subscript съедало подчёркивание ника: "@The_6JluH4ik" доходил до чата как
+    # "The₆JluH4ik", и человек не понимал, о ком речь (группа, 02.12.2026).
+    out = lumen_formatting._scrub_latex("там ~$30 в месяц, спроси @The_6JluH4ik")
+    assert "@The_6JluH4ik" in out
+    assert "The₆" not in out
+
+
+def test_scrub_latex_still_renders_real_subscripts():
+    # Маска ника не должна отменить настоящую формулу.
+    assert lumen_formatting._scrub_latex("\\int_0^1 x") == "∫₀¹ x"
+    assert "x₂" in lumen_formatting._scrub_latex("$E=mc^2$ и x_2")
+
+
+def test_scrub_latex_leaves_emails_and_urls_untouched():
+    src = "почта user@gmail.com и ссылка https://site/@The_6JluH4ik, цена $5"
+    assert lumen_formatting._scrub_latex(src) == src

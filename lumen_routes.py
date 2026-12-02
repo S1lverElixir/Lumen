@@ -344,7 +344,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
-    lumen_memory.append_assistant(state, answer)
+    lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("munito", model_trial)
     return answer
@@ -393,7 +393,7 @@ async def ask_munito_multimodal(
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
-    lumen_memory.append_assistant(state, answer)
+    lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("munito", model_trial)
     return answer
@@ -530,7 +530,7 @@ async def _gemini_history_contents(history: list[dict]) -> list[types.Content]:
         cont = entry.get("content") or ""
         # Old records may have stored a provider structure instead of a string: parse
         # it.
-        txt = lumen_memory.format_entry(entry) if isinstance(cont, str) else bot._or_extract_text(cont)
+        txt = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))
         if txt:
              contents.append(types.Content(role=r, parts=[types.Part.from_text(text=txt)]))
     return contents
@@ -820,7 +820,7 @@ async def ask_gemini(
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
-    lumen_memory.append_assistant(state, ans)
+    lumen_memory.append_assistant(state, ans, replied_to=lumen_memory.assistant_replied_to(history_meta))
     # Trim old content with a summary (see _trim_history), rather than silently slicing.
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("gemini", curr_model_id)
@@ -920,7 +920,7 @@ Past photos are attached as a separate user message rather than to the current q
             continue
         cont = entry.get("content")
         # Old records could store a provider structure: parse it like the Gemini branch.
-        text = lumen_memory.format_entry(entry) if isinstance(cont, str) else bot._or_extract_text(cont)
+        text = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))
         if not text:
             continue
         role = "assistant" if entry.get("role") == "assistant" else "user"
