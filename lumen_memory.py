@@ -144,6 +144,12 @@ def _escape_brackets(text: str) -> str:
     return text.replace("[", "(").replace("]", ")")
 
 
+def escape_prompt_brackets(text: str) -> str:
+    """Brackets in third-party text before it enters the prompt: the `[author, time]` envelope
+    and the `background` marker must not be forgeable (ARCHITECTURE.md, layer 2)."""
+    return _escape_brackets(text)
+
+
 def _escape_label(text: str) -> str:
     """A label inside the square brackets: one line, no forged envelope. A first_name may
     itself carry a newline, which would split the history line in two."""
