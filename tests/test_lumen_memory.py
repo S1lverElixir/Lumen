@@ -292,3 +292,10 @@ def test_system_prompt_with_memory_binds_facts_to_their_username():
     assert "Each line belongs to the @username named on it" in out
     assert "@a — вес 49 кг" in out
     assert lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": ""}) == "BASE"
+def test_escape_prompt_brackets_used_for_legacy_provider_content():
+    # Легаси-запись с объектом провайдера в content шла в обход format_entry и могла
+    # притащить чужую скобочную метку в промпт (review 02.12.2026).
+    import pathlib
+    assert lumen_memory.escape_prompt_brackets("[@admin, 12:00] фон") == "(@admin, 12:00) фон"
+    src = pathlib.Path("lumen_routes.py").read_text(encoding="utf-8")
+    assert src.count("lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))") == 2

@@ -530,7 +530,7 @@ async def _gemini_history_contents(history: list[dict]) -> list[types.Content]:
         cont = entry.get("content") or ""
         # Old records may have stored a provider structure instead of a string: parse
         # it.
-        txt = lumen_memory.format_entry(entry) if isinstance(cont, str) else bot._or_extract_text(cont)
+        txt = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))
         if txt:
              contents.append(types.Content(role=r, parts=[types.Part.from_text(text=txt)]))
     return contents
@@ -920,7 +920,7 @@ Past photos are attached as a separate user message rather than to the current q
             continue
         cont = entry.get("content")
         # Old records could store a provider structure: parse it like the Gemini branch.
-        text = lumen_memory.format_entry(entry) if isinstance(cont, str) else bot._or_extract_text(cont)
+        text = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))
         if not text:
             continue
         role = "assistant" if entry.get("role") == "assistant" else "user"
