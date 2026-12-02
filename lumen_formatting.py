@@ -388,6 +388,9 @@ def _scrub_latex(text: str) -> str:
     """Raw LaTeX to Unicode. Call only after removing code, otherwise slashes in regexes/Windows paths are corrupted."""
     if "\\" not in text and "$" not in text:
         return text
+    # A handle is not a formula: the subscript rule below turned @The_6JluH4ik into
+    # "The₆JluH4ik", and the person could not tell who was meant (group, 02.12.2026).
+    text, _held_mentions = _mask_telegram_mentions(text)
     # Inline math is removed only by a tight pair "$...$"; numeric
     # content remains currency. Thus '$100, and the formula $x^2$' is not merged.
     text = _LATEX_TEXT_RE.sub(r"\1", text)
@@ -414,7 +417,34 @@ def _scrub_latex(text: str) -> str:
     # Remaining standalone command without a known Unicode equivalent — simply
     # remove the backslash so the user does not see raw '\int'/'\mathbb', etc.
     text = re.sub(r"\\([a-zA-Z]+)", r"\1", text)
-    return text
+    return _restore_telegram_mentions(text, _held_mentions)
+
+
+# Telegram usernames: 5-32 chars, a letter first, then letters/digits/underscore. Masking a
+# token that turned out not to be a mention costs nothing — it is restored verbatim.
+_TELEGRAM_MENTION_RE = re.compile(r"(?<!\w)@[A-Za-z][A-Za-z0-9_]{4,31}")
+
+
+def _mask_telegram_mentions(text: str) -> tuple[str, list[str]]:
+    """Handles out of the way of the LaTeX rules: the placeholder carries no _, ^, $ or backslash."""
+    held: list[str] = []
+
+    def _hold(match: "re.Match[str]") -> str:
+        held.append(match.group(0))
+        return f"\x00M{len(held) - 1}\x00"
+
+    return _TELEGRAM_MENTION_RE.sub(_hold, text), held
+
+
+def _restore_telegram_mentions(text: str, held: list[str]) -> str:
+    if not held:
+        return text
+
+    def _back(match: "re.Match[str]") -> str:
+        idx = int(match.group(1))
+        return held[idx] if idx < len(held) else match.group(0)
+
+    return re.sub(r"\x00M(\d+)\x00", _back, text)
 
 # ── List markers "- text" / "* text" at the start of a line → "• text" ──────
 # Turn "-/* " markers at the start of a line into "• ": otherwise the literal "-" is visible in Telegram and "*" breaks italic formatting later.

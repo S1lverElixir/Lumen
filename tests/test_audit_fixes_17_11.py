@@ -1663,6 +1663,20 @@ def test_media_relay_prefers_big_and_skips_small_body_host():
     assert bot._proxy_host("https://lumen-vercel-relay.vercel.app/fetch/api.telegram.org") == "lumen-vercel-relay.vercel.app"
 
 
+def test_group_memory_prompts_bind_facts_and_lines_to_authors():
+    # Структурный инвариант группы: фон и адресат различимы в тексте, а память чата обязана
+    # подписывать владельца факта (02.12.2026, скриншоты из группы).
+    import lumen_chat_state
+    import system_prompt
+    summary_rules = lumen_chat_state._SUMMARY_SYSTEM
+    assert "@username" in summary_rules
+    assert "never state an ownerless fact" in summary_rules
+    group_block = system_prompt.SYSTEM_PROMPT
+    assert '\"background\"' in group_block
+    assert "Lumen to @author" in group_block
+    assert "[Reference material" in group_block
+
+
 def test_group_wake_word_matrix():
     # Positives: name at the start, delimiter, request after. Negatives: part of a word,
     # mid-sentence, third person, a bare name, a mention, a URL.

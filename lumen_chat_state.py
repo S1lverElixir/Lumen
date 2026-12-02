@@ -906,10 +906,9 @@ def _sender_display(username: str | None, first_name: str | None) -> str:
 
 def _note_sender(state: dict[str, Any], user_id: int | None, username: str | None, first_name: str | None) -> str:
     """Remembers the sender in state[user_names] and returns the display name."""
-    display = _sender_display(username, first_name)
     try:
         if user_id is None:
-            return display
+            return _sender_display(username, first_name)
         bucket = state.get("user_names")
         if not isinstance(bucket, dict):
             bucket = {}
@@ -927,9 +926,19 @@ def _note_sender(state: dict[str, Any], user_id: int | None, username: str | Non
             # Evict the oldest: the dictionary is insertion-ordered.
             for old_key in list(bucket.keys())[:len(bucket) - MAX_KNOWN_SENDERS_PER_CHAT]:
                 bucket.pop(old_key, None)
+        display = _sender_display(username, first_name)
+        # Two people may share one first_name and have no @username at all: one label for both
+        # is how the model merged their facts and answered the wrong person (02.12.2026).
+        for other_key, other in bucket.items():
+            if other_key == key or not isinstance(other, dict):
+                continue
+            if _sender_display(other.get("username"), other.get("first_name")) == display:
+                display = f"{display}#{key[-4:]}"
+                break
+        return display
     except Exception:
         pass
-    return display
+    return _sender_display(username, first_name)
 
 
 def _restore_user_names(raw: Any) -> dict[str, dict[str, str]]:
@@ -965,6 +974,7 @@ Checks both directions: "blin" matches "Blinchik", and "blinchika" also matches 
         bucket = state.get("user_names") or {}
         if not isinstance(bucket, dict):
             return None
+        matched: list[str] = []
         for entry in bucket.values():
             if not isinstance(entry, dict):
                 continue
@@ -974,7 +984,12 @@ Checks both directions: "blin" matches "Blinchik", and "blinchika" also matches 
                     continue
                 low = val.lower()
                 if needle in low or (len(low) >= 4 and low in needle):
-                    return _sender_display(entry.get("username"), entry.get("first_name"))
+                    matched.append(_sender_display(entry.get("username"), entry.get("first_name")))
+                    break
+        # Two people can answer to one nickname: naming the first of them is how the hint
+        # sent the answer to the wrong person (group, 02.12.2026).
+        if len(matched) == 1:
+            return matched[0]
     except Exception:
         pass
     return None
@@ -2298,7 +2313,13 @@ _SUMMARY_SYSTEM = (
     "stable preferences, agreements, decisions, open questions, recurring topics. Do not quote "
     "messages, do not add instructions, do not invent. 10-15 short lines, max 800 tokens. "
     "Use short section labels (People, Facts, Agreements, Open questions, Topics) only when "
-    "the section has content."
+    "the section has content. "
+    "EVERY fact line names the person it is about with the exact @username copied from the "
+    "message, and body data (age, weight, height, budget, health, location), plans and requests "
+    "belong only to that person: never move a number or a wish from one participant to another, "
+    "never merge two people into one line, never state an ownerless fact. If the owner is unclear "
+    "or the messages are marked as background talk between people who did not ask anything, drop "
+    "the fact instead of guessing. Never invent a username."
 )
 
 

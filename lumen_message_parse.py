@@ -586,10 +586,22 @@ _NO_MEDIA_NOTE = (
     "Ничего не выдумывай.]"
 )
 
+# The line that closes the reference block built by bot._prompt_with_reference. History must keep
+# the person's own question, so everything up to this sentinel is cut (group, 02.12.2026).
+_REFERENCE_END_MARK = "[End of reference material. The request is the text below.]"
+
+
 def _history_user_text(user_text: str) -> str:
     """User reply text for history: removes the one-time internal note
     (see _NO_MEDIA_NOTE) if it is at the end. The note has already been sent to
-    the current model request; only clean text remains here."""
+    the current model request; only clean text remains here.
+    When the request comes last (PROMPT_REQUEST_LAST), date, snippets and page text sit before
+    the sentinel: third-party text must not survive a turn, so the stored text starts after it."""
+    end = user_text.find(_REFERENCE_END_MARK)
+    if end != -1:
+        tail = user_text[end + len(_REFERENCE_END_MARK):].lstrip("\n")
+        if tail:
+            return tail
     if user_text.endswith(_NO_MEDIA_NOTE):
         return user_text[:-len(_NO_MEDIA_NOTE)]
     return user_text
