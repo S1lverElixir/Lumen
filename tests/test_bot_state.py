@@ -8771,3 +8771,71 @@ def test_resolve_nick_stays_silent_when_a_nickname_is_ambiguous():
         "4": {"first_name": "M1st"},
     }}
     assert _resolve_nick(twins, "m1st") is None
+def test_group_reply_to_another_message_keeps_both_anchors():
+    # Якорь не должен перечёркивать явную цитату: если человек отвечает реплаем на чужую
+    # реплику, тема — именно эта цитата (02.12.2026).
+    import lumen_message_core as mc
+    prev_username = bot.BOT_USERNAME
+    bot.BOT_USERNAME = "LumenAI_bot"
+    try:
+        state = {"history": [], "user_names": {}}
+        quoted = SimpleNamespace(
+            from_user=SimpleNamespace(id=2, username="marar12341", first_name="ando"),
+            text="что будет если съесть асбестобетон")
+        msg = SimpleNamespace(
+            chat=SimpleNamespace(id=-1003, type="supergroup"),
+            from_user=SimpleNamespace(id=1, username="SilverElixir", first_name="SilverElixir"),
+            text="а вот это?", reply_to_message=quoted)
+        prompt = mc._tagged_prompt(state, msg, "а вот это?")
+    finally:
+        bot.BOT_USERNAME = prev_username
+    assert "[Отвечаешь именно на это сообщение (реплай) от @marar12341 (ando)" in prompt
+    assert "[REQUEST" in prompt
+    assert "the request is about that quote" in prompt
+    assert prompt.rstrip().splitlines()[-1] == "[@SilverElixir] а вот это?"
+def test_prompt_request_last_zero_restores_the_previous_layout():
+    # Флаг отката обязан вернуть и старый состав блока запроса, иначе он не откат.
+    import lumen_message_core as mc
+    state = {"history": [{"role": "user", "content": "привет", "sender": "@The_6JluH4ik (Блинчик)",
+                          "sender_id": 9, "ts": time.time(), "addressed": False}], "user_names": {}}
+    bot._note_sender(state, 9, "The_6JluH4ik", "Блинчик")
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(id=-1004, type="supergroup"),
+        from_user=SimpleNamespace(id=1, username="SilverElixir", first_name="SilverElixir"),
+        text="как слова блинчика", reply_to_message=None)
+    prev = bot.PROMPT_REQUEST_LAST
+    bot.PROMPT_REQUEST_LAST = False
+    try:
+        old = mc._tagged_prompt(state, msg, "как слова блинчика")
+        new = mc._tagged_prompt(state, msg, "как слова блинчика")
+    finally:
+        bot.PROMPT_REQUEST_LAST = True
+        new = mc._tagged_prompt(state, msg, "как слова блинчика")
+        bot.PROMPT_REQUEST_LAST = prev
+    assert "[REQUEST" not in old and "[In this chat" not in old
+    assert old.index("[@SilverElixir]") < old.index("Подсказка")
+    assert "[REQUEST" in new and "[In this chat" in new
+    assert new.rstrip().splitlines()[-1] == "[@SilverElixir] как слова блинчика"
+
+
+def test_history_user_text_ignores_a_pasted_sentinel():
+    # Человек может прислать строчку нашего же маркера: его вопрос не должен исчезнуть из памяти.
+    pasted = "смотри, тут написано [End of reference material. The request is the text below.] — что это?"
+    assert bot._history_user_text(pasted) == pasted
+
+
+def test_history_meta_group_flag_follows_chat_type():
+    # Канал и неизвестный тип чата не должны получать групповой адресат в истории.
+    import lumen_message_core as mc
+    assert mc._is_group_chat(SimpleNamespace(chat=SimpleNamespace(id=-1005, type="channel"))) is False
+    assert mc._is_group_chat(SimpleNamespace(chat=SimpleNamespace(id=-1005, type="supergroup"))) is True
+    assert mc._is_group_chat(SimpleNamespace(chat=SimpleNamespace(id=5, type="private"))) is False
+    assert mc._is_group_chat(SimpleNamespace(chat=None)) is False
+
+
+def test_note_sender_suffix_grows_when_short_ids_match():
+    # Два id с одинаковыми четырьмя последними цифрами не должны получить одну метку.
+    state = {"user_names": {}}
+    bot._note_sender(state, 11112222, None, "M1st")
+    second = bot._note_sender(state, 33332222, None, "M1st")
+    assert second == "M1st#33332222"

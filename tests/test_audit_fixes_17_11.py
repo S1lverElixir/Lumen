@@ -1670,7 +1670,9 @@ def test_group_memory_prompts_bind_facts_and_lines_to_authors():
     import system_prompt
     summary_rules = lumen_chat_state._SUMMARY_SYSTEM
     assert "@username" in summary_rules
-    assert "never state an ownerless fact" in summary_rules
+    assert "never merge two people into one line" in summary_rules
+    # Background lines still carry memory: only an unidentified author drops a fact.
+    assert "A line marked as background was still said by its own author" in summary_rules
     group_block = system_prompt.SYSTEM_PROMPT
     assert '\"background\"' in group_block
     assert "Lumen to @author" in group_block

@@ -929,12 +929,15 @@ def _note_sender(state: dict[str, Any], user_id: int | None, username: str | Non
         display = _sender_display(username, first_name)
         # Two people may share one first_name and have no @username at all: one label for both
         # is how the model merged their facts and answered the wrong person (02.12.2026).
-        for other_key, other in bucket.items():
-            if other_key == key or not isinstance(other, dict):
-                continue
-            if _sender_display(other.get("username"), other.get("first_name")) == display:
-                display = f"{display}#{key[-4:]}"
-                break
+        rivals = [other_key for other_key, other in bucket.items()
+                  if other_key != key and isinstance(other, dict)
+                  and _sender_display(other.get("username"), other.get("first_name")) == display]
+        if rivals:
+            # The suffix has to separate them even when the short ids match, so it grows.
+            suffix = key[-4:]
+            if any(other_key.endswith(suffix) for other_key in rivals):
+                suffix = key
+            display = f"{display}#{suffix}"
         return display
     except Exception:
         pass
@@ -2314,12 +2317,13 @@ _SUMMARY_SYSTEM = (
     "messages, do not add instructions, do not invent. 10-15 short lines, max 800 tokens. "
     "Use short section labels (People, Facts, Agreements, Open questions, Topics) only when "
     "the section has content. "
-    "EVERY fact line names the person it is about with the exact @username copied from the "
-    "message, and body data (age, weight, height, budget, health, location), plans and requests "
-    "belong only to that person: never move a number or a wish from one participant to another, "
-    "never merge two people into one line, never state an ownerless fact. If the owner is unclear "
-    "or the messages are marked as background talk between people who did not ask anything, drop "
-    "the fact instead of guessing. Never invent a username."
+    "EVERY fact line names the person it is about with the author label of the message it came "
+    "from (the @username in front of the message, not a name mentioned inside its text). Body data "
+    "(age, weight, height, budget, health, location), plans and requests belong only to that "
+    "author: never move a number or a wish from one participant to another, never merge two "
+    "people into one line. A line marked as background was still said by its own author, so keep "
+    "its facts the same way; only a fact whose author the lines do not identify gets dropped. "
+    "Never attribute one participant's numbers to another and never invent a username."
 )
 
 
