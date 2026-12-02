@@ -301,6 +301,9 @@ def append_assistant(
     if who.strip():
         # Written only when known: old snapshots and callers without meta keep the old shape.
         entry["replied_to"] = who[:80]
+        # A group answer is placed in time as well: "whom did Lumen answer last" is half of
+        # the question when several people call the bot in one log (02.12.2026).
+        entry["ts"] = time.time()
     if text:
         history.append(entry)
     return entry
