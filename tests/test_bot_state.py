@@ -8625,3 +8625,149 @@ def test_relay_probe_never_follows_redirects(monkeypatch):
 
     assert ok is False, "редирект релея не считается здоровым узлом"
     assert "headers" not in seen, f"секрет уехал на чужой адрес: {seen}"
+def test_tagged_prompt_puts_the_request_last_in_a_group():
+    # 02.12.2026: после вопроса шли поисковые сниппеты, и последние токены, которые читала
+    # модель, были чужим веб-текстом — ответ уезжал в предыдущую тему треда.
+    import lumen_message_core as mc
+    state = {"history": [], "user_names": {}}
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=-1001, type="supergroup"),
+        from_user=SimpleNamespace(id=7, username="m1st", first_name="M"),
+        text="люмен как склеить ласты", reply_to_message=None)
+    prompt = mc._tagged_prompt(state, message, "как склеить ласты")
+    assert prompt.rstrip().splitlines()[-1] == "[@m1st (M)] как склеить ласты"
+    assert "[REQUEST" in prompt
+
+
+def test_tagged_prompt_roster_names_the_speakers():
+    # В группе бот звал собеседника чужим ником: ростер даёт ему список, кто вообще говорит.
+    import lumen_message_core as mc
+    now = time.time()
+    state = {
+        "user_names": {},
+        "history": [
+            {"role": "user", "content": "раз", "sender": "@SilverElixir", "sender_id": 1,
+             "ts": now, "addressed": False},
+            {"role": "user", "content": "два", "sender": "@marar12341 (ando)", "sender_id": 2,
+             "ts": now, "addressed": False},
+        ],
+    }
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=-1001, type="supergroup"),
+        from_user=SimpleNamespace(id=3, username="The_6JluH4ik", first_name="6JluH4ik"),
+        text="как стать чадом", reply_to_message=None)
+    prompt = mc._tagged_prompt(state, message, "как стать чадом")
+    roster = [line for line in prompt.splitlines() if line.startswith("[In this chat")]
+    assert len(roster) == 1
+    speakers = roster[0].split(":", 1)[1]
+    assert speakers.index("@The_6JluH4ik (6JluH4ik)") < speakers.index("@marar12341 (ando)")
+
+
+def test_tagged_prompt_stays_plain_in_a_private_chat():
+    # Личка не должна получать групповой шум: там и так один собеседник.
+    state = {"history": [], "user_names": {}}
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=9004, type="private"),
+        from_user=SimpleNamespace(id=7, username="m1st", first_name="M"),
+        text="привет", reply_to_message=None)
+    prompt = bot._tagged_prompt(state, message, "привет")
+    assert "[REQUEST" not in prompt
+    assert "[In this chat" not in prompt
+    assert prompt.endswith("[@m1st (M)] привет")
+
+
+def test_prompt_with_reference_puts_request_after_the_evidence():
+    import lumen_message_core as mc
+    request = "[@m1st (M)] сколько стоит мешок"
+    out = bot._prompt_with_reference(request, "\n\n[Context: today is 02.12.2026]\n\n[Web search results]")
+    assert out.endswith(request)
+    assert out.index("Reference material") < out.index("Web search results") < out.index(request)
+    assert bot._prompt_with_reference(request, "") == request
+    # Флаг отката возвращает старый порядок: запрос, потом доказательства.
+    prev = bot.PROMPT_REQUEST_LAST
+    bot.PROMPT_REQUEST_LAST = False
+    try:
+        assert bot._prompt_with_reference(request, "\n\n[date]") == request + "\n\n[date]"
+    finally:
+        bot.PROMPT_REQUEST_LAST = prev
+    assert mc._REFERENCE_END_MARK in out
+
+
+def test_history_user_text_cuts_the_reference_block():
+    # Служебный блок и чужие сниппеты не должны выживать в истории, даже если ход писали
+    # из готового промпта (путь с history_text=None).
+    composed = bot._prompt_with_reference("[@m1st] свой вопрос", "\n\n[Context: today is 02.12.2026]\n\n[Web search results: чужой текст]")
+    assert bot._history_user_text(composed) == "[@m1st] свой вопрос"
+
+
+def test_previous_user_text_skips_group_background():
+    # Планировщик поиска брал тему из чужой болтовни — запрос уходил не туда, куда тегнули.
+    import lumen_message_core as mc
+    state = {"history": [
+        {"role": "user", "content": "мой вопрос про ласты и клей", "sender": "@m1st",
+         "sender_id": 1, "addressed": True},
+        {"role": "user", "content": "а у меня совсем другая тема про бетон", "sender": "@ando",
+         "sender_id": 2, "addressed": False},
+    ]}
+    assert mc._previous_user_text(state) == "мой вопрос про ласты и клей"
+    only_background = {"history": [
+        {"role": "user", "content": "ну тут только фон вообще-то", "sender": "@ando",
+         "sender_id": 2, "addressed": False},
+    ]}
+    assert mc._previous_user_text(only_background) == "ну тут только фон вообще-то"
+
+
+def test_note_sender_disambiguates_equal_display_names():
+    # Два человека без @username и с одинаковым именем получали одну метку — и их факты
+    # смешивались в один профиль (группа, 02.12.2026).
+    state = {"user_names": {}}
+    first = bot._note_sender(state, 11112222, None, "M1st")
+    second = bot._note_sender(state, 33334444, None, "M1st")
+    same_again = bot._note_sender(state, 33334444, None, "M1st")
+    assert first == "M1st"
+    assert second == "M1st#4444"
+    assert second != first
+    assert same_again == second
+def test_provider_prompts_carry_background_and_addressee_marks():
+    # Разметка истории общая для Gemini и OpenAI-веток: иначе провайдеры видят разный
+    # состав группы (02.12.2026).
+    chat_id = -100999
+    now = time.time()
+    state = {
+        "history": [
+            {"role": "user", "content": "чужой тред", "sender": "@ando", "sender_id": 2,
+             "ts": now, "addressed": False},
+            {"role": "assistant", "content": "ответ андо", "ts": now, "replied_to": "@ando"},
+            {"role": "user", "content": "мой вопрос", "sender": "@m1st", "sender_id": 1,
+             "ts": now, "addressed": True},
+        ],
+        "memory_summary": "", "memory_pending": [], "recent_media_ids": {}, "user_names": {},
+    }
+    bot.chat_state[chat_id] = state
+    try:
+        msgs = asyncio.run(bot._build_openai_turn_messages(chat_id, "[@m1st] новый", "probe/m1"))
+        joined = "\n".join(m["content"] for m in msgs if isinstance(m.get("content"), str))
+        assert "[background @ando, " in joined
+        assert "[Lumen to @ando, " in joined
+        contents = asyncio.run(bot._gemini_history_contents(state["history"]))
+        gtxt = "\n".join(part.text for c in contents for part in c.parts if getattr(part, "text", ""))
+        assert "[background @ando, " in gtxt
+        assert "[Lumen to @ando, " in gtxt
+    finally:
+        bot.chat_state.pop(chat_id, None)
+def test_resolve_nick_stays_silent_when_a_nickname_is_ambiguous():
+    # Подсказка «коч — это @X» указывала на первого попавшегося: при двух носителях
+    # имени ответ уезжал не тому человеку (группа, 02.12.2026).
+    from lumen_chat_state import _resolve_nick
+    unique = {"user_names": {"1": {"username": "kochanik", "first_name": "Коч"}}}
+    assert _resolve_nick(unique, "коч") == "@kochanik (Коч)"
+    both = {"user_names": {
+        "1": {"username": "kochanik", "first_name": "Коч"},
+        "2": {"username": "kochanejo", "first_name": "Коч"},
+    }}
+    assert _resolve_nick(both, "коч") is None
+    twins = {"user_names": {
+        "3": {"first_name": "M1st"},
+        "4": {"first_name": "M1st"},
+    }}
+    assert _resolve_nick(twins, "m1st") is None

@@ -414,6 +414,9 @@ GROUP_WAKE_ENABLED = os.getenv("GROUP_WAKE_ENABLED", "1").strip().lower() not in
 GROUP_WAKE_WORDS = tuple(
     w.strip() for w in os.getenv("GROUP_WAKE_WORDS", "люмен,lumen").split(",") if w.strip()
 ) or ("люмен", "lumen")
+# Order inside one turn prompt: with 1 the request is the last text the model reads and the
+# search/date blocks go before it; 0 restores the old order (group anchoring, 02.12.2026).
+PROMPT_REQUEST_LAST = os.getenv("PROMPT_REQUEST_LAST", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 def group_wake_request(text: str) -> tuple[bool, str]:
     """(whether it was addressed by a word, text without a name). Switch — GROUP_WAKE_ENABLED."""
@@ -1859,6 +1862,7 @@ __all__ = [
     "_should_only_record_passively",
     "_reply_target_block",
     "_tagged_prompt",
+    "_prompt_with_reference",
     "_rate_limit_key_for_message",
     "_reject_rate_limited_message",
     "_resolve_incoming_media",
@@ -2243,6 +2247,7 @@ from lumen_message_core import (
     _resolve_incoming_media,
     _reply_target_block,
     _tagged_prompt,
+    _prompt_with_reference,
     _run_under_chat_lock,
     _handle_message_core,
     _process_raw_update,

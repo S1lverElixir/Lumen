@@ -349,7 +349,7 @@ async def _remember_turn(
     # response does not
     # (otherwise the model sees the reply "the bot stayed silent" on the next turn).
     if (answer or "").strip():
-        lumen_memory.append_assistant(state, answer)
+        lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
 
 
@@ -1167,7 +1167,8 @@ async def _run_streaming_reply(
                 )
                 if not _is_empty_like(full_text):
                     state["stream_interrupted"] = True
-                    lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()))
+                    lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()),
+                                                  replied_to=lumen_memory.assistant_replied_to(history_meta))
             except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
                 pass
         bot.mark_state_dirty(chat_id)

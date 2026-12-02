@@ -344,7 +344,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
-    lumen_memory.append_assistant(state, answer)
+    lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("munito", model_trial)
     return answer
@@ -393,7 +393,7 @@ async def ask_munito_multimodal(
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
-    lumen_memory.append_assistant(state, answer)
+    lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("munito", model_trial)
     return answer
@@ -820,7 +820,7 @@ async def ask_gemini(
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
-    lumen_memory.append_assistant(state, ans)
+    lumen_memory.append_assistant(state, ans, replied_to=lumen_memory.assistant_replied_to(history_meta))
     # Trim old content with a summary (see _trim_history), rather than silently slicing.
     await bot._trim_history(state["history"], state)
     bot._record_quota_usage("gemini", curr_model_id)

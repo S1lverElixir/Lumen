@@ -36,6 +36,9 @@ os.environ["BOT_TOKEN"] = "test-token-not-real"
 os.environ["GEMINI_API_KEY"] = "test-key-not-real"
 os.environ["GROUP_WAKE_ENABLED"] = "1"
 os.environ["GROUP_WAKE_WORDS"] = "люмен,lumen"
+# The turn-prompt order is a rollback knob read at import: a local shell must not flip it
+# for the whole suite (its own tests set it explicitly).
+os.environ["PROMPT_REQUEST_LAST"] = "1"
 # The Stop control is enabled separately in its own tests; the shared suite must not
 # receive extra control messages from the owner variable.
 os.environ["STOP_BUTTON_ENABLED"] = "0"
