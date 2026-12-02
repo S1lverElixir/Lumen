@@ -386,6 +386,10 @@ def _scrub_inline_math(match: re.Match) -> str:
 
 def _scrub_latex(text: str) -> str:
     """Raw LaTeX to Unicode. Call only after removing code, otherwise slashes in regexes/Windows paths are corrupted."""
+    # European decimals come from the model as 6{,}25 or 1{\,}55 with no `$` or `\` anywhere else,
+    # so this runs BEFORE the early return: after it the braces reached the chat literally
+    # (live group answer 02.12.2026).
+    text = re.sub(r"\{\\?,\}", ",", text)
     if "\\" not in text and "$" not in text:
         return text
     # A handle is not a formula: the subscript rule below turned @The_6JluH4ik into
