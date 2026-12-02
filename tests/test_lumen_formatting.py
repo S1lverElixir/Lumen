@@ -1252,3 +1252,25 @@ def test_scrub_latex_still_renders_real_subscripts():
 def test_scrub_latex_leaves_emails_and_urls_untouched():
     src = "почта user@gmail.com и ссылка https://site/@The_6JluH4ik, цена $5"
     assert lumen_formatting._scrub_latex(src) == src
+def test_scrub_latex_fixes_decimal_braces_without_any_math_markers():
+    # Живой вывод 02.12.2026: «10 × 60 + 6{,}25 × 170» пришло в чат с фигурными скобками,
+    # потому что в тексте не было ни $, ни \ и _scrub_latex выходил по раннему return.
+    out = lumen_formatting._scrub_latex("Базальный обмен: 10 × 60 + 6{,}25 × 170 ≈ 1590 ккал")
+    assert "6,25" in out
+    assert "{,}" not in out
+
+
+def test_scrub_latex_fixes_thin_space_decimal():
+    assert lumen_formatting._scrub_latex("поправка на активность: 1{\\,}55 вместо 1,4") == "поправка на активность: 1,55 вместо 1,4"
+
+
+def test_scrub_latex_leaves_decimal_braces_in_code_untouched():
+    # Кодовый спан — не формула: конструктор tuple с {,} должен остаться как написан.
+    out = lumen_formatting._md_to_html("код `a{,}b` и текст 6{,}25")
+    assert "a{,}b" in out
+    assert "6,25" in out
+def test_rich_path_keeps_decimal_braces_inside_tg_math():
+    # Rich Messages: LaTeX внутри <tg-math> отдаётся клиенту как есть, чиним только снаружи.
+    out = lumen_formatting._md_to_rich_html("Считаем $6{,}25$ и коэффициент 1{,}4")
+    assert "<tg-math>6{,}25</tg-math>" in out
+    assert "1,4" in out and "1{,}4" not in out
