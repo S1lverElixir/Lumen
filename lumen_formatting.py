@@ -14,6 +14,19 @@ _URL_LABEL_RE = re.compile(r"^(?:https?://|www\.)", re.IGNORECASE)
 # 'User Safety: safe' in full and raw <|tool_call_start|> at 167).
 _SAFETY_LABEL_RE = re.compile(r"^[ \t]*(?:user|response|prompt) safety[ \t]*:.*$", re.IGNORECASE | re.MULTILINE)
 _TOOL_CALL_SPAN_RE = re.compile(r"<\|[^|>]{0,40}\|>(?:.*?<\|[^|>]{0,40}\|>)?", re.DOTALL)
+# The group-turn labels are internal to the prompt, but a model that sees a
+# "[Lumen to @x, 21:33]" line in its own history can open the reply with that label, and the
+# person reads a marker instead of an answer (group, 02.12.2026). A line must begin with one of
+# our exact label shapes to be trimmed, so "[Встреча, 15:00] в парке" keeps its brackets.
+_INTERNAL_LABEL_LINE_RE = re.compile(
+    r"^[ \t]*\[(?:@|Lumen\b|background\s+@)[^\]\n]{0,90}, \d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}\][ \t]*\n?",
+    re.MULTILINE,
+)
+# Same for the one-turn scaffolding the model may echo verbatim.
+_INTERNAL_BLOCK_LINE_RE = re.compile(
+    r"^[ \t]*\[(?:REQUEST|In this chat|Reference material|End of reference material)[^\]\n]{0,220}\][ \t]*\n?",
+    re.MULTILINE,
+)
 
 
 def _strip_provider_artifacts(text: str) -> str:
@@ -22,6 +35,8 @@ def _strip_provider_artifacts(text: str) -> str:
         return ""
     cleaned = _TOOL_CALL_SPAN_RE.sub("", text)
     cleaned = _SAFETY_LABEL_RE.sub("", cleaned)
+    cleaned = _INTERNAL_LABEL_LINE_RE.sub("", cleaned)
+    cleaned = _INTERNAL_BLOCK_LINE_RE.sub("", cleaned)
     return cleaned.strip()
 
 
