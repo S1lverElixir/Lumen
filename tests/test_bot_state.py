@@ -8839,3 +8839,23 @@ def test_note_sender_suffix_grows_when_short_ids_match():
     bot._note_sender(state, 11112222, None, "M1st")
     second = bot._note_sender(state, 33332222, None, "M1st")
     assert second == "M1st#33332222"
+def test_participant_roster_is_bounded_and_deduplicated():
+    # Ростер не должен разрастаться: имена берутся из хвоста, уникальны, просящий первый.
+    import lumen_message_core as mc
+    now = time.time()
+    hist = [{"role": "user", "content": "реплика " + str(i), "sender": "@u" + str(i),
+             "sender_id": 100 + i, "ts": now, "addressed": False} for i in range(12)]
+    hist += [{"role": "user", "content": "повтор", "sender": "@u0", "sender_id": 100,
+              "ts": now, "addressed": False}]
+    state = {"history": hist, "user_names": {}}
+    msg = SimpleNamespace(chat=SimpleNamespace(id=-1006, type="supergroup"),
+                          from_user=SimpleNamespace(id=1, username="SilverElixir", first_name="Sil"),
+                          text="вопрос", reply_to_message=None)
+    prompt = mc._tagged_prompt(state, msg, "вопрос")
+    roster = [l for l in prompt.splitlines() if l.startswith("[In this chat")][0]
+    names = [n.strip() for n in roster[len("[In this chat: "):-1].split(",")]
+    assert names[0] == "@SilverElixir (Sil)"
+    assert len(names) <= mc._ROSTER_MAX
+    assert len(names) == len(set(names))
+    # Самый свежий говорящий (@u0) попал в список один раз, несмотря на повтор.
+    assert names.count("@u0") == 1
