@@ -422,7 +422,7 @@ it does not take a place in the people queue and exits silently if the lock is h
         # the person rejected with "busy" (the same reason as the limit).
         counters[chat_id] = waiters + 1
         try:
-            lock = await bot.acquire_chat_lock(chat_id, lock_timeout)
+            lock = await lumen_chat_state.acquire_chat_lock(chat_id, lock_timeout)
         except asyncio.TimeoutError:
             if background:
                 log.info("[lock] Background record skipped, chat %s is busy", chat_id)

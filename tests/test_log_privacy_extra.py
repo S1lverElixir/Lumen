@@ -137,7 +137,7 @@ def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
     monkeypatch.setattr(bot, "HISTORY_SUMMARY_BUDGET_SEC", 5.0)
     history = [{"role": "user", "content": f"m{i}"} for i in range(205)]
     state = {}
-    asyncio.run(bot._trim_history(history, state))
+    asyncio.run(lumen_chat_state._trim_history(history, state))
     lines = _lines(caplog, "Summarization over budget/failed")
     assert len(lines) == 1
     assert "RuntimeError" in lines[0]

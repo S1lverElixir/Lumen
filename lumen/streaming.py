@@ -353,7 +353,6 @@ async def _remember_turn(
     state: dict, history_text, user_text: str, answer: str, history_meta: dict | None,
 ) -> None:
     """Writes the question-answer pair to the shared log and starts a summary when it overflows."""
-    import bot
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     # Stop before the first chunk: the question stays in history, but the empty
@@ -361,7 +360,7 @@ async def _remember_turn(
     # (otherwise the model sees the reply "the bot stayed silent" on the next turn).
     if (answer or "").strip():
         lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
-    await bot._trim_history(state["history"], state)
+    await lumen_chat_state._trim_history(state["history"], state)
 
 
 async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline: float | None = None, effort: str | None = None):

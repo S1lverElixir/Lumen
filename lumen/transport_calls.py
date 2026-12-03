@@ -146,6 +146,7 @@ _proxy_failure_nested: contextvars.ContextVar[bool] = contextvars.ContextVar(
 
 async def _handle_proxy_failure(context: str) -> None:
     """Handles \"proxy returned non-JSON/is unavailable\" (previously duplicated in _tg_call and telegram_api_call). It only updates the breaker and logs; the caller decides whether to abort the attempt."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if _proxy_failure_nested.get():
         # Nested failure from _notify_owner below: the counter still grows, but a second
@@ -186,7 +187,7 @@ async def _handle_proxy_failure(context: str) -> None:
     # its own is_down gate for _tg_call/telegram_api_call would block the notification itself.
     _nested_token = _proxy_failure_nested.set(True)
     try:
-        await bot._notify_owner(
+        await lumen_chat_state._notify_owner(
             f"⚠️ Telegram-прокси недоступен при {context} ({_tg_proxy_breaker.consecutive_failures} сбоев "
             f"подряд, резервные адреса тоже не помогли). Пауза {_tg_proxy_breaker.cooldown_sec:.0f}с. "
             f"Активный адрес: {TELEGRAM_API_BASE_URL}"

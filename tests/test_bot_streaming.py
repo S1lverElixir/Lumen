@@ -546,7 +546,7 @@ def test_streaming_history_goes_through_summarizing_trim(monkeypatch):
         calls["n"] = calls.get("n", 0) + 1
         hist[:] = hist[-10:]
 
-    monkeypatch.setattr(bot, "_trim_history", fake_trim)
+    monkeypatch.setattr(lumen_chat_state, "_trim_history", fake_trim)
     incoming = _FakeIncomingMessage(chat_id)
     try:
         answer, _ = asyncio.run(bot._run_streaming_reply(
@@ -2637,7 +2637,7 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
 
     original_client = bot.client
     bot.client = fake_client
-    monkeypatch.setattr(bot, "_trim_history", cancelled_trim)
+    monkeypatch.setattr(lumen_chat_state, "_trim_history", cancelled_trim)
     try:
         try:
             asyncio.run(bot._try_gemini_streaming(

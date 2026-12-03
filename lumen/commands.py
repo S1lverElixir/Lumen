@@ -2176,7 +2176,7 @@ async def cmd_reset(message: Message) -> None:
     if await lumen_message_core._reject_rate_limited_message(message):
         return
     requester_id = message.from_user.id if message.from_user else None
-    if not await bot._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id):
+    if not await lumen_chat_state._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id):
         await lumen_transport._tg_call(
             message.reply,
             lumen_chat_state._t(message.chat.id, "reset_deny")
@@ -2283,7 +2283,7 @@ async def handle_lang_callback(query: CallbackQuery) -> None:
         with contextlib.suppress(Exception):
             await query.answer(lumen_chat_state._t(chat.id, "rate_limited"), show_alert=False)
         return
-    if not await bot._is_privileged_in_chat(chat.type, chat.id, requester_id):
+    if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
         with contextlib.suppress(Exception):
             await query.answer(lumen_chat_state._t(chat.id, "lang_deny"), show_alert=True)
         return

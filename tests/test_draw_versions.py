@@ -351,7 +351,7 @@ def test_reset_forgets_versions(monkeypatch):
         from_user=SimpleNamespace(id=456), message_id=1, reply=AsyncMock(),
     )
     monkeypatch.setattr(bot, "bot", SimpleNamespace(edit_message_reply_markup=AsyncMock()))
-    monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     try:
         asyncio.run(bot.cmd_reset(incoming))

@@ -2842,7 +2842,7 @@ def test_draw_more_callback_answers_when_chat_lock_refuses(monkeypatch):
 def _observe_chat_lock_wait(monkeypatch, *, wait_number=1):
     """Signal when a handler reaches the selected chat-lock acquisition."""
     waiting = asyncio.Event()
-    real_acquire = bot.acquire_chat_lock
+    real_acquire = lumen_chat_state.acquire_chat_lock
     calls = 0
 
     async def observed_acquire(chat_id, timeout):
@@ -2852,7 +2852,7 @@ def _observe_chat_lock_wait(monkeypatch, *, wait_number=1):
             waiting.set()
         return await real_acquire(chat_id, timeout)
 
-    monkeypatch.setattr(bot, "acquire_chat_lock", observed_acquire)
+    monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", observed_acquire)
     return waiting
 
 
@@ -2878,7 +2878,7 @@ def test_draw_more_callback_rechecks_state_after_reset_while_waiting(monkeypatch
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
-    monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     query = _make_draw_more_query(user_id=user_id, chat_id=chat_id)
     reset_message = _FakeIncomingMessage(chat_id)
@@ -3425,7 +3425,7 @@ def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
     monkeypatch.setattr(bot, "CHAT_LOCK_TIMEOUT_SEC", 0.2)
 
     async def scenario():
-        lock = await bot.acquire_chat_lock(777, 1.0)
+        lock = await lumen_chat_state.acquire_chat_lock(777, 1.0)
         try:
             await bot.handle_pick_callback(q)
         finally:
@@ -3937,7 +3937,7 @@ def test_lang_callback_sets_language_and_confirms_in_new_language():
 def test_lang_callback_denied_without_privileges(monkeypatch):
     async def _deny(chat_type, chat_id, user_id):
         return False
-    monkeypatch.setattr(bot, "_is_privileged_in_chat", _deny)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", _deny)
     q = _make_lang_query("lang:uk", chat_type="group")
     asyncio.run(bot.handle_lang_callback(q))
     assert any(alert is True for _, alert in q.answered)
@@ -4749,7 +4749,7 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
     }
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=42)
-    monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     try:
         asyncio.run(bot.cmd_reset(incoming))
@@ -5450,7 +5450,7 @@ def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=42)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(edit_message_reply_markup=editor))
-    monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     try:
         asyncio.run(bot.cmd_reset(incoming))
