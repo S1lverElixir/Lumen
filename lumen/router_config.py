@@ -13,6 +13,7 @@ import time
 from datetime import date
 from typing import Any
 from lumen import config as lumen_config
+from lumen import log_context as lumen_log_context
 
 # Логгер bot, а не __name__: предупреждения ловят те же тесты и фильтры логов.
 log = logging.getLogger("bot")
@@ -218,7 +219,6 @@ def _record_model_outcome(provider: str, model_id: str, *, bad: bool) -> None:
         if _QUARANTINE.pop((provider, model_id), None) is not None:
             log.debug("[quarantine] %s/%s answered well, counter reset.", provider, model_id)
         return
-    import bot
     entry = _quarantine_entry(provider, model_id)
     if _quarantine_window_over(entry):
         entry.update({"bad": 0, "since": time.monotonic()})
@@ -226,7 +226,7 @@ def _record_model_outcome(provider: str, model_id: str, *, bad: bool) -> None:
     threshold = _quarantine_threshold()
     # Источник вклада — человек, а не чат: два чата одного человека раньше давали
     # два независимых вклада и вдвоём выключали модель всем (аудит 16.11.2026).
-    actor = str(bot._LOG_USER.get() or bot._LOG_CHAT.get() or "")
+    actor = str(lumen_log_context._LOG_USER.get() or lumen_log_context._LOG_CHAT.get() or "")
     if actor:
         per_chat = entry.setdefault("by_chat", {})
         if int(per_chat.get(actor) or 0) >= max(1, threshold - 1):

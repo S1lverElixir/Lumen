@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys as _sys
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import log_context as lumen_log_context
 _sys.modules.setdefault("bot", _sys.modules[__name__])
 del _sys
 
@@ -134,12 +135,8 @@ def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
 
 
 # Current-chat label on every processing line: aiogram prints only update
-# id, making it impossible to reconstruct a single request's path from the log (prod 27.10.2026).
-_LOG_CHAT: contextvars.ContextVar[str] = contextvars.ContextVar("log_chat", default="")
 # Source of the request contributing to model quarantine: two chats belonging
 # to one person are
-# one person, not two sources of bad answers (audit 16.11.2026).
-_LOG_USER: contextvars.ContextVar[str] = contextvars.ContextVar("log_user", default="")
 
 # Overall message deadline: every stage takes min(its timeout, remaining time), or
 # lock + search + route + summary together took up to two minutes (audit 27.10.2026).
@@ -239,7 +236,7 @@ def _deadline_within_message(seconds: float) -> float:
 
 class _SecretLogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord, _secrets=_current_log_secrets,
-               _chat=_LOG_CHAT, _base=logging.Formatter.format) -> str:
+               _chat=lumen_log_context._LOG_CHAT, _base=logging.Formatter.format) -> str:
         # Связки вместо глобалов: на финализации интерпретатора дамп чата уже None.
         # Круг 30 (r30L1/r30L2): handleError печатает Message: ... немаскированным,
         # поэтому при любой неудаче отдаём заглушку, а не сырую строку.
@@ -2043,8 +2040,8 @@ async def global_error_handler(event: Any) -> bool:
 async def handle_message(message: Message) -> None:
     # The chat marker on every handling line (see _LOG_CHAT); reset in finally —
     # otherwise the value would leak into the next update in the same process.
-    token = _LOG_CHAT.set(f"chat={message.chat.id if message.chat else 0}")
-    utoken = _LOG_USER.set(f"user={message.from_user.id if getattr(message, 'from_user', None) else 0}")
+    token = lumen_log_context._LOG_CHAT.set(f"chat={message.chat.id if message.chat else 0}")
+    utoken = lumen_log_context._LOG_USER.set(f"user={message.from_user.id if getattr(message, 'from_user', None) else 0}")
     # The message ceiling is set here: album tasks inherit the context.
     dtoken = _MSG_DEADLINE.set(time.monotonic() + MESSAGE_TOTAL_BUDGET_SEC)
     # Reset on entry: the value must not leak into the next update.
@@ -2052,8 +2049,8 @@ async def handle_message(message: Message) -> None:
     try:
         await _handle_message(message)
     finally:
-        _LOG_CHAT.reset(token)
-        _LOG_USER.reset(utoken)
+        lumen_log_context._LOG_CHAT.reset(token)
+        lumen_log_context._LOG_USER.reset(utoken)
         _ANSWER_COUNTED.reset(ctoken)
         _MSG_DEADLINE.reset(dtoken)
 

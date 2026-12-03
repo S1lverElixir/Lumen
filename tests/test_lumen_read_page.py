@@ -5,6 +5,7 @@ import asyncio
 import time as _time
 
 from lumen import read_page as lumen_read_page
+from lumen import log_context as lumen_log_context
 
 
 def test_extract_text_drops_scripts_and_keeps_content():
@@ -95,23 +96,22 @@ def test_page_text_cannot_close_the_evidence_frame():
 
 def test_read_page_has_a_per_person_share(monkeypatch):
     # Audit 16.11.2026: 38 messages from one person exhausted the shared read cap.
-    import bot
     from lumen import read_page as lumen_read_page
 
     lumen_read_page.reset_read_page_counters_for_tests()
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
-    t1 = bot._LOG_USER.set("user=42")
+    t1 = lumen_log_context._LOG_USER.set("user=42")
     try:
         assert lumen_read_page._user_reads_left() is True
         lumen_read_page.note_read_page_call()
         assert lumen_read_page._user_reads_left() is False
-        t2 = bot._LOG_USER.set("user=43")
+        t2 = lumen_log_context._LOG_USER.set("user=43")
         try:
             assert lumen_read_page._user_reads_left() is True
         finally:
-            bot._LOG_USER.reset(t2)
+            lumen_log_context._LOG_USER.reset(t2)
     finally:
-        bot._LOG_USER.reset(t1)
+        lumen_log_context._LOG_USER.reset(t1)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
@@ -149,11 +149,11 @@ def test_read_page_fetches_through_the_relay_with_the_secret(monkeypatch):
         return _Session()
 
     monkeypatch.setattr(bot, "_get_http_session", fake_session)
-    token = bot._LOG_USER.set("user=1")
+    token = lumen_log_context._LOG_USER.set("user=1")
     try:
         text = asyncio.run(lumen_read_page.read_page("https://example.com/a"))
     finally:
-        bot._LOG_USER.reset(token)
+        lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
     assert text == "Текст & факт"
     assert seen["url"] == "https://proxy.example/read"
@@ -346,7 +346,6 @@ def _install_read_page_session(monkeypatch, get):
 
 def test_read_page_reserves_personal_share_before_parallel_network_calls(monkeypatch):
     # Two chats of one user must not both pass a one-read personal limit.
-    import bot
 
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     calls = []
@@ -356,7 +355,7 @@ def test_read_page_reserves_personal_share_before_parallel_network_calls(monkeyp
         return _ReadResponse()
 
     _install_read_page_session(monkeypatch, get)
-    token = bot._LOG_USER.set("user=parallel")
+    token = lumen_log_context._LOG_USER.set("user=parallel")
     async def scenario():
         return await asyncio.gather(*[
             lumen_read_page.read_page(f"https://example.com/{index}") for index in range(2)
@@ -370,12 +369,11 @@ def test_read_page_reserves_personal_share_before_parallel_network_calls(monkeyp
         assert lumen_read_page._USER_READS.get("user=parallel", 0) == 1
         assert lumen_read_page._USER_READ_PENDING.get("user=parallel", 0) == 0
     finally:
-        bot._LOG_USER.reset(token)
+        lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
 def test_read_page_refunds_personal_reservation_on_failure_not_global_attempt(monkeypatch):
-    import bot
 
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     monkeypatch.setenv("READ_PAGE_DAILY_LIMIT", "1")
@@ -386,7 +384,7 @@ def test_read_page_refunds_personal_reservation_on_failure_not_global_attempt(mo
         raise RuntimeError("offline")
 
     _install_read_page_session(monkeypatch, fail)
-    token = bot._LOG_USER.set("user=retry")
+    token = lumen_log_context._LOG_USER.set("user=retry")
     try:
         assert asyncio.run(lumen_read_page.read_page("https://example.com/a")) is None
         assert lumen_read_page._user_reads_left() is True
@@ -394,18 +392,17 @@ def test_read_page_refunds_personal_reservation_on_failure_not_global_attempt(mo
         assert asyncio.run(lumen_read_page.read_page("https://example.com/b")) is None
         assert calls == ["failed"]
     finally:
-        bot._LOG_USER.reset(token)
+        lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
 def test_read_page_refunds_personal_reservation_when_page_has_no_text(monkeypatch):
     # Review 27.11.2026: HTTP 200 alone is not evidence; an empty extracted page must
     # refund the personal share while the global attempt still protects relay traffic.
-    import bot
 
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     _install_read_page_session(monkeypatch, lambda *a, **kw: _ReadResponse("<script>bad()</script>"))
-    token = bot._LOG_USER.set("user=empty-page")
+    token = lumen_log_context._LOG_USER.set("user=empty-page")
     try:
         assert asyncio.run(lumen_read_page.read_page("https://example.com/empty")) is None
         assert lumen_read_page._user_reads_left() is True
@@ -413,12 +410,11 @@ def test_read_page_refunds_personal_reservation_when_page_has_no_text(monkeypatc
         assert lumen_read_page._USER_READS.get("user=empty-page", 0) == 0
         assert lumen_read_page._USER_READ_PENDING.get("user=empty-page", 0) == 0
     finally:
-        bot._LOG_USER.reset(token)
+        lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
 def test_read_page_refunds_personal_reservation_on_cancellation(monkeypatch):
-    import bot
 
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     entered = asyncio.Event()
@@ -432,7 +428,7 @@ def test_read_page_refunds_personal_reservation_on_cancellation(monkeypatch):
             return False
 
     _install_read_page_session(monkeypatch, lambda *args, **kwargs: _HangingResponse())
-    token = bot._LOG_USER.set("user=cancel")
+    token = lumen_log_context._LOG_USER.set("user=cancel")
 
     async def scenario():
         task = asyncio.create_task(lumen_read_page.read_page("https://example.com/a"))
@@ -450,7 +446,7 @@ def test_read_page_refunds_personal_reservation_on_cancellation(monkeypatch):
         assert lumen_read_page._user_reads_left() is True
         assert lumen_read_page.read_page_calls_today() == 1
     finally:
-        bot._LOG_USER.reset(token)
+        lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
@@ -458,7 +454,7 @@ def test_read_page_old_day_refund_cannot_touch_new_day(monkeypatch):
     import bot
 
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
-    token = bot._LOG_USER.set("user=rollover")
+    token = lumen_log_context._LOG_USER.set("user=rollover")
     try:
         reservation = lumen_read_page._take_read_page_slot()
         assert reservation is not None
@@ -468,7 +464,7 @@ def test_read_page_old_day_refund_cannot_touch_new_day(monkeypatch):
         assert lumen_read_page._user_reads_left() is True
         assert lumen_read_page._USER_READS.get("user=rollover", 0) == 0
     finally:
-        bot._LOG_USER.reset(token)
+        lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 

@@ -125,7 +125,7 @@ def test_log_formatters_survive_cleared_globals(monkeypatch):
     assert "abcd1234" not in line and "<REDACTED>" in line
     assert "123456789" in line  # приватный лог сохраняет полные id
 
-    for name in ("contextlib", "_LOG_CHAT", "hashlib"):
+    for name in ("contextlib", "hashlib"):
         monkeypatch.setattr(_bot, name, None, raising=False)
     monkeypatch.setattr(_bot, "_current_log_secrets", None, raising=False)
     line = _SecretLogFormatter().format(rec)

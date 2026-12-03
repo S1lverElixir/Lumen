@@ -16,6 +16,7 @@ from tests.bot_test_helpers import (
     _run_webhook_handler,
 )
 from lumen import config as lumen_config
+from lumen import log_context as lumen_log_context
 
 
 def _fake_webhook_secret() -> str:
@@ -933,11 +934,11 @@ def test_secret_log_formatter_prefixes_and_clears_chat_context():
     import logging
     fmt = bot._SecretLogFormatter()
     rec = logging.LogRecord("bot", logging.INFO, __file__, 1, "hello", (), None)
-    token = bot._LOG_CHAT.set("chat=42")
+    token = lumen_log_context._LOG_CHAT.set("chat=42")
     try:
         assert fmt.format(rec) == "[chat=42] hello"
     finally:
-        bot._LOG_CHAT.reset(token)
+        lumen_log_context._LOG_CHAT.reset(token)
     assert fmt.format(rec) == "hello"
 
 

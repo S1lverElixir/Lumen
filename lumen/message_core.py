@@ -88,6 +88,7 @@ from lumen.rich import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
 from lumen import limits as lumen_limits
+from lumen import log_context as lumen_log_context
 
 log = logging.getLogger("bot")
 
@@ -379,7 +380,7 @@ it does not take a place in the people queue and exits silently if the lock is h
     dtoken = None if bot._msg_remaining_sec() is not None else bot._MSG_DEADLINE.set(
         time.monotonic() + bot.MESSAGE_TOTAL_BUDGET_SEC
     )
-    ltoken = None if bot._LOG_CHAT.get() else bot._LOG_CHAT.set(f"chat={chat_id}")
+    ltoken = None if lumen_log_context._LOG_CHAT.get() else lumen_log_context._LOG_CHAT.set(f"chat={chat_id}")
     # Albums and pick buttons arrive via a background task/callback, bypassing handle_message:
     # without a scope here, /stop does not work during the search phase on these paths (audit 16.11.2026).
     _stop_scope = chat_id if message.chat is not None else None
@@ -387,8 +388,8 @@ it does not take a place in the people queue and exits silently if the lock is h
     # with a chat, not a person (audit 16.11.2026).
     utoken = None
     _sender = getattr(message, "from_user", None)
-    if not bot._LOG_USER.get() and _sender is not None:
-        utoken = bot._LOG_USER.set(f"user={getattr(_sender, 'id', 0)}")
+    if not lumen_log_context._LOG_USER.get() and _sender is not None:
+        utoken = lumen_log_context._LOG_USER.set(f"user={getattr(_sender, 'id', 0)}")
     # Actor for per-user search limits: background calls inherit the task context.
     import lumen.search as _lumen_search
     _actor_token = _lumen_search.set_search_actor(getattr(_sender, "id", None))
@@ -446,9 +447,9 @@ it does not take a place in the people queue and exits silently if the lock is h
         if dtoken is not None:
             bot._MSG_DEADLINE.reset(dtoken)
         if ltoken is not None:
-            bot._LOG_CHAT.reset(ltoken)
+            lumen_log_context._LOG_CHAT.reset(ltoken)
         if utoken is not None:
-            bot._LOG_USER.reset(utoken)
+            lumen_log_context._LOG_USER.reset(utoken)
         _lumen_search.reset_search_actor(_actor_token)
         if stop_scope_opened:
             bot._end_stream_stop_scope(_stop_scope)
