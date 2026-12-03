@@ -17,6 +17,7 @@ from tests.bot_test_helpers import (
     _FakeSentMessage,
     _FakeStatusExc,
 )
+from lumen import limits as lumen_limits
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -648,8 +649,8 @@ def test_chain_echoed_mix_does_not_feed_quarantine(monkeypatch):
 def test_attempt_timeout_caps_by_remaining_route_budget():
     # Regression (audit 26.09.2026): every attempt waited the full ROUTE_MODEL_TIMEOUT_SEC,
     # so the route held the chat lock for 40+22s instead of the stated 40s.
-    assert bot._attempt_timeout(bot, None) == bot.ROUTE_MODEL_TIMEOUT_SEC
-    assert bot._attempt_timeout(bot, time.monotonic() + 300.0) == bot.ROUTE_MODEL_TIMEOUT_SEC
+    assert bot._attempt_timeout(bot, None) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
+    assert bot._attempt_timeout(bot, time.monotonic() + 300.0) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
     tight = bot._attempt_timeout(bot, time.monotonic() + 4.0)
     assert 0.5 <= tight <= 4.0
     # An expired budget means a fast failure, not another 22 s of waiting.
@@ -1131,7 +1132,7 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
     # is asynchronous, the texts differ, and both calls and timing are checked.
     chat_id = 999012
     calls = []
-    original_timeout = bot.ROUTE_MODEL_TIMEOUT_SEC
+    original_timeout = lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
 
     async def fake_generate_content(*, model, contents, config=None):
         calls.append(model)
@@ -1145,7 +1146,7 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
     fake_client.aio.models.generate_content = fake_generate_content
     original_client = bot.client
     bot.client = fake_client
-    bot.ROUTE_MODEL_TIMEOUT_SEC = 0.05
+    lumen_limits.ROUTE_MODEL_TIMEOUT_SEC = 0.05
     try:
         started = time.monotonic()
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
@@ -1155,7 +1156,7 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
         assert elapsed < 5, f"фолбэк по таймауту обязан уложиться быстрее висящей модели: {elapsed:.1f}с"
     finally:
         bot.client = original_client
-        bot.ROUTE_MODEL_TIMEOUT_SEC = original_timeout
+        lumen_limits.ROUTE_MODEL_TIMEOUT_SEC = original_timeout
         bot.chat_state.pop(chat_id, None)
 
 
@@ -1655,7 +1656,7 @@ def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
     text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 5.0))
     assert text == "привет"
     assert captured["timeout"].total <= 5.0
-    assert captured["timeout"].total < bot.ROUTE_MODEL_TIMEOUT_SEC
+    assert captured["timeout"].total < lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
 
 
 def test_transcribe_audio_capped_by_own_limit(monkeypatch):
@@ -1692,7 +1693,7 @@ def test_transcribe_audio_capped_by_own_limit(monkeypatch):
     text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 1000.0))
     assert text == "привет"
     assert captured["timeout"].total <= lumen_routes._TRANSCRIBE_TIMEOUT_SEC
-    assert captured["timeout"].total < bot.ROUTE_MODEL_TIMEOUT_SEC
+    assert captured["timeout"].total < lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
 
 
 def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):

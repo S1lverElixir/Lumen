@@ -54,6 +54,7 @@ from lumen.tts import (
     TtsNoAudioError,
     _gemini_tts_bytes as _lumen_gemini_tts_bytes,
 )
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -935,7 +936,7 @@ async def inline_draw(
         # queue and preparation, and the last provider would be called on the remainder in
         # a second, or a timeout would park Cloudflare in cooldown for everyone (review
         # 10.11.2026). Drawing intentionally outlives the text route.
-        deadline = time.monotonic() + bot.DRAW_TOTAL_BUDGET_SEC
+        deadline = time.monotonic() + lumen_limits.DRAW_TOTAL_BUDGET_SEC
         sem = _image_semaphore()
         try:
             await asyncio.wait_for(
@@ -1025,7 +1026,7 @@ async def inline_draw(
                 budget_exceeded = True
                 log.warning(
                     '[draw] Overall time budget (%.0fs) exhausted before trying %s — stopping the fallback chain.',
-                    bot.DRAW_TOTAL_BUDGET_SEC, provider,
+                    lumen_limits.DRAW_TOTAL_BUDGET_SEC, provider,
                 )
                 break
             # Skipping due to a pause/budget must also affect the refusal text: without this,
@@ -1178,7 +1179,7 @@ async def inline_draw(
                 caption=caption,
                 reply_markup=reply_markup,
                 reply_to_message_id=message.message_id,
-                call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
             )
             _draw_send_inflight = False
             if sent is None:
@@ -1196,7 +1197,7 @@ async def inline_draw(
                         caption=caption,
                         reply_markup=reply_markup,
                         reply_to_message_id=message.message_id,
-                        call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                        call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                     )
                     _draw_send_inflight = False
             if sent is None:
@@ -1289,7 +1290,7 @@ async def inline_draw(
                         _markup_editor,
                         chat_id=cid, message_id=_prev_drawn,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-                        call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     )
             log.info("[draw] Image sent (chat=%s, %d bytes, %dx%d, edit=%s).",
                      cid, len(image_bytes), width, height, reference is not None)
@@ -1426,8 +1427,8 @@ async def inline_draw_variants(
     # the model would only add delay and quota usage (parity 10.11.2026).
     _remaining = bot._msg_remaining_sec()
     _prep_deadline = time.monotonic() + (
-        min(bot.DRAW_TOTAL_BUDGET_SEC, _remaining) if _remaining is not None
-        else bot.DRAW_TOTAL_BUDGET_SEC
+        min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, _remaining) if _remaining is not None
+        else lumen_limits.DRAW_TOTAL_BUDGET_SEC
     )
     # Do not rewrite a description already approved by the resolver with a second call:
     # an extra Munito call, an extra recap, and lost details (review 10.11.2026).
@@ -1494,7 +1495,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
         **({"document": target["file_id"]} if _as_document else {"photo": target["file_id"]}),
         reply_markup=markup,
         reply_to_message_id=message.message_id,
-        call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+        call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
     )
     if not sent:
         # Sending failed (None), or the outcome is unknown (_TG_UNKNOWN, false but not None, review I23 26.11.2026, R3-06): leave the lists unchanged — state must not be advanced
@@ -1529,7 +1530,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             _markup_editor,
             chat_id=cid, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-            call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+            call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
         )
     log.info("[draw] Version restored (chat=%s, redo=%s, left=%d).", cid, redo, len(versions))
     return True
@@ -2027,7 +2028,7 @@ async def inline_tts(message: Message, text: str) -> None:
                 "voice": BufferedInputFile(final_audio, filename=final_filename),
                 "duration": voice_duration if voice_duration > 0 else None,
                 "reply_to_message_id": message.message_id if i == 0 else None,
-                "call_timeout": bot.TELEGRAM_MEDIA_TIMEOUT,
+                "call_timeout": lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
             }
             # Флаг ставится вплотную к await: сборка аргументов - не сетевой вызов, и её
             # отказ не должен оставлять чанк заряженным (review 30.11.2026, V2).
@@ -2188,7 +2189,7 @@ async def cmd_reset(message: Message) -> None:
             _markup_editor,
             chat_id=message.chat.id, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-            call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+            call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
         )
     for _draw_key in (
         "last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id",
@@ -2488,10 +2489,10 @@ async def cmd_stats(message: Message) -> None:
     )
     # Short output for one message: cut along whole lines so we do not
     # break the HTML tag and avoid a 400 from Telegram with parse_mode=HTML.
-    if len(text) > bot.TG_MAX_LEN:
-        cut = text[:bot.TG_MAX_LEN - 1]
+    if len(text) > lumen_limits.TG_MAX_LEN:
+        cut = text[:lumen_limits.TG_MAX_LEN - 1]
         nl = cut.rfind("\n")
-        if nl > bot.TG_MAX_LEN // 2:
+        if nl > lumen_limits.TG_MAX_LEN // 2:
             cut = cut[:nl]
         # An unclosed tag (<b ... without >): roll back to its start.
         lt, gt = cut.rfind("<"), cut.rfind(">")
@@ -2667,10 +2668,10 @@ async def cmd_banlist(message: Message) -> None:
     text = bot._t(message.chat.id, "banlist_header") + "\n" + "\n".join(f"• {uid}" for uid in ids)
     # The list is maintained manually, but must not hit Telegram's limit: split by
     # lines, like the /stats output above.
-    if len(text) > bot.TG_MAX_LEN:
-        cut = text[:bot.TG_MAX_LEN - 1]
+    if len(text) > lumen_limits.TG_MAX_LEN:
+        cut = text[:lumen_limits.TG_MAX_LEN - 1]
         nl = cut.rfind("\n")
-        if nl > bot.TG_MAX_LEN // 2:
+        if nl > lumen_limits.TG_MAX_LEN // 2:
             cut = cut[:nl]
         text = cut.rstrip() + "…"
     await bot._tg_call(message.reply, text)

@@ -12,6 +12,7 @@ from lumen.formatting import _is_table_separator, _md_to_html, _tg_len
 from lumen.lang import t as _lang_t
 from lumen.rich import NO_LINK_PREVIEW
 from lumen.typing_pace import take_edit_slot
+from lumen import limits as lumen_limits
 
 # Claude indicator: three dots in a triangle, rotating around the center.
 # Single glyphs instead of ASCII art do not spread apart on a proportional
@@ -53,7 +54,7 @@ async def _send_status_message(reply_to: Message, text: str) -> Message | None:
     send_task = asyncio.create_task(bot._tg_call(
         bot._answer_sender(reply_to), text, parse_mode=None,
         link_preview_options=NO_LINK_PREVIEW,
-        call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
     ))
     try:
         return await asyncio.shield(send_task)
@@ -280,8 +281,7 @@ class StatusMessage:
         composed_plain = plain_block + "\n\n" + answer_md
         # R5-06 (audit 26.11.2026): chunking checks the body before the activity prefix.
         # At the boundary, disable only the prefix without cutting off or losing the answer.
-        import bot
-        if _tg_len(composed_html) > bot.TG_MAX_LEN or _tg_len(composed_plain) > bot.TG_MAX_LEN:
+        if _tg_len(composed_html) > lumen_limits.TG_MAX_LEN or _tg_len(composed_plain) > lumen_limits.TG_MAX_LEN:
             return None, answer_md, "overflow"
         return composed_html, composed_plain, "composed"
 
@@ -368,7 +368,7 @@ class StatusMessage:
                 with contextlib.suppress(Exception):
                     await bot._tg_call(
                         edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-                        call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     )
 
     async def stop(self) -> None:

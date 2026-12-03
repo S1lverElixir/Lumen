@@ -87,6 +87,7 @@ from lumen.status import StatusMessage, discard_status_start
 from lumen.rich import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -1145,10 +1146,9 @@ to hand only to Gemini; downloading it in advance is useless when the quota is e
 def _draw_budget_seconds(remaining: float | None) -> float:
     """/draw budget: 0.0 means the remaining budget is exhausted, not \"no value\". Previously `or`
     replaced zero with the full budget, so drawing could exceed the cap (review 17.11.2026)."""
-    import bot
     if remaining is None:
-        remaining = bot.DRAW_TOTAL_BUDGET_SEC
-    return max(1.0, min(bot.DRAW_TOTAL_BUDGET_SEC, remaining))
+        remaining = lumen_limits.DRAW_TOTAL_BUDGET_SEC
+    return max(1.0, min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, remaining))
 
 
 async def _handle_message_core(

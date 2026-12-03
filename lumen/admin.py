@@ -26,6 +26,7 @@ from lumen.state_storage import (
     _serialize_chat_state,
     _validate_chat_snapshot,
 )
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -281,9 +282,8 @@ async def probe_url(
         return {"error": exc_str, "elapsed_sec": elapsed, "ok": False}
 
 def _diag_budget_sec() -> float:
-    """Lazily through bot._env_number: bare float() returned 500 on garbage in env."""
-    import bot
-    return bot._env_number("DIAG_TOTAL_BUDGET_SEC", 25, min_value=1)
+    """Lazily through lumen_limits._env_number: bare float() returned 500 on garbage in env."""
+    return lumen_limits._env_number("DIAG_TOTAL_BUDGET_SEC", 25, min_value=1)
 
 
 @app.get("/diag")

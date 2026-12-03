@@ -24,6 +24,7 @@ import lumen.state_storage as lss
 from lumen import status as lumen_status
 import pytest
 from tests.bot_test_helpers import _FakeIncomingMessage
+from lumen import limits as lumen_limits
 
 
 @pytest.fixture(autouse=True)
@@ -1316,7 +1317,7 @@ def test_weather_sequence_respects_the_deadline(monkeypatch):
 def test_draw_budget_treats_zero_as_exhausted():
     import lumen.message_core as mc
     assert mc._draw_budget_seconds(0.0) == 1.0
-    assert mc._draw_budget_seconds(None) == bot.DRAW_TOTAL_BUDGET_SEC
+    assert mc._draw_budget_seconds(None) == lumen_limits.DRAW_TOTAL_BUDGET_SEC
 
 
 def test_history_service_regex_requires_a_closed_marker():

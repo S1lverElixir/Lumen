@@ -36,6 +36,7 @@ from lumen.tiktok import (
     _log_safe_url,
 )
 from lumen.status import StatusMessage
+from lumen import limits as lumen_limits
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
@@ -301,7 +302,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               duration=music_duration if 0 < music_duration <= 3600 else None,
               thumbnail=thumbnail_file,
               reply_to_message_id=message.message_id,
-              call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
               # No blind retry: the retry without a cover below is the retry strategy.
               retries=0,
          )
@@ -319,7 +320,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    performer=send_performer,
                    duration=music_duration if 0 < music_duration <= 3600 else None,
                    reply_to_message_id=message.message_id,
-                   call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                   call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                    retries=0,
               )
               if sent_audio is None:
@@ -551,7 +552,7 @@ async def _try_send_tiktok_slideshow(
                              bot.bot.send_video,
                              chat_id=message.chat.id, video=only_item.media,
                              supports_streaming=True, reply_to_message_id=message.message_id,
-                             call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                             call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                              # No blind retry: resending after a failure would create a duplicate.
                              retries=0,
                              **slide_kwargs,
@@ -561,7 +562,7 @@ async def _try_send_tiktok_slideshow(
                              bot.bot.send_photo,
                              chat_id=message.chat.id, photo=only_item.media,
                              reply_to_message_id=message.message_id,
-                             call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                             call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                              retries=0,
                         )
                    if sent_slide is None:
@@ -574,7 +575,7 @@ async def _try_send_tiktok_slideshow(
                              bot.bot.send_media_group,
                              chat_id=message.chat.id, media=chunk,
                              reply_to_message_id=message.message_id if chunk_idx == 0 else None,
-                             call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                             call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                              retries=0,
                         )
                         if sent_chunk is None:
@@ -682,7 +683,7 @@ async def _send_tiktok_single_video(
               # No blind retry: resending after a failure would produce a duplicate.
               sent_video = await bot._tg_call(
                    bot.bot.send_video, **send_kwargs,
-                   call_timeout=bot.TELEGRAM_MEDIA_TIMEOUT,
+                   call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                    retries=0,
               )
               if sent_video is None:

@@ -10,9 +10,9 @@ import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-MAX_DEFERRED_IMPORT_BOT = 246
-MAX_BOT_ATTR_READS = 1351
-MAX_DISTINCT_BOT_ATTRS = 295
+MAX_DEFERRED_IMPORT_BOT = 238
+MAX_BOT_ATTR_READS = 1266
+MAX_DISTINCT_BOT_ATTRS = 287
 
 
 def _product_files():

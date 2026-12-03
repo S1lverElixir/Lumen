@@ -21,6 +21,7 @@ from typing import Any
 import aiohttp
 from mutagen.id3 import APIC, ID3, TPE1, TIT2
 from mutagen.mp3 import MP3
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -369,15 +370,14 @@ def _write_mp3_tags(path: str, title: str, artist: str, cover: bytes | None) -> 
 
 # ── ffmpeg and downloading binary URLs ──
 # Size limit (audit 04.09.2026): up to 35 slides download in parallel, so read streaming with a cap and cut anything above the limit.
-# Number from the environment, via bot._env_number (garbage in the variable must
+# Number from the environment, via lumen_limits._env_number (garbage in the variable must
 # not crash
 # startup; deferred import because bot.py imports this module).
 def _env_number_or_default(name: str, default: int) -> int:
     try:
-        import bot
-        # bot._env_number already casts and discards junk with the default; here only
+        # lumen_limits._env_number already casts and discards junk with the default; here only
         # a deferred import (bot.py imports this module) and a safeguard.
-        return bot._env_number(name, default, cast=int, min_value=1024)
+        return lumen_limits._env_number(name, default, cast=int, min_value=1024)
     except Exception:
         return default
 TIKTOK_DOWNLOAD_MAX_BYTES = _env_number_or_default("TIKTOK_DOWNLOAD_MAX_BYTES", 75 * 1024 * 1024)

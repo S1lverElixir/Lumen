@@ -12,6 +12,7 @@ import lumen.transport_calls as ltc
 import pytest
 import yarl
 from multidict import CIMultiDict
+from lumen import limits as lumen_limits
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 
@@ -105,7 +106,7 @@ def test_media_too_large_is_not_relabelled_as_network_error(monkeypatch, caplog)
     async def big(file_id):
         return SimpleNamespace(
             file_path="documents/file_1.X",
-            file_size=bot.TELEGRAM_DOWNLOAD_MAX_BYTES + 1,
+            file_size=lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES + 1,
         )
 
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=big))

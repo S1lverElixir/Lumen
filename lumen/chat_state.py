@@ -89,6 +89,7 @@ from lumen.quotas import (
     load_global_quota,
     save_global_quota,
 )
+from lumen import limits as lumen_limits
 
 __all__ = [
     "GLOBAL_QUOTA",
@@ -1363,10 +1364,9 @@ _chat_snapshot_unloaded: set[int] = set()
 FLUSH_INTERVAL_SEC = 10.0
 # Serialize flushes with a semaphore: a burst of "dirty" chats would otherwise create hundreds of parallel HTTP requests to Upstash.
 def _flush_concurrency() -> int:
-    """Lazily via bot._env_number: bare int() crashed the import on garbage input,
+    """Lazily via lumen_limits._env_number: bare int() crashed the import on garbage input,
     while 0 created a hanging semaphore."""
-    import bot
-    return bot._env_number("STATE_FLUSH_CONCURRENCY", 10, cast=int, min_value=1)
+    return lumen_limits._env_number("STATE_FLUSH_CONCURRENCY", 10, cast=int, min_value=1)
 
 
 _state_flush_semaphore: asyncio.Semaphore | None = None

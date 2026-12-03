@@ -201,7 +201,7 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
         assert "deepseek-ai/deepseek-v4.1-flash-1017: 5" in text
         assert "zai-org/glm-5.3-flash" not in text
         assert f"Σ: 5 / {munito_limit} (осталось {max(0, munito_limit - 5)})" in text
-        assert len(text) <= bot.TG_MAX_LEN
+        assert len(text) <= lumen_limits.TG_MAX_LEN
     finally:
         bot.OWNER_ID = original_owner
         bot._tg_call = original_tg_call
@@ -286,7 +286,7 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
         assert "Вебхук: pending=3, ошибок нет" in text
         assert "Память:" in text
         assert "Хранилище: локальный диск, запись:" in text
-        assert len(text) <= bot.TG_MAX_LEN
+        assert len(text) <= lumen_limits.TG_MAX_LEN
     finally:
         bot.GLOBAL_QUOTA.clear()
         bot.GLOBAL_QUOTA.update(real_quota)
@@ -371,7 +371,7 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
     try:
         asyncio.run(bot.cmd_stats(incoming))
         text = sent["text"]
-        assert len(text) <= bot.TG_MAX_LEN
+        assert len(text) <= lumen_limits.TG_MAX_LEN
         lt, gt = text.rfind("<"), text.rfind(">")
         assert not (lt > gt), "обрезка разорвала HTML-тег"
     finally:
@@ -1290,7 +1290,7 @@ def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_image)
-    monkeypatch.setattr(bot, "DRAW_TOTAL_BUDGET_SEC", 120)
+    monkeypatch.setattr(lumen_limits, "DRAW_TOTAL_BUDGET_SEC", 120)
     monkeypatch.setattr(bot, "IMAGE_ATTEMPT_TIMEOUT_SEC", 7)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     incoming = _FakeIncomingMessage(999431)
@@ -1415,7 +1415,7 @@ def test_inline_draw_stops_fallback_chain_when_time_budget_exceeded(monkeypatch)
         return b"\x89PNG fake bytes"
 
     _two_image_providers(monkeypatch, slow_cloudflare, never_pollinations)
-    monkeypatch.setattr(bot, "DRAW_TOTAL_BUDGET_SEC", 0.03)
+    monkeypatch.setattr(lumen_limits, "DRAW_TOTAL_BUDGET_SEC", 0.03)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
     asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
@@ -4145,7 +4145,7 @@ def test_inline_draw_sends_photo_via_tg_call(monkeypatch):
         bot.chat_state.pop(chat_id, None)
     assert any("photo" in kw for _, kw in calls)
     send_kwargs = next(kw for _, kw in calls if "photo" in kw)
-    assert send_kwargs.get("call_timeout") == bot.TELEGRAM_MEDIA_TIMEOUT
+    assert send_kwargs.get("call_timeout") == lumen_limits.TELEGRAM_MEDIA_TIMEOUT
     direct.assert_not_awaited()
 
 
@@ -4242,7 +4242,7 @@ def test_inline_tts_sends_voice_via_tg_call(monkeypatch):
         bot.chat_state.pop(chat_id, None)
     assert any("voice" in kw for _, kw in calls)
     send_kwargs = next(kw for _, kw in calls if "voice" in kw)
-    assert send_kwargs.get("call_timeout") == bot.TELEGRAM_MEDIA_TIMEOUT
+    assert send_kwargs.get("call_timeout") == lumen_limits.TELEGRAM_MEDIA_TIMEOUT
     direct.assert_not_awaited()
 
 
@@ -4885,7 +4885,7 @@ def test_cmd_banlist_cuts_long_output(monkeypatch):
     for uid in range(200001, 200601):
         bot._ban_user(uid)
     asyncio.run(bot.cmd_banlist(_make_ban_message(999808, 107001, "/banlist")))
-    assert len(sent["text"]) <= bot.TG_MAX_LEN
+    assert len(sent["text"]) <= lumen_limits.TG_MAX_LEN
     assert sent["text"].endswith("…")
 
 
@@ -5475,7 +5475,7 @@ def test_draw_attempt_timeout_excludes_translation_budget(monkeypatch):
     _one_image_provider(monkeypatch, record_and_fail)
     monkeypatch.setattr(bot, "_translate_draw_prompt", slow_translate)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "DRAW_TOTAL_BUDGET_SEC", 60.0)
+    monkeypatch.setattr(lumen_limits, "DRAW_TOTAL_BUDGET_SEC", 60.0)
     monkeypatch.setattr(bot, "IMAGE_ATTEMPT_TIMEOUT_SEC", 100.0)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1

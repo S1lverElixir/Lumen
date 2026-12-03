@@ -14,6 +14,7 @@ from lumen import status as lumen_status
 import pytest
 from lumen.status import StatusMessage, discard_status_start
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+from lumen import limits as lumen_limits
 
 
 async def _passthrough(method, *args, **kwargs):
@@ -548,7 +549,7 @@ def test_activity_prefix_never_pushes_answer_over_telegram_limit(answer):
     assert html is None
     assert plain == answer
     assert reason == "overflow"
-    assert _tg_len(_md_to_html(answer)) <= bot.TG_MAX_LEN
+    assert _tg_len(_md_to_html(answer)) <= lumen_limits.TG_MAX_LEN
 
 
 def test_activity_prefix_is_kept_when_composed_answer_fits():
@@ -556,15 +557,15 @@ def test_activity_prefix_is_kept_when_composed_answer_fits():
     status = StatusMessage(message=object(), lang="en")
     status._thought_seconds = 2
     html_prefix, plain_prefix = status.activity_prefix()
-    room = min(bot.TG_MAX_LEN - _tg_len(html_prefix) - 2,
-               bot.TG_MAX_LEN - _tg_len(plain_prefix) - 2)
+    room = min(lumen_limits.TG_MAX_LEN - _tg_len(html_prefix) - 2,
+               lumen_limits.TG_MAX_LEN - _tg_len(plain_prefix) - 2)
     answer = "x" * room
     html, plain, reason = status.compose_answer_with_reason(answer)
     assert reason == "composed"
     assert html is not None and html.startswith("<i>")
     assert plain.startswith(plain_prefix)
-    assert _tg_len(html) <= bot.TG_MAX_LEN
-    assert _tg_len(plain) <= bot.TG_MAX_LEN
+    assert _tg_len(html) <= lumen_limits.TG_MAX_LEN
+    assert _tg_len(plain) <= lumen_limits.TG_MAX_LEN
 
 
 def test_status_send_disables_link_previews(monkeypatch):

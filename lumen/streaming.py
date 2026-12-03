@@ -60,6 +60,7 @@ from lumen.typing_pace import (
 )
 from lumen.status import _spinner_glyph
 from lumen.rich import NO_LINK_PREVIEW, _rich_html_with_limit
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -507,7 +508,7 @@ async def _run_streaming_reply(
         if slice_md == last_painted_plain:
             return
         head = _header_html() if len(sent_messages) == 1 else ""
-        body_html = _stream_reveal_html(slice_md, bot.TG_MAX_LEN - (len(head) + 2))
+        body_html = _stream_reveal_html(slice_md, lumen_limits.TG_MAX_LEN - (len(head) + 2))
         html_out = head + "\n\n" + body_html if head else body_html
         if html_out == last_painted_html:
             return
@@ -559,7 +560,7 @@ async def _run_streaming_reply(
         else:
             placeholder = await bot._tg_call(
                 bot._answer_sender(message), _spinner_glyph(0) + " " + bot._t(message.chat.id, "progress_thinking", sec=0),
-                parse_mode=None, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                parse_mode=None, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
             )
         if bot._tg_outcome_unknown(placeholder):
             # Review I21 (26.11.2026): the bubble continues to live as a Message; it is edited
@@ -589,7 +590,7 @@ async def _run_streaming_reply(
             markup = _stop_reply_keyboard(message.chat.id) if private else _stop_markup
             return await bot._tg_call(
                 bot._answer_sender(message), bot._t(message.chat.id, "stop_button"), parse_mode=None,
-                reply_markup=markup, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                reply_markup=markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 retries=0, link_preview_options=NO_LINK_PREVIEW,
             )
 
@@ -607,14 +608,14 @@ async def _run_streaming_reply(
                     old_control, _stop_control = _stop_control, new_control
                     if old_control is not None:
                         with contextlib.suppress(Exception):
-                            await bot._tg_call(old_control.delete, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT)
+                            await bot._tg_call(old_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
                 raise
             if new_control is None or bot._tg_outcome_unknown(new_control):
                 return
             old_control, _stop_control = _stop_control, new_control
             if old_control is not None:
                 with contextlib.suppress(Exception):
-                    await bot._tg_call(old_control.delete, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT)
+                    await bot._tg_call(old_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
 
         send_task = asyncio.create_task(_send_stop_control())
         try:
@@ -767,7 +768,7 @@ async def _run_streaming_reply(
 
             visible_text = full_text[:leak_scan.safe_length(len(full_text))]
             if not tail_chunks or len(visible_text) - covered_len - tail_basis_len >= 1000:
-                tail_chunks = _split_text_chunks(visible_text[covered_len:], bot.TG_MAX_LEN)
+                tail_chunks = _split_text_chunks(visible_text[covered_len:], lumen_limits.TG_MAX_LEN)
                 tail_basis_len = len(visible_text) - covered_len
             # The painter edits the same bubble on the way that finalization is about to
             # it: a late frame overwrote the final slice. The order of edits
@@ -790,17 +791,17 @@ async def _run_streaming_reply(
                     break
                 frozen.append(chunk_text)
                 covered_len += len(chunk_text)
-                tail_chunks = _split_text_chunks(visible_text[covered_len:], bot.TG_MAX_LEN)
+                tail_chunks = _split_text_chunks(visible_text[covered_len:], lumen_limits.TG_MAX_LEN)
                 tail_basis_len = len(visible_text) - covered_len
                 # Continuation is opened by the FIRST real slice, not by "...":
                 # a placeholder line followed immediately by an edit causes visible flicker
                 # (item 6).
                 open_md = tail_chunks[-1][:FIRST_PAINT_MIN_CHARS] if tail_chunks else ""
-                open_html = _stream_reveal_html(open_md, bot.TG_MAX_LEN) if open_md else "…"
+                open_html = _stream_reveal_html(open_md, lumen_limits.TG_MAX_LEN) if open_md else "…"
                 # bot.bot — an aiogram Bot instance (the name bot is taken by the module).
                 new_msg = await bot._tg_call(
                     bot.bot.send_message, chat_id=message.chat.id, text=open_html,
-                    parse_mode=ParseMode.HTML, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                    parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
                 if bot._tg_outcome_unknown(new_msg):
@@ -814,7 +815,7 @@ async def _run_streaming_reply(
                         # The mark is more important than the chunk's tail (see _append_note_fit).
                         await bot._tg_call(
                             _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
-                            _append_note_fit(chunk_text, note, bot.TG_MAX_LEN),
+                            _append_note_fit(chunk_text, note, lumen_limits.TG_MAX_LEN),
                             parse_mode=ParseMode.HTML, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                         )
                     final_answer = _history_safe_answer(full_text.strip())
@@ -887,7 +888,7 @@ async def _run_streaming_reply(
         shown_len = covered_len
         if len(full_text) != len(raw_full):
             shown_len = _polished_prefix_len(raw_full, min(covered_len, len(raw_full)), source=_polish_src)
-        final_tail = _split_text_chunks(full_text[shown_len:], bot.TG_MAX_LEN)
+        final_tail = _split_text_chunks(full_text[shown_len:], lumen_limits.TG_MAX_LEN)
         final_chunks = frozen + final_tail
         # The painter and the remainder must see the FINAL tail (after scrubbing), not
         # pre-final: otherwise catch-up frames render a stale buffer.
@@ -919,7 +920,7 @@ async def _run_streaming_reply(
                 new_msg = await bot._tg_call(
                     bot.bot.send_message, chat_id=message.chat.id,
                     text=_md_to_html(next_chunk),
-                    parse_mode=ParseMode.HTML, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                    parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
                 if bot._tg_outcome_unknown(new_msg):
@@ -993,10 +994,10 @@ async def _run_streaming_reply(
                 body = final_text
                 if compose_reason == "table" and header_md:
                     candidate = header_md + "\n\n" + final_text
-                    if (_tg_len(candidate) <= bot.TG_MAX_LEN
-                            and _tg_len(_md_to_html(candidate)) <= bot.TG_MAX_LEN
-                            and (not bot.RICH_MESSAGES_ENABLED
-                                 or _tg_len(_rich_html_with_limit(candidate)) <= bot.TG_MAX_LEN)):
+                    if (_tg_len(candidate) <= lumen_limits.TG_MAX_LEN
+                            and _tg_len(_md_to_html(candidate)) <= lumen_limits.TG_MAX_LEN
+                            and (not lumen_limits.RICH_MESSAGES_ENABLED
+                                 or _tg_len(_rich_html_with_limit(candidate)) <= lumen_limits.TG_MAX_LEN)):
                         body = candidate
                 await bot._edit_message_quietly(
                     sent_messages[-1], body, call_timeout=15.0,
@@ -1062,7 +1063,7 @@ async def _run_streaming_reply(
                 note = bot._t(message.chat.id, "stream_note_stopped")
                 await bot._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
-                    _append_note_fit(tail_text, note, bot.TG_MAX_LEN),
+                    _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
                     parse_mode=ParseMode.HTML, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
@@ -1136,7 +1137,7 @@ async def _run_streaming_reply(
                 note = bot._t(message.chat.id, "stream_note_interrupted")
                 await bot._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
-                    _append_note_fit(tail_text, note, bot.TG_MAX_LEN),
+                    _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
                     parse_mode=ParseMode.HTML, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                 )
             # The partial answer is already displayed and will be saved to history below; remember that
@@ -1208,16 +1209,16 @@ async def _run_streaming_reply(
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 remove = await bot._tg_call(
                     bot._answer_sender(message), "\u200b", parse_mode=None,
-                    reply_markup=ReplyKeyboardRemove(), call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                    reply_markup=ReplyKeyboardRemove(), call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     retries=1,
                 )
                 if remove is not None and not bot._tg_outcome_unknown(remove):
-                    await bot._tg_call(remove.delete, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT)
+                    await bot._tg_call(remove.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
         # The Control bubble is not reused: remove it on both success and early
         # fallback so the button does not remain next to the future answer.
         if _stop_control is not None:
             with contextlib.suppress(Exception):
-                await bot._tg_call(_stop_control.delete, call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT)
+                await bot._tg_call(_stop_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
 
     # Empty full_text never reaches here — there is no "Empty response" branch.
     # The scrub has already been applied before the final edit (see above).

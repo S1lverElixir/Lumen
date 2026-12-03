@@ -20,6 +20,7 @@ from tests.bot_test_helpers import (
     _FakeSentMessage,
     _FakeSessionForSSE,
 )
+from lumen import limits as lumen_limits
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -291,7 +292,7 @@ def test_try_gemini_streaming_failed_continuation_does_not_corrupt_first_message
     # the message was previously overwritten by a foreign (last) chunk of text.
     chat_id = 999103
     # The privacy gate releases completed display sentences, not arbitrary text.
-    long_piece = "А" * (bot.TG_MAX_LEN + 100) + "."  # necessarily requires a second message
+    long_piece = "А" * (lumen_limits.TG_MAX_LEN + 100) + "."  # necessarily requires a second message
 
     fake_stream = _fake_gemini_stream([long_piece, " Tail."])
 
@@ -575,7 +576,7 @@ def test_sse_pieces_hanging_post_entry_times_out(deadline_mode, monkeypatch):
         def post(self, *args, **kwargs):
             return self._cm
 
-    monkeypatch.setattr(bot, "ROUTE_MODEL_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(lumen_limits, "ROUTE_MODEL_TIMEOUT_SEC", 0.2)
     cm = _HangingPostCM()
     session = _HangingPostSession(cm)
     deadline = None if deadline_mode == "none" else time.monotonic() - 1.0
@@ -1036,10 +1037,10 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
             chat_id, "длинный", incoming, provider="munito", model_id="probe-y",
             piece_agen=pieces(),
         ))
-        final = _split_text_chunks(answer, bot.TG_MAX_LEN)
+        final = _split_text_chunks(answer, lumen_limits.TG_MAX_LEN)
         assert len(final) > 1
         # On the first chunk the boundary was further left — otherwise the test checks nothing.
-        frozen_boundary = _split_text_chunks(base, bot.TG_MAX_LEN)
+        frozen_boundary = _split_text_chunks(base, lumen_limits.TG_MAX_LEN)
         assert len(frozen_boundary) > 1, "первое разбиение обязано дать >1 куска"
         # The completed tail changes the final split, but not an already shown chunk.
         assert len(frozen_boundary[0]) < len(final[0])
@@ -1135,10 +1136,10 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
     if kind == "table":
         prefix = "| a | b |\n| --- | --- |\n| "
         suffix = " | y |"
-        answer = prefix + "x" * (bot.TG_MAX_LEN - len(prefix) - len(suffix)) + suffix
+        answer = prefix + "x" * (lumen_limits.TG_MAX_LEN - len(prefix) - len(suffix)) + suffix
     else:
-        answer = "x" * bot.TG_MAX_LEN
-    assert _tg_len(answer) == bot.TG_MAX_LEN
+        answer = "x" * lumen_limits.TG_MAX_LEN
+    assert _tg_len(answer) == lumen_limits.TG_MAX_LEN
     incoming = _FakeIncomingMessage(chat_id)
     bubble = _FakeSentMessage()
     bubble.chat = incoming.chat
@@ -1158,7 +1159,7 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
         final_edit = bubble.edits[-1][0]
         assert final_edit == (_md_to_html(answer) if kind == "table" else answer)
         assert "Thought for" not in final_edit
-        assert _tg_len(final_edit) <= bot.TG_MAX_LEN
+        assert _tg_len(final_edit) <= lumen_limits.TG_MAX_LEN
         assert bot.chat_state[chat_id]["history"][-1] == {"role": "assistant", "content": answer}
     finally:
         bot.chat_state.pop(chat_id, None)
@@ -1174,9 +1175,9 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
     answer = "| x | y |\n| --- | --- |\n" + "\n".join("| x | y |" for _ in range(139))
     header = "*✻ Thought for 2 seconds*"
     candidate = header + "\n\n" + answer
-    assert _tg_len(answer) <= bot.TG_MAX_LEN
-    assert _tg_len(_rich_html_with_limit(answer)) <= bot.TG_MAX_LEN
-    assert _tg_len(_rich_html_with_limit(candidate)) > bot.TG_MAX_LEN
+    assert _tg_len(answer) <= lumen_limits.TG_MAX_LEN
+    assert _tg_len(_rich_html_with_limit(answer)) <= lumen_limits.TG_MAX_LEN
+    assert _tg_len(_rich_html_with_limit(candidate)) > lumen_limits.TG_MAX_LEN
 
     class _CallableRichBot(_FakeRichBot):
         async def __call__(self, method, **kwargs):
@@ -1185,7 +1186,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
 
     rich_bot = _CallableRichBot()
     monkeypatch.setattr(bot, "bot", rich_bot)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
     incoming = _FakeIncomingMessage(chat_id)
     status = StatusMessage(message=rich_bot._real_message(42).as_(rich_bot), lang="en")
     status._thought_seconds = 2
@@ -1208,7 +1209,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
             html = last["rich_message"].html if "rich_message" in last else last["text"]
         assert "<table" in html
         assert "Thought for" not in html
-        assert _tg_len(html) <= bot.TG_MAX_LEN
+        assert _tg_len(html) <= lumen_limits.TG_MAX_LEN
     finally:
         bot.chat_state.pop(chat_id, None)
 
@@ -1485,7 +1486,7 @@ def test_send_text_pauses_between_chunks(monkeypatch):
     monkeypatch.setattr(bot, "bot", _Bot())
     incoming = _FakeIncomingMessage(999114)
     text = "слово " * 800
-    chunks = lumen_streaming._split_text_chunks(text, bot.TG_MAX_LEN)
+    chunks = lumen_streaming._split_text_chunks(text, lumen_limits.TG_MAX_LEN)
     assert len(chunks) > 1
     try:
         asyncio.run(bot._send_text(incoming, text))
@@ -1499,7 +1500,7 @@ def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
     # while Claude retained a compact hyperlink.
     from aiogram.types import LinkPreviewOptions
 
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     reply_calls: list[dict] = []
     incoming = _FakeIncomingMessage(999117)
 
@@ -1530,7 +1531,7 @@ def test_send_text_keeps_reply_markup_only_on_last_chunk(monkeypatch):
     # the last one, the kwarg is removed (lumen_rich._send_text). Existing
     # send_text tests do not pass the reply_markup kwarg at all.
     from types import SimpleNamespace
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     cont_calls: list[dict] = []
 
     class _Bot:
@@ -1553,7 +1554,7 @@ def test_send_text_keeps_reply_markup_only_on_last_chunk(monkeypatch):
         asyncio.run(bot._send_text(incoming, text, reply_markup=keyboard))
     finally:
         bot.chat_state.pop(999115, None)
-    assert len(bot._split_text_chunks(text, bot.TG_MAX_LEN)) >= 3
+    assert len(bot._split_text_chunks(text, lumen_limits.TG_MAX_LEN)) >= 3
     assert len(cont_calls) >= 2
     # The first chunk goes through message.reply; continuations go through bot.send_message.
     assert "reply_markup" not in reply_calls[0]
@@ -1616,7 +1617,7 @@ def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
         assert len(bot.bot.rich_sent) == 1
         html = bot.bot.rich_sent[0]["rich_message"].html
         assert html.count("<table bordered compact>") == 1
-        assert _tg_len(html) <= bot.TG_MAX_LEN
+        assert _tg_len(html) <= lumen_limits.TG_MAX_LEN
         assert incoming.sent == []
     finally:
         bot.bot = original_bot
@@ -1638,7 +1639,7 @@ def test_rich_failure_falls_back_to_legacy_html():
 
 
 def test_rich_send_unknown_preserves_sentinel(monkeypatch):
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
     monkeypatch.setattr(bot, "bot", _FakeRichBot())
     calls = []
 
@@ -1654,7 +1655,7 @@ def test_rich_send_unknown_preserves_sentinel(monkeypatch):
 
 
 def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
     monkeypatch.setattr(bot, "bot", _FakeRichBot())
     calls = []
 
@@ -1671,7 +1672,7 @@ def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
 
 
 def test_rich_edit_unknown_preserves_sentinel(monkeypatch):
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
     monkeypatch.setattr(bot, "bot", _FakeRichBot())
     calls = []
 
@@ -1689,7 +1690,7 @@ def test_rich_edit_unknown_preserves_sentinel(monkeypatch):
 def test_edit_message_quietly_unknown_rich_delivery_skips_legacy(monkeypatch):
     # Callers check `if not edited`: unknown must close the retry path,
     # otherwise an HTML/plain duplicate follows an already accepted Rich response.
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
     monkeypatch.setattr(bot, "bot", _FakeRichBot())
     calls = []
 
@@ -1710,7 +1711,7 @@ def test_rich_disabled_flag_uses_legacy_path(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     original_bot = bot.bot
     bot.bot = _FakeRichBot()
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     try:
         asyncio.run(bot._safe_reply(incoming, "**жирный** текст"))
         assert bot.bot.rich_sent == []
@@ -1753,7 +1754,7 @@ def test_not_modified_edit_is_success_without_plain_retry(monkeypatch, rich):
     import datetime
     from aiogram.exceptions import TelegramBadRequest
     from aiogram.types import Chat, Message
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", rich)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", rich)
     monkeypatch.setattr(bot, "_tg_call", lambda method, *a, **kw: method(*a, **kw))
     calls = []
 
@@ -2219,7 +2220,7 @@ def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
     from aiogram.types import ReplyKeyboardRemove
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     chat_id = 999404
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
@@ -2260,7 +2261,7 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     chat_id = 999325
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -2360,7 +2361,7 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     chat_id = 999407
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
@@ -2412,7 +2413,7 @@ def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
     # On an explicit stop, the ticker stops before the separate
     # control bubble; there are no later edits that could restore the button.
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     chat_id = 999405
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
@@ -2478,7 +2479,7 @@ def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
     # An early timeout returns the bubble to the next attempt, but the separate Stop control
     # is removed: the next attempt will create its own and leave no two Controls in the chat.
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     monkeypatch.setattr(lumen_streaming, "_model_first_chunk_limit", lambda key, floor: 0.01)
     chat_id = 999406
     incoming = _FakeIncomingMessage(chat_id)
@@ -2687,7 +2688,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
     # «не удалось отправить» и ставил «обрыв» на полном ответе: «продолжи» перечитывал готовое.
     chat_id = 999802
     incoming = _FakeIncomingMessage(chat_id)
-    monkeypatch.setattr(bot, "RICH_MESSAGES_ENABLED", False)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     original_bot = bot.bot
     original_quota = bot._record_quota_usage
     quota_calls = []
