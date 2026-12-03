@@ -1028,9 +1028,10 @@ async def _run_route(
     def _count_user_answer(provider_name: str) -> None:
         # One update means one charge: a retry after [[SEARCH]] or a freshness retry
         # and auto-continuation re-enter _run_route (audit 16.11.2026).
-        if bot._ANSWER_COUNTED.get():
+        from lumen import streaming as lumen_streaming
+        if lumen_streaming._ANSWER_COUNTED.get():
             return
-        bot._ANSWER_COUNTED.set(True)
+        lumen_streaming._ANSWER_COUNTED.set(True)
         bot._record_user_daily(lumen_quotas._user_key_for_message(message), gemini=provider_name == "gemini")
         lumen_quotas._record_stats_event("answers_sent")
 

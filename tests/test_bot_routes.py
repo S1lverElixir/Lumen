@@ -26,6 +26,7 @@ from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import media_flow as lumen_media_flow
+from lumen import streaming as lumen_streaming
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -2130,12 +2131,12 @@ def test_answers_are_counted_once_per_update(monkeypatch):
     async def scenario() -> None:
         # Both passes run in one task, as in production: contextvar lives in the context
         # of the handler, rather than in a separate asyncio.run.
-        token = bot._ANSWER_COUNTED.set(False)
+        token = lumen_streaming._ANSWER_COUNTED.set(False)
         try:
             await bot._run_route(chat_id, "раз", route, incoming)
             await bot._run_route(chat_id, "два", route, incoming)
         finally:
-            bot._ANSWER_COUNTED.reset(token)
+            lumen_streaming._ANSWER_COUNTED.reset(token)
 
     try:
         asyncio.run(scenario())
@@ -2222,14 +2223,14 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
 
     async def fake_route(chat_id, ai_prompt, route, incoming, **kwargs):
-        if not bot._ANSWER_COUNTED.get():
-            bot._ANSWER_COUNTED.set(True)
+        if not lumen_streaming._ANSWER_COUNTED.get():
+            lumen_streaming._ANSWER_COUNTED.set(True)
             bot._record_user_daily(uid)
         return "ok", True
 
     monkeypatch.setattr(bot, "_run_route", fake_route)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-    token = bot._ANSWER_COUNTED.set(True)
+    token = lumen_streaming._ANSWER_COUNTED.set(True)
     try:
         async def scenario():
             await bot._handle_message_core(message, skip_rate_limit=True)
@@ -2239,7 +2240,7 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 2
     finally:
-        bot._ANSWER_COUNTED.reset(token)
+        lumen_streaming._ANSWER_COUNTED.reset(token)
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
         lumen_chat_state.chat_state.pop(123, None)
 
@@ -2390,8 +2391,8 @@ def test_text_early_return_after_reservation_refunds(rate_guard_setup, monkeypat
         "lumen.message_core._gather_web_evidence",
         AsyncMock(return_value=([], [], False, {})),
     )
-    monkeypatch.setattr(bot, "_stream_stop_requested", lambda chat_id: True)
-    monkeypatch.setattr(bot, "_consume_stream_stop", lambda chat_id: None)
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: True)
+    monkeypatch.setattr(lumen_streaming, "_consume_stream_stop", lambda chat_id: None)
     model = AsyncMock()
     monkeypatch.setattr(bot, "_run_route", model)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)

@@ -22,6 +22,7 @@ from tests.bot_test_helpers import (
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import transport_calls as lumen_transport_calls
+from lumen import streaming as lumen_streaming
 
 
 def test_circuit_breaker_starts_closed():
@@ -763,14 +764,14 @@ def test_message_deadline_caps_stage_budget():
     # What it protects: the overall message ceiling (MESSAGE_TOTAL_BUDGET_SEC). Regression:
     # stage timeouts were summed without the remaining budget, and processing exceeded
     # budget (audit 27.10.2026).
-    token = bot._MSG_DEADLINE.set(time.monotonic() + 5)
+    token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 5)
     try:
-        assert bot._msg_remaining_sec() <= 5
-        assert bot._deadline_within_message(40) <= time.monotonic() + 5.1
+        assert lumen_streaming._msg_remaining_sec() <= 5
+        assert lumen_streaming._deadline_within_message(40) <= time.monotonic() + 5.1
     finally:
-        bot._MSG_DEADLINE.reset(token)
-    assert bot._msg_remaining_sec() is None
-    assert bot._deadline_within_message(40) > time.monotonic() + 39
+        lumen_streaming._MSG_DEADLINE.reset(token)
+    assert lumen_streaming._msg_remaining_sec() is None
+    assert lumen_streaming._deadline_within_message(40) > time.monotonic() + 39
 
 
 def test_handle_message_sets_and_resets_message_deadline(monkeypatch):
@@ -781,12 +782,12 @@ def test_handle_message_sets_and_resets_message_deadline(monkeypatch):
     seen = {}
 
     async def fake_handle(message):
-        seen["remaining"] = bot._msg_remaining_sec()
+        seen["remaining"] = lumen_streaming._msg_remaining_sec()
 
     monkeypatch.setattr(bot, "_handle_message", fake_handle)
     asyncio.run(bot.handle_message(SimpleNamespace(chat=None, from_user=None)))
     assert seen["remaining"] is not None and seen["remaining"] > 0
-    assert bot._msg_remaining_sec() is None
+    assert lumen_streaming._msg_remaining_sec() is None
 
 
 def test_proxy_middleware_sends_secret_to_the_read_route():

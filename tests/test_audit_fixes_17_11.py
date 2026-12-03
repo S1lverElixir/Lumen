@@ -32,6 +32,7 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
+from lumen import streaming as lumen_streaming
 
 
 @pytest.fixture(autouse=True)
@@ -1120,7 +1121,7 @@ def test_stop_command_and_callback_ignore_banned_user(monkeypatch):
     from lumen import commands as lumen_commands
     calls = []
     monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: True)
-    monkeypatch.setattr(bot, "_request_stream_stop", lambda cid, sender: calls.append((cid, sender)))
+    monkeypatch.setattr(lumen_streaming, "_request_stream_stop", lambda cid, sender: calls.append((cid, sender)))
     monkeypatch.setattr(bot, "STOP_COMMAND_ENABLED", True)
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     message = SimpleNamespace(chat=SimpleNamespace(id=1), from_user=SimpleNamespace(id=77))
@@ -1427,8 +1428,8 @@ def test_search_body_falls_back_for_test_doubles():
 def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
     import lumen.message_core as mc
     begun = []
-    monkeypatch.setattr(bot, "_begin_stream_stop_scope", lambda cid, uid: begun.append(cid))
-    monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
+    monkeypatch.setattr(lumen_streaming, "_begin_stream_stop_scope", lambda cid, uid: begun.append(cid))
+    monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: None)
     monkeypatch.setattr(bot, "_t_no_create", lambda cid, key: key)
     monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: AsyncMock())
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
@@ -1767,7 +1768,7 @@ def test_background_lock_timeout_never_answers_busy(monkeypatch):
     async def no_lock(chat_id, timeout):
         raise asyncio.TimeoutError()
 
-    monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
+    monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: None)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg)
     monkeypatch.setattr(bot, "acquire_chat_lock", no_lock)
     monkeypatch.setattr(bot, "_chat_lock_background_waiters", {})
@@ -1790,7 +1791,7 @@ def test_background_wait_skips_the_people_waiter_cap(monkeypatch):
     async def run():
         ran.append("run")
 
-    monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
+    monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: None)
     monkeypatch.setattr(bot, "acquire_chat_lock", fake_acquire)
     monkeypatch.setattr(bot, "_chat_lock_background_waiters", {})
     bot._chat_lock_waiters[560] = bot._MAX_CHAT_LOCK_WAITERS
@@ -1833,7 +1834,7 @@ def test_guard_leak_probe_producer():
     # that _bot_global_state_guard does not clear: streaming stop flags, counters
     # waiting for the chat lock, the locks themselves (bound to a dead loop), webhook deduplication
     # and the aiohttp session cache. The next test checks this.
-    bot._STREAM_STOPS[999471] = {"token": "probe"}
+    lumen_streaming._STREAM_STOPS[999471] = {"token": "probe"}
     bot._chat_lock_waiters[999471] = 1
     bot._chat_lock_background_waiters[999471] = 1
     bot._chat_locks[999471] = asyncio.Lock()
@@ -1852,7 +1853,7 @@ def test_guard_leak_probe_producer():
 def test_guard_restores_leaked_module_and_loop_state():
     # A leak from a neighboring test must not reach a third: the guard must
     # roll back both module dictionaries and loop-bound objects (R7-12).
-    assert 999471 not in bot._STREAM_STOPS
+    assert 999471 not in lumen_streaming._STREAM_STOPS
     assert 999471 not in bot._chat_lock_waiters
     assert 999471 not in bot._chat_lock_background_waiters
     assert 999471 not in bot._chat_locks

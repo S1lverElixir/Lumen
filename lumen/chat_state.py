@@ -2307,6 +2307,7 @@ async def _trim_history(history: list[dict[str, Any]], state: dict[str, Any] | N
 The summary lives in state['memory_summary'] and goes into the system prompt. If it
 fails, old messages wait in state['memory_pending'] and are retried later; silently
 discarding facts is forbidden (owner's decision 06.11.2026)."""
+    from lumen import streaming as lumen_streaming
     import bot
     state = state if isinstance(state, dict) else {}
     pending = state.get("memory_pending")
@@ -2342,7 +2343,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     digest, consumed = summary_batch(state.get("memory_summary") or "", old)
     # Summarization runs under the chat lock: it must not exceed the message budget.
     budget = bot.HISTORY_SUMMARY_BUDGET_SEC
-    remaining = bot._msg_remaining_sec()
+    remaining = lumen_streaming._msg_remaining_sec()
     if remaining is not None:
         budget = max(0.1, min(budget, remaining))
     state["memory_trimming"] = True
@@ -2373,12 +2374,13 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
 
 
 async def _summarize_text(text: str) -> str:
+    from lumen import streaming as lumen_streaming
     from lumen import routes as lumen_routes
     """Updated chat memory: Gemini flash-lite, then the Munito head; empty means failure."""
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     budget = bot.HISTORY_SUMMARY_BUDGET_SEC
-    remaining = bot._msg_remaining_sec()
+    remaining = lumen_streaming._msg_remaining_sec()
     if remaining is not None:
         budget = max(0.1, min(budget, remaining))
     deadline = time.monotonic() + budget

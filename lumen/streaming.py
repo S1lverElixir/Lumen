@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import contextvars
 import logging
 import re
+import secrets
 import time
 from typing import Any
 import aiohttp
@@ -236,7 +238,7 @@ def _stream_deadline(overall_start_ts: float, now_piece: float) -> float:
 
     deadline = min(overall_start_ts + bot.STREAM_ROUTE_MAX_SEC,
                    now_piece + bot.STREAM_ROUTE_STALL_GRACE_SEC)
-    message_left = bot._msg_remaining_sec()
+    message_left = _msg_remaining_sec()
     if message_left is not None:
         deadline = min(deadline, now_piece + message_left)
     return deadline
@@ -389,7 +391,7 @@ def _stop_button_markup(chat_id: int):
     import bot
     if not getattr(bot, "STOP_BUTTON_ENABLED", False):
         return None
-    token = bot._stream_stop_token(chat_id)
+    token = _stream_stop_token(chat_id)
     callback = f"stop:{chat_id}:{token}" if token else f"stop:{chat_id}"
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=lumen_chat_state._t(chat_id, "stop_button"), callback_data=callback),
@@ -420,7 +422,7 @@ async def _run_streaming_reply(
     import bot
     state = lumen_chat_state.get_state(chat_id)
     # The stop flag lives on the chat: /stop sets it, and the loop reads it on every chunk.
-    bot._begin_stream_stop_scope(
+    _begin_stream_stop_scope(
         chat_id, getattr(getattr(message, "from_user", None), "id", None), stream=True)
     # Initialize BEFORE try: an early return (the placeholder was not sent) must see
     # these names in finally.
@@ -678,7 +680,7 @@ async def _run_streaming_reply(
                 await paint_task
             paint_task = None
         while True:
-            if bot._stream_stop_requested(chat_id):
+            if _stream_stop_requested(chat_id):
                 raise _StoppedByUser()
             if read_task is None:
                 read_task = asyncio.ensure_future(iterator.__anext__())
@@ -693,7 +695,7 @@ async def _run_streaming_reply(
                 wait_left = max(0.0, next_paint_ts - time.monotonic())
             done, _pending = await asyncio.wait({read_task}, timeout=wait_left)
             if read_task not in done:
-                if bot._stream_stop_requested(chat_id):
+                if _stream_stop_requested(chat_id):
                     raise _StoppedByUser()
                 if first_piece_ts is None:
                     # Wait for the first letter: the route deadline does not cut it off (that is
@@ -717,7 +719,7 @@ async def _run_streaming_reply(
                 continue
             # Second stop check: the generator could set the flag between yields,
             # and the chunk arriving immediately after must be discarded, not shown.
-            if bot._stream_stop_requested(chat_id):
+            if _stream_stop_requested(chat_id):
                 raise _StoppedByUser()
             now_piece = time.monotonic()
             # The overall route budget also applies to streaming, but a live stream is not cut by
@@ -971,11 +973,11 @@ async def _run_streaming_reply(
             for step_len in _typing_catchup_steps(remaining_len, typing_speed, bot.STREAM_TYPING_TICK_SEC, max_ticks):
                 if deadline is not None and time.monotonic() >= deadline:
                     break
-                if bot._stream_stop_requested(chat_id):
+                if _stream_stop_requested(chat_id):
                     # /stop during completion: stop appending and the flag
                     # consume it; otherwise it leaks into the next update
                     # (review 17.11.2026).
-                    bot._consume_stream_stop(chat_id)
+                    _consume_stream_stop(chat_id)
                     raise _StoppedByUser()
                 await bot._typing_sleep(bot.STREAM_TYPING_TICK_SEC)
                 # The remainder is rendered by the same painter: the same coalescing, partial-safe
@@ -1058,7 +1060,7 @@ async def _run_streaming_reply(
         # an intentional stop does not trigger; “continue” works through interrupted.
         state["interrupted"] = True
         state["stopped_by_user"] = True
-        bot._consume_stream_stop(chat_id)
+        _consume_stream_stop(chat_id)
         lumen_chat_state.mark_state_dirty(chat_id)
         if sent_messages:
             with contextlib.suppress(Exception):
@@ -1187,8 +1189,8 @@ async def _run_streaming_reply(
         raise
     finally:
         if not keep_placeholder_live:
-            bot._consume_stream_stop(chat_id)
-        bot._end_stream_stop_scope(chat_id)
+            _consume_stream_stop(chat_id)
+        _end_stream_stop_scope(chat_id)
         # First stop everyone who can still edit the bubble. Button cleanup must
         # be the last Telegram edit, otherwise a late frame would restore it (review
         # 24.11.2026: reproduced with a controlled Telegram double).
@@ -1279,3 +1281,99 @@ async def _try_munito_streaming(chat_id: int, user_text: str, message: Message, 
     # The generator goes through bot.: tests replace bot._munito_stream_pieces with a fake.
     piece_agen = bot._munito_stream_pieces(model_id, messages, deadline=deadline, effort=effort)
     return await _run_streaming_reply(chat_id, user_text, message, provider="munito", model_id=model_id, piece_agen=piece_agen, deadline=deadline, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta)
+
+# ── Stream-stop flags and per-update deadline (B2.3 from bot.py).
+# Overall message deadline: every stage takes min(its timeout, remaining time), or
+# lock + search + route + summary together took up to two minutes (audit 27.10.2026).
+_MSG_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("msg_deadline", default=None)
+
+# One update = one daily-limit charge. The second and third route passes
+# (retry after [[SEARCH]], a freshness retry, auto-continuation) — this is the same
+# a response to the person, not a new one: without the flag, 30 messages were consumed in 15 (audit 16.11.2026).
+_ANSWER_COUNTED: contextvars.ContextVar[bool] = contextvars.ContextVar("answer_counted", default=False)
+
+# Stopping an answer (audit 16.11.2026): /stop sets the flag; the stream loop exits at
+# next chunk; partial text stays on screen and is saved to history. One
+# active stream per chat; the user is the question's author, and refusal is silent.
+_STREAM_STOPS: dict[int, dict[str, object]] = {}
+
+
+def _begin_stream_stop_scope(chat_id: int, user_id: int | None, *, stream: bool = False) -> None:
+    """Scope with depth: the outer one covers the entire update (so /stop works
+    during the search phase too), the inner one covers streaming. The flag survives a nested scope."""
+    entry = _STREAM_STOPS.get(chat_id)
+    if entry is None:
+        entry = {"event": asyncio.Event(), "user_id": user_id, "depth": 0,
+                 "token": secrets.token_hex(4)}
+        _STREAM_STOPS[chat_id] = entry
+    if user_id is not None and entry.get("user_id") is None:
+        entry["user_id"] = user_id
+    depth = int(entry.get("depth") or 0)
+    # The queue may open the external area of the next message before completion
+    # the current one. Change the token only when entering a new stream, so the button
+    # of the previous answer did not clear the next one (review 24.11.2026).
+    if stream and depth == 1:
+        entry["token"] = secrets.token_hex(4)
+        entry["user_id"] = user_id
+    entry["depth"] = depth + 1
+
+
+def _end_stream_stop_scope(chat_id: int) -> None:
+    entry = _STREAM_STOPS.get(chat_id)
+    if not entry:
+        return
+    entry["depth"] = int(entry.get("depth") or 0) - 1
+    if entry["depth"] <= 0:
+        _STREAM_STOPS.pop(chat_id, None)
+
+
+def _stream_stop_token(chat_id: int) -> str | None:
+    entry = _STREAM_STOPS.get(chat_id)
+    return str(entry.get("token")) if entry and entry.get("token") else None
+
+
+def _stream_stop_requested(chat_id: int) -> bool:
+    entry = _STREAM_STOPS.get(chat_id)
+    event = entry.get("event") if entry else None
+    return bool(event is not None and event.is_set())
+
+
+def _consume_stream_stop(chat_id: int) -> None:
+    """Stop completed: the flag and author are reset, otherwise the next queued update in the same chat silently turns off (second audit pass 16.11.2026)."""
+    entry = _STREAM_STOPS.get(chat_id)
+    if not entry:
+        return
+    event = entry.get("event")
+    if event is not None:
+        event.clear()
+    entry["user_id"] = None
+
+
+def _request_stream_stop(chat_id: int, user_id: int | None = None, *, token: str | None = None) -> bool:
+    """True means the flag is set. Another person in a group cannot stop the answer. The token protects against a late press of a button from a previous answer."""
+    entry = _STREAM_STOPS.get(chat_id)
+    if not entry:
+        return False
+    if token is not None and entry.get("token") != token:
+        return False
+    owner = entry.get("user_id")
+    if owner is not None and user_id is not None and user_id != owner and user_id != lumen_config.OWNER_ID:
+        return False
+    event = entry.get("event")
+    if event is None or event.is_set():
+        return False
+    event.set()
+    return True
+
+
+def _msg_remaining_sec() -> float | None:
+    """Time remaining before the message ceiling; None means processing outside handle_message."""
+    deadline = _MSG_DEADLINE.get()
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+def _deadline_within_message(seconds: float) -> float:
+    """Stage deadline that does not exceed the message's overall cap."""
+    now = time.monotonic()
+    remaining = _msg_remaining_sec()
+    return now + seconds if remaining is None else now + min(seconds, remaining)

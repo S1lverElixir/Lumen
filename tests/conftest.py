@@ -119,6 +119,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import streaming as lumen_streaming
 from lumen import transport_calls as lumen_transport_calls
 from lumen import commands as lumen_commands
 
@@ -184,7 +185,7 @@ def _bot_global_state_guard():
     # update_id from another file, and a forgotten aiohttp session emits Unclosed
     # client session for the entire suite (review 17.11.2026).
     import lumen.admin as _admin_module
-    stream_stops_snapshot = dict(_bot_module._STREAM_STOPS)
+    stream_stops_snapshot = dict(lumen_streaming._STREAM_STOPS)
     lock_waiters_snapshot = dict(_bot_module._chat_lock_waiters)
     bg_waiters_snapshot = dict(_bot_module._chat_lock_background_waiters)
     chat_locks_snapshot = dict(_bot_module._chat_locks)
@@ -292,8 +293,8 @@ def _bot_global_state_guard():
     _quotas_module._pending_image_neurons = pending_image_snapshot
     lumen_transport_calls._tg_proxy_breaker.__dict__.clear()
     lumen_transport_calls._tg_proxy_breaker.__dict__.update(breaker_snapshot)
-    _bot_module._STREAM_STOPS.clear()
-    _bot_module._STREAM_STOPS.update(stream_stops_snapshot)
+    lumen_streaming._STREAM_STOPS.clear()
+    lumen_streaming._STREAM_STOPS.update(stream_stops_snapshot)
     _bot_module._chat_lock_waiters.clear()
     _bot_module._chat_lock_waiters.update(lock_waiters_snapshot)
     _bot_module._chat_lock_background_waiters.clear()

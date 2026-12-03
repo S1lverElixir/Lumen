@@ -1940,11 +1940,11 @@ def test_stream_extension_never_exceeds_the_message_budget():
     from lumen.streaming import _stream_deadline
 
     now = time.monotonic()
-    token = bot._MSG_DEADLINE.set(now + 3.0)
+    token = lumen_streaming._MSG_DEADLINE.set(now + 3.0)
     try:
         assert _stream_deadline(now - 1.0, now) <= now + 3.05
     finally:
-        bot._MSG_DEADLINE.reset(token)
+        lumen_streaming._MSG_DEADLINE.reset(token)
     # Outside handle_message there is no ceiling: extending a long answer works as before.
     assert _stream_deadline(now - 1.0, now) == now + bot.STREAM_ROUTE_STALL_GRACE_SEC
 
@@ -1958,7 +1958,7 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer():
 
     async def pieces():
         yield "Первый кусок текста. "
-        bot._request_stream_stop(chat_id)
+        lumen_streaming._request_stream_stop(chat_id)
         yield "этот кусок не должен попасть в ответ"
 
     try:
@@ -1973,10 +1973,10 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer():
         assert lumen_chat_state.chat_state[chat_id]["interrupted"] is True
         assert lumen_chat_state.chat_state[chat_id].get("stopped_by_user") is True
         assert lumen_chat_state.chat_state[chat_id].get("stream_interrupted") is None
-        assert bot._STREAM_STOPS.get(chat_id) is None
+        assert lumen_streaming._STREAM_STOPS.get(chat_id) is None
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
-        bot._STREAM_STOPS.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
 def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
@@ -1985,7 +1985,7 @@ def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
 
     async def pieces():
         yield "I am Gemini"
-        bot._request_stream_stop(chat_id)
+        lumen_streaming._request_stream_stop(chat_id)
         yield " and this must not be shown"
 
     try:
@@ -2000,7 +2000,7 @@ def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
         assert "[identity-leak] Detected and blocked an identity leak" in caplog.text
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
-        bot._STREAM_STOPS.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
 def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
@@ -2016,7 +2016,7 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
 
     async def pieces():
         yield raw
-        bot._request_stream_stop(chat_id)
+        lumen_streaming._request_stream_stop(chat_id)
         yield "ignored"
 
     try:
@@ -2032,7 +2032,7 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
         assert lumen_chat_state._t(chat_id, "stream_note_stopped").strip() in shown
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
-        bot._STREAM_STOPS.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
 def test_stop_command_is_silent_without_an_active_stream():
@@ -2169,38 +2169,38 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
 def test_stop_permissions_and_idempotency():
     # Audit 16.11.2026: another person in a group cannot stop the response; a repeated
     # /stop does nothing; remove the area without leaking it into the next answer.
-    bot._STREAM_STOPS.clear()
-    bot._begin_stream_stop_scope(424242, 100)
+    lumen_streaming._STREAM_STOPS.clear()
+    lumen_streaming._begin_stream_stop_scope(424242, 100)
     try:
-        assert bot._request_stream_stop(424242, 999) is False
-        assert bot._stream_stop_requested(424242) is False
-        assert bot._request_stream_stop(424242, 100) is True
-        assert bot._stream_stop_requested(424242) is True
-        assert bot._request_stream_stop(424242, 100) is False
+        assert lumen_streaming._request_stream_stop(424242, 999) is False
+        assert lumen_streaming._stream_stop_requested(424242) is False
+        assert lumen_streaming._request_stream_stop(424242, 100) is True
+        assert lumen_streaming._stream_stop_requested(424242) is True
+        assert lumen_streaming._request_stream_stop(424242, 100) is False
         # A nested scope (stream) does not release the outer one or lose the flag.
-        bot._begin_stream_stop_scope(424242, 100)
-        bot._end_stream_stop_scope(424242)
-        assert bot._stream_stop_requested(424242) is True
+        lumen_streaming._begin_stream_stop_scope(424242, 100)
+        lumen_streaming._end_stream_stop_scope(424242)
+        assert lumen_streaming._stream_stop_requested(424242) is True
     finally:
-        bot._end_stream_stop_scope(424242)
-    assert bot._STREAM_STOPS.get(424242) is None
+        lumen_streaming._end_stream_stop_scope(424242)
+    assert lumen_streaming._STREAM_STOPS.get(424242) is None
 
 
 def test_stop_flag_is_consumed_and_does_not_kill_the_next_queued_question():
     # Second audit pass 16.11.2026: a per-chat flag survived the update, and the second
     # question waiting for the lock dies at the very first stream check.
-    bot._STREAM_STOPS.clear()
-    bot._begin_stream_stop_scope(515151, 100)
-    bot._begin_stream_stop_scope(515151, 200)
+    lumen_streaming._STREAM_STOPS.clear()
+    lumen_streaming._begin_stream_stop_scope(515151, 100)
+    lumen_streaming._begin_stream_stop_scope(515151, 200)
     try:
-        assert bot._request_stream_stop(515151, 100) is True
-        bot._consume_stream_stop(515151)
-        assert bot._stream_stop_requested(515151) is False
-        assert bot._request_stream_stop(515151, 200) is True
+        assert lumen_streaming._request_stream_stop(515151, 100) is True
+        lumen_streaming._consume_stream_stop(515151)
+        assert lumen_streaming._stream_stop_requested(515151) is False
+        assert lumen_streaming._request_stream_stop(515151, 200) is True
     finally:
-        bot._end_stream_stop_scope(515151)
-        bot._end_stream_stop_scope(515151)
-    assert bot._STREAM_STOPS.get(515151) is None
+        lumen_streaming._end_stream_stop_scope(515151)
+        lumen_streaming._end_stream_stop_scope(515151)
+    assert lumen_streaming._STREAM_STOPS.get(515151) is None
 
 
 def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
@@ -2358,7 +2358,7 @@ def test_hard_cancel_keeps_the_partial_stream_turn():
         assert lumen_chat_state.chat_state[chat_id]["stream_interrupted"] is True
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
-        bot._STREAM_STOPS.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
 def test_stop_control_moves_below_each_continuation(monkeypatch):
@@ -2464,7 +2464,7 @@ def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
             events.append("status_stop")
 
     async def stop_before_first_piece():
-        assert bot._request_stream_stop(chat_id, 77)
+        assert lumen_streaming._request_stream_stop(chat_id, 77)
         yield "Привет"
 
     placeholder = _Placeholder()
@@ -2539,35 +2539,35 @@ def test_private_stop_keyboard_uses_prelock_stop_command(monkeypatch):
 
 
 def test_stop_token_rotates_for_next_queued_stream():
-    bot._STREAM_STOPS.clear()
-    bot._begin_stream_stop_scope(77, 5)
-    outer_token = bot._stream_stop_token(77)
-    bot._begin_stream_stop_scope(77, 5, stream=True)
-    first_token = bot._stream_stop_token(77)
-    bot._begin_stream_stop_scope(77, 5)  # the next request is already waiting for the lock
-    assert bot._stream_stop_token(77) == first_token
-    bot._end_stream_stop_scope(77)
-    bot._end_stream_stop_scope(77)
-    bot._begin_stream_stop_scope(77, 5, stream=True)
-    second_token = bot._stream_stop_token(77)
+    lumen_streaming._STREAM_STOPS.clear()
+    lumen_streaming._begin_stream_stop_scope(77, 5)
+    outer_token = lumen_streaming._stream_stop_token(77)
+    lumen_streaming._begin_stream_stop_scope(77, 5, stream=True)
+    first_token = lumen_streaming._stream_stop_token(77)
+    lumen_streaming._begin_stream_stop_scope(77, 5)  # the next request is already waiting for the lock
+    assert lumen_streaming._stream_stop_token(77) == first_token
+    lumen_streaming._end_stream_stop_scope(77)
+    lumen_streaming._end_stream_stop_scope(77)
+    lumen_streaming._begin_stream_stop_scope(77, 5, stream=True)
+    second_token = lumen_streaming._stream_stop_token(77)
     try:
         assert outer_token and first_token and second_token
         assert first_token != outer_token
         assert second_token not in (outer_token, first_token)
     finally:
-        bot._end_stream_stop_scope(77)
-        bot._end_stream_stop_scope(77)
-        bot._STREAM_STOPS.clear()
+        lumen_streaming._end_stream_stop_scope(77)
+        lumen_streaming._end_stream_stop_scope(77)
+        lumen_streaming._STREAM_STOPS.clear()
 
 
 def test_stop_callback_rejects_stale_button_token(monkeypatch):
     from types import SimpleNamespace
     from lumen import commands as lumen_commands
 
-    bot._STREAM_STOPS.clear()
+    lumen_streaming._STREAM_STOPS.clear()
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    bot._begin_stream_stop_scope(77, 5)
-    token = bot._stream_stop_token(77)
+    lumen_streaming._begin_stream_stop_scope(77, 5)
+    token = lumen_streaming._stream_stop_token(77)
 
     async def answer(*args, **kwargs):
         pass
@@ -2578,48 +2578,48 @@ def test_stop_callback_rejects_stale_button_token(monkeypatch):
     )
     try:
         asyncio.run(lumen_commands.handle_stop_callback(stale))
-        assert bot._stream_stop_requested(77) is False
+        assert lumen_streaming._stream_stop_requested(77) is False
         legacy = SimpleNamespace(
             data="stop:77", from_user=SimpleNamespace(id=5),
             message=SimpleNamespace(chat=SimpleNamespace(id=77)), answer=answer,
         )
         asyncio.run(lumen_commands.handle_stop_callback(legacy))
-        assert bot._stream_stop_requested(77) is False
+        assert lumen_streaming._stream_stop_requested(77) is False
         fresh = SimpleNamespace(
             data=f"stop:77:{token}", from_user=SimpleNamespace(id=5),
             message=SimpleNamespace(chat=SimpleNamespace(id=77)), answer=answer,
         )
         asyncio.run(lumen_commands.handle_stop_callback(fresh))
-        assert bot._stream_stop_requested(77) is True
+        assert lumen_streaming._stream_stop_requested(77) is True
     finally:
-        bot._end_stream_stop_scope(77)
-        bot._STREAM_STOPS.clear()
+        lumen_streaming._end_stream_stop_scope(77)
+        lumen_streaming._STREAM_STOPS.clear()
 
 
 def test_stop_callback_stops_only_for_the_author(monkeypatch):
     from types import SimpleNamespace
     from lumen import commands as lumen_commands
 
-    bot._STREAM_STOPS.clear()
+    lumen_streaming._STREAM_STOPS.clear()
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     answered = []
 
     async def answer(*args, **kwargs):
         answered.append(True)
 
-    bot._begin_stream_stop_scope(77, 5)
-    token = bot._stream_stop_token(77)
+    lumen_streaming._begin_stream_stop_scope(77, 5)
+    token = lumen_streaming._stream_stop_token(77)
     q = SimpleNamespace(
         data=f"stop:77:{token}", from_user=SimpleNamespace(id=5),
         message=SimpleNamespace(chat=SimpleNamespace(id=77)), answer=answer,
     )
     try:
         asyncio.run(lumen_commands.handle_stop_callback(q))
-        assert bot._stream_stop_requested(77) is True
+        assert lumen_streaming._stream_stop_requested(77) is True
         assert answered
     finally:
-        bot._end_stream_stop_scope(77)
-        bot._STREAM_STOPS.clear()
+        lumen_streaming._end_stream_stop_scope(77)
+        lumen_streaming._STREAM_STOPS.clear()
 
 
 def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):

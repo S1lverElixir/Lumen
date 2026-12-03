@@ -80,6 +80,7 @@ async def run_search_turn(
 
     Graceful degradation is an invariant: any failure returns what was gathered
     with failed=True, and the call never causes the answer to the user to fail."""
+    from lumen import streaming as lumen_streaming
     import bot
 
     result = AgentTurnResult()
@@ -97,7 +98,7 @@ async def run_search_turn(
     config = None
     searches_left = max_searches
     while result.steps < _MAX_STEPS and searches_left > 0:
-        if bot._stream_stop_requested(chat_id):
+        if lumen_streaming._stream_stop_requested(chat_id):
             log.info("[agent-gemini] stopped by the user during the evidence phase")
             result.failed = True
             break
@@ -127,7 +128,7 @@ async def run_search_turn(
             result.failed = True
             break
         result.planning_ms += int((time.monotonic() - started) * 1000)
-        if bot._stream_stop_requested(chat_id):
+        if lumen_streaming._stream_stop_requested(chat_id):
             # Stop during planning must not launch an already obtained search.
             log.info("[agent-gemini] stopped by the user after planning")
             result.failed = True
@@ -170,7 +171,7 @@ async def run_search_turn(
                     await status.set_phase("progress_searching")
         budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
         step_budget = min(web_search_timeout_sec(), budget_left)
-        if bot._stream_stop_requested(chat_id):
+        if lumen_streaming._stream_stop_requested(chat_id):
             log.info("[agent-gemini] stopped by the user before search execution")
             result.failed = True
             break

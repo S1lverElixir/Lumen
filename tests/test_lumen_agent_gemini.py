@@ -9,6 +9,7 @@ from google.genai import types
 from lumen import agent_gemini as lumen_agent_gemini
 from lumen.agent import WEB_SEARCH_TOOL
 from lumen.search import format_snippets_for_prompt, web_search_max_results
+from lumen import streaming as lumen_streaming
 
 
 def _fake_client(replies, *, expected_model="gemini-3.8-flash"):
@@ -281,7 +282,7 @@ def test_gemini_stop_after_planning_skips_search(monkeypatch):
     monkeypatch.setattr(bot, "client", SimpleNamespace(
         aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))))
     monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
-    monkeypatch.setattr(bot, "_stream_stop_requested", lambda chat_id: stopped["now"])
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
     calls: list[str] = []
 
     async def fetch(text, **kwargs):
@@ -338,7 +339,7 @@ def test_gemini_status_preamble_and_user_stop(monkeypatch):
     monkeypatch.setattr(bot, "client", client)
     monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
     stopped = {"now": False}
-    monkeypatch.setattr(bot, "_stream_stop_requested", lambda chat_id: stopped["now"])
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
 
     class _Status:
         def __init__(self):

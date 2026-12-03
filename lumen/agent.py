@@ -402,6 +402,7 @@ async def run_search_turn(
     call is forbidden. max_searches limits the NUMBER OF SEARCHES: parallel
     tool_calls in one step each count as a query; otherwise one step became three
     network calls."""
+    from lumen import streaming as lumen_streaming
     import bot
     result = AgentTurnResult()
     if max_searches <= 0:
@@ -424,7 +425,7 @@ async def run_search_turn(
     from lumen.read_page import _read_pages_available, page_url_allowed_for_turn
     pages_left = _read_pages_per_turn() if _read_pages_available() else 0
     while result.steps < _MAX_STEPS and (searches_left > 0 or pages_left > 0):
-        if bot._stream_stop_requested(chat_id):
+        if lumen_streaming._stream_stop_requested(chat_id):
             # Stopped by the person: there is no point searching further, they do not need the answer.
             log.info("[agent] stopped by the user during the evidence phase")
             result.failed = True
@@ -438,7 +439,7 @@ async def run_search_turn(
         if message is None:
             result.failed = True
             break
-        if bot._stream_stop_requested(chat_id):
+        if lumen_streaming._stream_stop_requested(chat_id):
             # Stop during planning is already too late for the next iteration, but
             # the received tool_calls had not been executed yet (RG-01, audit 26.11.2026).
             log.info("[agent] stopped by the user after planning")
@@ -528,7 +529,7 @@ async def run_search_turn(
         budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
         step_budget = min(web_search_timeout_sec(), budget_left)
         fresh = [(call, query) for call, query in planned_search if _norm_query(query) not in by_query]
-        if bot._stream_stop_requested(chat_id):
+        if lumen_streaming._stream_stop_requested(chat_id):
             log.info("[agent] stopped by the user before search execution")
             result.failed = True
             break
@@ -555,7 +556,7 @@ async def run_search_turn(
         # does not crash the turn — the model receives a “no text” mark.
         read_results: dict[str, str | None] = {}
         for call, url in planned_read:
-            if bot._stream_stop_requested(chat_id):
+            if lumen_streaming._stream_stop_requested(chat_id):
                 log.info("[agent] stopped by the user before page read")
                 result.failed = True
                 break
