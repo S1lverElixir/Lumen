@@ -9,7 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from lumen.media import _media_file_id_and_mime
-from lumen.lumen_message_parse import _mime_matches_media_category
+from lumen.message_parse import _mime_matches_media_category
 
 # Per-chat memory cap: background and requests together. 200 is roughly a day of live
 # group chat; at 201, old messages move into the summary while the latest 150 remain verbatim.
@@ -35,7 +35,7 @@ PHOTO_CONTEXT_MAX_REFERENCED = _env_positive("PHOTO_CONTEXT_MAX_REFERENCED", 4)
 def photo_context_limit(user_text: str) -> int:
     """How many past photos to attach to the turn: an explicit reference to a photo/video/sticker
     (\"those photos\", \"the first one\") allows more; an ordinary reply uses the base number."""
-    from lumen.lumen_message_parse import _looks_like_media_reference
+    from lumen.message_parse import _looks_like_media_reference
     try:
         if _looks_like_media_reference(user_text or ""):
             return max(PHOTO_CONTEXT_MAX, PHOTO_CONTEXT_MAX_REFERENCED)

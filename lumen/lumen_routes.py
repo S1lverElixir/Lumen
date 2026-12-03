@@ -21,7 +21,7 @@ from lumen.errors import _is_empty_like
 from lumen.formatting import _split_text_chunks, _strip_provider_artifacts
 from lumen.lang import DEFAULT_LANG
 from lumen.media import _is_gemini_supported_mime
-from lumen.lumen_message_parse import _clean_history_entry, _history_user_text
+from lumen.message_parse import _clean_history_entry, _history_user_text
 from lumen import memory as lumen_memory
 from lumen.lumen_model_speed import (
     speed_key as _model_speed_key,
