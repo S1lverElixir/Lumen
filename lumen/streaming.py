@@ -48,7 +48,7 @@ from lumen.security import (
     _polish_answer,
     _polished_prefix_len,
 )
-from lumen.lumen_typing_pace import (
+from lumen.typing_pace import (
     speed_key as _typing_speed_key,
     record_observed_speed as _record_typing_speed,
     catchup_reveal_steps as _typing_catchup_steps,

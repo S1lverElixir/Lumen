@@ -3003,7 +3003,7 @@ def _r14_guard_probe_containers():
     import lumen.model_speed as lms
     import lumen.search as ls
     import lumen.tiktok as lt
-    import lumen.lumen_typing_pace as pace
+    import lumen.typing_pace as pace
 
     return [
         (pace._edit_gate_ts, 424242),
