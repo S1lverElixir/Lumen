@@ -452,7 +452,7 @@ def test_extract_gemini_answer_failed_retry_goes_to_next_model(retry_outcome):
 def test_run_route_reorders_slow_head_down(monkeypatch):
     # Integrate reorder into _run_route: a model with a measured 100s
     # ask is already called with a reordered chain.
-    from lumen import lumen_model_speed as lumen_model_speed
+    from lumen import model_speed as lumen_model_speed
 
     seen = []
 
@@ -1936,7 +1936,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
     # from one provider are not merged into one call (audit 27.10.2026: merging
     # moved the fallback ahead of an independent provider and consumed its
     # budget.
-    from lumen import lumen_model_speed as lumen_model_speed
+    from lumen import model_speed as lumen_model_speed
     calls = []
 
     async def fake_ask_munito(cid, prompt, model_chain, deadline=None, **kwargs):

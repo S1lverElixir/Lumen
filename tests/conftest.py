@@ -188,7 +188,7 @@ def _bot_global_state_guard():
     # Круг 14 (панель test-infra, F5): окна правок печати, EMA скорости, флаги публикации замен,
     # счётчики поиска, кэш трек-метаданных и мемо переводов живут вне chat_state и переходили в
     # следующий тест (review 30.11.2026).
-    import lumen.lumen_model_speed as _speed_module
+    import lumen.model_speed as _speed_module
     import lumen.lumen_search as _search_module
     import lumen.lumen_tiktok as _tiktok_module
     pace_gate_ts_snapshot = dict(_pace_module._edit_gate_ts)
