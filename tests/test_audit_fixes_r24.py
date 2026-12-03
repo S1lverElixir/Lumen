@@ -381,7 +381,7 @@ def test_legacy_history_matches_what_context_readers_expect():
     # читатели контекста берут только content; часть {"data": base64} не показывал
     # никто, но нормализатор клал её в тело реплики и в бэкап.
     import lumen.lumen_chat_state as cs
-    import lumen_memory as mem
+    import lumen.lumen_memory as mem
 
     text_only = cs._normalize_legacy_history([{"role": "user", "text": "привет"}])
     assert text_only[0].get("content") == "привет", text_only

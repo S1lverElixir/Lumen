@@ -24,7 +24,7 @@ from lumen.lumen_errors import _error_status, _is_empty_like
 from lumen.lumen_formatting import _md_to_html, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
 from lumen.lumen_lang import t as _lang_t
 from lumen_message_parse import _history_user_text
-import lumen_memory
+from lumen import lumen_memory as lumen_memory
 from lumen_model_speed import (
     speed_key as _model_speed_key,
     record_response as _record_model_latency,

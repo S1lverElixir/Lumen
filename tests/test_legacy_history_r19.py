@@ -3,7 +3,7 @@
 import bot
 import lumen.lumen_admin as la
 import lumen.lumen_chat_state as lcs
-import lumen_memory as lm
+import lumen.lumen_memory as lm
 import lumen_message_core as lmc
 import lumen_state_storage as lss
 
