@@ -2714,7 +2714,7 @@ def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, mon
     # Круг 13 (панель message-core): _error_text и _error_status читали str() и свойства
     # исключения провайдера без обёртки, а стоят в except-хвосте до сервисного ответа.
     from unittest.mock import AsyncMock
-    import lumen_errors as le
+    import lumen.lumen_errors as le
 
     class Hostile(Exception):
         def __str__(self):
@@ -3180,7 +3180,7 @@ def test_draw_filler_words_cannot_blow_up_the_regexes():
 
 
 def test_error_status_skips_a_non_http_close_code():
-    import lumen_errors as le
+    import lumen.lumen_errors as le
     # Круг 15 (панель errors): genai кладёт в .status close-код websocket (1008), а HTTP-код
     # держит в .code — прежний первый встречный int давал 1008 и терял rate_limit.
     class GenaiLike(Exception):
