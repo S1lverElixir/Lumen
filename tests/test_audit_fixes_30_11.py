@@ -30,6 +30,7 @@ from lumen import commands as lumen_commands
 from lumen import routes as lumen_routes
 from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -817,10 +818,10 @@ def test_tg_call_timeouts_and_disconnects_trip_the_breaker(monkeypatch):
     async def fake_notify(text, **kwargs):
         notified.append(text)
 
-    monkeypatch.setattr(bot, "_TELEGRAM_PROXY_CANDIDATES", [])
+    monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", [])
     monkeypatch.setattr(bot, "_notify_owner", fake_notify)
     breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=2)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", breaker)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", breaker)
 
     async def timeout_send(**kwargs):
         raise asyncio.TimeoutError("silent proxy")
@@ -962,8 +963,8 @@ def test_clean_draw_answer_strips_preamble_but_keeps_the_subject():
 def _r6_breaker(monkeypatch, mode: str) -> tuple[object, list]:
     """Свежий автомат + прокси-сеи, которые падают по заказу (review 30.11.2026)."""
     breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=1)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", breaker)
-    monkeypatch.setattr(bot, "_TELEGRAM_PROXY_CANDIDATES", [])
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", breaker)
+    monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", [])
     notified: list = []
 
     async def rot():
@@ -1313,9 +1314,9 @@ def test_secret_masking_threshold_is_the_registered_boundary(monkeypatch):
     monkeypatch.delenv("LUMEN_PROXY_SECRET", raising=False)
     short = "s" * (lumen_config._MIN_SECRET_LEN - 1)
     exact = "s" * lumen_config._MIN_SECRET_LEN
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", short, raising=False)
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", short, raising=False)
     assert short not in bot._current_log_secrets()
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", exact, raising=False)
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", exact, raising=False)
     assert exact in bot._current_log_secrets()
 
 
@@ -1528,7 +1529,7 @@ def _r8_transport_env(monkeypatch, reasons):
         reasons.append(reason)
 
     monkeypatch.setattr(bot, "_handle_proxy_failure", fake_handler)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", _R8Breaker())
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", _R8Breaker())
     return reasons
 
 
@@ -1588,7 +1589,7 @@ def test_tg_call_status_inside_network_error_text_does_not_reset_the_breaker(mon
     from aiogram.exceptions import TelegramNetworkError
 
     reasons = _r8_transport_env(monkeypatch, [])
-    breaker = bot._tg_proxy_breaker
+    breaker = lumen_transport_calls._tg_proxy_breaker
     attempts = []
 
     async def method(**kwargs):
@@ -1628,7 +1629,7 @@ def test_tg_call_cancelled_inside_proxy_failure_keeps_the_unknown_marks(monkeypa
         raise asyncio.CancelledError
 
     monkeypatch.setattr(bot, "_handle_proxy_failure", cancelling_handler)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", _R8Breaker())
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", _R8Breaker())
 
     async def timing_out(**kwargs):
         raise asyncio.TimeoutError
@@ -2086,7 +2087,7 @@ def test_relay_flattened_torn_response_is_still_an_unknown_outcome(monkeypatch):
     import aiohttp
 
     reasons = _r8_transport_env(monkeypatch, [])
-    breaker = bot._tg_proxy_breaker
+    breaker = lumen_transport_calls._tg_proxy_breaker
     attempts = []
     payload = aiohttp.ClientPayloadError("Response payload is not completed: <TransferEncodingError: 400>")
     flat = _r9_relay_flattened(payload)
@@ -2269,7 +2270,7 @@ def test_relay_flattened_reset_by_peer_stays_an_unknown_outcome(monkeypatch):
     import aiohttp
 
     reasons = _r8_transport_env(monkeypatch, [])
-    breaker = bot._tg_proxy_breaker
+    breaker = lumen_transport_calls._tg_proxy_breaker
     payload = aiohttp.ClientOSError(104, "Connection reset by peer")
     flat = _r9_relay_flattened(payload)
     # Классификация читала только wrapper, а в нём лишь имя класса: обрыв после заголовков
@@ -2408,7 +2409,7 @@ def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
     async def hostile():
         raise _Hostile()
 
-    monkeypatch.setattr(bot._tg_proxy_breaker, "down_until", 0.0)
+    monkeypatch.setattr(lumen_transport_calls._tg_proxy_breaker, "down_until", 0.0)
     result = asyncio.run(tx._tg_call(hostile, retries=0))
     assert result is None
     # Тот же классификатор retry_after обязан молча вернуть None, а не бросить.
@@ -2839,7 +2840,7 @@ def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
     snippet = (
         "import sys; sys.path.insert(0, r'{repo}');"
         "exec(open(r'{conf}', encoding='utf-8').read(), {{'__name__': 'probe'}});"
-        "import bot; import lumen.limits as lumen_limits; print('PROBE', bot.TELEGRAM_API_BASE_URL, lumen_limits.RICH_MESSAGES_ENABLED)"
+        "import bot; import lumen.limits as lumen_limits; import lumen.transport_calls as ltc; print('PROBE', ltc.TELEGRAM_API_BASE_URL, lumen_limits.RICH_MESSAGES_ENABLED)"
     ).format(repo=repo, conf=os.path.join(repo, "tests", "conftest.py"))
     res = subprocess.run(
         [sys.executable, "-c", snippet], cwd=str(tmp_path),
@@ -3408,7 +3409,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
 
     st = {"posts": 0}
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
         return None
@@ -3517,7 +3518,7 @@ def test_tg_call_survives_str_raising_base_exception(monkeypatch):
 
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(bot, "_handle_proxy_failure", fake_handler)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     class BadStr(Exception):
         def __str__(self):
@@ -3545,7 +3546,7 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
 
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(bot, "_handle_proxy_failure", fake_handler)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     import aiohttp
 
@@ -3562,38 +3563,38 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
     # Первopричину в лог не печатаем намеренно (в .original aiogram может держать токен):
     # строка обязана содержать хотя бы имя класса wrapper'а, по которому узел опознаётся.
     assert "RuntimeError: RelayError" in caplog.text
-
-
-def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog):
-    # Круг 16 (критик 1): aiohttp вшивает сырые байты узла в текст ClientPayloadError, и фраза
-    # «message is not modified» из хвоста _tg_call превращала unknown в definite None плюс обнуляла
-    # счётчик релея: слот возвращался, а принятое узлом медиа могло уйти повторно (R4-03).
-    import aiohttp
-
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
-
-    async def notify(*a, **k):
-        return None
-
-    async def no_rotate():
-        return False
-
-    monkeypatch.setattr(bot, "_notify_owner", notify)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
-
-    seen = []
-
-    async def method(**kwargs):
-        seen.append(kwargs)
-        err = RuntimeError("Relay torn response")
-        err.original = aiohttp.ClientPayloadError("Invalid chunk length b'message is not modified'")
-        raise err
-
-    res = asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
-    assert lumen_transport._tg_outcome_unknown(res) is True
-    assert br.consecutive_failures == 1
-    assert len(seen) == 1
+
+
+def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog):
+    # Круг 16 (критик 1): aiohttp вшивает сырые байты узла в текст ClientPayloadError, и фраза
+    # «message is not modified» из хвоста _tg_call превращала unknown в definite None плюс обнуляла
+    # счётчик релея: слот возвращался, а принятое узлом медиа могло уйти повторно (R4-03).
+    import aiohttp
+
+    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
+
+    async def notify(*a, **k):
+        return None
+
+    async def no_rotate():
+        return False
+
+    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+
+    seen = []
+
+    async def method(**kwargs):
+        seen.append(kwargs)
+        err = RuntimeError("Relay torn response")
+        err.original = aiohttp.ClientPayloadError("Invalid chunk length b'message is not modified'")
+        raise err
+
+    res = asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+    assert lumen_transport._tg_outcome_unknown(res) is True
+    assert br.consecutive_failures == 1
+    assert len(seen) == 1
     assert "[telegram] call failed" in caplog.text
 
 
@@ -3613,7 +3614,7 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
     monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
 
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
         return None
@@ -3695,7 +3696,7 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
     fake = "123456789:AA" + "Zq" * 15
     monkeypatch.setattr(lumen_config, "BOT_TOKEN", fake)
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
         return None
@@ -3860,7 +3861,7 @@ def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
     from aiogram.exceptions import TelegramServerError
 
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
     for _ in range(4):
         br.note_failure()
 
@@ -3882,7 +3883,7 @@ def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
     from aiogram.exceptions import TelegramBadRequest
 
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
     for _ in range(4):
         br.note_failure()
 

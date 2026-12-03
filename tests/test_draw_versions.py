@@ -21,6 +21,7 @@ from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _photo_message(mid=10):
@@ -218,7 +219,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
                 return SimpleNamespace(message_id=1)
 
         monkeypatch.setattr(bot, "bot", _DecodeFailingBot())
-        monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+        monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
             cooldown_sec=20.0, trip_threshold=5,
         ))
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")

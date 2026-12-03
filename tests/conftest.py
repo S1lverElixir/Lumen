@@ -119,6 +119,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import transport_calls as lumen_transport_calls
 from lumen import commands as lumen_commands
 
 
@@ -177,7 +178,7 @@ def _bot_global_state_guard():
     last_storage_write_snapshot = _chat_state_module._LAST_STORAGE_WRITE_TS
     image_semaphores_snapshot = dict(_commands_module._image_semaphores)
     pending_image_snapshot = _quotas_module._pending_image_neurons
-    breaker_snapshot = dict(_bot_module._tg_proxy_breaker.__dict__)
+    breaker_snapshot = dict(lumen_transport_calls._tg_proxy_breaker.__dict__)
     # Confirmed R7-12 leaks: stop flags and lock counters are visible to a third
     # to the test, chat locks are bound to a closed loop, webhook deduplication swallows
     # update_id from another file, and a forgotten aiohttp session emits Unclosed
@@ -289,8 +290,8 @@ def _bot_global_state_guard():
     _commands_module._image_semaphores.clear()
     _commands_module._image_semaphores.update(image_semaphores_snapshot)
     _quotas_module._pending_image_neurons = pending_image_snapshot
-    _bot_module._tg_proxy_breaker.__dict__.clear()
-    _bot_module._tg_proxy_breaker.__dict__.update(breaker_snapshot)
+    lumen_transport_calls._tg_proxy_breaker.__dict__.clear()
+    lumen_transport_calls._tg_proxy_breaker.__dict__.update(breaker_snapshot)
     _bot_module._STREAM_STOPS.clear()
     _bot_module._STREAM_STOPS.update(stream_stops_snapshot)
     _bot_module._chat_lock_waiters.clear()

@@ -36,6 +36,7 @@ from lumen import commands as lumen_commands
 from lumen import message_core as lumen_message_core
 from lumen import lang as lumen_lang
 from lumen import state_storage as lumen_state_storage
+from lumen import transport_calls as lumen_transport_calls
 
 
 def test_split_text_chunks_short_text_returns_single_chunk():
@@ -2434,13 +2435,13 @@ def test_media_relay_outage_logs_error_only_once(monkeypatch, caplog):
             raise asyncio.CancelledError
 
     monkeypatch.setattr(bot.asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(bot, "_media_base_url", "https://relay.example")
-    monkeypatch.setattr(bot, "_media_probe_failures", 0)
-    monkeypatch.setattr(bot, "_media_relay_outage_reported", False, raising=False)
-    monkeypatch.setattr(bot, "_probe_telegram_base", AsyncMock(return_value=False))
-    monkeypatch.setattr(bot, "_choose_telegram_media_base", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport_calls, "_media_base_url", "https://relay.example")
+    monkeypatch.setattr(lumen_transport_calls, "_media_probe_failures", 0)
+    monkeypatch.setattr(lumen_transport_calls, "_media_relay_outage_reported", False, raising=False)
+    monkeypatch.setattr(lumen_transport_calls, "_probe_telegram_base", AsyncMock(return_value=False))
+    monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", AsyncMock(return_value=None))
     with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(asyncio.CancelledError):
-        asyncio.run(bot._telegram_media_relay_watchdog())
+        asyncio.run(lumen_transport_calls._telegram_media_relay_watchdog())
     errors = [record for record in caplog.records if "No healthy media relay found" in record.message]
     assert len(errors) == 1
 
@@ -2470,20 +2471,20 @@ def test_media_relay_outage_error_resets_after_recovery(monkeypatch, caplog, rec
         return None
 
     monkeypatch.setattr(bot.asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(bot, "_media_base_url", "https://relay.example")
-    monkeypatch.setattr(bot, "_media_probe_failures", 0)
-    monkeypatch.setattr(bot, "_media_relay_outage_reported", False)
+    monkeypatch.setattr(lumen_transport_calls, "_media_base_url", "https://relay.example")
+    monkeypatch.setattr(lumen_transport_calls, "_media_probe_failures", 0)
+    monkeypatch.setattr(lumen_transport_calls, "_media_relay_outage_reported", False)
     initial_api = bot.TelegramAPIServer.from_base("https://relay.example")
     session = SimpleNamespace(api=initial_api)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(session=session))
-    monkeypatch.setattr(bot, "_probe_telegram_base", fake_probe)
-    monkeypatch.setattr(bot, "_choose_telegram_media_base", fake_choose)
+    monkeypatch.setattr(lumen_transport_calls, "_probe_telegram_base", fake_probe)
+    monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", fake_choose)
     with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(asyncio.CancelledError):
-        asyncio.run(bot._telegram_media_relay_watchdog())
+        asyncio.run(lumen_transport_calls._telegram_media_relay_watchdog())
     errors = [record for record in caplog.records if "No healthy media relay found" in record.message]
     assert len(errors) == 2
-    assert bot._media_base_url == ("https://relay2.example" if recovery == "switch" else "https://relay.example")
-    assert session.api == bot.TelegramAPIServer.from_base(bot._media_base_url)
+    assert lumen_transport_calls._media_base_url == ("https://relay2.example" if recovery == "switch" else "https://relay.example")
+    assert session.api == bot.TelegramAPIServer.from_base(lumen_transport_calls._media_base_url)
 
 
 def test_sentry_docs_state_cookies_are_disabled():
@@ -5128,7 +5129,7 @@ def test_group_forwarded_wake_word_does_not_trigger(rate_guard_setup, monkeypatc
 
 
 def test_log_queue_handler_masks_secrets_in_args_and_traceback(monkeypatch):
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "fake-proxy-secret-123", raising=False)
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "fake-proxy-secret-123", raising=False)
     try:
         raise RuntimeError("leak fake-proxy-secret-123")
     except RuntimeError:
@@ -5145,7 +5146,7 @@ def test_log_queue_handler_masks_secrets_in_args_and_traceback(monkeypatch):
 
 def test_secret_log_formatter_masks_message_before_queue(monkeypatch):
     formatter = bot._SecretLogFormatter("%(message)s")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "fake-formatter-secret-456", raising=False)
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "fake-formatter-secret-456", raising=False)
     record = logging.LogRecord(
         "bot", logging.INFO, "path", 1,
         "key is %s", ("fake-formatter-secret-456",), None,
@@ -5156,7 +5157,7 @@ def test_secret_log_formatter_masks_message_before_queue(monkeypatch):
 
 def test_current_log_secrets_reads_env_before_module_globals(monkeypatch):
     monkeypatch.delenv("LUMEN_PROXY_SECRET", raising=False)
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "", raising=False)
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "", raising=False)
     monkeypatch.setenv("LUMEN_PROXY_SECRET", "fake-env-only-secret-789")
     secrets = bot._current_log_secrets()
     assert "fake-env-only-secret-789" in secrets
@@ -8624,13 +8625,13 @@ def test_relay_probe_never_follows_redirects(monkeypatch):
         await web.TCPSite(runner_b, "127.0.0.1", 0).start()
         urls["target"] = f"http://127.0.0.1:{runner_b.addresses[0][1]}/"
         try:
-            return await bot._probe_telegram_base(
+            return await lumen_transport_calls._probe_telegram_base(
                 f"http://127.0.0.1:{runner_a.addresses[0][1]}", timeout_sec=5.0)
         finally:
             await runner_a.cleanup()
             await runner_b.cleanup()
 
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "sentinel-secret-value")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "sentinel-secret-value")
     ok = asyncio.run(scenario())
 
     assert ok is False, "редирект релея не считается здоровым узлом"

@@ -9,6 +9,8 @@ from lumen import router_config as lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
 from lumen import quotas as lumen_quotas
 from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport_calls
+from lumen import config as lumen_config
 
 
 def _tool_calls_message(*queries, content=""):
@@ -678,11 +680,10 @@ def _read_page_message(url: str) -> dict:
 def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
     # Audit 16.11.2026: page reading is a separate evidence channel. The URL must
     # appear in the person's message, while the read text goes into result.pages.
-    import bot
     from lumen import read_page as lumen_read_page
 
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
     reads = []
 
     async def fake_read(url, *, timeout=None):
@@ -703,11 +704,10 @@ def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
 
 def test_search_turn_refuses_a_page_url_the_model_invented(monkeypatch):
     # Provenance: a URL that appeared in neither the message nor the search results is not read.
-    import bot
     from lumen import read_page as lumen_read_page
 
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
     reads = []
 
     async def fake_read(url, *, timeout=None):

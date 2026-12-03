@@ -32,6 +32,7 @@ from tests.bot_test_helpers import (
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
@@ -1850,7 +1851,7 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_write_mp3_tags", fake_write_tags)
     monkeypatch.setattr(bot, "bot", _DecodeFailingAudioBot())
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     try:
@@ -2042,7 +2043,7 @@ def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
     monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
     monkeypatch.setattr(bot, "bot", _DecodeFailingVideoBot())
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     monkeypatch.setattr(lumen_tiktok_flow, "_send_tiktok_music", fake_music)

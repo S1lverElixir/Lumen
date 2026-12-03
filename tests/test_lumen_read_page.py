@@ -8,6 +8,8 @@ from lumen import read_page as lumen_read_page
 from lumen import log_context as lumen_log_context
 from lumen import transport_calls as lumen_transport
 from lumen import state_storage as lumen_state_storage
+from lumen import transport_calls as lumen_transport_calls
+from lumen import config as lumen_config
 
 
 def test_extract_text_drops_scripts_and_keeps_content():
@@ -122,11 +124,10 @@ def test_read_page_fetches_through_the_relay_with_the_secret(monkeypatch):
     # route with the secret stripped was not caught by the gate. The entire path is checked here:
     # proxy address, secret in the header, parsing and limit.
     import asyncio
-    import bot
 
     lumen_read_page.reset_read_page_counters_for_tests()
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
     seen = {}
 
     class _Resp:
@@ -165,11 +166,10 @@ def test_read_page_fetches_through_the_relay_with_the_secret(monkeypatch):
 
 def test_read_page_returns_none_on_a_relay_error(monkeypatch):
     import asyncio
-    import bot
 
     lumen_read_page.reset_read_page_counters_for_tests()
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
 
     class _Resp:
         status = 401
@@ -224,12 +224,11 @@ def test_extract_text_keeps_positions_when_lower_changes_length():
 def test_relay_stale_pauses_page_reading_and_self_heals(monkeypatch):
     # Prod 16.11.2026: an older proxy revision returns 401 for /read, while the bot already
     # offers the tool. After the first refusal — a half-hour pause, then retry.
-    import bot
 
     lumen_read_page.reset_read_page_counters_for_tests()
     lumen_read_page.reset_relay_state_for_tests()
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
     assert lumen_read_page._read_pages_available() is True
     lumen_read_page._note_relay_stale()
     assert lumen_read_page._read_pages_available() is False
@@ -327,12 +326,11 @@ class _ReadResponse:
 
 
 def _install_read_page_session(monkeypatch, get):
-    import bot
 
     lumen_read_page.reset_read_page_counters_for_tests()
     lumen_read_page.reset_relay_state_for_tests()
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
 
     class _Session:
         def get(self, *args, **kwargs):
@@ -472,12 +470,11 @@ def test_read_page_old_day_refund_cannot_touch_new_day(monkeypatch):
 def _relay_status_response(monkeypatch, status, host="relay-one.example"):
     """Помогатор: read_page идёт на фейковое соединение и получает только status."""
     import asyncio
-    import bot
 
     lumen_read_page.reset_read_page_counters_for_tests()
     lumen_read_page.reset_relay_state_for_tests()
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", f"https://{host}/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", f"https://{host}/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
 
     class _Resp:
         headers = {}
