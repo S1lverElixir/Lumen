@@ -1148,7 +1148,7 @@ class _R6BAudio:
 def test_gemini_tts_empty_audio_is_not_recorded_as_success():
     # on_model_success стоял до извлечения звука: кривой 200 сбрасывал выставленный
     # 429-кулдаун модели и тратил дневной лимит (review 30.11.2026, V4).
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     success = []
 
@@ -1170,7 +1170,7 @@ def test_gemini_tts_empty_audio_is_not_recorded_as_success():
 def test_gemini_tts_padding_only_payload_does_not_become_silent_voice():
     # base64 "==" декодируется в ноль байт, а pcm_to_wav делает из них валидный
     # 44-байтовый RIFF: в чат уходило беззвучное голосовое (review 30.11.2026, V4).
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     success = []
 
@@ -1192,7 +1192,7 @@ def test_gemini_tts_padding_only_payload_does_not_become_silent_voice():
 def test_gemini_tts_attribute_error_still_uses_the_fallback():
     # Сузили except до TypeError: AttributeError изнутри Interactions не давал фолбэку
     # generate_content шанса (review 30.11.2026, V4).
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     wav = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 64
 
@@ -1250,7 +1250,7 @@ def test_gemini_tts_log_failure_does_not_stop_failover(monkeypatch, caplog):
     # остальные модели не пробовались, кулдаун не ставился, а вызывающий код писал
     # второе событие (review 30.11.2026, V4).
     import logging
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     raised: list[BaseException] = []
 
@@ -1633,7 +1633,7 @@ def test_tg_call_cancelled_inside_proxy_failure_keeps_the_unknown_marks(monkeypa
 
 
 def test_gemini_tts_bad_padding_falls_through_to_the_next_model():
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     tried = []
     success = []
@@ -1664,7 +1664,7 @@ def test_gemini_tts_bad_padding_falls_through_to_the_next_model():
 def test_gemini_tts_header_only_wav_is_not_a_success():
     import io as _io
     import wave as _wave
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     buf = _io.BytesIO()
     with _wave.open(buf, "wb") as wf:
@@ -1694,7 +1694,7 @@ def test_gemini_tts_header_only_wav_is_not_a_success():
 
 
 def test_gemini_tts_rate_limit_callbacks_must_be_a_pair():
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     client = SimpleNamespace(aio=SimpleNamespace(interactions=None))
     # 429 без пары «предикат дневной квоты + колбэк кулдауна» уходил в on_model_exhausted и
@@ -1713,7 +1713,7 @@ def test_gemini_tts_sync_create_double_falls_back_to_generate_content():
     # Негативная ветка inspect.iscoroutinefunction(create) не была покрыта ни одним тестом
     # (review 30.11.2026, круг 8).
     import base64
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     class _Interactions:
         def create(self, **kwargs):
@@ -1984,7 +1984,7 @@ def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypat
 
 
 def test_gemini_tts_reports_the_last_model_failure_not_a_stale_one():
-    from lumen.lumen_tts import _gemini_tts_bytes as synth
+    from lumen.tts import _gemini_tts_bytes as synth
 
     class _R9RateLimit(Exception):
         pass
@@ -2036,7 +2036,7 @@ def test_gemini_tts_reports_the_last_model_failure_not_a_stale_one():
             on_model_exhausted=lambda m: events.append(("exhausted", m)),
             on_model_success=lambda m: events.append(("ok", m)),
         ))
-    assert not isinstance(excinfo.value, __import__("lumen.lumen_tts", fromlist=["x"]).TtsNoAudioError)
+    assert not isinstance(excinfo.value, __import__("lumen.tts", fromlist=["x"]).TtsNoAudioError)
     assert tried == ["m1", "m2"]
     assert events == [("exhausted", "m1")]
 
@@ -2193,7 +2193,7 @@ def _r10_inline_resp(data: bytes, mime: str = "audio/wav"):
 
 
 def test_tts_rejects_a_wav_header_larger_than_its_payload():
-    from lumen.lumen_tts import _tts_audio_from_response
+    from lumen.tts import _tts_audio_from_response
 
     honest = _r10_wav(8, b"\x00" * 8)
     assert _tts_audio_from_response(_r10_inline_resp(honest)) == (honest, "audio/wav")
@@ -2205,7 +2205,7 @@ def test_tts_rejects_a_wav_header_larger_than_its_payload():
 
 
 def test_gemini_tts_no_audio_outcome_is_expected_not_an_error_log():
-    from lumen.lumen_tts import TtsNoAudioError, _gemini_tts_bytes as synth
+    from lumen.tts import TtsNoAudioError, _gemini_tts_bytes as synth
     import lumen.commands as lc
 
     class _Interactions:
@@ -2230,7 +2230,7 @@ def test_gemini_tts_no_audio_outcome_is_expected_not_an_error_log():
 
 def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
     import lumen.commands as lc
-    from lumen.lumen_tts import TtsContainerUnusableError
+    from lumen.tts import TtsContainerUnusableError
 
     async def no_ffmpeg(*args, **kwargs):
         raise FileNotFoundError("ffmpeg")
@@ -2407,7 +2407,7 @@ def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
     assert tx._tg_failure_text(_Hostile()).strip() != ""
 
 def test_tts_rejects_a_wav_header_lying_by_exactly_its_header_size():
-    from lumen.lumen_tts import _tts_audio_from_response
+    from lumen.tts import _tts_audio_from_response
     # Круг 11 (панель TTS): 44-байтовый RIFF, объявляющий 44 аудио-байта при пустом теле,
     # проходил проверку «declared > len(file)» (44 > 44 ложно) и уходил в чат беззвучным 0:00.
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(44, b""))) is None
@@ -2416,7 +2416,7 @@ def test_tts_rejects_a_wav_header_lying_by_exactly_its_header_size():
 
 def test_tts_container_comes_from_magic_bytes_not_the_defaulted_mime(monkeypatch):
     import lumen.commands as lc
-    from lumen.lumen_tts import TtsContainerUnusableError
+    from lumen.tts import TtsContainerUnusableError
 
     seen = {}
 
@@ -2531,7 +2531,7 @@ def test_relay_redirect_is_an_unknown_outcome_and_never_retried(monkeypatch):
 
 def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch):
     import lumen.commands as lc
-    from lumen.lumen_tts import TtsContainerUnusableError
+    from lumen.tts import TtsContainerUnusableError
 
     async def fake_exec(*args, **kwargs):
         if args[0] == "ffmpeg":
@@ -2567,7 +2567,7 @@ def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
     # контейнере, если ffprobe молчал (rc!=0, пустой stdout). Теперь пустой файл отличают от
     # молчаливого зонда по размеру: 451 Б — это реальная озвучка в 1 мс.
     import lumen.commands as lc
-    from lumen.lumen_tts import TtsContainerUnusableError
+    from lumen.tts import TtsContainerUnusableError
 
     async def fake_exec(*args, **kwargs):
         if args[0] == "ffmpeg":
@@ -2844,7 +2844,7 @@ def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
 def test_tts_needs_a_full_frame_header_to_call_bytes_mp3():
     # Круг 13 (панель TTS): двух байт синхрослова мало — сырой PCM с таким началом уходил
     # в чат нечитаемым speech.mp3.
-    from lumen.lumen_tts import _looks_like_mp3, _tts_container_ext
+    from lumen.tts import _looks_like_mp3, _tts_container_ext
 
     assert _looks_like_mp3(b"\xff\xfb\x90\x00") is True
     assert _looks_like_mp3(b"\xff\xe0\x00\x00") is False
@@ -2859,7 +2859,7 @@ def test_tts_routes_a_compressed_container_instead_of_wrapping_pcm(monkeypatch):
     # Круг 13 (панель TTS): OggS/fLaC/ftyp попадали в ветку «сырой PCM», и ffmpeg делал из
     # них беззвучный OGG длительностью 1 с, который ещё и списывал нейроны.
     import lumen.commands as lc
-    from lumen.lumen_tts import TtsContainerUnusableError
+    from lumen.tts import TtsContainerUnusableError
 
     seen = {}
 
@@ -2887,7 +2887,7 @@ def test_tts_accepts_a_streaming_wav_with_an_unknown_size():
     # полностью валидном теле — раньше такой синтез выбрасывался как «пустой».
     import struct
 
-    from lumen.lumen_tts import _tts_audio_from_response
+    from lumen.tts import _tts_audio_from_response
 
     def streamed(body: bytes) -> bytes:
         # ffmpeg в непозиционируемый поток пишет оба размера 0xFFFFFFFF: 36 + data_len при
@@ -3349,7 +3349,7 @@ def test_sentry_scrub_keeps_sdk_types_when_the_chain_diverges():
 
 
 def test_tts_mp3_guess_reads_the_real_layer_bits():
-    from lumen.lumen_tts import _looks_like_mp3, _tts_container_ext
+    from lumen.tts import _looks_like_mp3, _tts_container_ext
     # Круг 15 (панель TTS + критик): MPEG 2.5 отклонялся, ADTS принимался за MP3.
     assert _looks_like_mp3(bytes.fromhex("ffe344c0")) is True
     assert _looks_like_mp3(bytes.fromhex("fffb9064")) is True
@@ -3364,7 +3364,7 @@ def test_tts_mp3_guess_reads_the_real_layer_bits():
 
 def test_tts_refuses_a_container_ffmpeg_could_not_decode(monkeypatch):
     import lumen.commands as lc
-    from lumen.lumen_tts import TtsContainerUnusableError
+    from lumen.tts import TtsContainerUnusableError
     # Круг 15 (панель TTS): PCM, у которого первые байты — валидный MPEG-заголовок, уходил в чат
     # как speech.mp3 (48000 Б сырого PCM, duration 0) либо как шумовой OGG со списанием нейронов.
     pcm = bytes.fromhex("fffb9064") + b"\x00" * 400

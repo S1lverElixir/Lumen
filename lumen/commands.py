@@ -46,7 +46,7 @@ from lumen.limits import (
     _enforce_pending_picks_cap,
 )
 from lumen.tiktok import _communicate_process
-from lumen.lumen_tts import (
+from lumen.tts import (
     pcm_to_wav,
     _looks_like_mp3,
     _tts_container_ext,
