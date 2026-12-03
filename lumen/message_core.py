@@ -84,7 +84,7 @@ from lumen.lumen_search import (
 )
 from lumen.lumen_security import _looks_like_injection_probe
 from lumen.lumen_status import StatusMessage, discard_status_start
-from lumen.lumen_rich import NO_LINK_PREVIEW
+from lumen.rich import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
 
