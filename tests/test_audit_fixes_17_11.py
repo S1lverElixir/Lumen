@@ -1360,7 +1360,7 @@ def test_aliases_respect_word_boundaries():
 
 
 def test_failed_read_does_not_spend_user_quota(monkeypatch):
-    import lumen.lumen_read_page as rp
+    import lumen.read_page as rp
     monkeypatch.setattr(rp, "_user_key", lambda: "u1")
     rp.reset_read_page_counters_for_tests()
     rp.note_read_page_call(count_user=False)

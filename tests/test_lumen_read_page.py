@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import time as _time
 
-from lumen import lumen_read_page as lumen_read_page
+from lumen import read_page as lumen_read_page
 
 
 def test_extract_text_drops_scripts_and_keeps_content():
@@ -96,7 +96,7 @@ def test_page_text_cannot_close_the_evidence_frame():
 def test_read_page_has_a_per_person_share(monkeypatch):
     # Audit 16.11.2026: 38 messages from one person exhausted the shared read cap.
     import bot
-    from lumen import lumen_read_page as lumen_read_page
+    from lumen import read_page as lumen_read_page
 
     lumen_read_page.reset_read_page_counters_for_tests()
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
@@ -507,7 +507,7 @@ def _relay_status_response(monkeypatch, status, host="relay-one.example"):
 
 def test_relay_401_and_404_name_different_causes(monkeypatch, caplog):
     # Круг 30 (P3-3): причина 401 и 404 различаются в логе, пауза и таймер - нет.
-    from lumen.lumen_read_page import reset_read_page_counters_for_tests, reset_relay_state_for_tests
+    from lumen.read_page import reset_read_page_counters_for_tests, reset_relay_state_for_tests
 
     for code, expected, forbidden in (
             (401, "does not accept our proxy secret", "has no /read route"),

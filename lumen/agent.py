@@ -16,7 +16,7 @@ from lumen.lumen_search import (
     web_search_max_results,
     web_search_timeout_sec,
 )
-from lumen.lumen_read_page import read_page_tool_result
+from lumen.read_page import read_page_tool_result
 
 log = logging.getLogger("bot")
 
@@ -297,7 +297,7 @@ def _tools_for_turn() -> list[dict]:
     """Page reading is offered only when it actually works: it is enabled, the proxy and
     secret are configured, and the budget is not exhausted. Otherwise, the model must not see
     a tool that silently returns nothing."""
-    from lumen.lumen_read_page import _read_pages_available
+    from lumen.read_page import _read_pages_available
 
     tools = [WEB_SEARCH_TOOL]
     if _read_pages_available() and _read_pages_per_turn() > 0:
@@ -375,7 +375,7 @@ async def _one_search(query: str, *, budget_sec: float, context: str) -> list[di
 
 
 async def _one_read(url: str, *, timeout: float) -> str | None:
-    from lumen.lumen_read_page import read_page
+    from lumen.read_page import read_page
     try:
         return await read_page(url, timeout=timeout)
     except asyncio.CancelledError:
@@ -420,7 +420,7 @@ async def run_search_turn(
 
     by_query: dict[str, list[dict]] = {}
     searches_left = max_searches
-    from lumen.lumen_read_page import _read_pages_available, page_url_allowed_for_turn
+    from lumen.read_page import _read_pages_available, page_url_allowed_for_turn
     pages_left = _read_pages_per_turn() if _read_pages_available() else 0
     while result.steps < _MAX_STEPS and (searches_left > 0 or pages_left > 0):
         if bot._stream_stop_requested(chat_id):
@@ -561,7 +561,7 @@ async def run_search_turn(
             if status is not None:
                 with contextlib.suppress(Exception):
                     await status.set_phase("progress_reading_link")
-            from lumen.lumen_read_page import read_page_timeout_sec
+            from lumen.read_page import read_page_timeout_sec
             timeout = read_page_timeout_sec()
             if deadline is not None:
                 # A 0.5 s floor instead of 2: two reads near the deadline added up to
