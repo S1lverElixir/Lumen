@@ -356,8 +356,8 @@ def pytest_state(sandbox: Path) -> tuple[set[str], str, bool]:
 
 
 def pyflakes_state(sandbox: Path) -> tuple[bool, str]:
-    # The gate, as in CI: bot.py, system_prompt.py, all lumen_*.py, and all tests/*.py.
-    modules = sorted(p.name for p in sandbox.glob("lumen_*.py"))
+    # The gate, as in CI: bot.py, system_prompt.py, all lumen/*.py, and all tests/*.py.
+    modules = sorted(p.as_posix() for p in sandbox.glob("lumen/*.py"))
     tests = sorted(f"tests/{p.name}" for p in (sandbox / "tests").glob("*.py"))
     proc = run_cmd(
         [sys.executable, "-m", "pyflakes", "bot.py", "lumen/system_prompt.py", *modules, *tests],
