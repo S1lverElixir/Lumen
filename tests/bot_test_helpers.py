@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 import asyncio
 import bot
-from lumen import lumen_telegram_transport as lumen_telegram_transport
+from lumen import telegram_transport as lumen_telegram_transport
 
 
 class _FakeResolveResponse:

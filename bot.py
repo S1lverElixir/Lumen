@@ -1414,7 +1414,7 @@ _http_session: aiohttp.ClientSession | None = None
 _chat_locks: dict[int, asyncio.Lock] = {}
 
 # Transport belongs in lumen_transport_calls.py.
-from lumen.lumen_telegram_transport import (
+from lumen.telegram_transport import (
     PROXY_AUTH_HEADER,
     _TelegramProxyCircuitBreaker,
     IPv4AiohttpSession,

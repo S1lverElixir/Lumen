@@ -376,7 +376,7 @@ def page_url_allowed_for_turn(url: str, *, user_text: str, snippets: list[dict],
 async def read_page(url: str, *, timeout: float | None = None) -> str | None:
     """Page text or None. Any failure means None: the add-on must not cost the person an answer."""
     import bot
-    from lumen.lumen_telegram_transport import PROXY_AUTH_HEADER
+    from lumen.telegram_transport import PROXY_AUTH_HEADER
 
     if not read_page_enabled():
         return None
