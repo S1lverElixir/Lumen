@@ -1988,7 +1988,7 @@ __all__ += ["_looks_like_resolved_tiktok_url"]
 
 # TikTok orchestration lives in lumen_tiktok_flow.py (P2); here there is only a re-export
 # names, so that `bot.X` in tests and `_handle_message_core` do not change.
-from lumen.lumen_tiktok_flow import (
+from lumen.tiktok_flow import (
     _send_tiktok_music,
     handle_tiktok_sound,
     _fetch_tikwm_media_data_with_proxy_fallback,
