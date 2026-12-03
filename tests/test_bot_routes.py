@@ -1341,7 +1341,7 @@ def test_provider_request_scrubs_api_key_from_network_exception_message(monkeypa
 
 
 def test_system_prompt_en_keeps_key_guards():
-    import system_prompt
+    from lumen import system_prompt as system_prompt
     for guard in (
         "You are Lumen",
         "@SilverElixir",

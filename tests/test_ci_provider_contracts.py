@@ -95,7 +95,7 @@ def test_docker_context_excludes_private_runtime_state(path):
 
 
 @pytest.mark.parametrize("path", [
-    "bot.py", "lumen/chat_state.py", "lumen/devtrace.py", "system_prompt.py",
+    "bot.py", "lumen/chat_state.py", "lumen/devtrace.py", "lumen/system_prompt.py",
     "Dockerfile", "requirements.txt", "LICENSE",
 ])
 def test_docker_context_keeps_runtime_source(path):
