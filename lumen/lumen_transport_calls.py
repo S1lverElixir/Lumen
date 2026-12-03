@@ -25,7 +25,7 @@ from aiogram.exceptions import (
     TelegramUnauthorizedError,
 )
 
-from lumen.lumen_errors import _error_status
+from lumen.errors import _error_status
 from lumen.lumen_telegram_transport import (
     IPv4AiohttpSession,
     _looks_like_proxy_garbage,

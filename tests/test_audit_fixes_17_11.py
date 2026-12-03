@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import bot
 import lumen.chat_state as lcs
 from lumen import commands as lumen_commands
-from lumen import lumen_errors as lumen_errors
+from lumen import errors as lumen_errors
 from lumen import lumen_images as lumen_images
 from lumen import lumen_model_speed as lumen_model_speed
 import lumen.lumen_quotas as lq
