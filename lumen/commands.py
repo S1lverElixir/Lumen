@@ -1,4 +1,4 @@
-"""lumen_commands.py — bot commands, TTS/Draw pipelines, and clarification buttons. Links with bot.py are only through a deferred `import bot`; bot.py re-exports names and registers handlers.
+"""py — bot commands, TTS/Draw pipelines, and clarification buttons. Links with bot.py are only through a deferred `import bot`; bot.py re-exports names and registers handlers.
 """
 from __future__ import annotations
 
@@ -65,18 +65,18 @@ from lumen import chat_state as lumen_chat_state
 log = logging.getLogger("bot")
 
 async def cmd_start(message: Message) -> None:
-    import bot
+    from lumen import message_core as lumen_message_core
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     # The limit applies here too: the handler is registered before the general catch-all, so
     # the message never reached _reject_rate_limited_message — the spammer received
     # endless responses in a group while consuming proxy traffic (audit 26.09.2026).
-    if await bot._reject_rate_limited_message(message):
+    if await lumen_message_core._reject_rate_limited_message(message):
         return
-    text = bot._t(message.chat.id, "start_text")
+    text = lumen_chat_state._t(message.chat.id, "start_text")
     if message.chat.type != ChatType.PRIVATE:
         # In groups the context is transparently visible: the chat background (up to 100 messages) goes to providers along with the question.
-        text += "\n\n" + bot._t(message.chat.id, "group_history_notice")
+        text += "\n\n" + lumen_chat_state._t(message.chat.id, "group_history_notice")
     await lumen_transport._tg_call(
         message.reply,
         text,
@@ -516,7 +516,7 @@ _DRAW_ACK_ONLY_RE = re.compile(
     r"^(?:sure|of course|ok|okay|yes|да|конечно|без\s+проблем|разумеется"
     # Круг 9: в edit-режиме «Right away!» и «All set!» проходили однословный гейт и становились
     # буквальным указанием для правки изображения.
-    # Круг 15 (панель draw): edit-ветка проверяет только однословный гейт (lumen_commands.py:808),
+    # Круг 15 (панель draw): edit-ветка проверяет только однословный гейт (py:808),
     # поэтому междометия нужны и здесь, а не только в _DRAW_CHATTER_RE.
     r"|right\s+away|all\s+set|готово|всё\s+готово|сейчас"
     r"|perfect|great|excellent|wonderful|understood|noted"
@@ -662,7 +662,7 @@ async def _draw_llm_description(
 ) -> str:
     """One short Munito request for an image description: '' means the model
 is unavailable, the answer is unusable, or no budget remains."""
-    import bot
+    from lumen import routes as lumen_routes
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     if not _munito_active() or not user_text.strip():
         return ""
@@ -690,12 +690,12 @@ is unavailable, the answer is unusable, or no budget remains."""
         **_munito_payload_extras(),
     }
     try:
-        resp = await bot._munito_request(
+        resp = await lumen_routes._munito_request(
             "chat/completions", "POST", json_body=payload,
             deadline=time.monotonic() + min(timeout_sec, remaining),
         )
         choices = resp.get("choices") or []
-        answer = bot._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
+        answer = lumen_routes._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
     except Exception as exc:
         log.warning("[draw] Description call failed (%s).", _safe_provider_exception(exc))
         return ""
@@ -780,6 +780,7 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
     during URL parsing (proof 09.11.2026: metadata from the finished JPEG), and the model
     draws something random. If translation fails or times out, use the original, as before.
     """
+    from lumen import routes as lumen_routes
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     if prompt.isascii() or not _munito_active():
@@ -802,12 +803,12 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
         **_munito_payload_extras(),
     }
     try:
-        resp = await bot._munito_request(
+        resp = await lumen_routes._munito_request(
             "chat/completions", "POST", json_body=payload,
             deadline=time.monotonic() + min(bot.DRAW_TRANSLATE_TIMEOUT_SEC, remaining),
         )
         choices = resp.get("choices") or []
-        answer = bot._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
+        answer = lumen_routes._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
         if not answer:
             return prompt
         # Translation longer than the cap — the model went into reasoning instead of a description.
@@ -852,6 +853,8 @@ async def inline_draw(
     prepared_prompt: str | None = None,
 ) -> bool:
     """One image (or edit). Returns True if the photo was actually sent to the chat. prepared_prompt is a description already prepared for the provider (a series prepares it once); otherwise it is prepared here."""
+    from lumen import media_flow as lumen_media_flow
+    from lumen import chat_state as lumen_chat_state
     import bot
     cid = message.chat.id
     uid = lumen_quotas._user_key_for_message(message)
@@ -860,7 +863,7 @@ async def inline_draw(
     if not lumen_chat_state._is_owner(uid) and bot._image_budget_exhausted():
         log.info("[draw] Refused: global daily image budget exhausted (chat=%s).", cid)
         lumen_quotas._record_stats_event("daily_limit_denials")
-        await lumen_rich._safe_reply(message, bot._t(cid, "draw_day_over", limit=bot.IMAGE_DAILY_LIMIT))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_day_over", limit=bot.IMAGE_DAILY_LIMIT))
         return False
     # User daily limits: overall and a separate one for images. The reserve is atomic and
     # BEFORE the first await — checking at the start and charging after generation allowed
@@ -880,13 +883,13 @@ async def inline_draw(
         hours, mins = bot._user_daily_reset_in()
         lumen_quotas._record_stats_event("daily_limit_denials")
         if bot._user_daily_total_exhausted(uid, _draw_entry):
-            await lumen_rich._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(
                 cid, "user_daily_total",
                 used=(_draw_entry or {}).get("total", 0), limit=lumen_quotas._user_daily_limit(uid, "total", _draw_entry),
                 hours=hours, mins=mins,
             ))
         else:
-            await lumen_rich._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(
                 cid, "user_daily_draw",
                 used=(_draw_entry or {}).get("draw", 0), limit=lumen_quotas._user_daily_limit(uid, "draw", _draw_entry),
             ))
@@ -897,7 +900,7 @@ async def inline_draw(
     if uid is not None and uid in _draw_inflight:
         log.info("[draw] Refused: generation already in flight (chat=%s, uid=%s).", cid, uid)
         lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
-        await lumen_rich._safe_reply(message, bot._t(cid, "draw_err_overloaded"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_err_overloaded"))
         return False
     if uid is not None:
         _draw_inflight.add(uid)
@@ -951,7 +954,7 @@ async def inline_draw(
         acquired = True
 
         status_obj = await StatusMessage.start_action(
-            message, lumen_chat_state._chat_lang(cid), bot._t(cid, "status_generating_image"),
+            message, lumen_chat_state._chat_lang(cid), lumen_chat_state._t(cid, "status_generating_image"),
         )
         status = status_obj.message if status_obj is not None else None
 
@@ -1061,7 +1064,7 @@ async def inline_draw(
                     if status_obj is not None:
                         await status_obj.set_action_key("status_taking_longer")
                     else:
-                        await lumen_rich._edit_message_quietly(status, bot._t(cid, "status_taking_longer"))
+                        await lumen_rich._edit_message_quietly(status, lumen_chat_state._t(cid, "status_taking_longer"))
                 attempt_started = time.monotonic()
                 text = prepared_prompt
                 # sana requires ASCII: if preparation fails and
@@ -1160,7 +1163,7 @@ async def inline_draw(
             # Through _tg_call: breaker gate, timeout, and RetryAfter instead of direct send_photo.
             # _tg_call returns None instead of raising, while the external except expects an exception;
             # turn a missing result into a service error here.
-            caption = bot._t(cid, "draw_truncated", limit=IMAGE_PROMPT_MAX_CHARS) if truncated else None
+            caption = lumen_chat_state._t(cid, "draw_truncated", limit=IMAGE_PROMPT_MAX_CHARS) if truncated else None
             # The "Another option" button appears only for generation: repeating an edit
             # pointless; it already has its own reference.
             reply_markup = None
@@ -1171,7 +1174,7 @@ async def inline_draw(
             if reference is None:
                 reply_markup = InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(
-                        text=bot._t(cid, "draw_more_button"), callback_data="draw:more",
+                        text=lumen_chat_state._t(cid, "draw_more_button"), callback_data="draw:more",
                     ),
                 ]])
             _draw_send_inflight = True
@@ -1262,7 +1265,7 @@ async def inline_draw(
                 # Basket after labels: its failure must not erase context
                 # of buttons and weak verbs.
                 if _drawn_source is not None:
-                    bot._save_media_to_history(_drawn_source, _state, uid)
+                    lumen_media_flow._save_media_to_history(_drawn_source, _state, uid)
             except Exception as exc:
                 # A silent skip turned the next "another option" into "no fresh
                 # context" with no trace evidence at all (review 10.11.2026).
@@ -1361,16 +1364,16 @@ async def inline_draw(
             (terminal_status is not None and 500 <= terminal_status < 600)
             or any(kw in low for kw in ("cannot connect", "ssl:", "no address", "connection", "timeout", "host", "unavailable"))
         ):
-            user_err = bot._t(cid, "draw_err_unavailable")
+            user_err = lumen_chat_state._t(cid, "draw_err_unavailable")
         elif any(kw in low for kw in ("overloaded", "queue is full")):
-            user_err = bot._t(cid, "draw_err_overloaded")
+            user_err = lumen_chat_state._t(cid, "draw_err_overloaded")
         elif any(kw in low for kw in ("all image generation", "daily budget")):
-            user_err = bot._t(cid, "draw_err_gone")
+            user_err = lumen_chat_state._t(cid, "draw_err_gone")
         elif "time budget" in low:
-            user_err = bot._t(cid, "draw_err_budget")
+            user_err = lumen_chat_state._t(cid, "draw_err_budget")
         else:
             # Do not show raw provider text to the user — use generic text.
-            user_err = bot._t(cid, "draw_err_generic")
+            user_err = lumen_chat_state._t(cid, "draw_err_generic")
         # The status has already been removed above (before send_photo): if the edit fails, duplicate it with a reply,
         # otherwise the user would see nothing at all (found by an external audit).
         try:
@@ -1397,6 +1400,7 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     # takes inline_draw out with its atomic reservation; a peek error merely returned
     # the old order (summary before refusal), while a false “yes” rolls back only
     # retelling that inline_draw will build itself when the skip value is set.
+    from lumen import chat_state as lumen_chat_state
     import bot
     import lumen.quotas as lq
     uid = lumen_quotas._user_key_for_message(message)
@@ -1448,7 +1452,7 @@ async def inline_draw_variants(
             if remaining is not None and remaining < 15:
                 log.info("[draw] Variants stopped early: %.0fs of message budget left", remaining)
                 break
-        ok = await bot.inline_draw(message, prompt, reference=reference, prepared_prompt=_prepared)
+        ok = await inline_draw(message, prompt, reference=reference, prepared_prompt=_prepared)
         if not ok:
             break
 
@@ -1458,6 +1462,8 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     without calling a provider or consuming a daily slot. Returning another person's image
     in a group is forbidden by the same rule as the "Another version" button.
     """
+    from lumen import chat_state as lumen_chat_state
+    from lumen import media_flow as lumen_media_flow
     import bot
     cid = message.chat.id
     uid = lumen_quotas._user_key_for_message(message)
@@ -1465,17 +1471,17 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     undone = list(state.get("draw_redo") or [])
     owner = state.get("last_drawn_user")
     if owner is not None and uid is not None and owner != uid and not lumen_chat_state._is_owner(uid):
-        await lumen_rich._safe_reply(message, bot._t(cid, "pick_not_yours"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "pick_not_yours"))
         return False
     if redo:
         if not undone:
-            await lumen_rich._safe_reply(message, bot._t(cid, "draw_no_versions"))
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_no_versions"))
             return False
         target = undone.pop()
         versions.append(target)
     else:
         if len(versions) < 2:
-            await lumen_rich._safe_reply(message, bot._t(cid, "draw_no_versions"))
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_no_versions"))
             return False
         undone.append(versions.pop())
         target = versions[-1]
@@ -1484,11 +1490,11 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     target_user = target.get("user") if isinstance(target, dict) else None
     if (target_user is not None and uid is not None and target_user != uid
             and not lumen_chat_state._is_owner(uid)):
-        await lumen_rich._safe_reply(message, bot._t(cid, "pick_not_yours"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "pick_not_yours"))
         return False
     _prev_drawn = state.get("last_drawn_message_id")
     markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=bot._t(cid, "draw_more_button"), callback_data="draw:more"),
+        InlineKeyboardButton(text=lumen_chat_state._t(cid, "draw_more_button"), callback_data="draw:more"),
     ]])
     _as_document = bool(isinstance(target, dict) and target.get("as_document"))
     _method = getattr(bot.bot, "send_document", None) if _as_document else bot.bot.send_photo
@@ -1508,7 +1514,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             # Отказ определён: без ответа человек видел тишину и повторял команду
             # (review 30.11.2026, панель 2). Неизвестный исход молчит, чтобы не
             # dublровать доставку.
-            await lumen_rich._safe_reply(message, bot._t(cid, "draw_err_generic"))
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_err_generic"))
         return False
     # R3-03 (audit 26.11.2026): state is written immediately after a confirmed
     # send path. Previously the version/anchor was assigned after the old keyboard was consumed,
@@ -1525,7 +1531,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     state["last_drawn_user"] = target.get("user") or uid
     _source = bot._msg_media_source(sent)
     if _source is not None:
-        bot._save_media_to_history(_source, state, uid)
+        lumen_media_flow._save_media_to_history(_source, state, uid)
     lumen_chat_state.mark_state_dirty(cid)
     _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
     if _prev_drawn and _markup_editor is not None:
@@ -1542,6 +1548,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
 async def handle_draw_more_callback(query: CallbackQuery) -> None:
     """“Another option” button: repeats the last generation with the same description.
     Another person's tap spends neither their slot nor the provider budget."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
         log.info("[draw] More tap refused: banned (uid=%s).", query.from_user.id)
@@ -1582,6 +1589,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
     async def _dispatch() -> None:
         # Reset and generation publish draw state under this lock. Re-read everything
         # after admission so a queued tap cannot spend a token on replaced state.
+        from lumen import chat_state as lumen_chat_state
         state = lumen_chat_state.get_state(chat.id)
         user_id = query.from_user.id if query.from_user else None
         owner = state.get("last_drawn_user")
@@ -1625,7 +1633,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         await _answer_callback()
         # Quota admission and the in-flight marker run in inline_draw before its first
         # await, while this same chat lock is still held.
-        await bot.inline_draw(ns, last_prompt)
+        await inline_draw(ns, last_prompt)
 
     # Under the same chat lock and cap as regular /draw (the same protection used
     # by the picker buttons).
@@ -1638,6 +1646,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
 
 
 async def cmd_draw(message: Message) -> None:
+    from lumen import message_core as lumen_message_core
+    from lumen import chat_state as lumen_chat_state
+    from lumen import media_flow as lumen_media_flow
     import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
@@ -1645,11 +1656,12 @@ async def cmd_draw(message: Message) -> None:
     text = message.text or message.caption or ""
     prompt = text.partition(" ")[2].strip()
     if not prompt:
-        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "draw_empty"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
         return
-    if await bot._reject_rate_limited_message(message):
+    if await lumen_message_core._reject_rate_limited_message(message):
         return
     async def _dispatch() -> None:
+        from lumen import chat_state as lumen_chat_state
         reference = None
         if _match_trigger_prefix(prompt.lower(), EDIT_TRIGGER_PREFIXES):
             try:
@@ -1657,8 +1669,8 @@ async def cmd_draw(message: Message) -> None:
                     message, lumen_chat_state.get_state(message.chat.id),
                     is_private=message.chat.type == ChatType.PRIVATE, implicit=False,
                 ) or None
-            except bot._MediaTooLargeError as exc:
-                await lumen_rich._safe_reply(message, bot._t(
+            except lumen_media_flow._MediaTooLargeError as exc:
+                await lumen_rich._safe_reply(message, lumen_chat_state._t(
                     message.chat.id, "media_too_big",
                     limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
                 ))
@@ -1668,10 +1680,10 @@ async def cmd_draw(message: Message) -> None:
                 log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", lumen_errors._exc_struct_label(exc))
         if reference:
             # An edit is always one: 'change ... 2 variants' does not turn into two edits.
-            await bot.inline_draw_variants(message, prompt, variants=1, reference=reference)
+            await inline_draw_variants(message, prompt, variants=1, reference=reference)
         else:
             _variants, _clean_prompt = _split_image_variants(prompt)
-            await bot.inline_draw_variants(
+            await inline_draw_variants(
                 message, _clean_prompt or prompt, variants=_variants, reference=None,
             )
 
@@ -1879,6 +1891,7 @@ def _refund_tts_left(uid, reservation, keep: int) -> None:
 
 
 async def inline_tts(message: Message, text: str) -> None:
+    from lumen import chat_state as lumen_chat_state
     import bot
     import lumen.quotas as lq
     chunks = _split_tts_chunks(text, bot.TTS_MAX_CHARS)
@@ -1887,7 +1900,7 @@ async def inline_tts(message: Message, text: str) -> None:
     if len(chunks) > TTS_MAX_PARTS:
         await lumen_rich._safe_reply(
             message,
-            bot._t(message.chat.id, "tts_too_long", limit=bot.TTS_MAX_CHARS * TTS_MAX_PARTS, length=len(text)),
+            lumen_chat_state._t(message.chat.id, "tts_too_long", limit=bot.TTS_MAX_CHARS * TTS_MAX_PARTS, length=len(text)),
         )
         return
     # Per-user daily limits: a general limit and a separate TTS limit (which also consumes the Gemini TTS quota).
@@ -1916,7 +1929,7 @@ async def inline_tts(message: Message, text: str) -> None:
             hours, mins = bot._user_daily_reset_in()
             # Daily /stats counter: a limit refusal means there will be no speech.
             lumen_quotas._record_stats_event("daily_limit_denials")
-            await lumen_rich._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(
                 message.chat.id, "user_daily_total",
                 used=(_tts_entry or {}).get("total", 0), limit=lumen_quotas._user_daily_limit(uid, "total", _tts_entry),
                 hours=hours, mins=mins,
@@ -1924,7 +1937,7 @@ async def inline_tts(message: Message, text: str) -> None:
             return
         if bot._user_daily_tts_exhausted(uid, _tts_entry) or _tts_over_tts:
             lumen_quotas._record_stats_event("daily_limit_denials")
-            await lumen_rich._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(
                 message.chat.id, "user_daily_tts",
                 used=(_tts_entry or {}).get("tts", 0), limit=lumen_quotas._user_daily_limit(uid, "tts", _tts_entry),
             ))
@@ -1938,7 +1951,7 @@ async def inline_tts(message: Message, text: str) -> None:
     from lumen.status import StatusMessage
     try:
         status_obj = await StatusMessage.start_action(
-            message, lumen_chat_state._chat_lang(message.chat.id), bot._t(message.chat.id, "status_voicing"),
+            message, lumen_chat_state._chat_lang(message.chat.id), lumen_chat_state._t(message.chat.id, "status_voicing"),
         )
     except asyncio.CancelledError:
         # The reserve is already charged: cancellation on the status bubble must not cost slots
@@ -2001,9 +2014,9 @@ async def inline_tts(message: Message, text: str) -> None:
                 )
         cid = message.chat.id
         if kind == "rate_limit":
-            user_err = bot._t(cid, "tts_err_exhausted")
+            user_err = lumen_chat_state._t(cid, "tts_err_exhausted")
         else:
-            user_err = bot._t(cid, "tts_err_generic")
+            user_err = lumen_chat_state._t(cid, "tts_err_generic")
         # The status was already removed above (before send_voice); if the edit fails, duplicate
         #     it with a reply.
         if status_obj is not None:
@@ -2061,7 +2074,7 @@ async def inline_tts(message: Message, text: str) -> None:
             if send_failed or delivered < len(voices) or shortened:
                 await lumen_rich._safe_reply(
                     message,
-                    bot._t(
+                    lumen_chat_state._t(
                         message.chat.id,
                         "tts_err_generic" if delivered == 0 else "tts_shortened",
                     ),
@@ -2096,17 +2109,19 @@ async def inline_tts(message: Message, text: str) -> None:
     lumen_quotas._record_stats_event("answers_sent")
     if shortened:
         # Trimming by the common deadline — state plainly that only the beginning was voiced.
-        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "tts_shortened"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_shortened"))
 
 async def cmd_tts(message: Message) -> None:
+    from lumen import message_core as lumen_message_core
+    from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     text = message.text.partition(" ")[2].strip() if message.text else ""
     if not text:
-        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "tts_empty"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_empty"))
         return
-    if await bot._reject_rate_limited_message(message):
+    if await lumen_message_core._reject_rate_limited_message(message):
         return
     await bot.inline_tts(message, text)
 
@@ -2114,6 +2129,7 @@ async def cmd_tts(message: Message) -> None:
 async def handle_stop_callback(query: CallbackQuery) -> None:
     """Handle /stop outside the lock: the command only needs its token and does not read the chat;
     taking the lock would make it wait for the current answer and defeat cancellation."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     with contextlib.suppress(Exception):
         await query.answer()
@@ -2136,6 +2152,7 @@ async def cmd_stop(message: Message) -> None:
     """Stops the current answer. The command is absent from the menu, like /help: it is an emergency
 control, not a showcase. It silently ignores another person in a group and
 calls made when no stream is running; no extra chat message is sent (audit 16.11.2026)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
@@ -2147,18 +2164,20 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
 
 async def cmd_reset(message: Message) -> None:
     """Reset chat history. In the menu. Private chat—everyone; group—admins/owner."""
+    from lumen import message_core as lumen_message_core
+    from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     # Slash commands are registered before the catch-all and did not reach the general limit
     # (the same skip closed for /start — audit 01.11.2026).
-    if await bot._reject_rate_limited_message(message):
+    if await lumen_message_core._reject_rate_limited_message(message):
         return
     requester_id = message.from_user.id if message.from_user else None
     if not await bot._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id):
         await lumen_transport._tg_call(
             message.reply,
-            bot._t(message.chat.id, "reset_deny")
+            lumen_chat_state._t(message.chat.id, "reset_deny")
         )
         return
     state = lumen_chat_state.get_state(message.chat.id)
@@ -2201,17 +2220,18 @@ async def cmd_reset(message: Message) -> None:
     lumen_chat_state.mark_state_dirty(message.chat.id)
     await lumen_transport._tg_call(
         message.reply,
-        bot._t(message.chat.id, "reset_done")
+        lumen_chat_state._t(message.chat.id, "reset_done")
     )
 
 # ── System-message language (/lang) — does not affect AI responses (see RESPONSE LANGUAGE in system_prompt.py). Permissions match /reset; buttons have no flags, emoji, or checkmarks; the current language appears in the header; the menu is alphabetical by code.
 async def cmd_lang(message: Message) -> None:
-    import bot
+    from lumen import message_core as lumen_message_core
+    from lumen import chat_state as lumen_chat_state
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     # A 26-button menu for every spammer message = a Telegram round trip + a new record
     # of the chat (see the limit in cmd_start, audit 01.11.2026).
-    if await bot._reject_rate_limited_message(message):
+    if await lumen_message_core._reject_rate_limited_message(message):
         return
     lang = lumen_chat_state._chat_lang(message.chat.id)
     rows = []
@@ -2226,13 +2246,14 @@ async def cmd_lang(message: Message) -> None:
         rows.append(row)
     await lumen_transport._tg_call(
         message.reply,
-        bot._t(message.chat.id, "lang_title", current=LANG_NAMES[lang]),
+        lumen_chat_state._t(message.chat.id, "lang_title", current=LANG_NAMES[lang]),
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
 
 
 async def handle_lang_callback(query: CallbackQuery) -> None:
     """Language button ("lang:<code>", within the 64-byte limit): permissions, saving, and confirmation in the new language."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
         with contextlib.suppress(Exception):
@@ -2258,11 +2279,11 @@ async def handle_lang_callback(query: CallbackQuery) -> None:
     # edit_text on every tap (review 17.11.2026, the same gate as draw:more).
     if bot._check_and_register_rate_limit(requester_id if requester_id is not None else chat.id):
         with contextlib.suppress(Exception):
-            await query.answer(bot._t(chat.id, "rate_limited"), show_alert=False)
+            await query.answer(lumen_chat_state._t(chat.id, "rate_limited"), show_alert=False)
         return
     if not await bot._is_privileged_in_chat(chat.type, chat.id, requester_id):
         with contextlib.suppress(Exception):
-            await query.answer(bot._t(chat.id, "lang_deny"), show_alert=True)
+            await query.answer(lumen_chat_state._t(chat.id, "lang_deny"), show_alert=True)
         return
     state = lumen_chat_state.get_state(chat.id)
     state["lang"] = code
@@ -2314,16 +2335,17 @@ def _build_logs_attachment() -> str | None:
 
 
 async def cmd_logs(message: Message) -> None:
+    from lumen import chat_state as lumen_chat_state
     import bot
     is_owner = lumen_chat_state._is_owner(message.from_user.id if message.from_user else None)
 
     if not is_owner:
-         await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_deny"))
+         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "logs_deny"))
          return
 
     if message.chat.type != ChatType.PRIVATE:
         # EVERYONE in the chat sees the command result; do not send log files containing model IDs to groups.
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_group_only"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "logs_group_only"))
         return
 
     # Flush the _LOG_LISTENER handlers (root has only a QueueHandler with a no-op flush).
@@ -2340,13 +2362,13 @@ async def cmd_logs(message: Message) -> None:
         # and this entire volume previously stalled the event loop (review 17.11.2026).
         temp_log_path = await asyncio.to_thread(_build_logs_attachment)
         if temp_log_path is None:
-            await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_empty"))
+            await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "logs_empty"))
             return
         await lumen_transport._tg_call(message.reply_document, FSInputFile(temp_log_path, filename="logs.txt"))
     except Exception as exc:
         safe = _safe_provider_exception(exc)
         log.error("Error extracting or sending logs:", exc_info=(RuntimeError, safe, exc.__traceback__))
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_send_error", error=exc))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "logs_send_error", error=exc))
     finally:
         if temp_log_path:
             try:
@@ -2356,15 +2378,16 @@ async def cmd_logs(message: Message) -> None:
 
 async def cmd_stats(message: Message) -> None:
     """Statistics (hidden, owner only — data across all chats)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     is_owner = lumen_chat_state._is_owner(message.from_user.id if message.from_user else None)
     if not is_owner:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
         return
 
     if message.chat.type != ChatType.PRIVATE:
     # Do not expose model IDs in groups — the same check as in /logs.
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_group_only"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_group_only"))
         return
 
     # Counters use Google dates (the reset in _reset_quota_if_new_day is checked before rendering: the background tick may not have run in time, while used accumulated across restarts).
@@ -2517,13 +2540,14 @@ async def cmd_selftest(message: Message) -> None:
 and the network (Telegram proxy, TikWM) through /diag logic. Gemini only with an explicit
 argument, because its quota is the scarcest. Owner only, DMs only, no more than
 once per minute. Successful probes are counted against quota."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     global _SELFTEST_LAST_RUN_MONOTONIC
     if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "selftest_group_only"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "selftest_group_only"))
         return
     now = time.monotonic()
     # Zero means "never", not a time: monotonic() in a fresh process also
@@ -2531,7 +2555,7 @@ once per minute. Successful probes are counted against quota."""
     if _SELFTEST_LAST_RUN_MONOTONIC > 0:
         wait = SELFTEST_COOLDOWN_SEC - (now - _SELFTEST_LAST_RUN_MONOTONIC)
         if wait > 0:
-            await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "selftest_cooldown", sec=int(wait) + 1))
+            await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "selftest_cooldown", sec=int(wait) + 1))
             return
     # Set the marker before probing: a repeated call during a long check must also wait.
     _SELFTEST_LAST_RUN_MONOTONIC = now
@@ -2594,9 +2618,9 @@ once per minute. Successful probes are counted against quota."""
         detail = "" if res.get("ok") else str(res.get("error") or res.get("status") or "error")[:120]
         rows.append(_selftest_row(label, bool(res.get("ok")), detail, float(res.get("elapsed_sec") or 0.0)))
         summary.append(f"{label}={'ok' if res.get('ok') else 'FAIL'}")
-    text = bot._t(message.chat.id, "selftest_header") + "\n" + "\n".join(rows)
+    text = lumen_chat_state._t(message.chat.id, "selftest_header") + "\n" + "\n".join(rows)
     if not want_gemini:
-        text += "\n" + bot._t(message.chat.id, "selftest_gemini_skipped")
+        text += "\n" + lumen_chat_state._t(message.chat.id, "selftest_gemini_skipped")
     await lumen_transport._tg_call(message.reply, text)
     log.info("[selftest] chat=%s gemini_arg=%s %s", message.chat.id, want_gemini, " ".join(summary))
 
@@ -2617,57 +2641,60 @@ def _ban_target_id(message: Message) -> int | None:
 
 async def cmd_ban(message: Message) -> None:
     """Owner-only lock (owner only, private chat only)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_group_only"))
         return
     target = _ban_target_id(message)
     if target is None:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_usage"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_usage"))
         return
     if lumen_chat_state._is_owner(target):
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_owner_refuse"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_owner_refuse"))
         return
     bot._ban_user(target)
-    await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_done", user_id=target))
+    await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_done", user_id=target))
     log.info("[ban] Owner banned user %s", target)
 
 async def cmd_unban(message: Message) -> None:
     """Release the owner lock (owner only, private chat only)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_group_only"))
         return
     target = _ban_target_id(message)
     if target is None:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_usage"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_usage"))
         return
     if bot._unban_user(target):
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "unban_done", user_id=target))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "unban_done", user_id=target))
         log.info("[ban] Owner unbanned user %s", target)
     else:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "unban_missing", user_id=target))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "unban_missing", user_id=target))
 
 async def cmd_banlist(message: Message) -> None:
     """List of blocked users (owner only, private chat only)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_group_only"))
         return
     ids = bot._banned_list()
     if not ids:
-        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "banlist_empty"))
+        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "banlist_empty"))
         return
-    text = bot._t(message.chat.id, "banlist_header") + "\n" + "\n".join(f"• {uid}" for uid in ids)
+    text = lumen_chat_state._t(message.chat.id, "banlist_header") + "\n" + "\n".join(f"• {uid}" for uid in ids)
     # The list is maintained manually, but must not hit Telegram's limit: split by
     # lines, like the /stats output above.
     if len(text) > lumen_limits.TG_MAX_LEN:
@@ -2786,6 +2813,7 @@ async def _send_pick_question(message: Message, scenario: str, original_text: st
     """Sends a clarifying question with buttons and remembers the choice context.
     The callback_data token is short (Telegram limits the entire string to
     64 bytes)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     _purge_expired_picks()
     _enforce_pending_picks_cap(pending_add=1)
@@ -2806,13 +2834,14 @@ async def _send_pick_question(message: Message, scenario: str, original_text: st
     ])
     await lumen_transport._tg_call(
         message.reply,
-        question + bot._t(message.chat.id, "pick_suffix"),
+        question + lumen_chat_state._t(message.chat.id, "pick_suffix"),
         reply_markup=keyboard,
     )
 
 
 async def handle_pick_callback(query: CallbackQuery) -> None:
     """Clarification buttons: reject those from other chats, reissue known stale ones once, append the choice to the query and run the normal path (_handle_message_core)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
         # A banned user gets no button replies either: otherwise the ignore was bypassed by live taps.
@@ -2884,7 +2913,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
             with contextlib.suppress(Exception):
                 await lumen_transport._tg_call(
                     query.message.edit_text,
-                    _rq + bot._t(rec.get("chat_id"), "pick_suffix"),
+                    _rq + lumen_chat_state._t(rec.get("chat_id"), "pick_suffix"),
                     parse_mode=None, call_timeout=15.0,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                         [InlineKeyboardButton(text=opt, callback_data=f"pick:{fresh}:{i}")]

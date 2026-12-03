@@ -24,6 +24,8 @@ from lumen.message_parse import (
 from lumen import config as lumen_config
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
+from lumen import commands as lumen_commands
+from lumen import routes as lumen_routes
 
 DRAW_INTENTS = [
     # A wrapper before the verb does not change the meaning of the request.
@@ -235,15 +237,15 @@ def test_core_routes_natural_requests_to_draw(rate_guard_setup, text, expected):
     message = rate_guard_setup()
     message.text = text
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_awaited_once()
-    assert bot.inline_draw.await_args.args[1] == expected
+    lumen_commands.inline_draw.assert_awaited_once()
+    assert lumen_commands.inline_draw.await_args.args[1] == expected
 
 
 def test_core_keeps_question_as_text(rate_guard_setup):
     message = rate_guard_setup()
     message.text = "как нарисовать кота карандашом"
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_not_awaited()
+    lumen_commands.inline_draw.assert_not_awaited()
 
 
 def test_core_keeps_service_request_as_text(rate_guard_setup):
@@ -252,7 +254,7 @@ def test_core_keeps_service_request_as_text(rate_guard_setup):
     message = rate_guard_setup()
     message.text = "покажи картинку из прошлого запроса"
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_not_awaited()
+    lumen_commands.inline_draw.assert_not_awaited()
 
 
 # ── Parsing a request without an artifact name and with a pronoun ("draw this").
@@ -284,7 +286,7 @@ def _ctx_env(monkeypatch, rate_guard_setup, text, answer):
         {"role": "assistant", "content": "интересный образ"},
     ]}
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_munito_request", fake_munito)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito)
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     message._ctx_calls = calls
     return message
@@ -293,8 +295,8 @@ def _ctx_env(monkeypatch, rate_guard_setup, text, answer):
 def test_anaphoric_draw_resolves_from_history(rate_guard_setup, monkeypatch):
     message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это", _RESOLVED)
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_awaited_once()
-    assert bot.inline_draw.await_args.args[1] == _RESOLVED
+    lumen_commands.inline_draw.assert_awaited_once()
+    assert lumen_commands.inline_draw.await_args.args[1] == _RESOLVED
     # Chat history went into the model's question — otherwise there would be nothing to authorize with.
     assert "кот рыжий сидит на луне" in message._ctx_calls[0]
 
@@ -302,7 +304,7 @@ def test_anaphoric_draw_resolves_from_history(rate_guard_setup, monkeypatch):
 def test_anaphoric_draw_without_context_asks_for_description(rate_guard_setup, monkeypatch):
     message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это", "NONE")
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_not_awaited()
+    lumen_commands.inline_draw.assert_not_awaited()
     lumen_rich._safe_reply.assert_awaited_once()
     assert "/draw" in lumen_rich._safe_reply.await_args.args[1]
 
@@ -310,8 +312,8 @@ def test_anaphoric_draw_without_context_asks_for_description(rate_guard_setup, m
 def test_scene_request_without_artifact_word_draws_resolved_text(rate_guard_setup, monkeypatch):
     message = _ctx_env(monkeypatch, rate_guard_setup, "хочу увидеть кота на луне", _RESOLVED)
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_awaited_once()
-    assert bot.inline_draw.await_args.args[1] == _RESOLVED
+    lumen_commands.inline_draw.assert_awaited_once()
+    assert lumen_commands.inline_draw.await_args.args[1] == _RESOLVED
 
 
 def test_scene_request_strips_variants_phrase_from_resolved_text(rate_guard_setup, monkeypatch):
@@ -320,8 +322,8 @@ def test_scene_request_strips_variants_phrase_from_resolved_text(rate_guard_setu
     message = _ctx_env(monkeypatch, rate_guard_setup, "хочу увидеть кота на луне",
                        "A ginger cat on the moon, 3 variants, photorealistic.")
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_awaited_once()
-    _prompt = bot.inline_draw.await_args.args[1]
+    lumen_commands.inline_draw.assert_awaited_once()
+    _prompt = lumen_commands.inline_draw.await_args.args[1]
     assert _prompt.startswith("A ginger cat") and "variants" not in _prompt
 
 
@@ -330,7 +332,7 @@ def test_scene_request_answered_none_stays_text(rate_guard_setup, monkeypatch):
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(bot, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_not_awaited()
+    lumen_commands.inline_draw.assert_not_awaited()
     # The branch was actually called (otherwise “we do not draw” is trivially true), and the message
     # reached the text model (coverage review 10.11.2026).
     assert len(message._ctx_calls) == 1
@@ -343,7 +345,7 @@ def test_question_about_imagining_does_not_call_the_model(rate_guard_setup, monk
     message = _ctx_env(monkeypatch, rate_guard_setup, "как представить себе кота на луне", _RESOLVED)
     asyncio.run(bot._handle_message_core(message))
     assert message._ctx_calls == []
-    bot.inline_draw.assert_not_awaited()
+    lumen_commands.inline_draw.assert_not_awaited()
 
 
 def test_anaphoric_draw_with_photo_edits_that_photo(rate_guard_setup, monkeypatch):
@@ -359,8 +361,8 @@ def test_anaphoric_draw_with_photo_edits_that_photo(rate_guard_setup, monkeypatc
 
     monkeypatch.setattr(bot, "_resolve_edit_references", fake_refs)
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_draw.assert_awaited_once()
-    assert bot.inline_draw.await_args.kwargs.get("reference") == [ref]
+    lumen_commands.inline_draw.assert_awaited_once()
+    assert lumen_commands.inline_draw.await_args.kwargs.get("reference") == [ref]
     assert message._ctx_calls == []
 
 
@@ -377,7 +379,7 @@ def test_core_polite_prefix_keeps_the_subject(rate_guard_setup, monkeypatch):
         prompts.append(prompt)
         return True
 
-    monkeypatch.setattr(bot, "inline_draw", fake_draw)
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_draw)
     asyncio.run(bot._handle_message_core(message))
     assert prompts == ["a cat in a hat"], prompts
 
@@ -395,7 +397,7 @@ def test_core_repeat_after_filler_repeats_the_subject(rate_guard_setup, monkeypa
         drawn.append((prompt, variants))
         return None
 
-    monkeypatch.setattr(bot, "inline_draw_variants", fake_variants)
+    monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     asyncio.run(bot._handle_message_core(message))
     assert drawn == [("кота", 1)], drawn
 
@@ -422,7 +424,7 @@ def test_core_artifact_word_over_photo_is_an_edit(rate_guard_setup, monkeypatch)
         drawn.append((prompt, kwargs.get("reference")))
         return True
 
-    monkeypatch.setattr(bot, "inline_draw", fake_draw)
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_draw)
     asyncio.run(bot._handle_message_core(message))
     assert resolved, "правки не было: ветка ушла в генерацию"
     assert drawn and drawn[0][1] is not None, drawn
@@ -435,8 +437,8 @@ def test_core_variants_count_comes_from_human_phrase(rate_guard_setup, monkeypat
     message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это",
                        "A ginger cat on the moon, 3 variants, photorealistic.")
     asyncio.run(bot._handle_message_core(message))
-    assert bot.inline_draw.await_count == 1, bot.inline_draw.await_args_list
-    _prompt = bot.inline_draw.await_args.args[1]
+    assert lumen_commands.inline_draw.await_count == 1, lumen_commands.inline_draw.await_args_list
+    _prompt = lumen_commands.inline_draw.await_args.args[1]
     assert _prompt.startswith("A ginger cat")
     # "3 variants" from foreign text must not remain in the prompt (review 17.11.2026).
     assert "3 variants" not in _prompt and "variants" not in _prompt
@@ -447,7 +449,7 @@ def test_core_variants_count_survives_anaphora(rate_guard_setup, monkeypatch):
     message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это, 3 варианта",
                        "A ginger cat on the moon, photorealistic.")
     asyncio.run(bot._handle_message_core(message))
-    assert bot.inline_draw.await_count == 3, bot.inline_draw.await_args_list
+    assert lumen_commands.inline_draw.await_count == 3, lumen_commands.inline_draw.await_args_list
 
 
 def test_weak_english_draw_prefix_needs_a_visual_object():

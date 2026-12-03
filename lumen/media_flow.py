@@ -1,4 +1,4 @@
-"""lumen_media_flow.py — downloads Telegram attachments and tracks media history.
+"""py — downloads Telegram attachments and tracks media history.
 """
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ async def _resolve_edit_references(
                 fid, _mime, _ = _media_file_id_and_mime(src)
                 if fid:
                     seen_ids.add(fid)
-                bot._save_media_to_history(src, state, sender_id)
+                _save_media_to_history(src, state, sender_id)
 
     reply = getattr(message, "reply_to_message", None)
     if len(collected) < 2 and reply is not None:
@@ -175,7 +175,7 @@ async def _resolve_edit_references(
             fid, mime, _ = _media_file_id_and_mime(reply_src)
             if fid and fid not in seen_ids:
                 try:
-                    fetched = await bot._fetch_media(fid, mime)
+                    fetched = await _fetch_media(fid, mime)
                 except _MediaTooLargeError:
                     # The second reference did not fit — edit using the first one already assembled,
                     # rather than canceling the entire edit (review 10.11.2026).
@@ -185,7 +185,7 @@ async def _resolve_edit_references(
                     # The photo owner's basket, not the responder's: otherwise a later "add
                     # star" without a reply edits someone else's snapshot (review 10.11.2026).
                     _reply_owner = getattr(reply, "from_user", None)
-                    bot._save_media_to_history(
+                    _save_media_to_history(
                         reply_src, state,
                         _reply_owner.id if _reply_owner is not None else sender_id,
                     )
@@ -203,7 +203,7 @@ async def _resolve_edit_references(
                 fid_mime = _find_recent_media_by_category(bucket, "photo")
                 if not fid_mime:
                     continue
-                fetched = await bot._fetch_media(fid_mime[0], fid_mime[1])
+                fetched = await _fetch_media(fid_mime[0], fid_mime[1])
                 if fetched:
                     collected.append(fetched)
                     break
@@ -223,7 +223,7 @@ async def _resolve_edit_references(
                 and time.time() - float(ts) <= bot.DRAW_EDIT_CONTEXT_TTL_SEC
             )
             if fresh:
-                fetched = await bot._fetch_media(ref["file_id"], ref["mime"])
+                fetched = await _fetch_media(ref["file_id"], ref["mime"])
                 if fetched:
                     collected.append(fetched)
 

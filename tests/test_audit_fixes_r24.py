@@ -16,6 +16,8 @@ import lumen.transport_calls as ltc
 import pytest
 from tests.test_lumen_images import _FakeResp, _FakeSession
 from lumen import errors as lumen_errors
+from lumen import media_flow as lumen_media_flow
+from lumen import commands as lumen_commands
 
 
 def _lines(caplog, needle):
@@ -438,7 +440,7 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
                                      width=64, height=64)]
 
     async def too_big(*args, **kwargs):
-        raise bot._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
+        raise lumen_media_flow._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
 
     monkeypatch.setattr(bot, "_resolve_edit_references", too_big)
     got: list[BaseException] = []
@@ -448,10 +450,10 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
         got.append(exc)
     assert not got, f"exception escaped the handler: {[type(e).__name__ for e in got]}"
     assert lumen_rich._safe_reply.await_args is not None, "user got no answer at all"
-    assert lumen_rich._safe_reply.await_args.args[1] == bot._t(
+    assert lumen_rich._safe_reply.await_args.args[1] == lumen_chat_state._t(
         123, "media_too_big", limit_mb=20
     )
-    bot.inline_draw.assert_not_awaited()
+    lumen_commands.inline_draw.assert_not_awaited()
 
 
 def test_guest_refusal_leaves_no_chat_state_record(monkeypatch):

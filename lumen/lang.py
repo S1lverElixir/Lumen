@@ -1,4 +1,4 @@
-"""lumen_lang.py contains the bot's fixed strings (not AI answers) in 25 languages of top
+"""py contains the bot's fixed strings (not AI answers) in 25 languages of top
 Telegram countries (09.2026). Selection is per chat (the 'lang' field) and survives restarts.
 The first 6 languages are in STRINGS, newer ones in PACK_XX PACKS (an additive diff).
 New language: add the code to SUPPORTED_LANGS + LANG_NAMES and translate EVERY key

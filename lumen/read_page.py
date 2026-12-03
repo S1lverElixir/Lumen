@@ -1,4 +1,4 @@
-"""lumen_read_page.py reads a whole page through the guarded proxy route (READ_PAGE_ENABLED)."""
+"""py reads a whole page through the guarded proxy route (READ_PAGE_ENABLED)."""
 from __future__ import annotations
 
 import asyncio

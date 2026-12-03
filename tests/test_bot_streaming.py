@@ -27,6 +27,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import commands as lumen_commands
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -1967,7 +1968,7 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer():
         ))
         assert answer is not None and "Первый кусок текста." in answer
         assert "не должен попасть" not in answer
-        note = bot._t(chat_id, "stream_note_stopped").strip()
+        note = lumen_chat_state._t(chat_id, "stream_note_stopped").strip()
         assert any(note in (text or "") for text, _ in incoming.sent[0].edits)
         assert lumen_chat_state.chat_state[chat_id]["interrupted"] is True
         assert lumen_chat_state.chat_state[chat_id].get("stopped_by_user") is True
@@ -2028,7 +2029,7 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
         assert "G" in answer
         shown = [message.edits[-1][0] for message in incoming.sent if message.edits][-1]
         assert "G" in shown
-        assert bot._t(chat_id, "stream_note_stopped").strip() in shown
+        assert lumen_chat_state._t(chat_id, "stream_note_stopped").strip() in shown
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         bot._STREAM_STOPS.pop(chat_id, None)
@@ -2036,7 +2037,6 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
 
 def test_stop_command_is_silent_without_an_active_stream():
     from types import SimpleNamespace
-    from lumen import commands as lumen_commands
 
     sent = []
 
@@ -2216,7 +2216,7 @@ def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
     assert kb is not None
     btn = kb.inline_keyboard[0][0]
     assert btn.callback_data == "stop:424242"
-    assert btn.text == bot._t(424242, "stop_button")
+    assert btn.text == lumen_chat_state._t(424242, "stop_button")
 
 
 def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
@@ -2723,8 +2723,8 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         assert answer and len(answer) == 6000
         assert not state.get("stream_interrupted"), state.get("stream_interrupted")
         assert not state.get("interrupted"), state.get("interrupted")
-        note_fail = bot._t(chat_id, "stream_note_send_fail")
-        note_cut = bot._t(chat_id, "stream_note_interrupted")
+        note_fail = lumen_chat_state._t(chat_id, "stream_note_send_fail")
+        note_cut = lumen_chat_state._t(chat_id, "stream_note_interrupted")
         texts = [text for msg in incoming.sent for text, _mode in msg.edits]
         assert texts, incoming.sent
         assert not any(note_cut in str(text) for text in texts), str(texts[-1])[:160]

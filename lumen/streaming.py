@@ -1,4 +1,4 @@
-"""lumen_streaming.py — provider-agnostic streaming (placeholder, dots, edit throttling, per-chunk leak scrubbing, catch-up). The only connection to bot.py is a deferred `import bot`; test seams are read through `bot.` at call time.
+"""py — provider-agnostic streaming (placeholder, dots, edit throttling, per-chunk leak scrubbing, catch-up). The only connection to bot.py is a deferred `import bot`; test seams are read through `bot.` at call time.
 """
 from __future__ import annotations
 
@@ -385,13 +385,14 @@ class _StoppedByUser(Exception):
 
 def _stop_button_markup(chat_id: int):
     """Inline variant for groups: the personal button above has no bubble binding."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if not getattr(bot, "STOP_BUTTON_ENABLED", False):
         return None
     token = bot._stream_stop_token(chat_id)
     callback = f"stop:{chat_id}:{token}" if token else f"stop:{chat_id}"
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=bot._t(chat_id, "stop_button"), callback_data=callback),
+        InlineKeyboardButton(text=lumen_chat_state._t(chat_id, "stop_button"), callback_data=callback),
     ]])
 
 
@@ -414,6 +415,8 @@ async def _run_streaming_reply(
     a leak/injection, HTML finalization, and history recording. Returns (answer, placeholder):
     success -> (text, None); failure before display -> (None, placeholder for the next model);
     failure after display -> (displayed text plus marker, None)."""
+    from lumen import routes as lumen_routes
+    from lumen import chat_state as lumen_chat_state
     import bot
     state = lumen_chat_state.get_state(chat_id)
     # The stop flag lives on the chat: /stop sets it, and the loop reads it on every chunk.
@@ -566,7 +569,7 @@ async def _run_streaming_reply(
             placeholder = status.message
         else:
             placeholder = await lumen_transport._tg_call(
-                lumen_rich._answer_sender(message), _spinner_glyph(0) + " " + bot._t(message.chat.id, "progress_thinking", sec=0),
+                lumen_rich._answer_sender(message), _spinner_glyph(0) + " " + lumen_chat_state._t(message.chat.id, "progress_thinking", sec=0),
                 parse_mode=None, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
             )
         if lumen_transport._tg_outcome_unknown(placeholder):
@@ -591,12 +594,13 @@ async def _run_streaming_reply(
         _stop_markup = _stop_button_markup(chat_id)
 
         async def _send_stop_control():
+            from lumen import chat_state as lumen_chat_state
             if _stop_markup is None or message is None:
                 return None
             private = getattr(message.chat, "type", None) == ChatType.PRIVATE
             markup = _stop_reply_keyboard(message.chat.id) if private else _stop_markup
             return await lumen_transport._tg_call(
-                lumen_rich._answer_sender(message), bot._t(message.chat.id, "stop_button"), parse_mode=None,
+                lumen_rich._answer_sender(message), lumen_chat_state._t(message.chat.id, "stop_button"), parse_mode=None,
                 reply_markup=markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 retries=0, link_preview_options=NO_LINK_PREVIEW,
             )
@@ -698,7 +702,7 @@ async def _run_streaming_reply(
                     continue
                 now_tick = time.monotonic()
                 if deadline is not None and now_tick > deadline:
-                    raise bot.RouteBudgetExceededError([f"{provider}:{model_id}"])
+                    raise lumen_routes.RouteBudgetExceededError([f"{provider}:{model_id}"])
                 if first_piece_ts is not None:
                     # Before the first letter, the frame renders a ticker; a second painter is unnecessary.
                     _schedule_paint()
@@ -724,7 +728,7 @@ async def _run_streaming_reply(
             if deadline is not None:
                 deadline = _stream_deadline(overall_start_ts, now_piece)
                 if now_piece > deadline:
-                    raise bot.RouteBudgetExceededError([f"{provider}:{model_id}"])
+                    raise lumen_routes.RouteBudgetExceededError([f"{provider}:{model_id}"])
             first_piece = first_piece_ts is None
             if first_piece:
                 first_piece_ts = now_piece
@@ -817,7 +821,7 @@ async def _run_streaming_reply(
                     new_msg = None
                 if new_msg is None:
                     # idx is NOT finalized yet — do not let the common except overwrite the displayed text with someone else's (the invariant "sent[-1] == chunks[-1]" no longer holds there).
-                    note = bot._t(message.chat.id, "stream_note_send_fail")
+                    note = lumen_chat_state._t(message.chat.id, "stream_note_send_fail")
                     with contextlib.suppress(Exception):
                         # The mark is more important than the chunk's tail (see _append_note_fit).
                         await lumen_transport._tg_call(
@@ -1067,7 +1071,7 @@ async def _run_streaming_reply(
                 if len(full_text) != len(raw_stopped):
                     stop_covered_len = _polished_prefix_len(raw_stopped, min(covered_len, len(raw_stopped)), source=stop_source)
                 tail_text = full_text[stop_covered_len:] if frozen or covered_len else full_text
-                note = bot._t(message.chat.id, "stream_note_stopped")
+                note = lumen_chat_state._t(message.chat.id, "stream_note_stopped")
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
@@ -1141,7 +1145,7 @@ async def _run_streaming_reply(
                 # (item 5; previously the tail of the recomputed split overwrote what was
                 # displayed).
                 tail_text = full_text[covered_len:] if frozen or covered_len else full_text
-                note = bot._t(message.chat.id, "stream_note_interrupted")
+                note = lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
@@ -1253,6 +1257,7 @@ async def _run_streaming_reply(
 
 async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None) -> tuple[str | None, Message | None]:
     """The _run_streaming_reply wrapper for Gemini (builds contents/config)."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     conf = GEMINI_MODELS.get(model_id, {})
     if not conf.get("stream", True):

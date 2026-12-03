@@ -1,4 +1,4 @@
-"""lumen_transport_calls.py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
+"""py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
 from __future__ import annotations
 
 import asyncio

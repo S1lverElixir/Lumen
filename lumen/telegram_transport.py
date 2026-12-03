@@ -1,4 +1,4 @@
-"""lumen_telegram_transport.py is a self-contained low-level Telegram transport: a TCP
+"""py is a self-contained low-level Telegram transport: a TCP
     connector, an IPv4 session with caching, a \"proxy returned garbage\" detector, and a circuit
     breaker class; mutating wrappers (_tg_call and others) live in lumen_transport_calls.py."""
 

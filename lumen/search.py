@@ -1,4 +1,4 @@
-"""lumen_search.py — external web search: query preparation, source layers, and a snippet block for the prompt.
+"""py — external web search: query preparation, source layers, and a snippet block for the prompt.
 """
 
 from __future__ import annotations

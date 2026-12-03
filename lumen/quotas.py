@@ -13,8 +13,6 @@ from typing import Any, TypedDict
 
 from lumen.state_storage import _has_finite_json_numbers, _is_json_integer
 from lumen import config as lumen_config
-from lumen import quotas as lumen_quotas
-from lumen import chat_state as lumen_chat_state
 
 log = logging.getLogger("bot")
 
@@ -104,13 +102,14 @@ _last_gemini_exhausted_alert_monotonic: float = 0.0
 
 
 async def _maybe_alert_gemini_exhausted() -> None:
+    from lumen import chat_state as lumen_chat_state
     import bot
     global _last_gemini_exhausted_alert_monotonic
     now = time.monotonic()
     if now - _last_gemini_exhausted_alert_monotonic < bot.GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC:
         return
     _last_gemini_exhausted_alert_monotonic = now
-    await bot._notify_owner(bot._t(lumen_config.OWNER_ID, "owner_quota_notice"))
+    await bot._notify_owner(lumen_chat_state._t(lumen_config.OWNER_ID, "owner_quota_notice"))
 
 # -1e9, not 0: on a fresh runner monotonic() < 60, and the first daily reset
 # was skipped, and yesterday's used/exhausted survived until the next minute (review 17.11.2026).
@@ -119,6 +118,7 @@ _last_quota_check_monotonic: float = -1e9
 
 def _reset_quota_if_new_day(*, force: bool = False) -> None:
     """Resets used/exhausted_at for ALL models of ALL providers in _QUOTA_PROVIDERS if a new calendar day has begun since the last reset (America/Los_Angeles). Called both lazily (see _quota_entry — on every quota access) and explicitly once an hour from the background loop in _webhook_startup, so the reset does not depend on whether a new message arrives just after midnight."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     global _last_quota_check_monotonic, _quota_rollover_due_mono
     now_mono = time.monotonic()
@@ -275,14 +275,14 @@ def load_global_quota() -> bool:
             return False
         _apply_loaded_quota(loaded)
         lcs._quota_load_failed = False
-        lumen_quotas._reset_quota_if_new_day(force=True)
+        _reset_quota_if_new_day(force=True)
     except Exception as exc:
         lcs._quota_load_failed = True
         log.warning("[quota] Failed to load global quota: %s", exc)
         # A malformed snapshot must not mutate live state; transport failures
         # retain the normal lazy daily rollover behavior.
         if not isinstance(exc, ValueError):
-            lumen_quotas._reset_quota_if_new_day()
+            _reset_quota_if_new_day()
     return not lcs._quota_load_failed
 
 _quota_retry_last_ts = 0.0
@@ -464,7 +464,7 @@ def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
         lcs._quota_load_failed = True
         return False
     _apply_loaded_quota(loaded)
-    lumen_quotas._reset_quota_if_new_day(force=True)
+    _reset_quota_if_new_day(force=True)
     if not _merge_recovered_quota(local):
         return False
     lcs._quota_load_failed = False
@@ -489,12 +489,12 @@ async def recover_global_quota_async() -> bool:
     if isinstance(result, Exception):
         lcs._quota_load_failed = True
         log.warning("[quota] Retry failed: %s", result)
-        lumen_quotas._reset_quota_if_new_day()
+        _reset_quota_if_new_day()
         return False
     if result is False:
         return False
     if result is None:
-        lumen_quotas._reset_quota_if_new_day()
+        _reset_quota_if_new_day()
         return not lcs._quota_load_failed
     if not isinstance(result, dict):
         lcs._quota_load_failed = True
@@ -548,7 +548,7 @@ def save_global_quota() -> None:
 
 
 def _quota_entry(provider: str, model_id: str) -> QuotaEntry:
-    lumen_quotas._reset_quota_if_new_day()
+    _reset_quota_if_new_day()
     sub = GLOBAL_QUOTA.setdefault(provider, {})
     return sub.setdefault(model_id, {"used": 0, "exhausted_at": None, "cooldown_until": None})
 
@@ -561,7 +561,8 @@ QUOTA_RATE_LIMIT_COOLDOWN_SEC = 600.0
 
 def _mark_quota_exhausted(provider: str, model_id: str) -> None:
     """Daily exhausted marker: used only grows on successes; without it, a 429 looked like 0."""
-    e = lumen_quotas._quota_entry(provider, model_id)
+    from lumen import chat_state as lumen_chat_state
+    e = _quota_entry(provider, model_id)
     e["exhausted_at"] = time.time()
     e["cooldown_until"] = None
     lumen_chat_state.mark_quota_dirty()
@@ -570,16 +571,18 @@ def _mark_rate_limited(provider: str, model_id: str) -> None:
     """Per-minute request limit: a short pause instead of a daily mark. The model returns
     to the route automatically after QUOTA_RATE_LIMIT_COOLDOWN_SEC — no need to
     wait a day."""
-    e = lumen_quotas._quota_entry(provider, model_id)
+    from lumen import chat_state as lumen_chat_state
+    e = _quota_entry(provider, model_id)
     e["cooldown_until"] = time.time() + QUOTA_RATE_LIMIT_COOLDOWN_SEC
     lumen_chat_state.mark_quota_dirty()
 
 def _record_quota_usage(provider: str, model_id: str, *, service: bool = False) -> None:
     """Service calls (history summaries, transcription — service=True) are not written to the quota: otherwise /stats lies, and exhausted triggers fire for things other than answers to people."""
+    from lumen import chat_state as lumen_chat_state
     if service:
         log.debug("[quota] Service call %s/%s not counted.", provider, model_id)
         return
-    e = lumen_quotas._quota_entry(provider, model_id)
+    e = _quota_entry(provider, model_id)
     # Круг 19 (R-F2): int(float("inf")) бросает OverflowError, и учёт расхода падал на
     # успешном ответе. Читаем как в _daily_field: испорченный счётчик обнуляется, бот отвечает.
     try:
@@ -602,7 +605,7 @@ IMAGE_UNIT_NEURONS = 104.2
 
 
 def _image_usage_total() -> int:
-    lumen_quotas._reset_quota_if_new_day()
+    _reset_quota_if_new_day()
     sub = GLOBAL_QUOTA.get(IMAGE_QUOTA_PROVIDER)
     if not isinstance(sub, dict):
         return 0
@@ -619,7 +622,7 @@ def _image_usage_total() -> int:
 def _image_neurons_total() -> float:
     """Neuron spent during the quota day. An old snapshot without a weight is counted by
     number of images: the upgrade must not reset an already spent budget."""
-    lumen_quotas._reset_quota_if_new_day()
+    _reset_quota_if_new_day()
     sub = GLOBAL_QUOTA.get(IMAGE_QUOTA_PROVIDER)
     if not isinstance(sub, dict):
         return 0.0
@@ -682,7 +685,7 @@ def _image_budget_exhausted() -> bool:
 
 def _image_provider_block_reason(provider: str) -> str | None:
     """None — may be retried. \"budget\" — daily budget exhausted (until the next day); \"cooldown\" — recent overload. Snapshot values may be garbage after a corrupt write, so each conversion is wrapped in try/except rather than using a bare float()."""
-    entry = lumen_quotas._quota_entry(IMAGE_QUOTA_PROVIDER, provider)
+    entry = _quota_entry(IMAGE_QUOTA_PROVIDER, provider)
     try:
         if entry.get("exhausted_at"):
             return "budget"
@@ -699,7 +702,8 @@ def _image_provider_ready(provider: str) -> bool:
 def _note_image_success(provider: str, *, units: float = 1.0) -> None:
     """used++ for /stats and the per-user limit, plus Neuron weight for the provider budget.
 The unit is one generation (104.2 Neuron); an edit passes its weight with megapixels."""
-    entry = lumen_quotas._quota_entry(IMAGE_QUOTA_PROVIDER, provider)
+    from lumen import chat_state as lumen_chat_state
+    entry = _quota_entry(IMAGE_QUOTA_PROVIDER, provider)
     try:
         used = int(entry.get("used") or 0)
     except (TypeError, ValueError, OverflowError):
@@ -721,8 +725,9 @@ The unit is one generation (104.2 Neuron); an edit passes its weight with megapi
 
 def _note_image_rate_limited(provider: str, *, retry_after_sec: float | None = None) -> None:
     """Provider pause: use the service's Retry-After, but not less than IMAGE_PROVIDER_COOLDOWN_SEC."""
+    from lumen import chat_state as lumen_chat_state
     import bot
-    entry = lumen_quotas._quota_entry(IMAGE_QUOTA_PROVIDER, provider)
+    entry = _quota_entry(IMAGE_QUOTA_PROVIDER, provider)
     try:
         wait = float(retry_after_sec or 0.0)
     except (TypeError, ValueError, OverflowError):
@@ -762,7 +767,7 @@ def _stats_entry() -> dict[str, Any]:
     """Live daily-counter record (created with zeros on first access)."""
     # Ленивый сеттл писал событие в старый день в окно до 60 с после полуночи, и сброс
     # обнулял его, пока списание уходило в новый день (review 30.11.2026, круг 8).
-    lumen_quotas._reset_quota_if_new_day(force=True)
+    _reset_quota_if_new_day(force=True)
     stats = GLOBAL_QUOTA.get(STATS_KEY)
     if not isinstance(stats, dict):
         stats = {}
@@ -781,6 +786,7 @@ def _record_stats_event(name: str) -> None:
     """Increment the name counter by one. Ignore unrelated names: a typo in a call must
     not inflate the persistent dictionary.
     """
+    from lumen import chat_state as lumen_chat_state
     if name not in _STATS_FIELDS:
         return
     entry = _stats_entry()
@@ -834,7 +840,7 @@ class _UserDailyCapacityError(RuntimeError):
 
 def _user_daily_entry(user_id: int | None) -> dict[str, Any]:
     """Return a normalized entry, creating one only while the hard cap allows it."""
-    lumen_quotas._reset_quota_if_new_day()
+    _reset_quota_if_new_day()
     bucket = GLOBAL_QUOTA.setdefault(USER_DAILY_KEY, {})
     key = str(user_id)
     entry = bucket.get(key)
@@ -867,7 +873,7 @@ def _user_daily_entry(user_id: int | None) -> dict[str, Any]:
 
 def _user_daily_peek(user_id: int | None) -> dict[str, Any] | None:
     """Read without creating: probing the limit does not create an entry or inflate day_users."""
-    lumen_quotas._reset_quota_if_new_day()
+    _reset_quota_if_new_day()
     bucket = GLOBAL_QUOTA.get(USER_DAILY_KEY)
     if not isinstance(bucket, dict):
         return None
@@ -889,6 +895,7 @@ int() OverflowError'ом, и тот же самый отрицательный �
 
 def _user_daily_admission_blocked(user_id: int | None) -> bool:
     """Report a capacity or integrity refusal separately from a personal limit."""
+    from lumen import chat_state as lumen_chat_state
     import lumen.chat_state as lcs
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return False
@@ -923,6 +930,7 @@ def _user_daily_limit(user_id: int | None, kind: str, entry: dict[str, Any] | No
 def _user_daily_total_exhausted(user_id: int | None, entry: dict[str, Any] | None = None) -> bool:
     """Whether the overall daily limit is exhausted. The owner and an unknown author are
 unlimited."""
+    from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return False
     if entry is None:
@@ -933,6 +941,7 @@ unlimited."""
 
 
 def _user_daily_gemini_exhausted(user_id: int | None, entry: dict[str, Any] | None = None) -> bool:
+    from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return False
     if entry is None:
@@ -943,6 +952,7 @@ def _user_daily_gemini_exhausted(user_id: int | None, entry: dict[str, Any] | No
 
 
 def _user_daily_tts_exhausted(user_id: int | None, entry: dict[str, Any] | None = None) -> bool:
+    from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return False
     if entry is None:
@@ -954,6 +964,7 @@ def _user_daily_tts_exhausted(user_id: int | None, entry: dict[str, Any] | None 
 
 def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool = False) -> None:
     """Record a successful answer, consuming a bound reservation exactly once."""
+    from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return
     # _quota_load_failed здесь НЕ блокирует запись: локальные счётчики за время сбоя
@@ -963,7 +974,7 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     # День сверяется ДО сравнения резерва: без этого окно в минуту между полуночью и
     # ближайшим сбросом списывало gemini/tts в новый день, а total оставался зарезервирован
     # за старым, и ответ выходил бесплатным (review 30.11.2026, три критика).
-    lumen_quotas._reset_quota_if_new_day(force=True)
+    _reset_quota_if_new_day(force=True)
     reservation = _user_daily_reservation.get()
     # Резерв прошлого дня нельзя гасить в новом: после смены даты тот же токен обнулил бы
     # total и не списал ответ, а остаток ушёл бы в возврат по другому дню.
@@ -1011,6 +1022,7 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
 
     The synchronous check and mutation protect one event-loop process, not replicas.
     """
+    from lumen import chat_state as lumen_chat_state
     # Отрицательный резерв прибавил бы счётчик назад и вернул токен; как в _refund_user_daily,
     # размеры резерва неположительны (review 30.11.2026, круг 8).
     total, tts, draw = max(0, int(total)), max(0, int(tts)), max(0, int(draw))
@@ -1022,7 +1034,7 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
     if lcs._quota_load_failed:
         return None
     # Reservation boundaries cannot inherit the ordinary one-minute rollover delay.
-    lumen_quotas._reset_quota_if_new_day(force=True)
+    _reset_quota_if_new_day(force=True)
     # Проверка лимитов читает без создания записи: отказ резерва оставлял нулевую запись и
     # надувал day_users, вопреки документированному инварианту peek (review 30.11.2026, круг 8).
     snapshot = _user_daily_peek(user_id)
@@ -1087,13 +1099,14 @@ def _refund_user_daily(
     total: int = 0, tts: int = 0, draw: int = 0,
 ) -> None:
     """Refund only the unused remainder of a reservation from the current quota day."""
+    from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id) or not isinstance(reservation, _UserDailyReservation):
         return
     if not total and not tts and not draw:
         return
     # Возврат тоже живёт при _quota_load_failed: он уменьшает тот же локальный счётчик,
     # который потом суммируется с восстановленным снимком (см. _record_user_daily).
-    lumen_quotas._reset_quota_if_new_day(force=True)
+    _reset_quota_if_new_day(force=True)
     if reservation.user_id != user_id or reservation.quota_day != GLOBAL_QUOTA.get("quota_day"):
         return
     refund_total = min(max(0, total), reservation.total)

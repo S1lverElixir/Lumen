@@ -1,4 +1,4 @@
-"""lumen_tiktok_flow.py — orchestration of TikTok downloads (music/video/slideshow). Mechanics live in lumen_tiktok.py; links to bot.py are only through a deferred `import bot`.
+"""py — orchestration of TikTok downloads (music/video/slideshow). Mechanics live in lumen_tiktok.py; links to bot.py are only through a deferred `import bot`.
 """
 from __future__ import annotations
 
@@ -165,7 +165,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          if not music_bytes:
               return
 
-         raw_music_title = music_info.get("title") or bot._t(message.chat.id, "tiktok_music")
+         raw_music_title = music_info.get("title") or lumen_chat_state._t(message.chat.id, "tiktok_music")
          raw_music_author = music_info.get("author") or author
 
         # Author's nickname/username without @, for performer and title cleanup (TikTok
@@ -346,12 +346,13 @@ async def handle_tiktok_sound(message: Message, status: Message | None) -> None:
     neither TikWM nor a direct request to the TikTok page can retrieve audio from such a link
     with the bot's current infrastructure. Tell the user immediately rather than attempting a
     network request guaranteed to lead nowhere."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     if lumen_rich.is_guest_message(message):
-         await bot._answer_guest_text(message, bot._t(message.chat.id, "tiktok_sound_recognized"))
+         await bot._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_sound_recognized"))
          return
     raise TikTokUserFacingError(
-        bot._t(message.chat.id, "tiktok_sound_no_separate")
+        lumen_chat_state._t(message.chat.id, "tiktok_sound_no_separate")
     )
 
 
@@ -401,6 +402,7 @@ async def _try_send_tiktok_slideshow(
     author: str, headers: dict,
 ) -> bool:
     """Slideshow from TikWM images. True means slides were sent; False means there are no images or nothing downloaded, and the caller takes the video branch."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     images = media_data.get("images")
     if images and isinstance(images, list):
@@ -410,7 +412,7 @@ async def _try_send_tiktok_slideshow(
          # checking came down to screenshots (prod 27.10.2026).
          started_at = time.perf_counter()
          # Slideshow status uses translations (previously hardcoded in Russian).
-         await _status_set(status, bot._t(
+         await _status_set(status, lumen_chat_state._t(
              message.chat.id, "tiktok_dl_slideshow",
              shown=len(images_to_fetch), total=len(images),
          ))
@@ -535,7 +537,7 @@ async def _try_send_tiktok_slideshow(
                    or media_data.get("wmplay") or "")
               if play_url.lower().split("?")[0].endswith((".mp4", ".m4v", ".webm")):
                    return False
-              raise TikTokUserFacingError(bot._t(message.chat.id, "tiktok_generic_fail"))
+              raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_generic_fail"))
          if media_items:
               # Keep the status until the end (including the music below); otherwise the person waits in silence while the track downloads.
               if len(media_items) == 1:
@@ -600,7 +602,7 @@ async def _try_send_tiktok_slideshow(
                    # Fewer frames arrived than the status promised. The same localized
                    # a counter template without animation: silently showing 5 of 12 —
                    # looks like "the bot ate half the post" (audit 01.11.2026).
-                   await lumen_rich._safe_reply(message, bot._t(
+                   await lumen_rich._safe_reply(message, lumen_chat_state._t(
                        message.chat.id, "tiktok_dl_slideshow",
                        shown=len(media_items), total=len(images),
                    ))
@@ -612,6 +614,7 @@ async def _send_tiktok_single_video(
     author: str, headers: dict,
 ) -> None:
     """Try HD quality, then normal, then watermarked; a quota overflow means trying the next option, not giving up."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     # Quality order HD → regular → watermarked (previously without HD); EntityTooLarge → next option.
     video_candidates = _tiktok_video_candidates(media_data)
@@ -629,11 +632,11 @@ async def _send_tiktok_single_video(
                    )
                    continue
               if candidate["key"] == "hdplay":
-                   status_msg = bot._t(message.chat.id, "tiktok_dl_hd")
+                   status_msg = lumen_chat_state._t(message.chat.id, "tiktok_dl_hd")
               elif candidate["key"] == "wmplay":
-                   status_msg = bot._t(message.chat.id, "tiktok_dl_as_is")
+                   status_msg = lumen_chat_state._t(message.chat.id, "tiktok_dl_as_is")
               else:
-                   status_msg = bot._t(message.chat.id, "tiktok_dl_plain")
+                   status_msg = lumen_chat_state._t(message.chat.id, "tiktok_dl_plain")
               await _status_set(status, status_msg)
 
               async with bot._media_download_slot():
@@ -702,19 +705,20 @@ async def _send_tiktok_single_video(
          if hit_size_limit:
               # It downloaded, but no variant fit the limit — distinguish this from "TikTok returned nothing" (otherwise the misleading "content deleted" is shown).
                raise TikTokUserFacingError(
-                   bot._t(message.chat.id, "tiktok_too_big")
+                   lumen_chat_state._t(message.chat.id, "tiktok_too_big")
                )
 
-    raise TikTokUserFacingError(bot._t(message.chat.id, "tiktok_no_media"))
+    raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_no_media"))
 
 async def handle_tiktok(message: Message, url: str) -> None:
+    from lumen import chat_state as lumen_chat_state
     import bot
     if lumen_rich.is_guest_message(message):
          # Do not send a file to a guest (answerGuestQuery is text-only): invite them to a private chat instead of using a stub.
-         await bot._answer_guest_text(message, bot._t(message.chat.id, "tiktok_guest_dm_hint"))
+         await bot._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_guest_dm_hint"))
          return
     status = await StatusMessage.start_action(
-        message, lumen_chat_state._chat_lang(message.chat.id), bot._t(message.chat.id, "tiktok_processing"),
+        message, lumen_chat_state._chat_lang(message.chat.id), lumen_chat_state._t(message.chat.id, "tiktok_processing"),
     )
     try:
          session = await lumen_transport._get_http_session()
@@ -740,7 +744,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
          )
 
          if not media_data:
-              raise TikTokUserFacingError(bot._t(message.chat.id, "tiktok_fetch_fail"))
+              raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_fetch_fail"))
 
           # Log the images/live_images structure to reveal a TikWM format change.
          # Do not log full signed URLs, only counters (M7 audit, 10.2026).
@@ -752,7 +756,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
               )
               log.debug('[tikwm][diag] slideshow post field_count=%d', len(media_data))
 
-         author = (media_data.get("author") or {}).get("nickname") or bot._t(message.chat.id, "tiktok_author")
+         author = (media_data.get("author") or {}).get("nickname") or lumen_chat_state._t(message.chat.id, "tiktok_author")
 
          if await _try_send_tiktok_slideshow(session, media_data, message, status, author, headers):
               return
@@ -768,12 +772,12 @@ async def handle_tiktok(message: Message, url: str) -> None:
           else:
               log.error("TikTok download failed (error=%s)", type(exc).__name__)
           if isinstance(exc, TelegramEntityTooLarge):
-               err_text = bot._t(message.chat.id, "tiktok_too_big")
+               err_text = lumen_chat_state._t(message.chat.id, "tiktok_too_big")
           elif isinstance(exc, TikTokUserFacingError):
                err_text = str(exc)
           else:
                # Raw exceptions get generic text (the same logic as in the other handlers).
-              err_text = bot._t(message.chat.id, "tiktok_generic_fail")
+              err_text = lumen_chat_state._t(message.chat.id, "tiktok_generic_fail")
           await _status_stop(status)
           edited = await lumen_rich._edit_message_quietly(_status_message(status), err_text)
           if not edited:

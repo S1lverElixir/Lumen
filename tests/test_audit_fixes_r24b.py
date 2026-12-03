@@ -14,6 +14,7 @@ import yarl
 from multidict import CIMultiDict
 from lumen import limits as lumen_limits
 from lumen import errors as lumen_errors
+from lumen import routes as lumen_routes
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 
@@ -129,9 +130,8 @@ def test_media_log_sites_do_not_pass_bare_exception():
 
 # ── Круг 25, пакет C: структурный статус => имя класса + число, без текста узла ──────────
 def test_tg_log_text_clamps_provider_wrapper():
-    import bot as _bot
 
-    exc = _bot.MunitoAPIError("provider says: ЧУЖОЙ-ТЕКСТ-31", status_code=400, payload={})
+    exc = lumen_routes.MunitoAPIError("provider says: ЧУЖОЙ-ТЕКСТ-31", status_code=400, payload={})
     assert ltc._tg_log_text(exc) == "MunitoAPIError HTTP 400"
 
 

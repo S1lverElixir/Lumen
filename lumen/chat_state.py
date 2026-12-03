@@ -93,7 +93,6 @@ from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import quotas as lumen_quotas
-from lumen import chat_state as lumen_chat_state
 
 __all__ = [
     "GLOBAL_QUOTA",
@@ -2060,7 +2059,7 @@ def load_state_from_disk() -> None:
             # Legacy migration creates discoverable IDs only when the new index lands.
             _legacy_migration_pending_ids.update(chat_state.keys())
             _unindexed_chat_ids.update(chat_state.keys())
-            lumen_chat_state.mark_state_dirty()
+            mark_state_dirty()
     except Exception as exc:
         _state_load_failed = True
         log.warning("[state] Restoring states failed: %s", exc)
@@ -2101,13 +2100,13 @@ def _chat_lang(chat_id: int | None) -> str:
     try:
         if chat_id is None:
             return DEFAULT_LANG
-        return normalize_lang(lumen_chat_state.get_state(chat_id).get("lang", DEFAULT_LANG))
+        return normalize_lang(get_state(chat_id).get("lang", DEFAULT_LANG))
     except Exception:
         return DEFAULT_LANG
 
 def _t(chat_id: int | None, key: str, **kwargs: Any) -> str:
     """A localized key utterance in the chat language (see lumen_lang.py)."""
-    return _lang_t(lumen_chat_state._chat_lang(chat_id), key, **kwargs)
+    return _lang_t(_chat_lang(chat_id), key, **kwargs)
 
 
 def _peek_chat_lang(chat_id: int | None) -> str:
@@ -2243,19 +2242,19 @@ def _banned_map() -> dict[str, Any]:
 
 def _is_banned(user_id: int | None) -> bool:
     """Whether the user is blocked. The owner cannot be banned; always False."""
-    if user_id is None or lumen_chat_state._is_owner(user_id):
+    if user_id is None or _is_owner(user_id):
         return False
     return str(user_id) in _banned_map()
 
 def _ban_user(user_id: int) -> bool:
     """True if added just now, False if already present (or this is the owner)."""
-    if lumen_chat_state._is_owner(user_id):
+    if _is_owner(user_id):
         return False
     entry = _banned_map()
     if str(user_id) in entry:
         return False
     entry[str(user_id)] = int(time.time())
-    lumen_chat_state.mark_quota_dirty()
+    mark_quota_dirty()
     return True
 
 def _unban_user(user_id: int) -> bool:
@@ -2263,7 +2262,7 @@ def _unban_user(user_id: int) -> bool:
     if str(user_id) not in _banned_map():
         return False
     del _banned_map()[str(user_id)]
-    lumen_chat_state.mark_quota_dirty()
+    mark_quota_dirty()
     return True
 
 def _banned_list() -> list[int]:
@@ -2289,7 +2288,7 @@ async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | No
     import bot
     if chat_type == ChatType.PRIVATE:
         return True
-    if lumen_chat_state._is_owner(user_id):
+    if _is_owner(user_id):
         return True
     if user_id is None or bot.bot is None:
         return False
@@ -2396,6 +2395,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
 
 
 async def _summarize_text(text: str) -> str:
+    from lumen import routes as lumen_routes
     """Updated chat memory: Gemini flash-lite, then the Munito head; empty means failure."""
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
@@ -2444,13 +2444,13 @@ async def _summarize_text(text: str) -> str:
     }
     try:
         # Read the request name through bot.: test patching continues to work.
-        resp = await bot._munito_request(
+        resp = await lumen_routes._munito_request(
             "chat/completions", "POST",
             json_body={**payload, "model": model, **_munito_payload_extras()},
             deadline=deadline,
         )
         choices = resp.get("choices") or []
-        answer = bot._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
+        answer = lumen_routes._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
         if answer:
             lumen_quotas._record_quota_usage("munito", model, service=True)
             return answer

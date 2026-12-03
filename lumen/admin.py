@@ -1,4 +1,4 @@
-"""lumen_admin.py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
+"""py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
 The connection to bot.py is only through a deferred `import bot` inside functions.
 """
 

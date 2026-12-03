@@ -1,4 +1,4 @@
-"""lumen_agent.py handles an agent turn: the model formulates search queries itself, and the bot executes web_search and gathers sources."""
+"""py handles an agent turn: the model formulates search queries itself, and the bot executes web_search and gathers sources."""
 from __future__ import annotations
 
 import asyncio
@@ -312,7 +312,7 @@ async def _plan_call(
 ) -> dict | None:
     """Sends a new query to the search engine. None is not an empty result: the caller
     preserves the previous context and can make a different decision based on it."""
-    import bot
+    from lumen import routes as lumen_routes
     from lumen.router_config import _munito_model_supports, _munito_payload_extras
 
     if not _munito_model_supports(model_id, "tools"):
@@ -335,7 +335,7 @@ async def _plan_call(
                else min(_STEP_CALL_MAX_SEC, remaining - network_reserve))
     lumen_quotas._record_stats_event("model_attempts")
     try:
-        resp = await bot._munito_request(
+        resp = await lumen_routes._munito_request(
             "chat/completions", "POST", json_body=payload,
             deadline=(time.monotonic() + timeout) if timeout > 0 else None,
         )

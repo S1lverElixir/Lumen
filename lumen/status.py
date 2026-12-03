@@ -1,4 +1,4 @@
-"""lumen_status.py — a Claude-style live status placeholder: animated indicator, stages, \"Thinking for N s\", and a collapsed activity block."""
+"""py — a Claude-style live status placeholder: animated indicator, stages, \"Thinking for N s\", and a collapsed activity block."""
 from __future__ import annotations
 
 import asyncio

@@ -26,6 +26,9 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import commands as lumen_commands
+from lumen import routes as lumen_routes
+from lumen import media_flow as lumen_media_flow
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -269,7 +272,6 @@ def test_safe_exception_leaves_no_child_text_behind():
 
 
 def test_provider_and_safe_status_priority_is_identical():
-    from lumen import commands as lumen_commands
 
     cases = [
         (RuntimeError("error code 400; HTTP 429"), "error code 400; HTTP 429"),
@@ -621,7 +623,7 @@ def test_inline_tts_unknown_middle_chunk_stops_chain_and_reports_cut(monkeypatch
         entry = lumen_quotas._user_daily_peek(uid) or {}
         assert (entry.get("total"), entry.get("tts")) == (2, 2)
         assert fake_bot.calls == 2
-        assert notices == [bot._t(chat_id, "tts_shortened")]
+        assert notices == [lumen_chat_state._t(chat_id, "tts_shortened")]
     finally:
         _daily_cleanup(uid, chat_id, saved_day)
 
@@ -704,7 +706,7 @@ def test_inline_draw_long_description_is_clipped_and_announced(monkeypatch):
         asyncio.run(lumen_commands.inline_draw(
             incoming, "cat", prepared_prompt="word " * 400,
         ))
-        assert captured["caption"] == bot._t(
+        assert captured["caption"] == lumen_chat_state._t(
             chat_id, "draw_truncated", limit=lumen_images.IMAGE_PROMPT_MAX_CHARS,
         )
         assert len(gen.prompts[0]) <= lumen_images.IMAGE_PROMPT_MAX_CHARS
@@ -1049,7 +1051,7 @@ def test_draw_description_rejects_sentinel_behind_a_preamble_and_bare_acks(monke
     async def fake_request(*_args, **_kwargs):
         return {"choices": [{"message": {"content": answer}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
     result = asyncio.run(lumen_commands._draw_llm_description(
         "system", "нарисуй рыжего кота",
         bot.time.monotonic() + 10, timeout_sec=5, temperature=0.4, max_tokens=50,
@@ -1420,7 +1422,7 @@ def _r8_revert_env(monkeypatch, cid=999520):
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "_save_media_to_history", lambda *a, **k: None)
+    monkeypatch.setattr(lumen_media_flow, "_save_media_to_history", lambda *a, **k: None)
     monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda cid_: None)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(
         send_photo=MagicMock(), send_document=MagicMock(), edit_message_reply_markup=MagicMock(),
@@ -1447,7 +1449,7 @@ def test_revert_refuses_another_users_version_in_a_mixed_thread(monkeypatch):
     # кадр B: без проверки автора самой версии возврат показывал чужую картинку
     # (review 30.11.2026, панель 2).
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
-    assert replies == [bot._t(999520, "pick_not_yours")]
+    assert replies == [lumen_chat_state._t(999520, "pick_not_yours")]
     assert [kw for kw in calls if "photo" in kw or "document" in kw] == []
     assert [v["file_id"] for v in state["draw_versions"]] == ["fidA0", "fidB1", "fidA2"]
     assert state["last_drawn_user"] == 111
@@ -1489,7 +1491,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     state = fresh_state()
     replies.clear()
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
-    assert replies == [bot._t(999520, "draw_err_generic")]
+    assert replies == [lumen_chat_state._t(999520, "draw_err_generic")]
 
     # Неизвестный исход молчит, иначе возврат дублирует кадр.
     async def unknown_tg_call(method, *args, **kwargs):
@@ -1953,7 +1955,7 @@ def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypat
         async def fake_request(*_args, **_kwargs):
             return {"choices": [{"message": {"content": answer}}]}
 
-        monkeypatch.setattr(bot, "_munito_request", fake_request)
+        monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
 
     # Круг 9 (критик draw F2/F3 + две панели): отказ с английским ярлыком или междометием в
     # начале не считался отказом, и платный слот рисовал фразу модели вместо предмета.
@@ -4052,7 +4054,7 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
     def fake_t(chat_id_, key, **kw):
         return f"<{key}>"
 
-    monkeypatch.setattr(bot, "_t", fake_t)
+    monkeypatch.setattr(lumen_chat_state, "_t", fake_t)
     monkeypatch.setattr(bot, "_model_error_text", lambda kind, lang: "<fallback>")
     try:
         bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})

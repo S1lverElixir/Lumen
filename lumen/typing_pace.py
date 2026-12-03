@@ -1,4 +1,4 @@
-"""lumen_typing_pace.py — self-calibrating “typing” pace for Telegram streaming.
+"""py — self-calibrating “typing” pace for Telegram streaming.
 
 Speed belongs to the backend under the slug, not the model, so it is measured directly and smoothed with EMA. The unit is characters/s. EMA is kept only in memory.
 """

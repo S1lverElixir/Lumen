@@ -8,6 +8,7 @@ from lumen import agent as lumen_agent
 from lumen import router_config as lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
 from lumen import quotas as lumen_quotas
+from lumen import routes as lumen_routes
 
 
 def _tool_calls_message(*queries, content=""):
@@ -63,7 +64,7 @@ def _install(monkeypatch, replies, snippets_by_query=None):
 
     import bot
 
-    monkeypatch.setattr(bot, "_munito_request", fake_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
     monkeypatch.setattr(bot, "_build_openai_turn_messages", fake_build)
     monkeypatch.setattr(lumen_agent, "fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_router_config, "_munito_model_supports", lambda model_id, param: True)

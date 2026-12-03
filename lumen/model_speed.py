@@ -1,4 +1,4 @@
-"""lumen_model_speed.py — self-calibrating model latency estimation.
+"""py — self-calibrating model latency estimation.
 
 Production 17.09.2026: the chain head stalled for 96s, while the router put it first. Therefore: actual measurement + EMA, with a neutral prior for newcomers. EMA is kept only in memory.
 """

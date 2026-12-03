@@ -18,6 +18,7 @@ from tests.bot_test_helpers import (
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import commands as lumen_commands
 
 
 def test_inline_tts_records_quota_usage_on_success():
@@ -377,7 +378,6 @@ def test_pcm_to_wav_rejects_non_wav_riff():
 
 def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
     # Audit D2: with zero total budget, synthesis does not start at all; an honest error is returned immediately.
-    from lumen import commands as lumen_commands
 
     async def must_not_synthesize(text):
         raise AssertionError("synthesis must not start on zero budget")
@@ -465,7 +465,7 @@ def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
     lumen_chat_state.chat_state.pop(999989, None)
     try:
         asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
-        assert sent.get("text") == bot._t(999989, "tts_err_generic")
+        assert sent.get("text") == lumen_chat_state._t(999989, "tts_err_generic")
         assert int((lumen_quotas._user_daily_peek(999989) or {}).get("total") or 0) == 0
     finally:
         lumen_chat_state.chat_state.pop(999989, None)

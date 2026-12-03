@@ -1,4 +1,4 @@
-"""lumen_message_core.py is the incoming message processing core: albums, passive
+"""py is the incoming message processing core: albums, passive
 group background, rate limiting, attachment parsing, and _handle_message_core.
 Album buffers live in bot.py; communication with it uses deferred imports inside
 functions.
@@ -509,6 +509,7 @@ message."""
     )
 
 async def _process_media_group_buffers_locked(messages: list) -> None:
+    from lumen import media_flow as lumen_media_flow
     """Album processing body under a per-chat lock (see above)."""
     import bot
     # The main message is the one with a caption (the caption may not be on the first photo); otherwise the prompt was lost.
@@ -530,7 +531,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     # The limit is BEFORE downloading: previously the entire album loaded even for a rejected
     # author (audit 26.09.2026). There is exactly one slot: handle_message buffers the album
     # entirely and does not enter _handle_message_core.
-    if await bot._reject_rate_limited_message(main_msg):
+    if await _reject_rate_limited_message(main_msg):
         return
     # Daily limits — before downloading extras: a global-quota rejection still
     # downloaded nine files (audit 26.10.2026).
@@ -552,8 +553,9 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     _album_fetch_semaphore = asyncio.Semaphore(_ALBUM_FETCH_CONCURRENCY)
 
     async def _fetch_one_bounded(fid: str, mime: str) -> tuple[bytes, str] | None:
+        from lumen import media_flow as lumen_media_flow
         async with _album_fetch_semaphore:
-            return await bot._fetch_media(fid, mime)
+            return await lumen_media_flow._fetch_media(fid, mime)
 
     try:
         fetched_list = list(await asyncio.gather(
@@ -567,7 +569,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     extra_bytes = 0
     kept_sources: list = []
     for (fid, mime, src), fetched in zip(targets, fetched_list):
-        if isinstance(fetched, bot._MediaTooLargeError):
+        if isinstance(fetched, lumen_media_flow._MediaTooLargeError):
             too_big += 1
             continue
         if not fetched or isinstance(fetched, BaseException):
@@ -580,7 +582,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         extra_media.append(fetched)
         kept_sources.append(src)
         # Album files go into recent_media_ids, otherwise later questions will not find them.
-        bot._save_media_to_history(src, album_state, album_user_id)
+        lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
     if skipped:
         # Failed slides were silently dropped, and analysis ran on only part of the
         # files.
@@ -592,7 +594,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     if skipped or too_big:
         # Honest marker: analysis covers only part of the album (review 17.11.2026).
         with contextlib.suppress(Exception):
-            await lumen_rich._safe_reply(main_msg, bot._t(main_msg.chat.id, "album_partial"))
+            await lumen_rich._safe_reply(main_msg, lumen_chat_state._t(main_msg.chat.id, "album_partial"))
     # The rate limit was already charged in _process_media_group_buffers_locked: charging twice
     # an album must not take a slot (audit 28.10.2026).
     await bot._handle_message_core(
@@ -654,6 +656,8 @@ async def _record_passive_group_context(
     message: Message, state: dict[str, Any], t: str, extra_sources: list[Any] | None = None,
 ) -> None:
     """Group background without a mention: a shared-log reply and media, with no response."""
+    from lumen import chat_state as lumen_chat_state
+    from lumen import media_flow as lumen_media_flow
     import bot
     sender = message.from_user
     display = bot._note_sender(
@@ -678,9 +682,9 @@ async def _record_passive_group_context(
         _queue_passive_history(state["history"], state)
     # The sender’s basket remains a fallback for old chats and type links.
     _uid = sender.id if sender is not None else None
-    bot._save_media_to_history(_msg_media_source(message), state, _uid)
+    lumen_media_flow._save_media_to_history(_msg_media_source(message), state, _uid)
     for source in extra_sources or []:
-        bot._save_media_to_history(source, state, _uid)
+        lumen_media_flow._save_media_to_history(source, state, _uid)
     lumen_chat_state.mark_state_dirty(message.chat.id)
 
 
@@ -1017,6 +1021,7 @@ async def _resolve_incoming_media(
 ) -> tuple[str, tuple[bytes, str] | None]:
     """Whose media: 1) attachment, 2) reply, 3) words. The attachment is read directly into
 bytes (without a temporary file); the rest goes through _fetch_media in memory."""
+    from lumen import media_flow as lumen_media_flow
     import bot
     asking_user_id = message.from_user.id if message.from_user else None
     media_src = _msg_media_source(message)
@@ -1027,7 +1032,7 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
         res = await bot._download_message_attachment(media_src)
         if res:
             media_bytes, media_mime, med_name = res
-            bot._save_media_to_history(media_src, state, asking_user_id)
+            lumen_media_flow._save_media_to_history(media_src, state, asking_user_id)
             media_tuple = (media_bytes, media_mime)
 
     # Priority #2: an explicit reply to a media message is the most reliable signal,
@@ -1037,14 +1042,14 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
         if reply_src:
             reply_fid, reply_mime, _ = _media_file_id_and_mime(reply_src)
             if reply_fid:
-                fetched = await bot._fetch_media(reply_fid, reply_mime)
+                fetched = await lumen_media_flow._fetch_media(reply_fid, reply_mime)
                 if fetched:
                     # Media from a reply also enters history: a verbal reference must find the file.
                     # Корзина — у владельца фото, не у ответившего: иначе последующее «добавь
                     # звезду» без реплая правило чужой снимок (зеркало lumen_media_flow,
                     # ревью 10.11.2026; круг 33 E-4).
                     _reply_owner = getattr(message.reply_to_message, "from_user", None)
-                    bot._save_media_to_history(
+                    lumen_media_flow._save_media_to_history(
                         reply_src, state,
                         _reply_owner.id if _reply_owner is not None else asking_user_id,
                     )
@@ -1062,7 +1067,7 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
         )
         if found:
             _entry, ref = found
-            fetched = await bot._fetch_media(ref["file_id"], ref["mime"])
+            fetched = await lumen_media_flow._fetch_media(ref["file_id"], ref["mime"])
             if fetched:
                 media_tuple = fetched
     if media_tuple is None and state.get("recent_media_ids") and category:
@@ -1080,7 +1085,7 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
                     break
         if fid_mime:
             fid, mime = fid_mime
-            fetched = await bot._fetch_media(fid, mime)
+            fetched = await lumen_media_flow._fetch_media(fid, mime)
             if fetched:
                 media_tuple = fetched
 
@@ -1161,6 +1166,10 @@ async def _handle_message_core(
     message: Message, extra_media: list[tuple[bytes, str]] | None = None, *,
     skip_rate_limit: bool = False, extra_media_sources: list[Any] | None = None,
 ) -> None:
+    from lumen import routes as lumen_routes
+    from lumen import commands as lumen_commands
+    from lumen import chat_state as lumen_chat_state
+    from lumen import media_flow as lumen_media_flow
     import bot
     t = message.text or message.caption or ""
     is_private = message.chat.type == ChatType.PRIVATE
@@ -1190,7 +1199,7 @@ async def _handle_message_core(
     # Check the limit BEFORE get_state: previously, a message rejected by the limit still
     # created a chat record (and rewrote the index), inflating state and evicting
     # real chats (audit 26.09.2026).
-    if not skip_rate_limit and await bot._reject_rate_limited_message(message):
+    if not skip_rate_limit and await _reject_rate_limited_message(message):
         return
 
     # The global daily limit — before any processing and before get_state: a refusal does not create
@@ -1242,7 +1251,7 @@ async def _handle_message_core(
         # Injection: reply without an LLM. Do not log the text, only its length (audit M5, 10.2026).
         log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
         lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
-        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "injection_probe_reply"))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
         return
 
     lower_prompt = clean_prompt.lower().strip()
@@ -1304,12 +1313,12 @@ async def _handle_message_core(
         _repeat_ok = _has_draw_ctx and bot._fresh_generation_ref(state, uid_early)
         if _repeat_subject and _repeat_ok:
             _repeat_count, _repeat_prompt = _split_image_variants(_repeat_rest)
-            await bot.inline_draw_variants(
+            await lumen_commands.inline_draw_variants(
                 message, _repeat_prompt or _repeat_rest, variants=_repeat_count,
             )
             return
         if _repeat_ok:
-            await bot.inline_draw(message, _last_prompt)
+            await lumen_commands.inline_draw(message, _last_prompt)
             return
 
     # A wrapper ("well," "please," "can you") does not change the meaning of the request,
@@ -1356,7 +1365,7 @@ async def _handle_message_core(
         _count2, _variant_prompt = _split_image_variants(_base_prompt)
         _variant_prompt = _variant_prompt or _base_prompt
         if _variant_prompt:
-            await bot.inline_draw_variants(
+            await lumen_commands.inline_draw_variants(
                 message, _variant_prompt, variants=max(_variant_count, _count2),
             )
             return
@@ -1379,10 +1388,10 @@ async def _handle_message_core(
                 is_private=is_private,
                 implicit=matched_edit_trigger in EDIT_TRIGGER_IMPLICIT,
             )
-        except bot._MediaTooLargeError as exc:
+        except lumen_media_flow._MediaTooLargeError as exc:
             # The file exceeds the download cap: show an honest refusal, otherwise the exception went
             # the global handler, and the person saw no answer (review 10.11.2026).
-            await lumen_rich._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(
                 message.chat.id, "media_too_big",
                 limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
             ))
@@ -1399,12 +1408,12 @@ async def _handle_message_core(
             _edit_count, _edit_prompt = _split_image_variants(_prompt_text)
             _edit_count = max(_edit_count, _variant_count)
             if _edit_count > 1:
-                await bot.inline_draw_variants(
+                await lumen_commands.inline_draw_variants(
                     message, _edit_prompt or clean_prompt,
                     variants=_edit_count, reference=reference,
                 )
                 return
-            await bot.inline_draw(message, _prompt_text, reference=reference)
+            await lumen_commands.inline_draw(message, _prompt_text, reference=reference)
             return
 
     _ctx_deadline = time.monotonic() + _draw_budget_seconds(bot._msg_remaining_sec())
@@ -1424,24 +1433,24 @@ async def _handle_message_core(
                     _anaphora_refs = await bot._resolve_edit_references(
                         message, state, is_private=is_private, implicit=False,
                     )
-                except bot._MediaTooLargeError as exc:
+                except lumen_media_flow._MediaTooLargeError as exc:
                     # Круг 27 (панель C, находка C-1): на ветке стиля (:1311) это исключение
                     # ловился, а здесь нет - прикреплённый файл выше капа превращал
                     # «нарисуй это» в молчание (исключение уходило в @dp.errors).
-                    await lumen_rich._safe_reply(message, bot._t(
+                    await lumen_rich._safe_reply(message, lumen_chat_state._t(
                         message.chat.id, "media_too_big",
                         limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
                     ))
                     return
                 if _anaphora_refs:
-                    await bot.inline_draw(message, clean_prompt, reference=_anaphora_refs)
+                    await lumen_commands.inline_draw(message, clean_prompt, reference=_anaphora_refs)
                     return
             prompt_content = await bot.resolve_draw_request(
                 message, _prompt_text, state, _ctx_deadline,
             )
             _from_resolver = bool(prompt_content)
             if not prompt_content:
-                await lumen_rich._safe_reply(message, bot._t(message.chat.id, "draw_empty"))
+                await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
                 return
         if prompt_content:
             # "Draw X in the style of this photo": transfer the style from the attached photo
@@ -1452,8 +1461,8 @@ async def _handle_message_core(
                     _style_refs = await bot._resolve_edit_references(
                         message, state, is_private=is_private, implicit=False,
                     ) or None
-                except bot._MediaTooLargeError as exc:
-                    await lumen_rich._safe_reply(message, bot._t(
+                except lumen_media_flow._MediaTooLargeError as exc:
+                    await lumen_rich._safe_reply(message, lumen_chat_state._t(
                         message.chat.id, "media_too_big",
                         limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
                     ))
@@ -1477,7 +1486,7 @@ async def _handle_message_core(
                 _draw_kwargs = {}
             if _style_refs:
                 _draw_variants = 1
-            await bot.inline_draw_variants(
+            await lumen_commands.inline_draw_variants(
                 message, _draw_prompt or prompt_content, variants=_draw_variants,
                 reference=_style_refs, **_draw_kwargs,
             )
@@ -1491,7 +1500,7 @@ async def _handle_message_core(
         _intent, _intent_prompt = _match_draw_intent(lower_prompt, clean_prompt)
         if _intent == "draw" and _intent_prompt:
             _i_count, _i_prompt = _split_image_variants(_intent_prompt)
-            await bot.inline_draw_variants(
+            await lumen_commands.inline_draw_variants(
                 message, _i_prompt or _intent_prompt, variants=_i_count,
             )
             return
@@ -1508,7 +1517,7 @@ async def _handle_message_core(
             # The quantity phrase is also removed from the description: ", 3 variants"
             # leaked into the prompt via prepared (F-169, 17.11.2026).
             _resolved_clean = _strip_variants_phrase(_resolved) or _resolved
-            await bot.inline_draw_variants(
+            await lumen_commands.inline_draw_variants(
                 message, _resolved_clean, variants=_r_count, prepared=_resolved_clean,
             )
             return
@@ -1539,7 +1548,7 @@ async def _handle_message_core(
         med_name, media_tuple = await bot._resolve_incoming_media(
             message, state, clean_prompt, is_private=is_private,
         )
-    except bot._MediaTooLargeError as exc:
+    except lumen_media_flow._MediaTooLargeError as exc:
         # File larger than the download cap: an honest refusal below instead of a blind answer.
         med_name, media_tuple = "", None
         media_too_big_mb = max(1, round(exc.cap_bytes / (1024 * 1024)))
@@ -1553,7 +1562,7 @@ async def _handle_message_core(
     if media_too_big_mb and media_tuple is None:
         # The caption must not lead to an answer "as if the file was read": honestly
         # refuse, even if the text is non-empty (audit 28.10.2026).
-        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
         return
 
     # Voice/audio: cheap transcription first; the resulting text then follows the common route by
@@ -1571,7 +1580,7 @@ async def _handle_message_core(
                 # The voice transcript is appended after the first prefilter (audit A3-1).
                 log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
                 lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
-                await lumen_rich._safe_reply(message, bot._t(message.chat.id, "injection_probe_reply"))
+                await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
                 return
 
     # A captionless photo after 'I'll send it now, what suits me?': the model must
@@ -1601,12 +1610,12 @@ async def _handle_message_core(
               # The attachment existed, but could not be downloaded or recognized — say so
               #     honestly instead of playing "Listening" into the void.
               if media_too_big_mb:
-                   await lumen_rich._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
+                   await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
               else:
                    await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
               return
          if mentioned:
-              await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "status_listening"))
+              await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "status_listening"))
          return
 
     media_mime = media_tuple[1] if media_tuple else None
@@ -1778,7 +1787,7 @@ async def _handle_message_core(
             status_task = None
             snippets, model_queries, agent_used, agent_stats = await _gather_web_evidence(
                 chat_id=message.chat.id,
-                user_prompt=bot._prompt_with_reference(ai_prompt, turn_reference),
+                user_prompt=_prompt_with_reference(ai_prompt, turn_reference),
                 clean_prompt=clean_prompt,
                 previous=_previous_user_text(state), route=route, effort=effort, status=status,
                 # history_meta has not been assembled here yet (it is built below, with media links):
@@ -1824,7 +1833,7 @@ async def _handle_message_core(
                     with contextlib.suppress(Exception):
                         await status.stop()
                     await lumen_rich._edit_message_quietly(
-                        status.message, bot._t(message.chat.id, "stream_note_stopped").strip())
+                        status.message, lumen_chat_state._t(message.chat.id, "stream_note_stopped").strip())
                 lumen_chat_state.mark_state_dirty(message.chat.id)
                 return
             if status is not None:
@@ -1957,7 +1966,7 @@ async def _handle_message_core(
         stream_bubble: Any = None
         try:
             ans, reply_already_sent = await bot._run_route(
-                message.chat.id, bot._prompt_with_reference(ai_prompt, turn_reference), route, message,
+                message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                 media=gemini_media_list, media_filename=med_name,
                 youtube_url=youtube_url_to_analyze, allow_stream=allow_stream,
                 deadline=route_deadline, provenance=provenance, status=status,
@@ -2004,7 +2013,7 @@ async def _handle_message_core(
                 try:
                     mark_snippets, mark_queries, mark_agent, mark_stats = await _gather_web_evidence(
                         chat_id=message.chat.id,
-                        user_prompt=bot._prompt_with_reference(ai_prompt, turn_reference),
+                        user_prompt=_prompt_with_reference(ai_prompt, turn_reference),
                         clean_prompt=clean_prompt,
                         previous=_previous_user_text(state), route=route, effort=effort,
                         status=status, deadline=route_deadline, history_meta=history_meta,
@@ -2052,7 +2061,7 @@ async def _handle_message_core(
                 # Streaming is needed on the second pass: the person expects live typing, not
                 # a dead bubble (allow_stream from the first pass has nothing to do with it).
                 ans, reply_already_sent = await bot._run_route(
-                    message.chat.id, bot._prompt_with_reference(ai_prompt, turn_reference), route, message,
+                    message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                     media=gemini_media_list, media_filename=med_name,
                     youtube_url=youtube_url_to_analyze, allow_stream=not is_guest,
                     deadline=route_deadline, provenance=provenance, status=status,
@@ -2096,7 +2105,7 @@ async def _handle_message_core(
                 snippets_injected = True
                 try:
                     ans, reply_already_sent = await bot._run_route(
-                        message.chat.id, bot._prompt_with_reference(ai_prompt, turn_reference), route, message,
+                        message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                         media=gemini_media_list, media_filename=med_name,
                         youtube_url=youtube_url_to_analyze, allow_stream=False,
                         deadline=route_deadline, provenance=provenance,
@@ -2153,9 +2162,9 @@ async def _handle_message_core(
         # the model answered without grounding: with live Gemini search, it would have been false.
         note_text = ""
         if no_search_note:
-            note_text = bot._t(message.chat.id, "fallback_no_search")
+            note_text = lumen_chat_state._t(message.chat.id, "fallback_no_search")
         elif web_search_failed and not answered_grounded:
-            note_text = bot._t(message.chat.id, "fallback_no_live_search")
+            note_text = lumen_chat_state._t(message.chat.id, "fallback_no_live_search")
         if note_text:
             ans = note_text + "\n\n" + ans
             if reply_already_sent and status is None:
@@ -2181,7 +2190,7 @@ async def _handle_message_core(
         # as a finished answer (backup corpus 05.11.2026), and "continue" was not offered.
         _cut_by_cap = provenance.get("finish_reason") == "length"
         if _cut_by_cap and not reply_already_sent:
-            ans = ans + bot._t(message.chat.id, "stream_note_interrupted")
+            ans = ans + lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
         if not reply_already_sent:
             await lumen_rich._safe_reply(message, ans)
         # A partial stream also counts as "successful" to the caller, but its marker
@@ -2233,7 +2242,7 @@ async def _handle_message_core(
             error=_err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )
-        if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, bot.RouteBudgetExceededError, bot.UserFacingInputError)):
+        if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, lumen_routes.RouteBudgetExceededError, bot.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
             log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
@@ -2264,7 +2273,7 @@ async def _handle_message_core(
         except BaseException:
             # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
             # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).
-            notice = bot._t(message.chat.id, "model_err_fallback")
+            notice = lumen_chat_state._t(message.chat.id, "model_err_fallback")
         await lumen_rich._safe_reply(message, notice)
     finally:
         # Круг 13 (панель message-core): флаг остановки снимается только на успешном пути, а на
@@ -2346,6 +2355,7 @@ def _exc_for_log(exc: BaseException) -> str:
 
 
 async def _process_raw_update(raw_update: dict) -> None:
+    from lumen import chat_state as lumen_chat_state
     import bot
     if not isinstance(raw_update, dict):
          return

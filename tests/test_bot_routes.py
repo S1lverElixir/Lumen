@@ -25,6 +25,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import media_flow as lumen_media_flow
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -166,7 +167,7 @@ def test_user_facing_error_texts_hide_models_and_stay_informal():
         msg = lumen_errors._model_error_text(key)
         assert "модел" not in msg.lower()
     assert "модел" not in bot._MODEL_ERROR_FALLBACK_MSG.lower()
-    budget_msg = bot._route_error_reply_text(bot.RouteBudgetExceededError([]), "gemini-3.8-flash", youtube_url_to_analyze=None)
+    budget_msg = bot._route_error_reply_text(lumen_routes.RouteBudgetExceededError([]), "gemini-3.8-flash", youtube_url_to_analyze=None)
     assert "модел" not in budget_msg.lower()
     quota_msg = bot._gemini_error_msg(lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.8-flash"]), "gemini-3.8-flash")
     assert "модел" not in quota_msg.lower()
@@ -315,7 +316,7 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         return {"choices": [{"message": {"content": "Ответ от Munito"}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
 
     try:
         asyncio.run(bot.ask_gemini(chat_id, "Первый вопрос (через Gemini)"))
@@ -521,7 +522,7 @@ def test_munito_provenance_names_model_and_truncation(monkeypatch):
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         return {"choices": [{"message": {"content": "текст до потолка"}, "finish_reason": "length"}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     prov: dict = {}
     try:
@@ -682,7 +683,7 @@ def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
     bot.client = fake_client
     try:
         started = time.monotonic()
-        with pytest.raises(bot.RouteBudgetExceededError):
+        with pytest.raises(lumen_routes.RouteBudgetExceededError):
             asyncio.run(bot.ask_gemini(chat_id, "привет", model_chain=["m1", "m2"], deadline=time.monotonic() + 0.6))
         # The attempt was cut off by the remaining budget, and the route stopped immediately —
         # main thing is that it did not go far beyond the declared budget.
@@ -1202,7 +1203,7 @@ def test_ask_gemini_raises_when_route_budget_exceeded():
     bot.client = fake_client
     try:
         past_deadline = time.monotonic() - 1.0
-        with pytest.raises(bot.RouteBudgetExceededError):
+        with pytest.raises(lumen_routes.RouteBudgetExceededError):
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"], deadline=past_deadline))
     finally:
         bot.client = original_client
@@ -1254,7 +1255,7 @@ def test_ask_munito_multimodal_sends_all_album_images_not_just_first(monkeypatch
         captured["messages"] = json_body["messages"]
         return {"choices": [{"message": {"content": "вижу три фото"}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"one", "image/jpeg"), (b"two", "image/png"), (b"three", "image/jpeg")]
@@ -1276,7 +1277,7 @@ def test_ask_munito_multimodal_skips_video_slides_for_gemini(monkeypatch):
         captured["messages"] = json_body["messages"]
         return {"choices": [{"message": {"content": "вижу фото"}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"vid", "video/mp4"), (b"pic", "image/jpeg")]
@@ -1297,7 +1298,7 @@ def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
         calls.append(1)
         return {"choices": [{"message": {"content": "не допустимо"}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", must_not_be_called)
+    monkeypatch.setattr(lumen_routes, "_munito_request", must_not_be_called)
     with pytest.raises(RuntimeError, match="No images"):
         asyncio.run(bot.ask_munito_multimodal(
             chat_id, "что это?", [(b"vid", "video/mp4")], "a.mp4", model_chain=["probe/m"],
@@ -1318,7 +1319,7 @@ def test_route_error_reply_text_maps_known_exception_types():
     quota_exc = lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.6-flash"])
     assert bot._route_error_reply_text(quota_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == bot._gemini_error_msg(quota_exc, "gemini-3.6-flash")
 
-    budget_exc = bot.RouteBudgetExceededError(["gemini-3.6-flash"])
+    budget_exc = lumen_routes.RouteBudgetExceededError(["gemini-3.6-flash"])
     assert "overloaded" in bot._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None).lower()
     assert "перегруж" in bot._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None, lang="ru").lower()
 
@@ -1343,7 +1344,7 @@ def test_provider_request_scrubs_api_key_from_network_exception_message(monkeypa
     monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", fake_key)
     with pytest.raises(lumen_routes.MunitoAPIError) as exc_info:
-        asyncio.run(bot._munito_request("chat/completions", "POST", json_body={"model": "x"}))
+        asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={"model": "x"}))
     assert fake_key not in str(exc_info.value)
     assert "<KEY>" in str(exc_info.value)
 
@@ -1387,7 +1388,7 @@ def test_ask_munito_text_success_records_munito_quota(monkeypatch):
         assert json_body["model"] == "deepseek-ai/deepseek-v4.1-flash-1017"
         return {"choices": [{"message": {"content": "Канберра."}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     recorded = {}
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, **kw: recorded.setdefault("v", (provider, model)))
@@ -1414,7 +1415,7 @@ def test_ask_munito_text_falls_back_to_next_model_and_is_dispatched(monkeypatch)
         return {"choices": [{"message": {"content": "ok"}}]}
 
     stream_probe = AsyncMock(return_value=(None, None))
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_try_munito_streaming", stream_probe)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, **kw: None)
@@ -1439,7 +1440,7 @@ def test_ask_munito_text_sends_reasoning_effort_and_omits_it_when_unset(monkeypa
         return {"choices": [{"message": {"content": "ok"}}]}
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
@@ -1456,7 +1457,7 @@ def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
     # raw to the user (it may contain anything, including external data).
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     with pytest.raises(lumen_routes.MunitoAPIError):
-        asyncio.run(bot._munito_request("chat/completions", "POST", json_body={"model": "x"}))
+        asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={"model": "x"}))
     text = bot._route_error_reply_text(
         lumen_routes.MunitoAPIError("Free tier capacity exhausted", status_code=503),
         "deepseek-ai/deepseek-v4.1-flash-1017", youtube_url_to_analyze=None, lang="en",
@@ -1479,7 +1480,7 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
             raise lumen_routes.MunitoAPIError("boom", status_code=500)
         return {"choices": [{"message": {"content": "ok"}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, service=False: None)
     before_a = bot._stats_entry().get("model_attempts", 0)
@@ -1501,9 +1502,9 @@ def test_shared_chain_raises_budget_error_without_second_attempt(monkeypatch):
         await asyncio.sleep(0.4)
         return {"choices": []}
 
-    monkeypatch.setattr(bot, "_munito_request", slow_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", slow_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    with pytest.raises(bot.RouteBudgetExceededError):
+    with pytest.raises(lumen_routes.RouteBudgetExceededError):
         asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1", "probe/m2"], deadline=time.monotonic() + 0.2))
     assert seen == ["probe/m1"]
 
@@ -1716,7 +1717,7 @@ def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
     async def fake_summarize(text):
         return "итог: погода и коты"
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_chat_state, "_summarize_text", fake_summarize)
     state = lumen_chat_state.get_state(chat_id)
     state["history"] = [
@@ -1758,7 +1759,7 @@ def test_openai_turn_messages_carry_summary_authors_and_past_photo(monkeypatch):
         fetched.append(fid)
         return b"img", "image/jpeg"
 
-    monkeypatch.setattr(bot, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     try:
         msgs = asyncio.run(bot._build_openai_turn_messages(chat_id, "а какой окрас?", "probe/m1"))
         assert "LONG-TERM MEMORY" in msgs[0]["content"]
@@ -1795,7 +1796,7 @@ def test_openai_turn_messages_respects_attach_past_and_skip(monkeypatch):
         fetched.append(fid)
         return b"img", "image/jpeg"
 
-    monkeypatch.setattr(bot, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     try:
         asyncio.run(bot._build_openai_turn_messages(
             chat_id, "что на фото?", "probe/m1",
@@ -1850,7 +1851,7 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         return {"choices": [{"message": {"content": "ответ"}}]}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     prompt = "что на фото?" + bot._NO_MEDIA_NOTE
     chat_id = 999813 if mode == "text" else 999814
@@ -2032,7 +2033,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     # The key includes Munito: without it, _build_route sends the entire text to Gemini, and usage
     # of the text provider would stop being checked.
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     before = dict(bot._stats_entry())
     try:
         asyncio.run(bot._handle_message_core(message))
@@ -2476,7 +2477,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
         return {"choices": [{"message": {"content": "ответ"}}],
                 "usage": {"prompt_tokens": 11, "completion_tokens": 22, "total_tokens": 33}}
 
-    monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     try:
         with caplog.at_level(logging.INFO, logger="bot"):
             asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1"]))
@@ -2554,7 +2555,7 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-munito-key-longer-than-8")
     monkeypatch.setattr(lumen_transport, "_get_http_session", fake_session)
     with pytest.raises(lumen_routes.MunitoAPIError) as info:
-        asyncio.run(bot._munito_request("chat/completions", "POST", json_body={}))
+        asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={}))
     assert info.value.status_code == 429
     assert bot._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
 

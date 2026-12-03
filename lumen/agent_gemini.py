@@ -1,4 +1,4 @@
-"""lumen_agent_gemini.py — agentic search on the Gemini fallback: the model writes queries, and the bot executes web_search."""
+"""py — agentic search on the Gemini fallback: the model writes queries, and the bot executes web_search."""
 from __future__ import annotations
 
 import asyncio
