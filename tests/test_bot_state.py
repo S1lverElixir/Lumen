@@ -12,7 +12,7 @@ import pytest
 import contextlib
 import json
 import logging
-from lumen import lumen_chat_state as lumen_chat_state
+from lumen import chat_state as lumen_chat_state
 from lumen import lumen_limits as lumen_limits
 from lumen import lumen_media_flow as lumen_media_flow
 import lumen.lumen_quotas as lq
@@ -213,7 +213,7 @@ def test_enforce_pending_picks_cap_evicts_closest_to_expiry():
 def test_interrupted_flag_survives_snapshot_roundtrip(monkeypatch):
     # Круг 33 (r33A): поле не сериализовалось, и после деплоя «продолжи» отрицало ответ,
     # который человек видел оборванным на экране.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     state = {
         "history": [
@@ -475,7 +475,7 @@ def test_failed_delete_marker_remains_until_retry_is_queued(cancel_flush):
              patch.object(lumen_chat_state, "_index_dirty", False), \
              patch.object(lumen_chat_state, "_quota_dirty", False), \
              patch("bot._delete_chat_storage", delete_mock), \
-             patch("lumen.lumen_chat_state.asyncio.to_thread", side_effect=delayed_to_thread):
+             patch("lumen.chat_state.asyncio.to_thread", side_effect=delayed_to_thread):
             asyncio.run(scenario())
     finally:
         release.set()
@@ -532,7 +532,7 @@ def test_new_chat_snapshot_precedes_index_and_failed_publication_keeps_journal(
 ):
     # A new snapshot is journaled first. A failed index publication must leave the
     # durable snapshot undiscoverable but recoverable, never an indexed missing key.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999730
     chat_key = lcs._chat_storage_key(cid)
@@ -684,7 +684,7 @@ def test_shutdown_quota_write_cannot_be_overwritten_by_queued_periodic_write():
 def test_flush_cancel_requeues_dirty_chats():
     # Audit 29.10.2026: the flush removed chats from the queue before await; cancellation (shutdown)
     # lost them without a write. Now the ids are returned to the queue.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     cid = 999712
     bot._dirty_chat_ids.clear()
     bot._pending_chat_deletions.clear()
@@ -1125,7 +1125,7 @@ def test_legacy_migration_shutdown_flush_completes_pending_index():
 def test_pending_legacy_migration_chat_cannot_be_pruned_or_deleted():
     # Deleting before the completion marker lands would make a stale legacy copy
     # authoritative again on the next restart.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id = 991005
     with patch.dict(lcs.chat_state, {chat_id: {"history": [], "last_activity": 0.0}}, clear=True), \
          patch.object(lcs, "_legacy_migration_pending_ids", {chat_id}), \
@@ -1349,7 +1349,7 @@ def test_index_recovery_preserves_existing_legacy_quarantine_across_restart():
 def test_superseded_failed_save_cannot_complete_legacy_migration():
     # Flush A may resume after flush B reserves a newer generation and fails.
     # A wrote nothing, so it must not clear the durable legacy-pending marker.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     chat_id = 991016
     first_started = threading.Event()
@@ -1441,7 +1441,7 @@ def test_index_recovery_merges_remote_ids_instead_of_replacing(monkeypatch):
     # but was not indexed and remained orphaned after restart. Reading again
     # merges deleted ids with ours rather than replacing them.
     import json as _json
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     remote_id, new_id = 515151, 525252
     written = {}
@@ -1478,7 +1478,7 @@ def test_startup_chat_reads_run_in_parallel(monkeypatch):
     # state — still in one thread.
     import threading
     import time as _time
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     lock = threading.Lock()
     active = {"now": 0, "max": 0}
@@ -1606,7 +1606,7 @@ def test_load_global_quota_restores_groq_and_munito():
 def test_malformed_quota_bucket_keeps_write_guard_and_local_state(bucket):
     # A wrong-type bucket is unreadable state, not an empty one. Skipping it used to clear
     # the guard, then the next flush overwrote remote bans and counters with local defaults.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     key = lcs.BANNED_KEY if bucket == "banned_users" else bucket
     loaded = {"gemini": {"remote": {"used": 9}}, lcs.BANNED_KEY: {"42": 123}}
@@ -1633,7 +1633,7 @@ def test_malformed_quota_bucket_keeps_write_guard_and_local_state(bucket):
 def test_empty_quota_recovery_keeps_write_guard_and_live_counters():
     # An empty stored value is not a loaded snapshot. Recovery must retain the live
     # counters without clearing the guard or merging a copy of them again.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     local = {
         "quota_day": bot._current_quota_day(),
@@ -1655,7 +1655,7 @@ def test_empty_quota_recovery_keeps_write_guard_and_live_counters():
 
 def test_quota_recovery_merges_mutations_during_worker_read(monkeypatch):
     # Live bans and usage added while the remote read is blocked must survive the merge.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     today = bot._current_quota_day()
     local = {
@@ -1730,7 +1730,7 @@ def test_startup_load_failure_blocks_quota_overwrite():
     # A5-2: starting with a dead Upstash makes the quota read fail, while _reset_quota_if_new_day
     # still marks the quota dirty. Previously, the first flush overwrote the good deleted
     # quota with an empty snapshot; the failure flag now prevents overwriting.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     real_quota = json.loads(json.dumps(bot.GLOBAL_QUOTA))
     orig_throttle = lq._last_quota_check_monotonic
     orig_quota_dirty = lcs._quota_dirty
@@ -1766,7 +1766,7 @@ def test_startup_load_failure_blocks_index_overwrite_but_not_new_chats(caplog):
     # the first flush overwrote a good remote index with one-item garbage;
     # the index is now not written, while the new chat's per-chat key is written.
     import logging
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     new_id = 999713
     real_quota = json.loads(json.dumps(bot.GLOBAL_QUOTA))
     orig_throttle = lq._last_quota_check_monotonic
@@ -1811,7 +1811,7 @@ def test_startup_load_failure_blocks_index_overwrite_but_not_new_chats(caplog):
 def test_successful_startup_load_keeps_index_and_quota_writes():
     # A5-2 companion: a healthy load does not set the flag — the flush writes as before,
     # the guard does not become a permanent write ban.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     real_quota = json.loads(json.dumps(bot.GLOBAL_QUOTA))
     orig_throttle = lq._last_quota_check_monotonic
     lcs._state_load_failed = False
@@ -2958,7 +2958,7 @@ def test_env_number_falls_back_on_garbage_and_keeps_valid(monkeypatch, caplog):
 
 def test_new_chat_shutdown_flush_writes_snapshot_before_index(replacement_store, monkeypatch):
     # Shutdown shares the replacement barrier: journal, snapshot, index, journal clear.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999731
     chat_key = lcs._chat_storage_key(cid)
@@ -3009,7 +3009,7 @@ def test_new_chat_shutdown_flush_writes_snapshot_before_index(replacement_store,
 
 def test_chat_created_during_index_recovery_is_saved_after_recovery(replacement_store, monkeypatch):
     # New chats wait for index recovery, then publish through the journal barrier.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     first_id, second_id = 999734, 999735
     fetch_started = threading.Event()
@@ -3060,7 +3060,7 @@ def test_cancelled_save_before_worker_entry_cannot_reuse_a_new_generation():
     # weak registry can drop it and a late worker can adopt a new order with generation 1.
     import gc
     import weakref
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     chat_id = 999736
     worker_started = threading.Event()
@@ -3134,7 +3134,7 @@ def test_cancelled_save_before_worker_entry_cannot_reuse_a_new_generation():
 def test_cancelled_periodic_index_write_cannot_overwrite_shutdown_index(replacement_store, monkeypatch):
     # to_thread survives cancellation. An older index worker must not commit after
     # shutdown has already published the journaled snapshots.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     first_id, second_id = 999732, 999733
     worker_started = threading.Event()
@@ -3188,7 +3188,7 @@ def test_flush_state_now_writes_everything_on_shutdown(tmp_path):
     # _flush_state_now (the final synchronous flush on shutdown) was not covered
     # by any test: it is what saves unsaved changes between the last
     # per tick and on container shutdown (audit 26.09.2026).
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id = 999701
     original_chats_dir = lcs._CHATS_DIR
     lcs._CHATS_DIR = tmp_path
@@ -3225,7 +3225,7 @@ def test_flush_state_now_keeps_failed_writes_queued_and_logs_loudly(caplog):
     # A5-1: the shutdown flush ignored write failures and unconditionally cleared the queues —
     # failure was silently lost. Now the failure remains in the queues + a WARNING in the log.
     import logging
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id, del_id = 999721, 999722
     lcs.chat_state[chat_id] = {"history": [], "last_activity": 0.0}
     lcs._dirty_chat_ids.add(chat_id)
@@ -3252,7 +3252,7 @@ def test_flush_state_now_keeps_failed_writes_queued_and_logs_loudly(caplog):
 def test_flush_state_now_survives_raising_storage_ops():
     # A5-1, the other side: an exception from the write (rather than False) used to break a
     # shutdown flush midway, so the remaining writes never ran at all.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id, del_id = 999723, 999724
     lcs.chat_state[chat_id] = {"history": [], "last_activity": 0.0}
     lcs._dirty_chat_ids.add(chat_id)
@@ -3277,7 +3277,7 @@ def test_flush_state_now_survives_raising_storage_ops():
 def test_get_state_does_not_prune_the_chat_it_is_creating():
     # At the cap, prune used to remove the just-created chat before the final lookup,
     # raising KeyError on the first message instead of returning usable state.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     old_id, new_id = 999799, 999800
     with patch.dict(lcs.chat_state, {old_id: {"history": [], "last_activity": 1.0}}, clear=True), \
@@ -3328,7 +3328,7 @@ def test_prune_old_chats_never_drops_a_chat_with_held_lock():
     # together with the lock — the running route wrote to a detached state, while the next
     # message created a new lock: two parallel replies and corrupted history.
     import asyncio as _asyncio
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     busy_id, idle_id = 999801, 999802
     orig_target = lcs.PRUNED_CHAT_TARGET
@@ -3366,7 +3366,7 @@ def test_prune_old_chats_never_drops_a_chat_with_held_lock():
 def test_prune_old_chats_never_drops_a_chat_with_accepted_waiters(counter_name):
     # A holder can release the lock before its queued waiter resumes. The chat is
     # still accepted work even though lock.locked() is briefly false.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     waiting_id, idle_id = 999803, 999804
     counters = getattr(bot, counter_name)
@@ -3398,7 +3398,7 @@ def test_prune_old_chats_keeps_ceiling_with_mostly_busy_chats():
     # state remained above PRUNED_CHAT_TARGET. Busy chats must not be touched,
     # but the cap must be reached by the remaining ones.
     import asyncio as _asyncio
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig_target = lcs.PRUNED_CHAT_TARGET
     orig_states = dict(lcs.chat_state)
@@ -4562,7 +4562,7 @@ def test_quota_and_stats_counters_survive_restart_roundtrip(monkeypatch):
     # + stats) across a restart. Regression: the field is written but not read (as was
     # with groq to an external audit) — /stats resets on every deploy. The old test
     # covers only groq restoration.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     orig_throttle = lq._last_quota_check_monotonic
     real_quota = json.loads(json.dumps(bot.GLOBAL_QUOTA))
     try:
@@ -5673,7 +5673,7 @@ def test_limit_scalars_live_in_owner_module_not_bot():
 def test_acquire_chat_lock_retakes_after_registry_swap(monkeypatch):
     # Audit A5-10: pruning between get and acquire left contending locks,
     # a captured foreign lock, release it and take the registered one.
-    from lumen import lumen_chat_state as lumen_chat_state
+    from lumen import chat_state as lumen_chat_state
     chat_id = 999965
     stale = lumen_chat_state.get_chat_lock(chat_id)
     calls = {"n": 0}
@@ -5987,7 +5987,7 @@ def test_user_daily_capacity_reclaims_only_unused_entries(monkeypatch):
 
 def test_quota_recovery_cannot_merge_used_users_beyond_capacity(monkeypatch):
     # R2-14 review: recovery must not exceed the cap or silently restore spent quota.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
     day = bot._current_quota_day()
@@ -6014,7 +6014,7 @@ def test_quota_recovery_cannot_merge_used_users_beyond_capacity(monkeypatch):
 
 def test_quota_recovery_reclaims_idle_slots_within_capacity(monkeypatch):
     # Empty entries carry no spent allowance and can be removed during recovery.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
     day = bot._current_quota_day()
@@ -6041,7 +6041,7 @@ def test_quota_recovery_reclaims_idle_slots_within_capacity(monkeypatch):
 
 def test_quota_recovery_forces_current_day_before_merge(monkeypatch):
     # R2-14 review: a throttled rollover must not discard today's outage usage.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     day = bot._current_quota_day()
     zero = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
@@ -6070,7 +6070,7 @@ def test_quota_recovery_forces_current_day_before_merge(monkeypatch):
 
 def test_quota_recovery_rejects_snapshot_above_capacity_even_when_idle(monkeypatch):
     # R2-14 review: the persisted bucket itself must respect the hard bound.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
     day = bot._current_quota_day()
@@ -6090,7 +6090,7 @@ def test_quota_recovery_rejects_snapshot_above_capacity_even_when_idle(monkeypat
 
 def test_quota_recovery_capacity_failure_preserves_remote_bans(monkeypatch):
     # R2-14 review: rejecting an unsafe daily merge must not drop remote bans.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
     day = bot._current_quota_day()
@@ -6262,7 +6262,7 @@ def test_user_daily_peek_does_not_create_entry():
 
 def test_user_daily_rollover_zeroes_counters_but_keeps_bonus():
     # New: the same day boundary as quota; bonus survives midnight (groundwork for payments).
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     orig_throttle = lq._last_quota_check_monotonic
     orig_dirty = lcs._quota_dirty
     try:
@@ -6316,7 +6316,7 @@ def test_load_global_quota_restores_user_daily(incoming, expected):
     {"banned_users": {"7": "bad"}},
 ])
 def test_malformed_nested_quota_keeps_write_guard_and_local_state(incoming):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     local = {"quota_day": bot._current_quota_day(), "gemini": {"local": {"used": 1}}, lcs.BANNED_KEY: {"7": 99}}
     with patch.dict(bot.GLOBAL_QUOTA, local, clear=True), \
@@ -6591,7 +6591,7 @@ def test_reply_block_quotes_replied_message():
 
 def test_sender_display_shows_both_names():
     # Nickname with first_name in parentheses; otherwise "pancake" was lost when username existed.
-    from lumen.lumen_chat_state import _sender_display
+    from lumen.chat_state import _sender_display
     assert _sender_display("The_6JluH4ik", "Блинчик") == "@The_6JluH4ik (Блинчик)"
     assert _sender_display("m1st", "m1st") == "@m1st"
     assert _sender_display(None, "Блинчик") == "Блинчик"
@@ -6861,7 +6861,7 @@ def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
 def test_quota_failure_is_not_lifted_by_an_index_recovery():
     # Audit 16.11.2026: a successful index retry cleared the global flag and reopened writes
     # empty quota over bans and daily counters. The flags must remain separate.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig = (lcs._state_load_failed, lcs._quota_load_failed,
             set(lcs._index_extra_ids), lcs._index_retry_last_ts)
@@ -6885,7 +6885,7 @@ def test_quota_failure_is_not_lifted_by_an_index_recovery():
 
 def test_index_recovery_rejects_an_empty_index_body():
     # "" is a truncated/failed response, not a successfully parsed empty index.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     orig = (lcs._state_load_failed, lcs._index_retry_last_ts)
     lcs._state_load_failed = True
     lcs._index_retry_last_ts = 0.0
@@ -6900,7 +6900,7 @@ def test_index_recovery_rejects_an_empty_index_body():
 def test_index_recovery_keeps_the_guard_when_the_read_returns_no_body():
     # None means both "no key" and "the gateway returned no result". With an empty index this
     # cannot be counted: removing the protection would lose other people's ids (audit 16.11.2026).
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig = (lcs._state_load_failed, lcs._quota_load_failed, lcs._index_retry_last_ts)
     lcs._state_load_failed = True
@@ -6917,7 +6917,7 @@ def test_index_recovery_keeps_the_guard_when_the_read_returns_no_body():
 def test_index_keeps_the_id_of_an_unreadable_chat(replacement_store, monkeypatch):
     # Second audit pass 16.11.2026: an unread chat id dropped out of the index,
     # and its per-chat key remained orphaned forever.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     good, broken, new = 999731, 999732, 999733
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([good, broken])
@@ -6941,7 +6941,7 @@ def test_index_keeps_the_id_of_an_unreadable_chat(replacement_store, monkeypatch
 def test_quota_none_body_keeps_the_write_guard():
     # Audit 16.11.2026 (second pass): None means both "no key" and "the gateway replied without
     # result". After a failure, the flag must remain; otherwise an empty quota overwrites bans.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig = lcs._quota_load_failed
     lcs._quota_load_failed = True
@@ -6959,7 +6959,7 @@ def test_quota_none_body_keeps_the_write_guard():
 def test_index_recovery_freezes_only_unread_chats():
     # Second audit pass, 16.11.2026: recovery left a permanent write ban
     # to ALL ids in the index, including live chats with a conversation in memory.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig = (lcs._state_load_failed, set(lcs._index_extra_ids),
             set(lcs._chat_snapshot_unloaded), lcs._index_retry_last_ts)
@@ -6986,7 +6986,7 @@ def test_index_recovery_freezes_only_unread_chats():
 def test_index_outage_blocks_all_chat_writes_until_recovery():
     # Third audit pass 16.11.2026: with an unreadable index, the first message in
     # the old chat overwrote history before the retry could list ids.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig = (lcs._state_load_failed, set(lcs._chat_snapshot_unloaded),
             set(lcs._created_during_outage), lcs._index_retry_last_ts)
@@ -7020,7 +7020,7 @@ def test_index_outage_blocks_all_chat_writes_until_recovery():
 def test_outage_created_chat_saves_after_recovery_proves_it_absent(replacement_store, monkeypatch):
     # End-to-end guard: an outage-created ID absent from the recovered index is
     # new, not an unread remote snapshot. It must be published and persisted.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     chat_id = 424244
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([])
@@ -7042,7 +7042,7 @@ def test_outage_created_chat_keeps_existing_remote_snapshot_after_recovery(
 ):
     # A replacement barrier during an index outage does not prove the remote snapshot
     # is absent. Recovery must retain it without removing the freeze.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 424245
     chat_key = lcs._chat_storage_key(cid)
@@ -7075,7 +7075,7 @@ def test_outage_created_chat_keeps_existing_remote_snapshot_after_recovery(
 def test_index_recovery_throttles_only_after_a_real_attempt():
     # CI 16.11.2026: on a fresh runner monotonic() is under a minute, and "zero" was read
     # like the recent attempt, where the retry stayed silent. Zero must mean 'not tried yet'.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     orig = (lcs._state_load_failed, lcs._index_retry_last_ts)
     lcs._state_load_failed = True
@@ -7156,7 +7156,7 @@ def test_cancelled_flush_cannot_overwrite_a_newer_chat_write():
 
 @pytest.fixture
 def replacement_store(monkeypatch):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     remote = {}
     chats = {}
@@ -7194,7 +7194,7 @@ def test_new_chat_publication_crash_recovers_without_orphans(
 ):
     # Index-first publication left a durable ID without a snapshot after a crash.
     # The journal must either recover that snapshot or finalize its absence on restart.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999818
     chat_key = lcs._chat_storage_key(cid)
@@ -7274,7 +7274,7 @@ def test_new_chat_publication_crash_recovers_without_orphans(
 
 
 def _seed_replacement_remote(remote, chat_id, history="old"):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     remote[lcs.CHAT_INDEX_KEY] = json.dumps([chat_id])
     remote[lcs._chat_storage_key(chat_id)] = json.dumps(bot._serialize_chat_state({
@@ -7353,7 +7353,7 @@ def test_replacement_survives_snapshot_then_failed_index_and_restart(
 ):
     # The second index write used to clear the barrier before committing. A restart
     # then saw an empty index and lost a snapshot that was already durable.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999820
     chat_key = lcs._chat_storage_key(cid)
@@ -7448,7 +7448,7 @@ def test_replacement_survives_snapshot_then_failed_index_and_restart(
 def test_replacement_publication_preserves_a_newer_dirty_mutation(
     replacement_store, monkeypatch, shutdown,
 ):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999827
     _seed_replacement_remote(replacement_store, cid)
@@ -7486,7 +7486,7 @@ def test_replacement_publication_preserves_a_newer_dirty_mutation(
 
 def test_replacement_journal_serializes_worker_mutations(replacement_store, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     real_read = lcs._read_replacement_journal_unlocked
     start = threading.Barrier(2)
@@ -7510,7 +7510,7 @@ def test_replacement_journal_serializes_worker_mutations(replacement_store, monk
 def test_cancel_chat_deletion_avoids_journal_io_lock_on_event_loop(replacement_store, monkeypatch):
     # A worker can hold the journal lock across remote I/O. A returning chat must
     # not stop the event loop while waiting for that worker.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999828
     loop_thread = [None]
@@ -7558,7 +7558,7 @@ def test_cancel_chat_deletion_avoids_journal_io_lock_on_event_loop(replacement_s
 def test_prune_waits_for_replacement_publication_commit(replacement_store, monkeypatch):
     # Pruning between the index commit and journal clearance used to make a crash
     # resurrect a chat whose replacement had just been published.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999829
     generation = "a" * 32
@@ -7604,7 +7604,7 @@ def test_prune_waits_for_replacement_publication_commit(replacement_store, monke
 def test_ambiguous_journal_clear_requires_index_and_snapshot_confirmation(replacement_store, monkeypatch):
     # An applied clear can still raise. Absence alone must not release barriers:
     # the replacement must be discoverable and carry the same generation.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999830
     generation = "c" * 32
@@ -7666,7 +7666,7 @@ def test_ambiguous_journal_clear_requires_index_and_snapshot_confirmation(replac
 def test_unresolved_state_cap_blocks_new_prune_deletions_but_keeps_retries(replacement_store, monkeypatch):
     # Persistent storage failures used to grow every unresolved set together.
     # A full union must block new prune work without dropping retryable barriers.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     existing = 999831
     older = 999832
@@ -7719,7 +7719,7 @@ def test_unresolved_state_cap_blocks_new_prune_deletions_but_keeps_retries(repla
 def test_oversized_replacement_journal_blocks_startup(replacement_store, monkeypatch):
     # Loading an unbounded journal would recreate the same unbounded in-memory
     # state after every restart, so startup must fail closed.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     first = 999835
     second = 999836
@@ -7750,7 +7750,7 @@ def test_oversized_replacement_journal_blocks_startup(replacement_store, monkeyp
 
 @pytest.mark.parametrize("snapshot_kind", ["mismatch", "missing-generation", "malformed"])
 def test_invalid_replacement_snapshot_recovery(replacement_store, snapshot_kind):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999821
     _seed_replacement_remote(replacement_store, cid)
@@ -7792,7 +7792,7 @@ def test_invalid_replacement_snapshot_recovery(replacement_store, snapshot_kind)
 
 def test_replacement_journal_failure_prevents_snapshot_write(replacement_store, monkeypatch, caplog):
     import logging
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999822
     chat_key = lcs._chat_storage_key(cid)
@@ -7820,7 +7820,7 @@ def test_replacement_journal_failure_prevents_snapshot_write(replacement_store, 
 
 
 def test_successful_delete_clears_replacement_journal_and_barrier(replacement_store, monkeypatch):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999823
     chat_key = lcs._chat_storage_key(cid)
@@ -7852,7 +7852,7 @@ def test_successful_delete_clears_replacement_journal_and_barrier(replacement_st
 def test_delete_journal_clear_response_loss_survives_restart(replacement_store, monkeypatch):
     # The clear can commit before its response is lost. The index exclusion must
     # already be durable so restart never sees an indexed ID without a snapshot.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999837
     generation = "d" * 32
@@ -7916,7 +7916,7 @@ def test_delete_journal_clear_response_loss_survives_restart(replacement_store, 
 def test_interrupted_delete_finalizes_on_startup(replacement_store, monkeypatch, indexed):
     # A crash between snapshot deletion and index publication leaves the journal
     # as the only proof. Startup must finish deletion without quarantining the ID.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999838
     other = 999839
@@ -7988,7 +7988,7 @@ def test_interrupted_delete_finalizes_on_startup(replacement_store, monkeypatch,
 def test_delete_index_failure_keeps_journal_and_retry_state(replacement_store, monkeypatch):
     # Snapshot deletion is irreversible. Until the exclusion commits, both the
     # replacement journal and every in-memory retry barrier must remain intact.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999840
     generation = "f" * 32
@@ -8035,7 +8035,7 @@ def test_delete_index_failure_keeps_journal_and_retry_state(replacement_store, m
 
 
 def test_malformed_replacement_journal_blocks_startup_writes(replacement_store):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999824
     _seed_replacement_remote(replacement_store, cid)
@@ -8049,7 +8049,7 @@ def test_malformed_replacement_journal_blocks_startup_writes(replacement_store):
 
 def test_recreation_during_delete_does_not_block_replacement_publication(replacement_store, monkeypatch):
     # A chat returning during DEL must invalidate the delete without leaving an index barrier.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999841
     chat_key = lcs._chat_storage_key(cid)
@@ -8076,7 +8076,7 @@ def test_recreation_during_delete_does_not_block_replacement_publication(replace
 
 def test_ordinary_delete_journals_intent_and_recovers_after_crash(replacement_store, monkeypatch):
     # Ordinary pruning has no replacement generation, so its deletion intent must be durable too.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999842
     other = 999843
@@ -8128,7 +8128,7 @@ def test_ordinary_delete_journals_intent_and_recovers_after_crash(replacement_st
 
 def test_delete_intent_write_failure_prevents_snapshot_delete(replacement_store, monkeypatch):
     # Without durable authority, DEL could leave an indexed ID with no recoverable snapshot.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999844
     chat_key = lcs._chat_storage_key(cid)
@@ -8152,7 +8152,7 @@ def test_delete_intent_write_failure_prevents_snapshot_delete(replacement_store,
 
 
 def test_replacement_journal_kind_is_backward_compatible_and_fail_closed(replacement_store):
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     import lumen.lumen_state_storage as lss
 
     legacy = {"schema_version": 1, "pending": {"1": "a" * 32}}
@@ -8187,7 +8187,7 @@ def test_quota_validator_accepts_full_daily_user_capacity():
 def test_recreated_chat_cancels_failed_periodic_deletion():
     # A pruned chat can return before its remote delete succeeds. Recreation must
     # cancel the stale tombstone or the retry deletes the new history.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     chat_id = 999748
     delete_calls = 0
@@ -8236,7 +8236,7 @@ def test_recreated_chat_cancels_failed_periodic_deletion():
 def test_recreated_chat_stays_unrecoverable_until_replacement_save_succeeds():
     # A failed delete can leave the old key discoverable. If the replacement save
     # also fails, restart must not resurrect that old history through the index.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999751
     with patch.dict(lcs.chat_state, {}, clear=True), \
@@ -8322,7 +8322,7 @@ def test_recreated_chat_stays_unrecoverable_until_replacement_save_succeeds():
 
 def test_recreated_chat_cancels_failed_shutdown_deletion():
     # Shutdown uses a separate deletion loop and must honor the same cancellation.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     chat_id = 999749
     delete_calls = 0
@@ -8371,7 +8371,7 @@ def test_recreated_chat_cancels_failed_shutdown_deletion():
 def test_superseded_save_does_not_requeue_a_deleted_chat():
     # A stale save reports failure after a newer delete wins. The absent chat must
     # not stay in the dirty set and be retried forever.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     chat_id = 999750
     save_started = threading.Event()
@@ -8446,7 +8446,7 @@ def test_delayed_delete_cannot_remove_a_newer_chat_write():
         assert await delete_task is False
 
     try:
-        with patch("lumen.lumen_chat_state.asyncio.to_thread", side_effect=delayed_to_thread), \
+        with patch("lumen.chat_state.asyncio.to_thread", side_effect=delayed_to_thread), \
              patch("bot._storage_write_text", side_effect=fake_write), \
              patch("bot._storage_delete_text", side_effect=fake_delete):
             asyncio.run(scenario())
@@ -8458,7 +8458,7 @@ def test_delayed_delete_cannot_remove_a_newer_chat_write():
 def test_delete_queued_before_chat_recreation_skips_newer_state():
     # A deletion waiting for the flush semaphore must recheck liveness after it
     # acquires the semaphore; otherwise it supersedes a recreation and save.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999745
     semaphore = asyncio.Semaphore(1)
@@ -8513,7 +8513,7 @@ def test_delete_queued_before_chat_recreation_skips_newer_state():
 def test_idle_chat_write_orders_are_released():
     import gc
     import weakref
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     cid = 999747
     first, old_generation = lcs._reserve_state_write(cid)
@@ -8537,7 +8537,7 @@ def test_idle_chat_write_orders_are_released():
 def test_malformed_valid_snapshot_is_frozen_and_not_overwritten(broken_snapshot):
     # A valid JSON object with an invalid history entry is unreadable state, not an empty chat.
     # Otherwise get_state creates an empty history and the next flush destroys the remote copy.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     good, broken = 999741, 999742
     remote = {
@@ -8758,7 +8758,7 @@ def test_provider_prompts_carry_background_and_addressee_marks():
 def test_resolve_nick_stays_silent_when_a_nickname_is_ambiguous():
     # Подсказка «коч — это @X» указывала на первого попавшегося: при двух носителях
     # имени ответ уезжал не тому человеку (группа, 02.12.2026).
-    from lumen.lumen_chat_state import _resolve_nick
+    from lumen.chat_state import _resolve_nick
     unique = {"user_names": {"1": {"username": "kochanik", "first_name": "Коч"}}}
     assert _resolve_nick(unique, "коч") == "@kochanik (Коч)"
     both = {"user_names": {

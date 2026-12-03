@@ -2,7 +2,7 @@
 """Регресс круга 19: легаси-снапшоты v0/v1 с сырыми объектами провайдера."""
 import bot
 import lumen.admin as la
-import lumen.lumen_chat_state as lcs
+import lumen.chat_state as lcs
 import lumen.lumen_memory as lm
 import lumen.lumen_message_core as lmc
 import lumen.lumen_state_storage as lss

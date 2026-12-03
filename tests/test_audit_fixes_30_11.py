@@ -17,7 +17,7 @@ import pytest
 
 import bot
 from lumen import admin as lumen_admin
-import lumen.lumen_chat_state as lcs
+import lumen.chat_state as lcs
 import lumen.lumen_quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
 
@@ -2155,7 +2155,7 @@ def test_release_without_a_reservation_does_not_raise_and_refunds_nothing(monkey
 
 def test_a_test_can_leave_the_load_failure_flags_set():
     # Парный тест ниже падает, если guard в conftest перестанет снимать флаги (круг 9).
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     lcs._state_load_failed = True
     lcs._quota_load_failed = True
@@ -2163,7 +2163,7 @@ def test_a_test_can_leave_the_load_failure_flags_set():
 
 
 def test_load_failure_flags_do_not_leak_between_tests():
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     assert lcs._state_load_failed is False
     assert lcs._quota_load_failed is False
@@ -2997,7 +2997,7 @@ def test_tg_call_localized_network_error_is_counted_as_unknown(monkeypatch):
 
 
 def _r14_guard_probe_containers():
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     import lumen.lumen_commands as lcmd
     import lumen.lumen_limits as ll
     import lumen.lumen_model_speed as lms
@@ -4031,7 +4031,7 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
     # Круг 18 (панель Q), вторая точка: в отказной ветке /tts счётчик читался тем же голым int().
     # Infinity ронял озвучку целиком, а -9999 при узком лимите выглядел как «место есть» и уходил
     # в синтез вместо отказа. Ожидание: один ответ в чат, ни одного отправленного голоса.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     uid, chat_id = 777532, 999932
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12402)
@@ -4083,7 +4083,7 @@ def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
     # Круг 18 (панель Q) через живой peek: без clamp в _daily_field проверка резерва
     # (-9999 + 2 > 1) читается как «место есть», и человек получает тысячи лишних попыток плюс
     # списание квоты за озвучку, которую узкий лимит уже закрыл.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
 
     uid = 999888703
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)

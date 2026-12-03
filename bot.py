@@ -1302,8 +1302,8 @@ TIKTOK_SLIDESHOW_MAX_BYTES = _env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 102
 
 # State/quotas/locks live in lumen_chat_state.py (P2): here only the re-export
 # of names (the same objects — tests mutate bot.chat_state/bot.GLOBAL_QUOTA as before).
-from lumen import lumen_chat_state as lumen_chat_state
-from lumen.lumen_chat_state import (
+from lumen import chat_state as lumen_chat_state
+from lumen.chat_state import (
     chat_state,
     MAX_TOTAL_MEMORY_MESSAGES,
     HISTORY_SUMMARIZE_KEEP,
