@@ -71,7 +71,7 @@ async def main() -> None:
     import aiohttp
 
     import bot
-    from lumen import lumen_agent as lumen_agent
+    from lumen import agent as lumen_agent
     from lumen.lumen_router_config import _MUNITO_ORDER, agent_max_searches, pick_reasoning_effort
 
     base = _env("MUNITO_BASE_URL", BASE_DEFAULT).rstrip("/")

@@ -1567,7 +1567,7 @@ def test_scrub_ratio_counts_the_leading_separator():
 
 
 def test_identity_alias_does_not_match_inside_words():
-    from lumen import lumen_agent as lumen_agent
+    from lumen import agent as lumen_agent
     assert "graphite" in lumen_agent._strip_identity_names("graphite is a mineral")
     assert "grokking" in lumen_agent._strip_identity_names("grokking is a term")
 
