@@ -6,7 +6,7 @@ import asyncio
 import logging
 
 import bot
-import lumen_message_core
+from lumen import lumen_message_core as lumen_message_core
 
 MARKER = "МАРКЕР-ТЕКСТ Рабочий чат"
 

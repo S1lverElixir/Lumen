@@ -299,7 +299,7 @@ def _draw_context_snippet(state: dict, limit: int = 1400) -> str:
     """The latest messages in this chat as one text, only for image approval; they do not
 leave the drawing module."""
     from lumen import lumen_memory as lumen_memory
-    from lumen_message_core import _flatten_untrusted
+    from lumen.lumen_message_core import _flatten_untrusted
     history = (state or {}).get("history") or []
     lines = []
     for entry in reversed(history):
@@ -324,7 +324,7 @@ async def resolve_draw_request(message, request: str, state: dict, deadline: flo
     if reply_msg is not None:
         _reply_text = ((reply_msg.text or reply_msg.caption or "").strip())[:400]
         if _reply_text:
-            from lumen_message_core import _flatten_untrusted
+            from lumen.lumen_message_core import _flatten_untrusted
             context = f"{context}\n[replied message] {_flatten_untrusted(_reply_text, 400)}"
     ctx_budget = max(0, 2 * IMAGE_PROMPT_MAX_CHARS - len(request) - 80)
     user_text = (
