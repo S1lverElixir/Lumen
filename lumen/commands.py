@@ -1427,12 +1427,12 @@ async def inline_draw_variants(
     """Several variants in a row, as in the ChatGPT generator: each variant is
     a separate generation and consumes its own daily slot. A refusal or failure
     stops the series to avoid wasting limits for nothing."""
-    import bot
+    from lumen import streaming as lumen_streaming
     count = max(1, min(int(variants or 1), 4))
     log.info("[draw] Variants request: chat=%s count=%s", message.chat.id, count)
     # Write the description once per series: N variants share one plot, while N calls
     # the model would only add delay and quota usage (parity 10.11.2026).
-    _remaining = bot._msg_remaining_sec()
+    _remaining = lumen_streaming._msg_remaining_sec()
     _prep_deadline = time.monotonic() + (
         min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, _remaining) if _remaining is not None
         else lumen_limits.DRAW_TOTAL_BUDGET_SEC
@@ -1448,7 +1448,7 @@ async def inline_draw_variants(
         )
     for _index in range(count):
         if _index:
-            remaining = bot._msg_remaining_sec()
+            remaining = lumen_streaming._msg_remaining_sec()
             if remaining is not None and remaining < 15:
                 log.info("[draw] Variants stopped early: %.0fs of message budget left", remaining)
                 break
@@ -2129,6 +2129,7 @@ async def cmd_tts(message: Message) -> None:
 async def handle_stop_callback(query: CallbackQuery) -> None:
     """Handle /stop outside the lock: the command only needs its token and does not read the chat;
     taking the lock would make it wait for the current answer and defeat cancellation."""
+    from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
     with contextlib.suppress(Exception):
@@ -2143,15 +2144,16 @@ async def handle_stop_callback(query: CallbackQuery) -> None:
     token = parts[2] if len(parts) > 2 else None
     if chat_id:
         # An old button without a token must not stop a new stream in the same chat.
-        if token is None and bot._stream_stop_token(chat_id) is not None:
+        if token is None and lumen_streaming._stream_stop_token(chat_id) is not None:
             return
-        bot._request_stream_stop(chat_id, sender, token=token)
+        lumen_streaming._request_stream_stop(chat_id, sender, token=token)
 
 
 async def cmd_stop(message: Message) -> None:
     """Stops the current answer. The command is absent from the menu, like /help: it is an emergency
 control, not a showcase. It silently ignores another person in a group and
 calls made when no stream is running; no extra chat message is sent (audit 16.11.2026)."""
+    from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
@@ -2159,7 +2161,7 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     if not bot.STOP_COMMAND_ENABLED:
         return
     sender = message.from_user.id if getattr(message, "from_user", None) is not None else None
-    bot._request_stream_stop(message.chat.id, sender)
+    lumen_streaming._request_stream_stop(message.chat.id, sender)
 
 
 async def cmd_reset(message: Message) -> None:

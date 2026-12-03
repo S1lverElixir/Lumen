@@ -19,7 +19,6 @@ del _sys
 import asyncio
 import atexit
 import contextlib
-import contextvars
 import hashlib
 import json
 import logging
@@ -27,7 +26,6 @@ import logging.handlers
 import os
 import queue
 import re
-import secrets
 import signal
 import sys
 import threading
@@ -139,100 +137,6 @@ def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
 # Source of the request contributing to model quarantine: two chats belonging
 # to one person are
 
-# Overall message deadline: every stage takes min(its timeout, remaining time), or
-# lock + search + route + summary together took up to two minutes (audit 27.10.2026).
-_MSG_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("msg_deadline", default=None)
-
-# One update = one daily-limit charge. The second and third route passes
-# (retry after [[SEARCH]], a freshness retry, auto-continuation) — this is the same
-# a response to the person, not a new one: without the flag, 30 messages were consumed in 15 (audit 16.11.2026).
-_ANSWER_COUNTED: contextvars.ContextVar[bool] = contextvars.ContextVar("answer_counted", default=False)
-
-# Stopping an answer (audit 16.11.2026): /stop sets the flag; the stream loop exits at
-# next chunk; partial text stays on screen and is saved to history. One
-# active stream per chat; the user is the question's author, and refusal is silent.
-_STREAM_STOPS: dict[int, dict[str, object]] = {}
-
-
-def _begin_stream_stop_scope(chat_id: int, user_id: int | None, *, stream: bool = False) -> None:
-    """Scope with depth: the outer one covers the entire update (so /stop works
-    during the search phase too), the inner one covers streaming. The flag survives a nested scope."""
-    entry = _STREAM_STOPS.get(chat_id)
-    if entry is None:
-        entry = {"event": asyncio.Event(), "user_id": user_id, "depth": 0,
-                 "token": secrets.token_hex(4)}
-        _STREAM_STOPS[chat_id] = entry
-    if user_id is not None and entry.get("user_id") is None:
-        entry["user_id"] = user_id
-    depth = int(entry.get("depth") or 0)
-    # The queue may open the external area of the next message before completion
-    # the current one. Change the token only when entering a new stream, so the button
-    # of the previous answer did not clear the next one (review 24.11.2026).
-    if stream and depth == 1:
-        entry["token"] = secrets.token_hex(4)
-        entry["user_id"] = user_id
-    entry["depth"] = depth + 1
-
-
-def _end_stream_stop_scope(chat_id: int) -> None:
-    entry = _STREAM_STOPS.get(chat_id)
-    if not entry:
-        return
-    entry["depth"] = int(entry.get("depth") or 0) - 1
-    if entry["depth"] <= 0:
-        _STREAM_STOPS.pop(chat_id, None)
-
-
-def _stream_stop_token(chat_id: int) -> str | None:
-    entry = _STREAM_STOPS.get(chat_id)
-    return str(entry.get("token")) if entry and entry.get("token") else None
-
-
-def _stream_stop_requested(chat_id: int) -> bool:
-    entry = _STREAM_STOPS.get(chat_id)
-    event = entry.get("event") if entry else None
-    return bool(event is not None and event.is_set())
-
-
-def _consume_stream_stop(chat_id: int) -> None:
-    """Stop completed: the flag and author are reset, otherwise the next queued update in the same chat silently turns off (second audit pass 16.11.2026)."""
-    entry = _STREAM_STOPS.get(chat_id)
-    if not entry:
-        return
-    event = entry.get("event")
-    if event is not None:
-        event.clear()
-    entry["user_id"] = None
-
-
-def _request_stream_stop(chat_id: int, user_id: int | None = None, *, token: str | None = None) -> bool:
-    """True means the flag is set. Another person in a group cannot stop the answer. The token protects against a late press of a button from a previous answer."""
-    entry = _STREAM_STOPS.get(chat_id)
-    if not entry:
-        return False
-    if token is not None and entry.get("token") != token:
-        return False
-    owner = entry.get("user_id")
-    if owner is not None and user_id is not None and user_id != owner and user_id != lumen_config.OWNER_ID:
-        return False
-    event = entry.get("event")
-    if event is None or event.is_set():
-        return False
-    event.set()
-    return True
-
-
-def _msg_remaining_sec() -> float | None:
-    """Time remaining before the message ceiling; None means processing outside handle_message."""
-    deadline = _MSG_DEADLINE.get()
-    return None if deadline is None else max(0.0, deadline - time.monotonic())
-
-
-def _deadline_within_message(seconds: float) -> float:
-    """Stage deadline that does not exceed the message's overall cap."""
-    now = time.monotonic()
-    remaining = _msg_remaining_sec()
-    return now + seconds if remaining is None else now + min(seconds, remaining)
 
 
 class _SecretLogFormatter(logging.Formatter):
@@ -1780,6 +1684,17 @@ __all__ += [
     "LUMEN_PROXY_SECRET",
     "PROXY_AUTH_HEADER",
     "_TelegramProxyCircuitBreaker",
+    "_MSG_DEADLINE",
+    "_ANSWER_COUNTED",
+    "_STREAM_STOPS",
+    "_begin_stream_stop_scope",
+    "_end_stream_stop_scope",
+    "_stream_stop_token",
+    "_stream_stop_requested",
+    "_consume_stream_stop",
+    "_request_stream_stop",
+    "_msg_remaining_sec",
+    "_deadline_within_message",
 ]
 # B2.2a: the proxy chain moved to lumen_transport_calls.py; hub names remain readable for tests.
 # Needed only by regression tests as `bot._looks_like_resolved_tiktok_url`
@@ -1796,6 +1711,22 @@ from lumen.tiktok_flow import (
     handle_tiktok,
 )
 
+
+# B2.3: stream-stop flags and deadline live in lumen_streaming.py (hub until B4).
+from lumen import streaming as lumen_streaming
+from lumen.streaming import (
+    _MSG_DEADLINE,
+    _ANSWER_COUNTED,
+    _STREAM_STOPS,
+    _begin_stream_stop_scope,
+    _end_stream_stop_scope,
+    _stream_stop_token,
+    _stream_stop_requested,
+    _consume_stream_stop,
+    _request_stream_stop,
+    _msg_remaining_sec,
+    _deadline_within_message,
+)
 
 # Text delivery speed is a backend property, not a model property, so measure it directly
 # on every stream + EMA (see lumen_typing_pace.py). A new model is calibrated
@@ -1974,16 +1905,16 @@ async def handle_message(message: Message) -> None:
     token = lumen_log_context._LOG_CHAT.set(f"chat={message.chat.id if message.chat else 0}")
     utoken = lumen_log_context._LOG_USER.set(f"user={message.from_user.id if getattr(message, 'from_user', None) else 0}")
     # The message ceiling is set here: album tasks inherit the context.
-    dtoken = _MSG_DEADLINE.set(time.monotonic() + MESSAGE_TOTAL_BUDGET_SEC)
+    dtoken = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + MESSAGE_TOTAL_BUDGET_SEC)
     # Reset on entry: the value must not leak into the next update.
-    ctoken = _ANSWER_COUNTED.set(False)
+    ctoken = lumen_streaming._ANSWER_COUNTED.set(False)
     try:
         await _handle_message(message)
     finally:
         lumen_log_context._LOG_CHAT.reset(token)
         lumen_log_context._LOG_USER.reset(utoken)
-        _ANSWER_COUNTED.reset(ctoken)
-        _MSG_DEADLINE.reset(dtoken)
+        lumen_streaming._ANSWER_COUNTED.reset(ctoken)
+        lumen_streaming._MSG_DEADLINE.reset(dtoken)
 
 
 async def _handle_message(message: Message) -> None:

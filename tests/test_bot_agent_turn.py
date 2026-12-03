@@ -21,6 +21,7 @@ from tests.bot_test_helpers import _FakeStatus
 from lumen import config as lumen_config
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
+from lumen import streaming as lumen_streaming
 
 
 def _run_core(message, monkeypatch, *, captured=None):
@@ -774,7 +775,7 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
     async def empty_turn(**kwargs):
         # Stop arrives during planning: the area is already set (it is set by
         # the update wrapper), the flag is set inside the phase.
-        bot._request_stream_stop(message.chat.id)
+        lumen_streaming._request_stream_stop(message.chat.id)
         return _turn()
 
     traces = []
@@ -785,16 +786,16 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
     monkeypatch.setattr("lumen.message_core.lumen_devtrace.record_failure", fake_trace)
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", empty_turn)
-    bot._begin_stream_stop_scope(message.chat.id, None)
+    lumen_streaming._begin_stream_stop_scope(message.chat.id, None)
     try:
         _run_core(message, monkeypatch, captured={})
         assert seen["fetch"] == 0
-        assert bot._stream_stop_requested(message.chat.id) is False
+        assert lumen_streaming._stream_stop_requested(message.chat.id) is False
         assert traces and "stopped" in traces[0]
     finally:
-        bot._end_stream_stop_scope(message.chat.id)
+        lumen_streaming._end_stream_stop_scope(message.chat.id)
         lumen_chat_state.chat_state.pop(123, None)
-        bot._STREAM_STOPS.pop(message.chat.id, None)
+        lumen_streaming._STREAM_STOPS.pop(message.chat.id, None)
 
 
 def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):

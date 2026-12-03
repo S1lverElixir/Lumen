@@ -220,12 +220,12 @@ def _munito_head(route: list[tuple[str, str]]) -> str | None:
 
 def _snippet_fetch_budget_sec(deadline: float | None) -> float:
     """Budget for one external search: it has its own timeout, but no more than the remaining route budget, or, without that, the remaining message budget (the previous calculation)."""
-    import bot
+    from lumen import streaming as lumen_streaming
 
     budget = web_search_timeout_sec()
     if deadline is not None:
         return min(budget, max(0.0, deadline - time.monotonic()))
-    remaining = bot._msg_remaining_sec()
+    remaining = lumen_streaming._msg_remaining_sec()
     if remaining is not None:
         budget = min(budget, remaining)
     return budget
@@ -248,7 +248,7 @@ phrase is made: it searches for small talk, and a model refusal is a normal outc
 (prod 15.11.2026: 'theoneprobe' without zone 2 answered from memory); the loop needs
 at least one slot, otherwise deciding whether to search is impossible in principle.
 Returns (snippets, model queries, whether the loop ran, loop metrics)."""
-    import bot
+    from lumen import streaming as lumen_streaming
     from lumen import agent as lumen_agent
     from lumen.router_config import agent_max_searches
 
@@ -276,7 +276,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     # planning calls had no bound at all. Compute it once for both cycles.
     phase_deadline = None
     if max_searches > 0:
-        phase_deadline = deadline if deadline is not None else bot._deadline_within_message(
+        phase_deadline = deadline if deadline is not None else lumen_streaming._deadline_within_message(
             lumen_agent.evidence_phase_budget_sec(max_searches)
         )
     if head is not None and lumen_agent.agent_turn_enabled():
@@ -326,7 +326,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
 
     budget = _snippet_fetch_budget_sec(deadline)
     snippets: list[dict] = []
-    if budget > 0 and allow_fallback_fetch and not bot._stream_stop_requested(chat_id):
+    if budget > 0 and allow_fallback_fetch and not lumen_streaming._stream_stop_requested(chat_id):
         try:
             snippets = await fetch_web_snippets(
                 clean_prompt, timeout_sec=budget, max_results=web_search_max_results(),
@@ -377,12 +377,13 @@ were not counted as waiters, and guests had no message time limit at all
 
 background is passive recording of group background: it does not reply, so
 it does not take a place in the people queue and exits silently if the lock is held (prod 18.11.2026)."""
+    from lumen import streaming as lumen_streaming
     import bot
     chat_id = message.chat.id if message.chat else 0
     # Do not reset the deadline or chat marker if already set (the normal path and
     # album task inherits them from handle_message); otherwise the message time limit
     # would shift by the time spent waiting for the lock.
-    dtoken = None if bot._msg_remaining_sec() is not None else bot._MSG_DEADLINE.set(
+    dtoken = None if lumen_streaming._msg_remaining_sec() is not None else lumen_streaming._MSG_DEADLINE.set(
         time.monotonic() + bot.MESSAGE_TOTAL_BUDGET_SEC
     )
     ltoken = None if lumen_log_context._LOG_CHAT.get() else lumen_log_context._LOG_CHAT.set(f"chat={chat_id}")
@@ -399,7 +400,7 @@ it does not take a place in the people queue and exits silently if the lock is h
     import lumen.search as _lumen_search
     _actor_token = _lumen_search.set_search_actor(getattr(_sender, "id", None))
     try:
-        remaining = bot._msg_remaining_sec()
+        remaining = lumen_streaming._msg_remaining_sec()
         lock_timeout = bot.CHAT_LOCK_TIMEOUT_SEC if remaining is None else max(1.0, min(bot.CHAT_LOCK_TIMEOUT_SEC, remaining))
         # Passive background work does not occupy people's queue slots: otherwise three replies in
         # busy chats filled the cap, and an addressed question was rejected with "busy",
@@ -440,7 +441,7 @@ it does not take a place in the people queue and exits silently if the lock is h
         # The Stop area is created only after acquiring the lock: the queue does not share
         # one event between messages, while /stop works during search.
         if _stop_scope is not None and not background:
-            bot._begin_stream_stop_scope(
+            lumen_streaming._begin_stream_stop_scope(
                 _stop_scope, getattr(getattr(message, "from_user", None), "id", None))
             stop_scope_opened = True
         try:
@@ -450,14 +451,14 @@ it does not take a place in the people queue and exits silently if the lock is h
                 lock.release()
     finally:
         if dtoken is not None:
-            bot._MSG_DEADLINE.reset(dtoken)
+            lumen_streaming._MSG_DEADLINE.reset(dtoken)
         if ltoken is not None:
             lumen_log_context._LOG_CHAT.reset(ltoken)
         if utoken is not None:
             lumen_log_context._LOG_USER.reset(utoken)
         _lumen_search.reset_search_actor(_actor_token)
         if stop_scope_opened:
-            bot._end_stream_stop_scope(_stop_scope)
+            lumen_streaming._end_stream_stop_scope(_stop_scope)
 
 
 async def _process_media_group_buffers(mgid: str) -> None:
@@ -1166,6 +1167,7 @@ async def _handle_message_core(
     message: Message, extra_media: list[tuple[bytes, str]] | None = None, *,
     skip_rate_limit: bool = False, extra_media_sources: list[Any] | None = None,
 ) -> None:
+    from lumen import streaming as lumen_streaming
     from lumen import routes as lumen_routes
     from lumen import commands as lumen_commands
     from lumen import chat_state as lumen_chat_state
@@ -1416,7 +1418,7 @@ async def _handle_message_core(
             await lumen_commands.inline_draw(message, _prompt_text, reference=reference)
             return
 
-    _ctx_deadline = time.monotonic() + _draw_budget_seconds(bot._msg_remaining_sec())
+    _ctx_deadline = time.monotonic() + _draw_budget_seconds(lumen_streaming._msg_remaining_sec())
 
     if matched_draw_trigger:
         prompt_content = _strip_trigger_content(_prompt_text, matched_draw_trigger, message)
@@ -1571,7 +1573,7 @@ async def _handle_message_core(
     # One budget for transcription and routing: otherwise a voice message held the lock beyond its budget.
     route_deadline: float | None = None
     if media_tuple and media_tuple[1].startswith("audio/"):
-        route_deadline = bot._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
+        route_deadline = lumen_streaming._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
         transcript = await bot._transcribe_audio(media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline)
         if transcript:
             clean_prompt = (clean_prompt + "\n" + transcript).strip() if clean_prompt else transcript
@@ -1706,7 +1708,7 @@ async def _handle_message_core(
             await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
             return
         # Direct or nested core calls do not pass through handle_message's reset.
-        answer_count_token = bot._ANSWER_COUNTED.set(False)
+        answer_count_token = lumen_streaming._ANSWER_COUNTED.set(False)
 
     # Processing was reached: background, injections, and refusals above were already filtered out.
     lumen_quotas._record_stats_event("messages_received")
@@ -1818,7 +1820,7 @@ async def _handle_message_core(
             # visible whether the add-on works and whether it silently consumes budget.
             log.info("[web-search] chat=%s sources=%d agent=%s effort=%s",
                      message.chat.id, len(snippets), agent_used, effort or "auto-off")
-            if bot._stream_stop_requested(message.chat.id):
+            if lumen_streaming._stream_stop_requested(message.chat.id):
                 # Stopping during search: there is nothing left to answer, but the stage bubble
                 # must end with a marker rather than hang at "Searching..." until timeout.
                 log.info("[stop] stopped by the user during the evidence phase")
@@ -1828,7 +1830,7 @@ async def _handle_message_core(
                     message.chat.id, user_text=clean_prompt,
                     error="stopped during the evidence phase",
                 )
-                bot._consume_stream_stop(message.chat.id)
+                lumen_streaming._consume_stream_stop(message.chat.id)
                 if status is not None:
                     with contextlib.suppress(Exception):
                         await status.stop()
@@ -1953,7 +1955,7 @@ async def _handle_message_core(
         if route_deadline is None:
             # One deadline for the first pass and the post-hook retry: previously the retry
             # received a fresh 40 s and exceeded the overall message ceiling.
-            route_deadline = bot._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
+            route_deadline = lumen_streaming._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
         # The previous-message truncation marker must not affect this.
         state.pop("stream_interrupted", None)
         provenance: dict = {}
@@ -2088,7 +2090,7 @@ async def _handle_message_core(
                 if route_deadline is not None:
                     retry_budget = min(retry_budget, max(0.0, route_deadline - time.monotonic()))
                 if (retry_budget > 0 and web_search_is_enabled()
-                        and not bot._stream_stop_requested(message.chat.id)):
+                        and not lumen_streaming._stream_stop_requested(message.chat.id)):
                     retry_snippets = await fetch_web_snippets(
                         clean_prompt, timeout_sec=retry_budget, max_results=web_search_max_results(),
                         context=_previous_user_text(state),
@@ -2283,7 +2285,7 @@ async def _handle_message_core(
         if daily_reservation is not None:
             _release_user_daily_reservation(uid, daily_reservation)
         if answer_count_token is not None:
-            bot._ANSWER_COUNTED.reset(answer_count_token)
+            lumen_streaming._ANSWER_COUNTED.reset(answer_count_token)
         if status is None and status_task is not None:
             await discard_status_start(status_task)
         if status is not None:

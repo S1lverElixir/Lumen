@@ -11,6 +11,7 @@ from lumen import quotas as lumen_quotas
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport_calls
 from lumen import config as lumen_config
+from lumen import streaming as lumen_streaming
 
 
 def _tool_calls_message(*queries, content=""):
@@ -211,7 +212,6 @@ def test_search_turn_deduplicates_before_budget_slice(monkeypatch):
 
 def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
     # RG-01: stop pressed while the model was planning must cancel both search and reading.
-    import bot
     from lumen import read_page as lumen_read_page
 
     _install(monkeypatch, [])
@@ -230,7 +230,7 @@ def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
         return "text"
 
     monkeypatch.setattr(lumen_agent, "_plan_call", plan)
-    monkeypatch.setattr(bot, "_stream_stop_requested", lambda chat_id: stopped["now"])
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
     monkeypatch.setattr(lumen_read_page, "_read_pages_available", lambda: True)
     monkeypatch.setattr(lumen_read_page, "page_url_allowed_for_turn", lambda *args, **kwargs: True)
     monkeypatch.setattr(lumen_agent, "_one_read", read)
