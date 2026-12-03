@@ -14,7 +14,7 @@ import asyncio
 import json
 import types
 
-import lumen_search
+from lumen import lumen_search as lumen_search
 
 
 class _WikidataSession:

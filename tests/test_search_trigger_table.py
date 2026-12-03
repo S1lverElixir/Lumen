@@ -135,7 +135,7 @@ def test_followup_question_searches_only_when_there_is_a_topic():
 
 
 def test_followup_predicate_recognizes_pronouns_only():
-    from lumen_search import is_anaphoric_followup
+    from lumen.lumen_search import is_anaphoric_followup
     assert is_anaphoric_followup("а у него как?") is True
     assert is_anaphoric_followup("а какая погода в Минске") is False
     assert is_anaphoric_followup("какой процессор лучше купить для игр") is False

@@ -33,7 +33,7 @@ from lumen.lumen_router_config import (
     GEMINI_DEFAULT_CHAIN,
     _looks_like_heavy_query,
 )
-from lumen_search import _SearchRequested, search_marker_requested, strip_search_marker
+from lumen.lumen_search import _SearchRequested, search_marker_requested, strip_search_marker
 from lumen_security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
 from lumen.lumen_rich import NO_LINK_PREVIEW
 

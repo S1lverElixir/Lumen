@@ -189,7 +189,7 @@ def _bot_global_state_guard():
     # счётчики поиска, кэш трек-метаданных и мемо переводов живут вне chat_state и переходили в
     # следующий тест (review 30.11.2026).
     import lumen.lumen_model_speed as _speed_module
-    import lumen_search as _search_module
+    import lumen.lumen_search as _search_module
     import lumen_tiktok as _tiktok_module
     pace_gate_ts_snapshot = dict(_pace_module._edit_gate_ts)
     pace_gate_interval_snapshot = dict(_pace_module._edit_gate_interval)
