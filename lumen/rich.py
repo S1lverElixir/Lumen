@@ -25,6 +25,7 @@ from lumen.formatting import (
     _strip_markdown,
     _truncate_html_to_fit,
 )
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -36,9 +37,8 @@ NO_LINK_PREVIEW = LinkPreviewOptions(is_disabled=True)
 def _rich_html_with_limit(text: str) -> str:
     """Rich formatting for the entire message: if splitting a table inflated the HTML,
     repeat the conversion without split while preserving the table itself (prod 24.11.2026)."""
-    import bot
     rich_html = _md_to_rich_html(text)
-    if _tg_len(rich_html) > bot.TG_MAX_LEN:
+    if _tg_len(rich_html) > lumen_limits.TG_MAX_LEN:
         rich_html = _md_to_rich_html(text, split_tables=False)
     return rich_html
 
@@ -52,7 +52,7 @@ async def _answer_guest_text(message: Message, text: str) -> None:
     qid = getattr(message, "guest_query_id", None)
     if not qid:
         return
-    payload = _truncate_html_to_fit(text, bot.TG_MAX_LEN)
+    payload = _truncate_html_to_fit(text, lumen_limits.TG_MAX_LEN)
     res_id = hashlib.sha1(payload.encode("utf-8", errors="ignore")).hexdigest()[:32]
     res_art = InlineQueryResultArticle(
         # Круг 30 (панель X): язык берётся через _t_no_create - обычный _t дёргает
@@ -112,7 +112,7 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
     """Rich send; definite failure returns None, unknown delivery preserves the sentinel.
     Only the first chunk is threaded, so each piece does not make a separate notification sound."""
     import bot
-    if not bot.RICH_MESSAGES_ENABLED:
+    if not lumen_limits.RICH_MESSAGES_ENABLED:
         return None
     sender = getattr(bot.bot, "send_rich_message", None)
     if sender is None or message is None:
@@ -124,7 +124,7 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
     if (reply_parameters is None and is_first_chunk and not is_private
             and isinstance(getattr(message, "message_id", None), int)):
         reply_parameters = ReplyParameters(message_id=message.message_id)
-    call_timeout = kwargs.pop("call_timeout", bot.TELEGRAM_REQUEST_TIMEOUT)
+    call_timeout = kwargs.pop("call_timeout", lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
     res = await bot._tg_call(
         sender, chat_id=message.chat.id, rich_message=InputRichMessage(html=rich_html),
         reply_parameters=reply_parameters, call_timeout=call_timeout, **kwargs,
@@ -137,7 +137,7 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
 async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> Any:
     """Rich edit; True on success, None/False on definite failure, sentinel on unknown delivery."""
     import bot
-    if not bot.RICH_MESSAGES_ENABLED or msg is None:
+    if not lumen_limits.RICH_MESSAGES_ENABLED or msg is None:
         return False
     editor = getattr(bot.bot, "edit_message_text", None)
     chat = getattr(msg, "chat", None)
@@ -163,7 +163,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
         await bot._answer_guest_text(message, text)
         return
 
-    chunks = _split_text_chunks(text, bot.TG_MAX_LEN)
+    chunks = _split_text_chunks(text, lumen_limits.TG_MAX_LEN)
     kwargs.setdefault("link_preview_options", NO_LINK_PREVIEW)
     sender = _answer_sender(message)
     for i, chunk in enumerate(chunks):
@@ -171,7 +171,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
         if i > 0:
             # A pause between chunks prevents flood control from a consecutive series.
             await bot._typing_sleep(bot.STREAM_TYPING_TICK_SEC)
-        if parse_html and bot.RICH_MESSAGES_ENABLED:
+        if parse_html and lumen_limits.RICH_MESSAGES_ENABLED:
             # Try rich content first (tables/headings/math); on any failure,
             # the regular HTML path below. Reply threading — only for the first chunk.
             # When Rich is disabled, do not spend time on conversion (0.3-0.7 ms/chunk).
@@ -179,21 +179,21 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             # became bloated with markup and got a 400 with a silent fallback to HTML
             # (external audit 16.11.2026). Send an overly long item immediately via the normal path.
             rich_html = _rich_html_with_limit(chunk)
-            if _tg_len(rich_html) <= bot.TG_MAX_LEN:
+            if _tg_len(rich_html) <= lumen_limits.TG_MAX_LEN:
                 rich_res = await bot._try_send_rich(message, rich_html, is_first_chunk=(i == 0), **chunk_kwargs)
                 if rich_res is not None:
                     continue
         if i == 0:
             res = await bot._tg_call(
                 sender, _md_to_html(chunk) if parse_html else chunk,
-                call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 parse_mode=ParseMode.HTML if parse_html else None,
                 **chunk_kwargs,
             )
             if res is None and parse_html:
                 res = await bot._tg_call(
                     sender, _strip_markdown(chunk),
-                    call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                    call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,
                     **chunk_kwargs,
                 )
@@ -201,7 +201,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             res = await bot._tg_call(
                 bot.bot.send_message,
                 chat_id=message.chat.id, text=_md_to_html(chunk) if parse_html else chunk,
-                call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 parse_mode=ParseMode.HTML if parse_html else None,
                 **chunk_kwargs,
             )
@@ -209,7 +209,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                 await bot._tg_call(
                     bot.bot.send_message,
                     chat_id=message.chat.id, text=_strip_markdown(chunk),
-                    call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                    call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,
                     **chunk_kwargs,
                 )
@@ -235,7 +235,7 @@ async def _edit_message_quietly(msg: Message | None, text: str, **kwargs: Any) -
     try:
         # Order: rich → HTML → plain text; tables are visible only through rich.
         rich_html = _rich_html_with_limit(text)
-        if bot.RICH_MESSAGES_ENABLED and _tg_len(rich_html) <= bot.TG_MAX_LEN:
+        if lumen_limits.RICH_MESSAGES_ENABLED and _tg_len(rich_html) <= lumen_limits.TG_MAX_LEN:
             rich_res = await bot._try_edit_rich(msg, rich_html, **kwargs)
             if rich_res is True:
                 return True

@@ -36,6 +36,7 @@ from lumen.router_config import (
 from lumen.search import _SearchRequested, search_marker_requested, strip_search_marker
 from lumen.security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
 from lumen.rich import NO_LINK_PREVIEW
+from lumen import limits as lumen_limits
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
@@ -58,8 +59,8 @@ def _attempt_timeout(bot: Any, deadline: float | None) -> float:
     the route held the chat lock for up to 40+22s instead of the stated 40s (audit 26.09.2026).
     The 0.5s lower bound makes an expired budget fail quickly instead of hanging."""
     if deadline is None:
-        return bot.ROUTE_MODEL_TIMEOUT_SEC
-    return max(0.5, min(bot.ROUTE_MODEL_TIMEOUT_SEC, deadline - time.monotonic()))
+        return lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
+    return max(0.5, min(lumen_limits.ROUTE_MODEL_TIMEOUT_SEC, deadline - time.monotonic()))
 
 def _munito_error_message(payload: Any) -> str:
     # Круг 33 (r33B-1): OpenAI-совместимые шлюзы кладут в "error" и объект, и голую
@@ -429,7 +430,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
 
             _ans, used = await _chat_completion_chain(
                 messages, [model], model, request_fn=_probe_request,
-                provider="munito", deadline=start + bot.ROUTE_MODEL_TIMEOUT_SEC,
+                provider="munito", deadline=start + lumen_limits.ROUTE_MODEL_TIMEOUT_SEC,
                 chat_id=chat_id, user_text=_SELFTEST_PING_TEXT,
                 extra_payload=_munito_payload_extras(),
                 record_latency=False,
@@ -443,7 +444,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             # The scarcest quota gets a minimal probe: bare text without a system
             # prompt and history (unlike ask_gemini, which only checks liveness).
             model = GEMINI_DEFAULT_CHAIN[0]
-            deadline = start + bot.ROUTE_MODEL_TIMEOUT_SEC
+            deadline = start + lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
             contents = [types.Content(role="user", parts=[types.Part.from_text(text=_SELFTEST_PING_TEXT)])]
             call_contents, gconfig = bot._build_gemini_call_config(model, contents)
             resp = await asyncio.wait_for(
@@ -755,7 +756,7 @@ async def ask_gemini(
             next_model = bot._next_fallback_model(tried_models, chain)
             if next_model:
                 bot._record_stats_event("model_failures")
-                log.warning("[gemini] Model %s timed out (%.0fs). Switching to %s", curr_model_id, bot.ROUTE_MODEL_TIMEOUT_SEC, next_model)
+                log.warning("[gemini] Model %s timed out (%.0fs). Switching to %s", curr_model_id, lumen_limits.ROUTE_MODEL_TIMEOUT_SEC, next_model)
                 curr_model_id = next_model
                 continue
             bot._record_stats_event("model_failures")
@@ -1099,7 +1100,7 @@ async def _run_route(
                 if edit is not None:
                     await bot._tg_call(
                         edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-                        call_timeout=bot.TELEGRAM_REQUEST_TIMEOUT,
+                        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     )
             reusable_placeholder.reply_markup = None
         try:
@@ -1120,7 +1121,7 @@ async def _run_route(
                 await status.finish()
             if reusable_placeholder is not None:
                 # A finished answer goes straight into the placeholder if it fits in one message; otherwise it follows the normal splitting path.
-                fits_one_message = len(_split_text_chunks(ans, bot.TG_MAX_LEN)) == 1
+                fits_one_message = len(_split_text_chunks(ans, lumen_limits.TG_MAX_LEN)) == 1
                 reused = False
                 if fits_one_message:
                     if status is not None:

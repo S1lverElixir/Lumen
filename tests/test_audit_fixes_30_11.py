@@ -2830,7 +2830,7 @@ def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
     snippet = (
         "import sys; sys.path.insert(0, r'{repo}');"
         "exec(open(r'{conf}', encoding='utf-8').read(), {{'__name__': 'probe'}});"
-        "import bot; print('PROBE', bot.TELEGRAM_API_BASE_URL, bot.RICH_MESSAGES_ENABLED)"
+        "import bot; import lumen.limits as lumen_limits; print('PROBE', bot.TELEGRAM_API_BASE_URL, lumen_limits.RICH_MESSAGES_ENABLED)"
     ).format(repo=repo, conf=os.path.join(repo, "tests", "conftest.py"))
     res = subprocess.run(
         [sys.executable, "-c", snippet], cwd=str(tmp_path),

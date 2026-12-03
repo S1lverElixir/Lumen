@@ -8,6 +8,7 @@ from __future__ import annotations
 # Alias to prevent a duplicate module with `python bot.py` + `import bot`; otherwise there is a second instance,
 # empty state/quotas and permanent 503 (production incident, September 2026).
 import sys as _sys
+from lumen import limits as lumen_limits
 _sys.modules.setdefault("bot", _sys.modules[__name__])
 del _sys
 
@@ -572,31 +573,6 @@ an empty list, not a crash of the shared session (created by middleware with val
 
 BOT_USERNAME = os.getenv("BOT_USERNAME", "LumenAI_bot").strip().lstrip("@")
 
-def _env_number(name: str, default: float | int, *, cast: type = float,
-                min_value: float | None = None, max_value: float | None = None) -> float | int:
-    """Read a number from an environment variable with clear diagnostics.
-
-    Previously, all timeouts and limits were read with bare int()/float(): a typo
-    in an HF Variable (for example, ROUTE_MODEL_TIMEOUT_SEC=22s or an empty value)
-    produced a bare ValueError at startup, meaning a crash loop with an unclear
-    log instead of a clear message. Invalid values and values below the lower
-    bound now fall back to the default with a WARNING (the bot keeps running)
-    instead of crashing (audit 26.09.2026)."""
-    raw = os.getenv(name)
-    if raw is None or not str(raw).strip():
-        return cast(default)
-    try:
-        value = cast(str(raw).strip())
-    except (TypeError, ValueError):
-        log.warning("[setup] %s=%r is not a number — using default %s", name, raw, default)
-        return cast(default)
-    if min_value is not None and value < min_value:
-        log.warning("[setup] %s=%s is below the allowed minimum %s — using default %s", name, value, min_value, default)
-        return cast(default)
-    if max_value is not None and value > max_value:
-        log.warning("[setup] %s=%s is above the allowed maximum %s — using default %s", name, value, max_value, default)
-        return cast(default)
-    return value
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 # Groq is only for Whisper voice transcription (_transcribe_audio); Groq chat models were removed from the code on 05.11.2026.
@@ -609,9 +585,9 @@ MUNITO_API_KEY = os.getenv("MUNITO_API_KEY", "").strip()
 MUNITO_BASE_URL = (os.getenv("MUNITO_BASE_URL", "").strip() or "https://api.munito.ai/inference/v1").rstrip("/")
 # 3M tokens/day under the owner plan at ~11K input tokens per request is
 # about 250 responses.
-MUNITO_DAILY_LIMIT = _env_number("MUNITO_DAILY_LIMIT", 250, cast=int, min_value=1)
+MUNITO_DAILY_LIMIT = lumen_limits._env_number("MUNITO_DAILY_LIMIT", 250, cast=int, min_value=1)
 # For voice, do not forward the original Telegram file: its size is unknown (the Whisper API limit is 25 MB) and it may fail before the Gemini STT fallback.
-VOICE_TRANSCRIBE_MAX_BYTES = _env_number("VOICE_TRANSCRIBE_MAX_BYTES", 10 * 1024 * 1024, cast=int, min_value=1024)
+VOICE_TRANSCRIBE_MAX_BYTES = lumen_limits._env_number("VOICE_TRANSCRIBE_MAX_BYTES", 10 * 1024 * 1024, cast=int, min_value=1024)
 # ── Sentry (optional) — persistent error tracking across restarts ──
 # Sentry: bot.log is lost on redeploy, and Upstash does not cover logs; it catches log.error without changing call sites.
 def _redactable_secrets() -> tuple[str, ...]:
@@ -1063,15 +1039,10 @@ for env_name in ("OWNER_ID", "BOT_OWNER_ID", "ADMIN_ID", "TELEGRAM_OWNER_ID"):
         OWNER_ID = int(val)
         break
 
-TELEGRAM_REQUEST_TIMEOUT = _env_number("TELEGRAM_REQUEST_TIMEOUT", 45, min_value=1)
-TELEGRAM_AI_TIMEOUT = _env_number("TELEGRAM_AI_TIMEOUT", 45, min_value=1)
-TELEGRAM_MEDIA_TIMEOUT = _env_number("TELEGRAM_MEDIA_TIMEOUT", 25, min_value=1)
-# Telegram download cap: the Bot API does not serve files larger than 20 MB via
-# getFile/path (audit D1, 30.09.2026) — reject a larger value before downloading.
-TELEGRAM_DOWNLOAD_MAX_BYTES = _env_number("TELEGRAM_DOWNLOAD_MAX_BYTES", 20 * 1024 * 1024, cast=int, min_value=1024 * 1024)
+TELEGRAM_AI_TIMEOUT = lumen_limits._env_number("TELEGRAM_AI_TIMEOUT", 45, min_value=1)
 # Global cap on concurrent media downloads: albums and TikTok slideshows from
 # different chats otherwise accumulated in memory without a shared limit (audit 28.10.2026).
-MEDIA_GLOBAL_CONCURRENCY = _env_number("MEDIA_GLOBAL_CONCURRENCY", 2, min_value=1)
+MEDIA_GLOBAL_CONCURRENCY = lumen_limits._env_number("MEDIA_GLOBAL_CONCURRENCY", 2, min_value=1)
 _media_semaphores: dict[Any, asyncio.Semaphore] = {}
 
 
@@ -1096,91 +1067,85 @@ async def _media_download_slot():
         yield
 # Previously hardcoded as 15.0 inside _download_telegram_file_bytes,
 # inconsistently with the other timeouts, which are all configured through env.
-TELEGRAM_GET_FILE_TIMEOUT = _env_number("TELEGRAM_GET_FILE_TIMEOUT", 15, min_value=1)
+TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT", 15, min_value=1)
 # Cooldown after HTML garbage from the proxy instead of JSON: without it, dozens of calls per second trigger an avalanche of WARNINGs (see _tg_call).
-TELEGRAM_PROXY_COOLDOWN_SEC = _env_number("TELEGRAM_PROXY_COOLDOWN_SEC", 20, min_value=0)
+TELEGRAM_PROXY_COOLDOWN_SEC = lumen_limits._env_number("TELEGRAM_PROXY_COOLDOWN_SEC", 20, min_value=0)
 # Cap a single Retry-After sleep in _tg_call: otherwise a long flood wait holds
 # the chat lock beyond the route budget (audit 10.2026). The retry itself is preserved.
-TELEGRAM_FLOOD_SLEEP_MAX_SEC = _env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
+TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
 # TIKTOK_GROUP_REQUIRE_MENTION=1 — TikTok links in groups without addressing the bot
 # only written in the background, not downloaded (audit H2, 10.2026). Disabled by default.
 TIKTOK_GROUP_REQUIRE_MENTION = os.getenv("TIKTOK_GROUP_REQUIRE_MENTION", "0") == "1"
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
-STREAM_CHUNK_TIMEOUT_SEC = _env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
+STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
 # ── "Live typing" pattern during streaming (see lumen_typing_pace.py) ──
 # Edits are drawn on a timer (the painter), not when a chunk arrives; the edit interval
 # one per chat for both the status ticker and the stream (review 11.11.2026).
 # STREAM_EDIT_MIN_INTERVAL_SEC — the shared budget in private chats: the ticker (0.3) uses it
 # fits, totaling no more than ~3 edits/sec in one chat.
-STREAM_EDIT_MIN_INTERVAL_SEC = _env_number("STREAM_EDIT_MIN_INTERVAL_SEC", 0.3, min_value=0)
+STREAM_EDIT_MIN_INTERVAL_SEC = lumen_limits._env_number("STREAM_EDIT_MIN_INTERVAL_SEC", 0.3, min_value=0)
 # In a group, the same animation consumes the chat quota for several people: budget 1.5–2 s.
-STREAM_EDIT_MIN_INTERVAL_GROUP_SEC = _env_number("STREAM_EDIT_MIN_INTERVAL_GROUP_SEC", 1.8, min_value=0)
+STREAM_EDIT_MIN_INTERVAL_GROUP_SEC = lumen_limits._env_number("STREAM_EDIT_MIN_INTERVAL_GROUP_SEC", 1.8, min_value=0)
 # Painter frame: Claude appends word by word every ~50-100 ms, while Telegram allows
 # more than once per second; 0.55 s is a compromise between smoothness and 429 (private chat).
-STREAM_PAINT_TICK_SEC = _env_number("STREAM_PAINT_TICK_SEC", 0.55, min_value=0)
-STREAM_PAINT_TICK_GROUP_SEC = _env_number("STREAM_PAINT_TICK_GROUP_SEC", 1.8, min_value=0)
-STREAM_TYPING_TICK_SEC = _env_number("STREAM_TYPING_TICK_SEC", 0.5, min_value=0)
+STREAM_PAINT_TICK_SEC = lumen_limits._env_number("STREAM_PAINT_TICK_SEC", 0.55, min_value=0)
+STREAM_PAINT_TICK_GROUP_SEC = lumen_limits._env_number("STREAM_PAINT_TICK_GROUP_SEC", 1.8, min_value=0)
+STREAM_TYPING_TICK_SEC = lumen_limits._env_number("STREAM_TYPING_TICK_SEC", 0.5, min_value=0)
 # The completion cap is in seconds, not ticks: with 8 ticks, the tail of a long
 # the answer arrived in jumps of 300-500 characters (production 11.11.2026: 6201
 # characters, max_step=326), while Claude prints a long answer exactly as it types it.
-STREAM_TYPING_MAX_CATCHUP_SEC = _env_number("STREAM_TYPING_MAX_CATCHUP_SEC", 20, min_value=1)
+STREAM_TYPING_MAX_CATCHUP_SEC = lumen_limits._env_number("STREAM_TYPING_MAX_CATCHUP_SEC", 20, min_value=1)
 # In a group the chat lock is shared: 20 seconds of tail display for one long response
 # would delay everyone, so the cap is shorter there.
-STREAM_TYPING_MAX_CATCHUP_GROUP_SEC = _env_number("STREAM_TYPING_MAX_CATCHUP_GROUP_SEC", 8, min_value=1)
+STREAM_TYPING_MAX_CATCHUP_GROUP_SEC = lumen_limits._env_number("STREAM_TYPING_MAX_CATCHUP_GROUP_SEC", 8, min_value=1)
 # A finish-generation step is a pause PLUS an edit: through the relay it costs
 # 0.5-0.7 seconds, and
 # counting the budget only by sleep would exceed the message deadline
 # (review 11.11.2026: 40 ticks × 0.5s = 20s of sleep, about 40s wall-clock).
-STREAM_TYPING_STEP_RTT_SEC = _env_number("STREAM_TYPING_STEP_RTT_SEC", 0.7, min_value=0)
+STREAM_TYPING_STEP_RTT_SEC = lumen_limits._env_number("STREAM_TYPING_STEP_RTT_SEC", 0.7, min_value=0)
 # FIRST_CHUNK_TIMEOUT_SEC is half the wait for the first chunk (see
 # lumen_model_speed.first_chunk_limit_sec): drop a quickly stalled model early.
 # The limit only shortens the wait: whichever of the two timeouts expires first wins.
 # 12 s kept "Thinking..." displayed for a stalled head; 5 s is enough for text — slow
 # models are already covered by the adaptive floor of EMA×2.5, which acts only as a floor here.
-FIRST_CHUNK_TIMEOUT_SEC = _env_number("FIRST_CHUNK_TIMEOUT_SEC", 5, min_value=1)
+FIRST_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("FIRST_CHUNK_TIMEOUT_SEC", 5, min_value=1)
 # While chunks arrive, the stream budget is extended: on 11.11.2026, production cut off
 # a 5,700-character response at second 35 (“Route time budget exhausted”), and
 # the user saw "Connection interrupted". Keep the ceiling below 60 s; beyond that the relay
 # (proxy/proxy.ts) cuts off the upstream itself.
 # Upper limit 59: the chat lock cannot be held longer; the default 55 leaves headroom.
-STREAM_ROUTE_MAX_SEC = _env_number("STREAM_ROUTE_MAX_SEC", 55, min_value=10, max_value=59)
+STREAM_ROUTE_MAX_SEC = lumen_limits._env_number("STREAM_ROUTE_MAX_SEC", 55, min_value=10, max_value=59)
 # Stopping a response with /stop: a feature switch, like the other new layers.
 STOP_COMMAND_ENABLED = (os.getenv("STOP_COMMAND_ENABLED", "1") or "").strip().lower() not in ("0", "false", "off")
 # The Stop control is always enabled: a separate reply button does not inflate edits
 # the answer and remains available even for a long message.
 STOP_BUTTON_ENABLED = True
-STREAM_ROUTE_STALL_GRACE_SEC = _env_number("STREAM_ROUTE_STALL_GRACE_SEC", 20, min_value=2)
+STREAM_ROUTE_STALL_GRACE_SEC = lumen_limits._env_number("STREAM_ROUTE_STALL_GRACE_SEC", 20, min_value=2)
 # Waiting animation in the placeholder before the first chunk: half a second of static "...",
 # then a frame every _DOTS_TICK_SEC (within Telegram edit limit).
 _DOTS_START_AFTER_SEC = 0.5
 _DOTS_TICK_SEC = 0.3
 _DOTS_FRAMES = (".", "..", "…")
-# RICH_MESSAGES_ENABLED — sending final answers via sendRichMessage /
-# editMessageText+rich_message (Bot API 10.1+: tables, headings, math).
-# Kill switch for rendering problems on old clients: 0 — revert
-# to the ordinary HTML path without redeploying code (restart only). Streaming changes always
-# use regular HTML (transient); rich formatting applies only to final texts.
-RICH_MESSAGES_ENABLED = os.getenv("RICH_MESSAGES_ENABLED", "1") == "1"
 # Text length limit for /tts — without it, the user could send a huge
 # text that would trigger a very long Gemini TTS + ffmpeg run for a single request.
-TTS_MAX_CHARS = _env_number("TTS_MAX_CHARS", 800, cast=int, min_value=1)
+TTS_MAX_CHARS = lumen_limits._env_number("TTS_MAX_CHARS", 800, cast=int, min_value=1)
 # Cap for a single TTS synthesis. Previously there was none at all: a
 # synchronous Gemini call
 # went into streaming without a timeout and without http_options on the client, and a stuck Google
 # held the chat lock indefinitely (audit 26.09.2026).
-TTS_SYNTH_TIMEOUT_SEC = _env_number("TTS_SYNTH_TIMEOUT_SEC", 60, min_value=1)
+TTS_SYNTH_TIMEOUT_SEC = lumen_limits._env_number("TTS_SYNTH_TIMEOUT_SEC", 60, min_value=1)
 # A common deadline for all chunks of multi-chunk TTS: a hung synthesis otherwise held
 # per-chat lock without a bound (audit D2, 30.09.2026). Worst chunk ~100s (60 synthesis +
 # 30 ffmpeg + 10 probe); five typical chunks fit with room to spare.
-TTS_TOTAL_BUDGET_SEC = _env_number("TTS_TOTAL_BUDGET_SEC", 240, min_value=30)
+TTS_TOTAL_BUDGET_SEC = lumen_limits._env_number("TTS_TOTAL_BUDGET_SEC", 240, min_value=30)
 # Daily per-user limits (by user_id): total messages, including those through
 # Gemini (links/YouTube/media/freshness with search), plus /tts voiceover and images
 # /draw. 5, not 3: generation is iterative ("not that, redraw it"), and the stage does not preserve the budget
 # digit, while IMAGE_DAILY_LIMIT is lower (audit 09.11.2026).
-DAILY_USER_MESSAGE_LIMIT = _env_number("DAILY_USER_MESSAGE_LIMIT", 30, cast=int, min_value=1)
-DAILY_USER_GEMINI_LIMIT = _env_number("DAILY_USER_GEMINI_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_TTS_LIMIT = _env_number("DAILY_USER_TTS_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_DRAW_LIMIT = _env_number("DAILY_USER_DRAW_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 30, cast=int, min_value=1)
+DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 5, cast=int, min_value=1)
 
 
 def _parse_gemini_daily_limits(raw: str) -> dict[str, int]:
@@ -1203,57 +1168,51 @@ def _parse_gemini_daily_limits(raw: str) -> dict[str, int]:
 # Empty, as before: Gemini has no overall limit, so show only usage.
 GEMINI_DAILY_LIMITS: dict[str, int] = _parse_gemini_daily_limits(os.getenv("GEMINI_DAILY_LIMITS", ""))
 _PROCESS_START_MONOTONIC = time.monotonic()
-# ── Automatic model router timings (see the "automatic
-# model selection" below) ──
-# No retries of the same model: any error immediately advances to the next in the route; the overall ROUTE_TOTAL_BUDGET_SEC keeps the chat lock from hanging for minutes.
-ROUTE_MODEL_TIMEOUT_SEC = _env_number("ROUTE_MODEL_TIMEOUT_SEC", 22, min_value=1)
 # ROUTE_TOTAL_BUDGET_SEC is the overall budget for the ENTIRE route of one message. Without it,
 # a cascading failure across many models would stretch one answer to minutes under the chat lock.
-ROUTE_TOTAL_BUDGET_SEC = _env_number("ROUTE_TOTAL_BUDGET_SEC", 40, min_value=1)
+ROUTE_TOTAL_BUDGET_SEC = lumen_limits._env_number("ROUTE_TOTAL_BUDGET_SEC", 40, min_value=1)
 # MESSAGE_TOTAL_BUDGET_SEC is the ceiling for the entire message (lock + search + route).
 # The stages below take min(their timeout, the remainder); otherwise their sum exceeded the budget.
-MESSAGE_TOTAL_BUDGET_SEC = _env_number("MESSAGE_TOTAL_BUDGET_SEC", 90, min_value=10)
+MESSAGE_TOTAL_BUDGET_SEC = lumen_limits._env_number("MESSAGE_TOTAL_BUDGET_SEC", 90, min_value=10)
 # HISTORY_SUMMARY_BUDGET_SEC caps history summarization: without it, hung
 # calls would hold the chat lock for tens of seconds after the answer was ready.
-HISTORY_SUMMARY_BUDGET_SEC = _env_number("HISTORY_SUMMARY_BUDGET_SEC", 30, min_value=1)
-# Shared /draw budget of 120s: otherwise 5 models × 90s produced up to 7.5 minutes of a hanging "Generating" message (review 28.08.2026).
-DRAW_TOTAL_BUDGET_SEC = _env_number("DRAW_TOTAL_BUDGET_SEC", 120, min_value=1)
+HISTORY_SUMMARY_BUDGET_SEC = lumen_limits._env_number("HISTORY_SUMMARY_BUDGET_SEC", 30, min_value=1)
 # Timeout for one image-provider attempt: 40s was calculated for "model thinking,"
 # and an unavailable host hung for exactly that long for each user before switching to the reserve
 # (production 09.11.2026: Cloudflare silently dropped container connections,
 #     46 s before the image arrived).
-IMAGE_ATTEMPT_TIMEOUT_SEC = _env_number("IMAGE_ATTEMPT_TIMEOUT_SEC", 20, min_value=1)
+IMAGE_ATTEMPT_TIMEOUT_SEC = lumen_limits._env_number("IMAGE_ATTEMPT_TIMEOUT_SEC", 20, min_value=1)
 # Translate the non-Latin prompt into English before generation: sana loses Cyrillic
 # into '?' (proof 09.11.2026). A translation failure does not break the image: the original is sent.
-DRAW_TRANSLATE_TIMEOUT_SEC = _env_number("DRAW_TRANSLATE_TIMEOUT_SEC", 12, min_value=1)
+DRAW_TRANSLATE_TIMEOUT_SEC = lumen_limits._env_number("DRAW_TRANSLATE_TIMEOUT_SEC", 12, min_value=1)
 # Space measurement 10.11.2026: a short request to the Munito head takes 6–9 s,
 # and pronoun-heavy prompts took 10 s. The preparation cap is 12 s; an 8 s cap
 # cut off a real response at 8.3 s, raised TimeoutError and silently fell back to text.
-DRAW_PROMPT_PREP_TIMEOUT_SEC = _env_number("DRAW_PROMPT_PREP_TIMEOUT_SEC", 12, min_value=1)
-DRAW_CONTEXT_TIMEOUT_SEC = _env_number("DRAW_CONTEXT_TIMEOUT_SEC", 10, min_value=1)
+DRAW_PROMPT_PREP_TIMEOUT_SEC = lumen_limits._env_number("DRAW_PROMPT_PREP_TIMEOUT_SEC", 12, min_value=1)
+DRAW_CONTEXT_TIMEOUT_SEC = lumen_limits._env_number("DRAW_CONTEXT_TIMEOUT_SEC", 10, min_value=1)
 # Global daily image budget: 10,000 free Cloudflare Neurons per day.
 # flux-2-klein-4b costs 104 Neurons per 1024x1024 image (~96/day); an edit
 # adds about 21 Neurons per input megapixel. Around the 97th generation, Cloudflare
 # returns 429 for an exhausted allocation while the person sees "service unavailable"
 # (measurement 10.11.2026). Without a counter, every new request would keep hitting
 # a provider whose daily allocation is already over.
-IMAGE_DAILY_LIMIT = _env_number("IMAGE_DAILY_LIMIT", 80, cast=int, min_value=1)
+IMAGE_DAILY_LIMIT = lumen_limits._env_number("IMAGE_DAILY_LIMIT", 80, cast=int, min_value=1)
 # Image budget in Neuron: 80 generations × 104.2 = 8336 out of 10,000 free,
 # 8300 leaves headroom; an edit weighs 1 + 0.2 per input MP (audit 16.11.2026).
-IMAGE_DAILY_NEURONS = _env_number("IMAGE_DAILY_NEURONS", 8300, cast=int, min_value=1)
+IMAGE_DAILY_NEURONS = lumen_limits._env_number("IMAGE_DAILY_NEURONS", 8300, cast=int, min_value=1)
 # An image is the bot's most expensive call in memory and budget. Previously, parallel
 # /draw calls from different chats each put up to 30 MB into RAM without a shared limit;
 # the semaphore bounds that peak (audit 09.11.2026, same class as MEDIA_GLOBAL_CONCURRENCY).
-IMAGE_GLOBAL_CONCURRENCY = _env_number("IMAGE_GLOBAL_CONCURRENCY", 2, min_value=1)
+IMAGE_GLOBAL_CONCURRENCY = lumen_limits._env_number("IMAGE_GLOBAL_CONCURRENCY", 2, min_value=1)
 # How long to wait for a generation slot. The queue wait cannot consume the entire
-# DRAW_TOTAL_BUDGET_SEC: the person cancels before the queue reaches their image.
-IMAGE_QUEUE_TIMEOUT_SEC = _env_number("IMAGE_QUEUE_TIMEOUT_SEC", 10, min_value=1)
+# lumen_limits.DRAW_TOTAL_BUDGET_SEC: the person cancels before the queue reaches their image.
+IMAGE_QUEUE_TIMEOUT_SEC = lumen_limits._env_number("IMAGE_QUEUE_TIMEOUT_SEC", 10, min_value=1)
 # How long after generation "add a star"/"make it blue" still refers to this
 # image: without a window, a weak verb would search for a photo indefinitely (prod 10.11.2026).
-DRAW_EDIT_CONTEXT_TTL_SEC = _env_number("DRAW_EDIT_CONTEXT_TTL_SEC", 600, min_value=1)
+DRAW_EDIT_CONTEXT_TTL_SEC = lumen_limits._env_number("DRAW_EDIT_CONTEXT_TTL_SEC", 600, min_value=1)
 # Provider pause after its 429/402 FREE_LIMIT: Pollinations returns Retry-After
 # ~35s, default 60s with headroom. Without a pause, the next person would repeat the same attempts.
-IMAGE_PROVIDER_COOLDOWN_SEC = _env_number("IMAGE_PROVIDER_COOLDOWN_SEC", 60, min_value=1)
+IMAGE_PROVIDER_COOLDOWN_SEC = lumen_limits._env_number("IMAGE_PROVIDER_COOLDOWN_SEC", 60, min_value=1)
 # CHAT_LOCK_TIMEOUT_SEC — how long to wait for the chat lock before replying “busy.”
 # The downside: while waiting, the user sees silence. Therefore do not keep it above the hardcoded
 # user wait while the lock remains protected: work under the lock
@@ -1261,10 +1220,10 @@ IMAGE_PROVIDER_COOLDOWN_SEC = _env_number("IMAGE_PROVIDER_COOLDOWN_SEC", 60, min
 # (hostile review 27.09.2026: the value 150 s stayed silent for almost 2.5 minutes).
 # Only slash commands (/draw, /tts — their handlers are registered
 # the general @dp.message handler). Trigger phrases ("draw", "voice") go through
-# _handle_message_core UNDER the lock: rendering holds it until DRAW_TOTAL_BUDGET_SEC,
+# _handle_message_core UNDER the lock: rendering holds it until lumen_limits.DRAW_TOTAL_BUDGET_SEC,
 # speech — until synthesis finishes. This is deliberate (one chat, one task at a time), but
 # the second question during a long draw honestly receives "busy" after 45 s.
-CHAT_LOCK_TIMEOUT_SEC = _env_number("CHAT_LOCK_TIMEOUT_SEC", 45, min_value=1)
+CHAT_LOCK_TIMEOUT_SEC = lumen_limits._env_number("CHAT_LOCK_TIMEOUT_SEC", 45, min_value=1)
 # How many messages from one chat may WAIT for the lock at once. Previously, a hundred
 # messages occupied all 100 in-flight slots, and other chats received 503
 # (audit 28.10.2026). The fourth and subsequent callers immediately get "busy".
@@ -1277,8 +1236,7 @@ _MAX_CHAT_LOCK_BACKGROUND_WAITERS = 20
 _chat_lock_background_waiters: dict[int, int] = {}
 # INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC — how long main() waits for a graceful
 # Wait for fire-and-forget tasks to finish before canceling the rest (Sentry LUMEN-2: the event loop killed them during network calls on redeploy).
-INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC = _env_number("INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC", 10, min_value=0)
-TG_MAX_LEN = 4096
+INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC = lumen_limits._env_number("INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC", 10, min_value=0)
 # Telegram upload bots are capped at 50 MB; skip oversized quality variants
 # before downloading.
 TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024
@@ -1291,14 +1249,14 @@ TIKTOK_SLIDESHOW_MAX_ITEMS = 35
 # 2 slots, not 4: a live slide holds TWO processes simultaneously in one slot
 # (ffprobe + ffmpeg in _probe_and_thumbnail_from_path); otherwise the cap is 8 processes.
 # on two Space cores plus a temporary file of up to 50 MB per core (audit 01.11.2026).
-TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY = _env_number("TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY", 2, cast=int, min_value=1)
+TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY = lumen_limits._env_number("TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY", 2, cast=int, min_value=1)
 _tiktok_probe_semaphore = asyncio.Semaphore(TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY)
 # Slide download limit is 8: 35 slides would otherwise occupy the entire session pool (limit=40) and stall other chats (audit 04.09.2026).
-TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY = _env_number("TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY", 8, cast=int, min_value=1)
+TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY = lumen_limits._env_number("TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY", 8, cast=int, min_value=1)
 _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY)
 # Shared RAM cap per post: 35 slides at 75MB in memory (up to ~2.6GB) crashed
 # container for all chats (audit D1, 30.09.2026). An ordinary post weighs up to 50MB.
-TIKTOK_SLIDESHOW_MAX_BYTES = _env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 1024 * 1024, cast=int, min_value=1024 * 1024)
+TIKTOK_SLIDESHOW_MAX_BYTES = lumen_limits._env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 1024 * 1024, cast=int, min_value=1024 * 1024)
 
 # State/quotas/locks live in lumen_chat_state.py (P2): here only the re-export
 # of names (the same objects — tests mutate bot.chat_state/bot.GLOBAL_QUOTA as before).
@@ -1420,7 +1378,7 @@ from lumen.telegram_transport import (
     IPv4AiohttpSession,
 )
 
-TELEGRAM_PROXY_TRIP_THRESHOLD = _env_number("TELEGRAM_PROXY_TRIP_THRESHOLD", 3, cast=int, min_value=1)
+TELEGRAM_PROXY_TRIP_THRESHOLD = lumen_limits._env_number("TELEGRAM_PROXY_TRIP_THRESHOLD", 3, cast=int, min_value=1)
 _tg_proxy_breaker = _TelegramProxyCircuitBreaker(cooldown_sec=TELEGRAM_PROXY_COOLDOWN_SEC, trip_threshold=TELEGRAM_PROXY_TRIP_THRESHOLD)
 
 # Markdown-to-HTML conversion, JSON utilities

@@ -33,6 +33,7 @@ from lumen.telegram_transport import (
     get_telegram_session as _lumen_get_telegram_session,
     proxy_auth_middlewares,
 )
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -44,9 +45,8 @@ _deferred_session_closes: set[asyncio.Task] = set()
 async def _close_session_later(session) -> None:
     """Let live requests finish: closing the session underneath them caused
     \"Session is closed\" and lost edits from other chats (review 17.11.2026)."""
-    import bot
     try:
-        await asyncio.sleep(max(5.0, float(bot.TELEGRAM_REQUEST_TIMEOUT) + 5.0))
+        await asyncio.sleep(max(5.0, float(lumen_limits.TELEGRAM_REQUEST_TIMEOUT) + 5.0))
         with contextlib.suppress(Exception):
             await session.close()
     except asyncio.CancelledError:
@@ -56,7 +56,7 @@ async def _close_session_later(session) -> None:
 async def _get_telegram_session() -> aiohttp.ClientSession:
     import bot
     return await _lumen_get_telegram_session(
-        bot.TELEGRAM_REQUEST_TIMEOUT,
+        lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
         proxy_secret=bot.LUMEN_PROXY_SECRET, proxy_base_urls=bot._TELEGRAM_PROXY_CANDIDATES,
     )
 
@@ -640,7 +640,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
     url = f"{bot.TELEGRAM_API_BASE_URL}/bot{bot.BOT_TOKEN}/{method}"
     session = await bot._get_telegram_session()
     pruned = bot._json_prune_defaults(payload)
-    timeout = aiohttp.ClientTimeout(total=request_timeout or bot.TELEGRAM_REQUEST_TIMEOUT)
+    timeout = aiohttp.ClientTimeout(total=request_timeout or lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
     try:
         async with session.post(url, json=pruned, timeout=timeout) as resp:
             data = await resp.json(content_type=None)

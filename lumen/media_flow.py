@@ -14,6 +14,7 @@ from lumen.media import (
     _media_file_id_and_mime,
     _mime_suffix,
 )
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -40,13 +41,13 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             if not file_path:
                 raise _MediaPathError("File path is empty")
             declared_size = getattr(file, "file_size", None)
-            if isinstance(declared_size, int) and declared_size > bot.TELEGRAM_DOWNLOAD_MAX_BYTES:
+            if isinstance(declared_size, int) and declared_size > lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES:
                 # An up-front large size: no download, with an honest refusal above.
-                raise _MediaTooLargeError(declared_size, bot.TELEGRAM_DOWNLOAD_MAX_BYTES)
+                raise _MediaTooLargeError(declared_size, lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
             session = await bot._get_telegram_session()
             url = f"{bot.TELEGRAM_API_BASE_URL}/file/bot{bot.BOT_TOKEN}/{file_path}"
             async with bot._media_download_slot():
-                async with session.get(url, timeout=timeout or bot.TELEGRAM_MEDIA_TIMEOUT) as resp:
+                async with session.get(url, timeout=timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT) as resp:
                     resp.raise_for_status()
                     data = await _read_capped_telegram_body(resp, url)
                     mime = resp.headers.get("Content-Type", "application/octet-stream").split(";", 1)[0].strip()
@@ -84,18 +85,18 @@ async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     content_length = resp.headers.get("Content-Length")
     if content_length is not None:
         try:
-            if int(content_length) > bot.TELEGRAM_DOWNLOAD_MAX_BYTES:
+            if int(content_length) > lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES:
                 log.warning("[media] Telegram file over the cap by Content-Length: %s", safe_url)
-                raise _MediaTooLargeError(int(content_length), bot.TELEGRAM_DOWNLOAD_MAX_BYTES)
+                raise _MediaTooLargeError(int(content_length), lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
         except ValueError:
             pass
     chunks: list[bytes] = []
     total = 0
     async for chunk in resp.content.iter_chunked(65536):
         total += len(chunk)
-        if total > bot.TELEGRAM_DOWNLOAD_MAX_BYTES:
+        if total > lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES:
             log.warning("[media] Telegram file over the cap mid-stream: %s", safe_url)
-            raise _MediaTooLargeError(total, bot.TELEGRAM_DOWNLOAD_MAX_BYTES)
+            raise _MediaTooLargeError(total, lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
         chunks.append(chunk)
     return b"".join(chunks)
 

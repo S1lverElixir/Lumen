@@ -2939,21 +2939,21 @@ def test_env_number_falls_back_on_garbage_and_keeps_valid(monkeypatch, caplog):
     import logging
     monkeypatch.setenv("LUMEN_PROBE_NUM", "22s")
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert bot._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
+        assert lumen_limits._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
     assert any("LUMEN_PROBE_NUM" in r.getMessage() for r in caplog.records)
 
     monkeypatch.setenv("LUMEN_PROBE_NUM", "5")
-    assert bot._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 5
+    assert lumen_limits._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 5
 
     monkeypatch.setenv("LUMEN_PROBE_NUM", "  ")
-    assert bot._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
+    assert lumen_limits._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
 
     monkeypatch.setenv("LUMEN_PROBE_NUM", "-3")
-    assert bot._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
+    assert lumen_limits._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
 
     monkeypatch.delenv("LUMEN_PROBE_NUM", raising=False)
-    assert bot._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
-    assert bot._env_number("LUMEN_PROBE_NUM", 7, cast=int, min_value=1) == 7
+    assert lumen_limits._env_number("LUMEN_PROBE_NUM", 22, min_value=1) == 22
+    assert lumen_limits._env_number("LUMEN_PROBE_NUM", 7, cast=int, min_value=1) == 7
 
 
 def test_new_chat_shutdown_flush_writes_snapshot_before_index(replacement_store, monkeypatch):
@@ -4352,7 +4352,7 @@ def test_read_capped_telegram_body_enforces_cap_by_header_and_mid_stream(monkeyp
             self.content = _FakeContent(chunks)
 
     cap = 1000
-    monkeypatch.setattr(bot, "TELEGRAM_DOWNLOAD_MAX_BYTES", cap)
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", cap)
     url = "https://proxy/fetch/file/bot<X>/doc"
 
     # Content-Length exceeds the cap: reject before reading the body.
@@ -5749,7 +5749,7 @@ def test_download_aborts_mid_stream_over_cap(monkeypatch):
 
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=fake_get_file))
     monkeypatch.setattr(bot, "_get_telegram_session", fake_session)
-    monkeypatch.setattr(bot, "TELEGRAM_DOWNLOAD_MAX_BYTES", 1024 * 1024)
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", 1024 * 1024)
     with pytest.raises(lumen_media_flow._MediaTooLargeError):
         asyncio.run(bot._download_telegram_file_bytes("fid"))
 
