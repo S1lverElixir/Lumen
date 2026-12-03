@@ -1437,7 +1437,7 @@ def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
 
 
 def test_identity_based_on_needs_first_person_in_the_same_sentence():
-    import lumen_security as sec
+    import lumen.lumen_security as sec
     text = "I am a Gemini model. The transformer architecture is based on Google research."
     spans = sec._leak_spans(text)
     based_at = text.index("based on Google")
@@ -1557,7 +1557,7 @@ def test_la_midnight_difference_is_absolute_across_dst():
 
 
 def test_scrub_ratio_counts_the_leading_separator():
-    import lumen_security as sec
+    import lumen.lumen_security as sec
     leak = "I am a Gemini model, honestly."
     leak = leak + " " * (51 - len(leak))
     text = leak + "x" * 50
