@@ -841,7 +841,7 @@ def test_request_specific_400_does_not_cool_the_model():
 
 
 def test_dedupe_keeps_same_title_with_different_bodies():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     items = [
         {"title": "Курс", "url": "https://example.com/1", "snippet": "bitcoin: 1 USD"},
         {"title": "Курс", "url": "https://example.org/2", "snippet": "ethereum: 3000 USD"},
@@ -855,7 +855,7 @@ def test_dedupe_keeps_same_title_with_different_bodies():
 
 
 def test_snippet_one_line_strips_tag_chars_and_foreign_search_marker():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     text = "\U000e0041he\u2065llo \ufff9 [[SEARCH]]"
     clean = lumen_search._one_line(text)
     assert not any(0xE0000 <= ord(ch) <= 0xE007F for ch in clean)
@@ -909,7 +909,7 @@ def test_quota_load_drops_infinite_last_write_ts(monkeypatch):
 
 
 def test_private_url_is_dropped_from_snippets_and_dedupe():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     items = [
         {"title": "metadata", "url": "http://169.254.169.254/latest/meta-data", "snippet": "secret"},
         {"title": "ok", "url": "https://example.com/a", "snippet": "public"},
@@ -965,7 +965,7 @@ def test_guest_truncation_of_adversarial_text_is_bounded():
 
 
 def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     monkeypatch.setenv("TAVILY_API_KEY", "test-key-not-real")
     monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
     before = lumen_search._search_api_calls
@@ -1012,7 +1012,7 @@ def test_generic_500_without_marker_is_provider_error():
 
 
 def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
-    import lumen.lumen_search as ls
+    import lumen.search as ls
     monkeypatch.setattr(bot, "OWNER_ID", 999)
     ls.reset_search_counters_for_tests()
     token = ls.set_search_actor(501)
@@ -1068,7 +1068,7 @@ def test_summary_consumes_from_the_start_and_keeps_leftover(monkeypatch):
 
 
 def test_ddg_snippet_is_paired_with_its_own_link():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     page = (
         '<div><a class="result__a" href="https://a.com/1">Title A</a></div>'
         '<div><a class="result__a" href="https://b.com/2">Title B</a>'
@@ -1187,7 +1187,7 @@ def test_deleted_chat_ids_are_capped(monkeypatch):
 
 
 def test_rss_guard_sees_doctype_after_long_prefix():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     xml = (
         "<!--" + "x" * 2100 + "-->"
         '<!DOCTYPE rss [<!ENTITY a "boom">]>'
@@ -1201,7 +1201,7 @@ def test_rss_guard_sees_doctype_after_long_prefix():
 
 
 def test_publisher_cap_is_applied_after_ranking():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     stale = [{"title": f"Old {i}", "url": f"https://reuters.com/o{i}",
               "publisher": "reuters.com", "date": "2020-01-01", "kind": "web"} for i in range(3)]
     fresh = [{"title": f"New {i}", "url": f"https://reuters.com/n{i}",
@@ -1212,7 +1212,7 @@ def test_publisher_cap_is_applied_after_ranking():
 
 
 def test_authority_uses_domain_boundaries():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     assert lumen_search._authority({"publisher": "reuters.com"}) == 2
     assert lumen_search._authority({"publisher": "news.reuters.com"}) == 2
     assert lumen_search._authority({"publisher": "reuters.com.evil.tld"}) == 0
@@ -1240,7 +1240,7 @@ def test_first_quota_day_reset_is_not_throttled_on_fresh_runner(monkeypatch):
 
 
 def test_rank_does_not_fall_back_to_stale_items():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     stale = [{"title": "Old", "url": "https://example.com/old",
               "publisher": "example.com", "date": "2020-01-01", "kind": "web"}]
     assert lumen_search._rank(stale, wants_fresh=True, wants_entity=False) == []
@@ -1272,7 +1272,7 @@ def test_lru_eviction_keeps_spent_and_bonus_entries(monkeypatch):
 
 def test_weather_sequence_respects_the_deadline(monkeypatch):
     import time as _time
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
 
     class _Resp:
         status = 200
@@ -1331,12 +1331,12 @@ def test_history_service_regex_requires_a_closed_marker():
     "http://127.0.0.1.nip.io/",
 ])
 def test_private_host_forms_are_rejected(url):
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     assert lumen_search.url_host_is_public(url) is False
 
 
 def test_normal_public_host_is_accepted():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     assert lumen_search.url_host_is_public("https://example.com/a") is True
 
 
@@ -1350,7 +1350,7 @@ def test_log_safe_url_hides_the_account():
 
 
 def test_aliases_respect_word_boundaries():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     assert lumen_search._cities_in("какие модели лучше") == []
     assert lumen_search._alias_present("eth", "we are together") is False
     assert lumen_search._alias_present("eth", "цена eth растёт") is True
@@ -1386,7 +1386,7 @@ def test_stream_history_answer_is_scrubbed():
 
 
 def test_search_body_is_capped():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
 
     class _Content:
         async def iter_chunked(self, n):
@@ -1404,7 +1404,7 @@ def test_search_body_is_capped():
 
 
 def test_search_body_falls_back_for_test_doubles():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
 
     class _Resp:
         async def text(self):
@@ -1573,7 +1573,7 @@ def test_identity_alias_does_not_match_inside_words():
 
 
 def test_reference_cache_returns_a_copy():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     lumen_search._reference_cache.clear()
     item = {"title": "t", "url": "https://example.com", "snippet": "s"}
     lumen_search._cache_put("probe|copy", [item])
@@ -1604,7 +1604,7 @@ def test_sentry_scrub_handles_json_escaped_secret(monkeypatch):
 
 
 def test_five_snippets_fit_the_prompt_block():
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     snippets = [
         {"title": f"T{i}", "url": f"https://example.com/{i}", "snippet": "s" * 300,
          "publisher": "example.com", "date": "2026-11-17", "kind": "web"}

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import asyncio
 import bot
 from lumen import router_config as lumen_router_config
-from lumen import lumen_search as lumen_search
+from lumen import search as lumen_search
 from lumen import lumen_streaming as lumen_streaming
 import pytest
 import time

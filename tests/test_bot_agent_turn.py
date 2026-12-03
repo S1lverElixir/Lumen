@@ -245,7 +245,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
     # Regression of the old mechanism: on the [[SEARCH]] marker, the bot searched the raw phrase,
     # that is, with the exact words for which the model had already said "I do not know." Now
     # the model's request enters the same loop, and the model writes the queries.
-    from lumen.lumen_search import _SearchRequested
+    from lumen.search import _SearchRequested
 
     message = rate_guard_setup()
     message.text = "когда вышла Fable 5.2"
@@ -557,7 +557,7 @@ def test_outbound_search_daily_budget_stops_everything(monkeypatch):
     # Network access is mocked: the weakened gate previously called DNS and still stayed green,
     # because network errors also return [] (review 17.11.2026).
     import contextlib
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
 
     network_calls = []
 
@@ -634,7 +634,7 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
     # answered [[SEARCH]]. mark_stats was bound only inside the 'sources
     # not yet", so the second pass fell into a service error, while the bubble received
     # two contradictory lines (“found 1” and “found nothing”).
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     from types import SimpleNamespace
 
     message = rate_guard_setup()
