@@ -49,7 +49,7 @@ from lumen.lumen_message_parse import (
     is_youtube,
     match_pick_request,
 )
-from lumen.lumen_media import (
+from lumen.media import (
     _ensure_prompt_text,
     _media_file_id_and_mime,
     _msg_media_source,

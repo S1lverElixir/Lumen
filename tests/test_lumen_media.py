@@ -5,7 +5,7 @@ bot.py.
 """
 import mimetypes
 
-from lumen import lumen_media as lumen_media
+from lumen import media as lumen_media
 
 
 def test_mime_suffix_rejects_hostile_subtype():
