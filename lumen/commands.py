@@ -760,12 +760,11 @@ _reserve_translate_memo: dict[str, tuple[float, str]] = {}
 
 
 async def _translate_for_reserve(text: str, deadline: float) -> str:
-    import bot
     now = time.monotonic()
     hit = _reserve_translate_memo.get(text)
     if hit is not None and now - hit[0] < _RESERVE_TRANSLATE_TTL_SEC:
         return hit[1]
-    translated = await bot._translate_draw_prompt(text, deadline)
+    translated = await _translate_draw_prompt(text, deadline)
     # Only successful translations enter the cache: a failure or lack of budget returns the same
     # Cyrillic, and its fallback would render characters as "?" for another 60 seconds (review 10.11.2026).
     if translated and translated != text and translated.isascii():
@@ -868,7 +867,7 @@ async def inline_draw(
     # User daily limits: overall and a separate one for images. The reserve is atomic and
     # BEFORE the first await — checking at the start and charging after generation allowed
     # five parallel /draw calls break the limit (audit 01.11.2026).
-    _draw_reservation = bot._reserve_user_daily(uid, total=1, draw=1)
+    _draw_reservation = lumen_quotas._reserve_user_daily(uid, total=1, draw=1)
     if not _draw_reservation:
         if bot._user_daily_admission_blocked(uid):
             log.info("[draw] Refused: daily quota admission blocked (chat=%s, uid=%s).", cid, uid)
@@ -1620,7 +1619,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         # but True from the gate means 'quota exhausted': the inverted condition cut off every tap
         # (prod 10.11.2026). The lock serializes rapid taps; keep the button on failure
         # so retrying does not require a new image.
-        if bot._check_and_register_rate_limit(user_id if user_id is not None else chat.id):
+        if lumen_limits._check_and_register_rate_limit(user_id if user_id is not None else chat.id):
             # The 5/30 s window is shared with messages: without a basket size, refusal on tap
             # cannot be explained through logs or to a person (prod 10.11.2026).
             _rl_key = user_id if user_id is not None else chat.id
@@ -1648,7 +1647,6 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
 async def cmd_draw(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    from lumen import media_flow as lumen_media_flow
     import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
@@ -1661,11 +1659,12 @@ async def cmd_draw(message: Message) -> None:
     if await lumen_message_core._reject_rate_limited_message(message):
         return
     async def _dispatch() -> None:
+        from lumen import media_flow as lumen_media_flow
         from lumen import chat_state as lumen_chat_state
         reference = None
         if _match_trigger_prefix(prompt.lower(), EDIT_TRIGGER_PREFIXES):
             try:
-                reference = await bot._resolve_edit_references(
+                reference = await lumen_media_flow._resolve_edit_references(
                     message, lumen_chat_state.get_state(message.chat.id),
                     is_private=message.chat.type == ChatType.PRIVATE, implicit=False,
                 ) or None
@@ -1767,8 +1766,7 @@ _TTS_EMPTY_OGG_MAX_BYTES = 200
 async def _synthesize_tts_voice(text: str) -> tuple[bytes, str, int]:
     """Synthesis + ffmpeg conversion of one chunk to OGG/Opus. The body of the former
 inline_tts without a logic change — chunks follow the same path as single text."""
-    import bot
-    pcm_bytes, mime_type, used_tts_model = await bot._gemini_tts_bytes(text)
+    pcm_bytes, mime_type, used_tts_model = await _gemini_tts_bytes(text)
     log.info('[tts] Synthesis received from %s, mime_type=%s, bytes=%d', used_tts_model, mime_type, len(pcm_bytes))
 
     # determine the source format
@@ -1911,7 +1909,7 @@ async def inline_tts(message: Message, text: str) -> None:
     # Atomic reserve BEFORE the first await: parallel /tts calls previously read 0
     # and bypassed the daily limit (audit 28.10.2026). The fallback charges all
     # chunks, because each one is a separate synthesis charged to the quota.
-    _tts_reservation = bot._reserve_user_daily(uid, total=len(chunks), tts=len(chunks))
+    _tts_reservation = lumen_quotas._reserve_user_daily(uid, total=len(chunks), tts=len(chunks))
     if not _tts_reservation:
         if bot._user_daily_admission_blocked(uid):
             lumen_quotas._record_stats_event("daily_limit_denials")
@@ -2114,7 +2112,6 @@ async def inline_tts(message: Message, text: str) -> None:
 async def cmd_tts(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     text = message.text.partition(" ")[2].strip() if message.text else ""
@@ -2123,7 +2120,7 @@ async def cmd_tts(message: Message) -> None:
         return
     if await lumen_message_core._reject_rate_limited_message(message):
         return
-    await bot.inline_tts(message, text)
+    await inline_tts(message, text)
 
 
 async def handle_stop_callback(query: CallbackQuery) -> None:
@@ -2256,7 +2253,6 @@ async def cmd_lang(message: Message) -> None:
 async def handle_lang_callback(query: CallbackQuery) -> None:
     """Language button ("lang:<code>", within the 64-byte limit): permissions, saving, and confirmation in the new language."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
         with contextlib.suppress(Exception):
             await query.answer()
@@ -2279,7 +2275,7 @@ async def handle_lang_callback(query: CallbackQuery) -> None:
     requester_id = query.from_user.id if query.from_user else None
     # Each tap is a Telegram edit plus a chat write: without a window, a spammer would drive
     # edit_text on every tap (review 17.11.2026, the same gate as draw:more).
-    if bot._check_and_register_rate_limit(requester_id if requester_id is not None else chat.id):
+    if lumen_limits._check_and_register_rate_limit(requester_id if requester_id is not None else chat.id):
         with contextlib.suppress(Exception):
             await query.answer(lumen_chat_state._t(chat.id, "rate_limited"), show_alert=False)
         return

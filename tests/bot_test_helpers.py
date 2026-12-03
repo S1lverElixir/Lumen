@@ -5,6 +5,7 @@ import asyncio
 import bot
 from lumen import telegram_transport as lumen_telegram_transport
 from lumen import routes as lumen_routes
+from lumen import tiktok as lumen_tiktok
 
 
 class _FakeResolveResponse:
@@ -265,16 +266,16 @@ def _run_send_tiktok_music(media_data: dict, language_code: str | None = "ru"):
         captured["title"] = title
         captured["artist"] = artist
 
-    original_download = bot._download_url_bin
+    original_download = lumen_tiktok._download_url_bin
     original_write_tags = bot._write_mp3_tags
     original_bot = bot.bot
-    bot._download_url_bin = fake_download
+    lumen_tiktok._download_url_bin = fake_download
     bot._write_mp3_tags = fake_write_tags
     bot.bot = _FakeAudioBot()
     try:
         asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "VideoPosterNickname", {}))
     finally:
-        bot._download_url_bin = original_download
+        lumen_tiktok._download_url_bin = original_download
         bot._write_mp3_tags = original_write_tags
         bot.bot = original_bot
     return captured.get("title"), captured.get("artist")

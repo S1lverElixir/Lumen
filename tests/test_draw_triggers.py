@@ -26,6 +26,7 @@ from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import routes as lumen_routes
+from lumen import media_flow as lumen_media_flow
 
 DRAW_INTENTS = [
     # A wrapper before the verb does not change the meaning of the request.
@@ -359,7 +360,7 @@ def test_anaphoric_draw_with_photo_edits_that_photo(rate_guard_setup, monkeypatc
     async def fake_refs(msg, state, *, is_private, implicit):
         return [ref]
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_refs)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_refs)
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_awaited_once()
     assert lumen_commands.inline_draw.await_args.kwargs.get("reference") == [ref]
@@ -417,7 +418,7 @@ def test_core_artifact_word_over_photo_is_an_edit(rate_guard_setup, monkeypatch)
         resolved.append(implicit)
         return (b"\xff\xd8jpeg", "image/jpeg")
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_refs)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_refs)
     drawn = []
 
     async def fake_draw(msg, prompt, **kwargs):

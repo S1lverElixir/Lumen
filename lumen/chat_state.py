@@ -1822,7 +1822,6 @@ def _restore_pending_replacement_chats() -> set[int]:
 
 
 def load_state_from_disk() -> None:
-    import bot
     global _state_load_failed, _quota_load_failed, _index_retry_last_ts
     global _replacement_journal_load_failed
     # A new attempt clears the old refusal; a failure below will set it again.
@@ -1843,7 +1842,7 @@ def load_state_from_disk() -> None:
     _index_retry_last_ts = 0.0
     _chat_snapshot_unloaded.clear()
     interrupted_deletions = _restore_pending_replacement_chats()
-    bot.load_global_quota()
+    lumen_quotas.load_global_quota()
     if replacement_journal_failed:
         # Without the pending set, an old snapshot cannot be distinguished from a
         # replacement. Load nothing and keep every persistence write blocked.

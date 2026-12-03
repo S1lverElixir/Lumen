@@ -574,7 +574,7 @@ def test_inline_tts_partial_send_charges_delivered_chunks_once(monkeypatch):
     fake_bot, notices = _tts_script(monkeypatch, ["ok", "ok", None], 4, "raise")
     try:
         with pytest.raises(RuntimeError):
-            asyncio.run(bot.inline_tts(incoming, "text"))
+            asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         entry = lumen_quotas._user_daily_peek(uid) or {}
         assert (entry.get("total"), entry.get("tts")) == (2, 2)
         assert fake_bot.calls == 3
@@ -589,7 +589,7 @@ def test_inline_tts_cancel_during_error_reply_keeps_delivered_chunks(monkeypatch
     fake_bot, notices = _tts_script(monkeypatch, ["ok", "ok", None], 4, "cancel")
     try:
         with pytest.raises(asyncio.CancelledError):
-            asyncio.run(bot.inline_tts(incoming, "text"))
+            asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         entry = lumen_quotas._user_daily_peek(uid) or {}
         assert (entry.get("total"), entry.get("tts")) == (2, 2)
     finally:
@@ -605,7 +605,7 @@ def test_inline_tts_over_limit_text_is_refused_before_any_spend(monkeypatch):
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12362)
     fake_bot, notices = _tts_script(monkeypatch, ["ok"] * 9, 9)
     try:
-        asyncio.run(bot.inline_tts(incoming, "text"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         assert lumen_commands.TTS_MAX_PARTS == 5
         assert fake_bot.calls == 0, fake_bot.calls
         assert lumen_quotas._user_daily_peek(uid) in (None, {}), lumen_quotas._user_daily_peek(uid)
@@ -622,7 +622,7 @@ def test_inline_tts_unknown_middle_chunk_stops_chain_and_reports_cut(monkeypatch
     lumen_chat_state.get_state(chat_id)["lang"] = "ru"
     fake_bot, notices = _tts_script(monkeypatch, ["ok", "unknown", "ok"], 3)
     try:
-        asyncio.run(bot.inline_tts(incoming, "text"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         entry = lumen_quotas._user_daily_peek(uid) or {}
         assert (entry.get("total"), entry.get("tts")) == (2, 2)
         assert fake_bot.calls == 2
@@ -638,7 +638,7 @@ def test_inline_tts_unknown_last_chunk_stays_silent(monkeypatch):
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12364)
     fake_bot, notices = _tts_script(monkeypatch, ["unknown"], 1)
     try:
-        asyncio.run(bot.inline_tts(incoming, "text"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         entry = lumen_quotas._user_daily_peek(uid) or {}
         assert (entry.get("total"), entry.get("tts")) == (1, 1)
         assert notices == []
@@ -1451,7 +1451,7 @@ def test_revert_refuses_another_users_version_in_a_mixed_thread(monkeypatch):
     # Поток принадлежит A (гейт по last_drawn_user пройден), но предыдущая версия в нём —
     # кадр B: без проверки автора самой версии возврат показывал чужую картинку
     # (review 30.11.2026, панель 2).
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert replies == [lumen_chat_state._t(999520, "pick_not_yours")]
     assert [kw for kw in calls if "photo" in kw or "document" in kw] == []
     assert [v["file_id"] for v in state["draw_versions"]] == ["fidA0", "fidB1", "fidA2"]
@@ -1478,7 +1478,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
 
     # file_id привязан к типу вложения: документ в send_photo Telegram отвергает (400), и
     # возврат версии молчал (review 30.11.2026, панель 2).
-    assert asyncio.run(bot.revert_draw_version(message, state)) is True
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is True
     media = [kw for kw in calls if "photo" in kw or "document" in kw]
     assert media and "document" in media[0] and media[0]["document"] == "fidDoc"
     # Тот же исход через send_photo дал бы 400: проверяем именно метод, а не только ключ.
@@ -1493,7 +1493,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     state = fresh_state()
     replies.clear()
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert replies == [lumen_chat_state._t(999520, "draw_err_generic")]
 
     # Неизвестный исход молчит, иначе возврат дублирует кадр.
@@ -1504,7 +1504,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     state = fresh_state()
     replies.clear()
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert replies == []
 
 
@@ -2251,7 +2251,7 @@ def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
     async def fake_wav(text):
         return _r10_wav(8, b"\x00" * 8), "audio/wav", "m1"
 
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_wav)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_wav)
     # sendVoice принимает только OGG/MP3: WAV-фолбэк означал заведомо отвергнутую отправку
     # после платного синтеза (круг 10).
     with pytest.raises(TtsContainerUnusableError):
@@ -2260,7 +2260,7 @@ def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
     async def fake_mp3(text):
         return b"ID3\x03\x00" + b"\x00" * 8, "audio/mpeg", "m1"
 
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_mp3)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_mp3)
     audio, name, duration = asyncio.run(lc._synthesize_tts_voice("текст"))
     assert name == "speech.mp3" and audio.startswith(b"ID3") and duration == 0
     err = TtsContainerUnusableError("Не удалось получить голосовой контейнер.")
@@ -2444,7 +2444,7 @@ def test_tts_container_comes_from_magic_bytes_not_the_defaulted_mime(monkeypatch
         # и раньше этот байт-поток уходил в чат как speech.mp3 (круг 11).
         return b"\x00\x10" * 4800, "audio/mp3", "m1"
 
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_pcm)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_pcm)
     with pytest.raises(TtsContainerUnusableError):
         asyncio.run(lc._synthesize_tts_voice("текст"))
     assert seen["src"][:4] == b"RIFF"
@@ -2452,7 +2452,7 @@ def test_tts_container_comes_from_magic_bytes_not_the_defaulted_mime(monkeypatch
     async def fake_real_mp3(text):
         return b"\xff\xfb\x90\x00" + b"\x00" * 200, "application/octet-stream", "m1"
 
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_real_mp3)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_real_mp3)
     audio, name, duration = asyncio.run(lc._synthesize_tts_voice("текст"))
     assert name == "speech.mp3" and audio.startswith(b"\xff\xfb")
 
@@ -2559,7 +2559,7 @@ def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setattr(lc, "_communicate_process", no_duration)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_ogg)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_ogg)
     # Беззвучное 0:00 вместо ошибки: контейнер формально создан, но говорить в нём нечем,
     # а sendVoice с duration=None всё равно уходит в чат и стоит пользователю нейроны (круг 11).
     with pytest.raises(TtsContainerUnusableError):
@@ -2594,7 +2594,7 @@ def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setattr(lc, "_communicate_process", silent_probe)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_ogg)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_ogg)
     audio, name, duration = asyncio.run(lc._synthesize_tts_voice("текст"))
     assert name == "speech.ogg" and len(audio) == 451 and duration == 0
 
@@ -2885,7 +2885,7 @@ def test_tts_routes_a_compressed_container_instead_of_wrapping_pcm(monkeypatch):
     async def fake_ogg(text):
         return b"OggS\x00\x02" + b"\x00" * 200, "audio/opus", "m1"
 
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_ogg)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_ogg)
     # Фолбэк: sendVoice принимает только OGG/MP3 по содержимому, поэтому здесь ожидаем отказ,
     # но исходным файлом должен уйти именно Ogg, а не WAV-обёртка.
     with pytest.raises(TtsContainerUnusableError):
@@ -3391,7 +3391,7 @@ def test_tts_refuses_a_container_ffmpeg_could_not_decode(monkeypatch):
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setattr(lc, "_communicate_process", fake_comm)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", fake_bytes)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_bytes)
     with pytest.raises(TtsContainerUnusableError):
         asyncio.run(lc._synthesize_tts_voice("текст"))
 
@@ -3738,7 +3738,7 @@ def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
         str(uid): {"total": "три", "gemini": None, "tts": [1], "draw": {"a": 1}, "bonus": "x"},
     })
-    reservation = bot._reserve_user_daily(uid, total=1, tts=1)
+    reservation = lumen_quotas._reserve_user_daily(uid, total=1, tts=1)
     assert reservation is not None
     entry = lumen_quotas.GLOBAL_QUOTA[lq.USER_DAILY_KEY][str(uid)]
     # Мусор читается нулём (как в _user_daily_*_exhausted), поэтому резерв = 1, а не 1+мусор.
@@ -3755,7 +3755,7 @@ def test_refund_user_daily_survives_garbage_counters(monkeypatch):
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {str(uid): {"total": 0}})
-    reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
+    reservation = lumen_quotas._reserve_user_daily(uid, total=1, tts=1, draw=1)
     assert reservation is not None
     entry = lumen_quotas.GLOBAL_QUOTA[lq.USER_DAILY_KEY][str(uid)]
     entry["total"] = "три"
@@ -3793,7 +3793,7 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
-    reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
+    reservation = lumen_quotas._reserve_user_daily(uid, total=1, tts=1, draw=1)
     assert reservation is not None
     assert (reservation.total, reservation.tts, reservation.draw) == (1, 1, 1)
     # Снимок, которого ещё нет (восстановление ещё не применилось): возврат обязан отложиться.
@@ -3907,7 +3907,7 @@ def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
     bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": float("-inf"), "draw": -9999, "bonus": 0}
 
-    reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
+    reservation = lumen_quotas._reserve_user_daily(uid, total=1, tts=1, draw=1)
     assert reservation is not None
     entry = bucket[str(uid)]
     assert (entry["total"], entry["tts"], entry["draw"]) == (1, 1, 1)
@@ -4049,7 +4049,7 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
     # Резерв уже отказал — дальше идёт та самая ветка с peek; без этой заглушки тест проверял бы
     # не читателя счётчиков, а арифметику резерва.
     fake_bot, notices = _tts_script(monkeypatch, ["ok", "ok"], 2)
-    monkeypatch.setattr(bot, "_reserve_user_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *args, **kwargs: None)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 30)
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 1)
     monkeypatch.setattr(lcs, "_quota_load_failed", False, raising=False)
@@ -4062,12 +4062,12 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
     try:
         bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
         bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": float("inf"), "draw": 0, "bonus": 0}
-        asyncio.run(bot.inline_tts(incoming, "text"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         assert notices == ["<user_daily_tts>"], notices
         assert fake_bot.calls == 0
         notices[:] = []
         bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
-        asyncio.run(bot.inline_tts(incoming, "text"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "text"))
         # Отрицательный остаток = исчерпанный, а не «бесконечный запас попыток».
         assert notices == ["<user_daily_tts>"], notices
         assert fake_bot.calls == 0
@@ -4105,12 +4105,12 @@ def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
     monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 1)
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
     bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
-    assert bot._reserve_user_daily(uid, total=2, tts=2) is None
+    assert lumen_quotas._reserve_user_daily(uid, total=2, tts=2) is None
     # Отказ не создаёт и не нормализует запись (инвариант peek).
     assert lq._user_daily_peek(uid)["total"] == -9999
-    assert bot._reserve_user_daily(uid, draw=2) is None
+    assert lumen_quotas._reserve_user_daily(uid, draw=2) is None
     assert lq._user_daily_peek(uid)["draw"] == -9999
     # Чистая запись при том же лимите: один слот выдаётся, два — нет.
     bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
-    assert bot._reserve_user_daily(uid, total=2, tts=2) is None
-    assert bot._reserve_user_daily(uid, total=1, tts=1) is not None
+    assert lumen_quotas._reserve_user_daily(uid, total=2, tts=2) is None
+    assert lumen_quotas._reserve_user_daily(uid, total=1, tts=1) is not None

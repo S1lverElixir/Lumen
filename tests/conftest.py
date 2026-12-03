@@ -434,7 +434,7 @@ def rate_guard_setup(monkeypatch):
         monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
         monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
         monkeypatch.setattr(lumen_commands, "inline_draw", AsyncMock())
-        monkeypatch.setattr(bot, "inline_tts", AsyncMock())
+        monkeypatch.setattr(lumen_commands, "inline_tts", AsyncMock())
         return SimpleNamespace(
             # message_id есть у настоящего Telegram-сообщения: без него тесты путей
             # ответа падали на AttributeError, а не на проверяемом поведении (review 30.11.2026).

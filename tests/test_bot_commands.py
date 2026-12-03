@@ -485,7 +485,7 @@ def test_tts_trigger_this_with_reply_voices_replied_message(rate_guard_setup):
     message.text = "озвучь это"
     message.reply_to_message = SimpleNamespace(text="текст из реплая", caption=None)
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_tts.assert_awaited_once_with(message, "текст из реплая")
+    lumen_commands.inline_tts.assert_awaited_once_with(message, "текст из реплая")
 
 
 def test_draw_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatch):
@@ -525,6 +525,7 @@ def test_draw_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypat
 
 def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatch):
     # Same for voice output: if send_voice fails, the user still sees an error.
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/tts привет"
     replied = []
@@ -544,9 +545,9 @@ def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatc
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", failing_synth)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", failing_synth)
     # The rate_guard_setup fixture silences pipelines with AsyncMock — restore the real one.
-    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    monkeypatch.setattr(lumen_commands, "inline_tts", real_inline_tts)
     asyncio.run(bot.cmd_tts(message))
     assert len(replied) == 1
     lumen_chat_state.chat_state.pop(123, None)
@@ -554,6 +555,7 @@ def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatc
 
 def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypatch, caplog):
     # Quota/rate-limit failures are expected provider outcomes, not Sentry errors.
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/tts привет"
 
@@ -568,8 +570,8 @@ def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypa
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", rate_limited)
-    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", rate_limited)
+    monkeypatch.setattr(lumen_commands, "inline_tts", real_inline_tts)
     with caplog.at_level(logging.WARNING, logger="bot"):
         asyncio.run(bot.cmd_tts(message))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
@@ -593,6 +595,7 @@ def test_expected_provider_timeout_accepts_wait_for_cancelled_cause():
 def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, caplog):
     # A 503 is a server failure even when the response body mentions quota.
     from google.genai.errors import ServerError
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/tts привет"
     edited = []
@@ -610,8 +613,8 @@ def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, cap
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", server_error)
-    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", server_error)
+    monkeypatch.setattr(lumen_commands, "inline_tts", real_inline_tts)
     with caplog.at_level(logging.WARNING, logger="bot"):
         asyncio.run(bot.cmd_tts(message))
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "TTS synthesis failed" in record.message]
@@ -635,7 +638,7 @@ def test_tts_rate_limit_classifier_rejects_503(monkeypatch):
         return b"fake", "audio/ogg", "test-model"
 
     monkeypatch.setattr(lumen_commands, "_lumen_gemini_tts_bytes", fake_tts)
-    asyncio.run(bot._gemini_tts_bytes("привет"))
+    asyncio.run(lumen_commands._gemini_tts_bytes("привет"))
     assert captured["is_rate_limit"] is False
 
 
@@ -649,7 +652,7 @@ def test_tts_rate_limit_classifier_rejects_402(monkeypatch):
         return b"fake", "audio/ogg", "test-model"
 
     monkeypatch.setattr(lumen_commands, "_lumen_gemini_tts_bytes", fake_tts)
-    asyncio.run(bot._gemini_tts_bytes("привет"))
+    asyncio.run(lumen_commands._gemini_tts_bytes("привет"))
     assert captured["is_rate_limit"] is False
     assert lumen_commands._expected_provider_outcome(APIError(402, {"message": "payment required"}), "402 payment required") is True
 
@@ -662,7 +665,7 @@ def test_gemini_tts_wrapper_passes_expected_error_callback(monkeypatch):
         return b"fake", "audio/ogg", "test-model"
 
     monkeypatch.setattr(lumen_commands, "_lumen_gemini_tts_bytes", fake_tts)
-    assert asyncio.run(bot._gemini_tts_bytes("привет")) == (b"fake", "audio/ogg", "test-model")
+    assert asyncio.run(lumen_commands._gemini_tts_bytes("привет")) == (b"fake", "audio/ogg", "test-model")
     callback = captured["is_expected_error"]
     assert callback(TypeError("bug")) is False
     assert callback(asyncio.TimeoutError()) is True
@@ -812,6 +815,7 @@ def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, mon
         import httpx
     except ImportError:
         import httpx2 as httpx
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/tts привет"
     edited = []
@@ -828,8 +832,8 @@ def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, mon
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", timeout)
-    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", timeout)
+    monkeypatch.setattr(lumen_commands, "inline_tts", real_inline_tts)
     with caplog.at_level(logging.WARNING, logger="bot"):
         asyncio.run(bot.cmd_tts(message))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
@@ -922,6 +926,7 @@ def test_tts_timeout_with_unexpected_cause_logs_error(monkeypatch, caplog):
 
 
 def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch, caplog):
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/tts привет"
 
@@ -936,8 +941,8 @@ def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
-    monkeypatch.setattr(bot, "_gemini_tts_bytes", timeout)
-    monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
+    monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", timeout)
+    monkeypatch.setattr(lumen_commands, "inline_tts", real_inline_tts)
     with caplog.at_level(logging.WARNING, logger="bot"):
         asyncio.run(bot.cmd_tts(message))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
@@ -945,6 +950,7 @@ def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch
 
 
 def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_setup, monkeypatch, caplog):
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/tts привет"
     marker = "TIMEOUT CANARY"
@@ -961,7 +967,7 @@ def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_se
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
     with caplog.at_level(logging.WARNING, logger="bot"):
-        asyncio.run(lumen_commands.inline_tts(message, "привет"))
+        asyncio.run(real_inline_tts(message, "привет"))
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "TTS synthesis failed" in record.message]
     assert len(errors) == 1
     cause = errors[0].exc_info[1]
@@ -1000,6 +1006,7 @@ def test_draw_description_rejects_preamble_prefixed_none(monkeypatch, answer):
 
 
 def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     refunds = []
 
@@ -1022,7 +1029,7 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
     with pytest.raises(RuntimeError):
-        asyncio.run(lumen_commands.inline_tts(message, "привет"))
+        asyncio.run(real_inline_tts(message, "привет"))
     # Первый чанк был в полёте, когда сеть оборвалась: он остаётся заряженным,
     # в чат не вернулся ни один, и второй возвращается в резерв.
     assert any(kwargs.get("tts") == 1 for kwargs in refunds), refunds
@@ -1033,6 +1040,7 @@ def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, 
     # Отказ Telegram приходит из _tg_call как None: наружу не должно лететь исключение,
     # а резерв возвращается целиком, потому что в чат не попал ни один голос
     # (review 30.11.2026, V2).
+    real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     refunds = []
     notices = []
@@ -1058,7 +1066,7 @@ def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, 
     monkeypatch.setattr(lumen_rich, "_safe_reply", record_notice)
     monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
-    asyncio.run(lumen_commands.inline_tts(message, "привет"))
+    asyncio.run(real_inline_tts(message, "привет"))
     assert notices, "Явный отказ отправки остался без уведомления"
     assert any(kwargs.get("tts") == 2 for kwargs in refunds), refunds
     lumen_chat_state.chat_state.pop(123, None)
@@ -2049,7 +2057,7 @@ def test_inline_draw_user_draw_limit_refuses(monkeypatch):
     uid = 777038
     monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 1)
-    bot._reserve_user_daily(uid, total=1, draw=1)
+    lumen_quotas._reserve_user_daily(uid, total=1, draw=1)
 
     async def never_called(session, prompt, timeout_sec=None, **_):
         raise AssertionError("генерация не должна запускаться при выбранном лимите пользователя")
@@ -2350,10 +2358,10 @@ def test_translate_draw_prompt_translates_non_ascii(monkeypatch):
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito)
     deadline = time.monotonic() + 60
-    assert asyncio.run(bot._translate_draw_prompt("яблоко одно", deadline)) == "one apple"
+    assert asyncio.run(lumen_commands._translate_draw_prompt("яблоко одно", deadline)) == "one apple"
     assert len(calls) == 1
     assert calls[0]["messages"][1]["content"] == "яблоко одно"
-    assert asyncio.run(bot._translate_draw_prompt("one apple", deadline)) == "one apple"
+    assert asyncio.run(lumen_commands._translate_draw_prompt("one apple", deadline)) == "one apple"
     assert len(calls) == 1
 
     # The sana guard rejects ANY non-ASCII, so "café" or emoji in a translation
@@ -2362,7 +2370,7 @@ def test_translate_draw_prompt_translates_non_ascii(monkeypatch):
         return {"choices": [{"message": {"content": "cafe\u0301 \u2615 one apple"}}]}
 
     monkeypatch.setattr(lumen_routes, "_munito_request", accented_munito)
-    assert asyncio.run(bot._translate_draw_prompt("одно кафе", deadline)) == "cafe one apple"
+    assert asyncio.run(lumen_commands._translate_draw_prompt("одно кафе", deadline)) == "cafe one apple"
 
 
 def test_translate_draw_prompt_keeps_original_on_failure(monkeypatch):
@@ -2381,10 +2389,10 @@ def test_translate_draw_prompt_keeps_original_on_failure(monkeypatch):
     deadline = time.monotonic() + 60
     for fake in (failing_munito, empty_munito, long_munito):
         monkeypatch.setattr(lumen_routes, "_munito_request", fake)
-        assert asyncio.run(bot._translate_draw_prompt("кот", deadline)) == "кот"
+        assert asyncio.run(lumen_commands._translate_draw_prompt("кот", deadline)) == "кот"
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
-    assert asyncio.run(bot._translate_draw_prompt("кот", deadline)) == "кот"
-    assert asyncio.run(bot._translate_draw_prompt("кот", time.monotonic() - 1)) == "кот"
+    assert asyncio.run(lumen_commands._translate_draw_prompt("кот", deadline)) == "кот"
+    assert asyncio.run(lumen_commands._translate_draw_prompt("кот", time.monotonic() - 1)) == "кот"
 
 
 def test_cloudflare_gets_original_prompt_and_pollinations_the_translation(monkeypatch):
@@ -2491,7 +2499,7 @@ def test_inline_draw_edit_uses_cloudflare_edit_with_reference(monkeypatch):
     async def must_not_translate(*args, **kwargs):
         raise AssertionError("edit prompt must not be translated")
 
-    monkeypatch.setattr(bot, "_translate_draw_prompt", must_not_translate)
+    monkeypatch.setattr(lumen_commands, "_translate_draw_prompt", must_not_translate)
     monkeypatch.setattr(bot, "_cloudflare_edit_to_image", fake_edit)
     monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", must_not_generate)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
@@ -2512,7 +2520,7 @@ def test_edit_trigger_with_reply_photo_routes_to_edit(rate_guard_setup, monkeypa
     async def fake_resolve(*args, **kwargs):
         return reference
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     message.text = "измени фон на синий"
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_awaited_once_with(message, "измени фон на синий", reference=reference)
@@ -2528,7 +2536,7 @@ def test_edit_word_without_image_goes_to_llm(rate_guard_setup, monkeypatch):
     async def fake_route(*args, **kwargs):
         return "обычный ответ", False
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", no_reference)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", no_reference)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     message.text = "измени мир к лучшему"
     asyncio.run(bot._handle_message_core(message))
@@ -2543,7 +2551,7 @@ def test_draw_command_edits_photo_when_prompt_is_edit_verb(rate_guard_setup, mon
     async def fake_resolve(*args, **kwargs):
         return reference
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     message.text = "/draw сделай фон синим"
     asyncio.run(bot.cmd_draw(message))
     lumen_commands.inline_draw.assert_awaited_once_with(
@@ -2740,7 +2748,7 @@ def test_draw_more_callback_regenerates_last_prompt(monkeypatch):
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: False)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: False)
     query = _make_draw_more_query()
     asyncio.run(bot.handle_draw_more_callback(query))
     assert captured == [("красное яблоко на белом столе", None)]
@@ -2767,7 +2775,7 @@ def test_draw_more_callback_refuses_foreign_and_stale_taps(monkeypatch):
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: False)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: False)
 
     foreign = _make_draw_more_query(user_id=999)
     asyncio.run(bot.handle_draw_more_callback(foreign))
@@ -2809,7 +2817,7 @@ def test_draw_more_callback_refuses_rate_limited_tap(monkeypatch):
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: True)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: True)
 
     query = _make_draw_more_query(user_id=456)
     asyncio.run(bot.handle_draw_more_callback(query))
@@ -2831,7 +2839,7 @@ def test_draw_more_callback_answers_when_chat_lock_refuses(monkeypatch):
 
     monkeypatch.setattr(bot, "_run_under_chat_lock", refuse_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", generated)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", register_rate)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", register_rate)
     query = _make_draw_more_query()
     asyncio.run(bot.handle_draw_more_callback(query))
     query.answer.assert_awaited_once_with()
@@ -2876,7 +2884,7 @@ def test_draw_more_callback_rechecks_state_after_reset_while_waiting(monkeypatch
 
     rate_calls = []
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
     monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
@@ -2932,7 +2940,7 @@ def test_draw_more_callback_rapid_double_tap_generates_once(monkeypatch):
 
     rate_calls = []
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
     first_query = _make_draw_more_query(user_id=user_id, chat_id=chat_id)
     second_query = _make_draw_more_query(user_id=user_id, chat_id=chat_id)
 
@@ -2970,7 +2978,7 @@ def test_draw_more_callback_rejects_stale_button_after_state_replacement(monkeyp
 
     rate_calls = []
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
     query = _make_draw_more_query(user_id=user_id, chat_id=chat_id)
 
     async def scenario():
@@ -3040,7 +3048,7 @@ def test_resolve_edit_references_collects_attachment_and_reply(monkeypatch):
         fetched.append(fid)
         return b"reply-bytes", "image/jpeg"
 
-    monkeypatch.setattr(bot, "_download_message_attachment", fake_download)
+    monkeypatch.setattr(lumen_media_flow, "_download_message_attachment", fake_download)
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     monkeypatch.setattr(lumen_media_flow, "_save_media_to_history", lambda *a, **k: None)
     refs = asyncio.run(_resolve_edit_references(
@@ -3130,7 +3138,7 @@ def test_style_reference_uses_edit_with_photo(rate_guard_setup, monkeypatch):
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         captured.update(prompt=prompt, variants=variants, reference=reference)
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "нарисуй горы в стиле этого фото"
     asyncio.run(bot._handle_message_core(message))
@@ -3150,7 +3158,7 @@ def test_style_reference_without_photo_generates_plain(rate_guard_setup, monkeyp
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         captured.update(reference=reference)
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "нарисуй горы в стиле этого фото"
     asyncio.run(bot._handle_message_core(message))
@@ -3226,7 +3234,7 @@ def test_edit_reference_too_large_replies_media_too_big(rate_guard_setup, monkey
     async def too_big(*args, **kwargs):
         raise lumen_media_flow._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", too_big)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", too_big)
     message.text = "измени фон на ночной"
     asyncio.run(bot._handle_message_core(message))
     lumen_rich._safe_reply.assert_awaited()
@@ -3256,7 +3264,7 @@ def test_repeat_variant_without_fresh_draw_goes_to_llm(rate_guard_setup, monkeyp
 def test_draw_command_rejects_exhausted_quota(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "/draw кот"
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda user_id: True)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda user_id: True)
 
     asyncio.run(bot.cmd_draw(message))
 
@@ -3284,7 +3292,7 @@ def test_mixed_commands_share_rate_quota_and_reject_before_work(rate_guard_setup
     lumen_commands.inline_draw.assert_awaited_once_with(
         message, "кот", reference=None, prepared_prompt="кот",
     )
-    bot.inline_tts.assert_awaited_once_with(message, "привет")
+    lumen_commands.inline_tts.assert_awaited_once_with(message, "привет")
     media.assert_not_awaited()
     assert lumen_transport._tg_call.await_count == 3
     assert len(lumen_limits.user_rate_limits[456]) == 2
@@ -3298,7 +3306,7 @@ def test_blank_commands_do_not_consume_quota(rate_guard_setup, command):
     assert lumen_limits.user_rate_limits == {}
     lumen_rich._safe_reply.assert_awaited_once()
     lumen_commands.inline_draw.assert_not_awaited()
-    bot.inline_tts.assert_not_awaited()
+    lumen_commands.inline_tts.assert_not_awaited()
 
 
 @pytest.mark.parametrize("text, handler, content", [
@@ -3314,7 +3322,7 @@ def test_natural_language_trigger_consumes_one_slot(rate_guard_setup, text, hand
             message, content, reference=None, prepared_prompt=content,
         )
     else:
-        getattr(bot, handler).assert_awaited_once_with(message, content)
+        getattr(lumen_commands, handler).assert_awaited_once_with(message, content)
     assert len(lumen_limits.user_rate_limits[456]) == 1
 
 
@@ -3353,7 +3361,7 @@ def test_pick_question_sent_instead_of_ai_route(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
-    bot.inline_tts.assert_not_awaited()
+    lumen_commands.inline_tts.assert_not_awaited()
     fake_route.assert_not_awaited()
     assert lumen_transport._tg_call.await_count == 1
     kwargs = lumen_transport._tg_call.await_args[1]
@@ -4247,7 +4255,7 @@ def test_inline_tts_sends_voice_via_tg_call(monkeypatch):
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=direct))
     try:
-        asyncio.run(bot.inline_tts(incoming, "привет"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "привет"))
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
     assert any("voice" in kw for _, kw in calls)
@@ -4283,7 +4291,7 @@ def test_inline_tts_cancelled_accepted_send_keeps_current_chunk(monkeypatch):
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
     try:
         with pytest.raises(asyncio.CancelledError):
-            asyncio.run(bot.inline_tts(incoming, "привет"))
+            asyncio.run(lumen_commands.inline_tts(incoming, "привет"))
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
     assert refunds == []
@@ -4323,7 +4331,7 @@ def test_inline_tts_cancelled_second_send_refunds_only_unstarted_chunks(monkeypa
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
     try:
         with pytest.raises(asyncio.CancelledError):
-            asyncio.run(bot.inline_tts(incoming, "one two three"))
+            asyncio.run(lumen_commands.inline_tts(incoming, "one two three"))
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
     assert voice_calls == 2
@@ -4354,7 +4362,7 @@ def test_inline_tts_send_failure_replies_with_error(monkeypatch):
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
     try:
-        asyncio.run(bot.inline_tts(incoming, "привет"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "привет"))
         assert replies == [lumen_chat_state._t(chat_id, "tts_err_generic")]
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -4674,7 +4682,7 @@ def test_banned_list_survives_quota_reload(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda *args, **kwargs: snapshot)
     lumen_quotas.GLOBAL_QUOTA.pop(bot.BANNED_KEY, None)
     assert lumen_chat_state._is_banned(606001) is False
-    bot.load_global_quota()
+    lumen_quotas.load_global_quota()
     assert lumen_chat_state._is_banned(606001) is True
 
 
@@ -4923,12 +4931,12 @@ def test_tts_trigger_right_after_generation_is_audio_not_edit(rate_guard_setup, 
         return [(b"photo-bytes", "image/jpeg")]
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     message.text = "сделай голосовое: привет"
     asyncio.run(bot._handle_message_core(message))
-    bot.inline_tts.assert_awaited_once()
+    lumen_commands.inline_tts.assert_awaited_once()
     lumen_commands.inline_draw.assert_not_awaited()
-    assert "привет" in bot.inline_tts.await_args.args[1]
+    assert "привет" in lumen_commands.inline_tts.await_args.args[1]
     assert ref_calls == [], "озвучка не должна собирать референсы правки"
 
 
@@ -4948,7 +4956,7 @@ def test_variants_inside_edit_window_stay_generation(rate_guard_setup, monkeypat
         captured.update(prompt=prompt, variants=variants, reference=reference)
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "сделай 2 варианта кота"
     asyncio.run(bot._handle_message_core(message))
@@ -5222,7 +5230,7 @@ def test_resolve_edit_references_dedups_same_file_id(monkeypatch):
         fetched.append(fid_arg)
         return b"bytes", "image/jpeg"
 
-    monkeypatch.setattr(bot, "_download_message_attachment", fake_download)
+    monkeypatch.setattr(lumen_media_flow, "_download_message_attachment", fake_download)
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     monkeypatch.setattr(lumen_media_flow, "_save_media_to_history", lambda *a, **k: None)
     refs = asyncio.run(_resolve_edit_references(message, {}, is_private=True, implicit=False))
@@ -5286,7 +5294,7 @@ def test_edit_variants_request_keeps_the_reference(rate_guard_setup, monkeypatch
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         captured.update(prompt=prompt, variants=variants, reference=reference)
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "сделай 3 варианта: убери фон"
     message.reply_to_message = SimpleNamespace(
@@ -5483,7 +5491,7 @@ def test_draw_attempt_timeout_excludes_translation_budget(monkeypatch):
             return SimpleNamespace()
 
     _one_image_provider(monkeypatch, record_and_fail)
-    monkeypatch.setattr(bot, "_translate_draw_prompt", slow_translate)
+    monkeypatch.setattr(lumen_commands, "_translate_draw_prompt", slow_translate)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     monkeypatch.setattr(lumen_limits, "DRAW_TOTAL_BUDGET_SEC", 60.0)
     monkeypatch.setattr(bot, "IMAGE_ATTEMPT_TIMEOUT_SEC", 100.0)
@@ -5799,7 +5807,7 @@ def test_reserve_translation_memoized_per_text(monkeypatch):
     # The sana fallback requires ASCII: otherwise a series of N variants called a translator
     # N times at 12 seconds each, and the cache must not substitute different text
     translate = AsyncMock(return_value="A ginger cat on the moon.")
-    monkeypatch.setattr(bot, "_translate_draw_prompt", translate)
+    monkeypatch.setattr(lumen_commands, "_translate_draw_prompt", translate)
     monkeypatch.setattr(lumen_commands, "_reserve_translate_memo", {})
     deadline = time.monotonic() + 20
     first = asyncio.run(lumen_commands._translate_for_reserve("рыжий кот на луне", deadline))
@@ -5924,7 +5932,7 @@ def test_reserve_translation_memo_skips_failed_translation(monkeypatch):
     # caption for sana in 60 seconds, and the fallback would draw characters as "?"
     # (review 10.11.2026).
     translate = AsyncMock(return_value="рыжий кот на луне")
-    monkeypatch.setattr(bot, "_translate_draw_prompt", translate)
+    monkeypatch.setattr(lumen_commands, "_translate_draw_prompt", translate)
     monkeypatch.setattr(lumen_commands, "_reserve_translate_memo", {})
     deadline = time.monotonic() + 20
     asyncio.run(lumen_commands._translate_for_reserve("рыжий кот на луне", deadline))

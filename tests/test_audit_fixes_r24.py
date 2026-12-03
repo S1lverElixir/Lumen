@@ -18,6 +18,7 @@ from tests.test_lumen_images import _FakeResp, _FakeSession
 from lumen import errors as lumen_errors
 from lumen import media_flow as lumen_media_flow
 from lumen import commands as lumen_commands
+from lumen import limits as lumen_limits
 
 
 def _lines(caplog, needle):
@@ -415,7 +416,7 @@ def test_guest_rejections_answer_through_guest_query(monkeypatch):
 
     monkeypatch.setattr(bot, "telegram_api_call", fake_api)
     monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: forbidden_sender)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda key: True)
     monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 777)
 
     guest = SimpleNamespace(chat=SimpleNamespace(id=777001, type="private"), guest_query_id="g1")
@@ -442,7 +443,7 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
     async def too_big(*args, **kwargs):
         raise lumen_media_flow._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
 
-    monkeypatch.setattr(bot, "_resolve_edit_references", too_big)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", too_big)
     got: list[BaseException] = []
     try:
         asyncio.run(bot._handle_message_core(message))
@@ -466,7 +467,7 @@ def test_guest_refusal_leaves_no_chat_state_record(monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(bot, "telegram_api_call", fake_api)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda key: True)
     monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 991)
 
     chat_id = 99111777301
