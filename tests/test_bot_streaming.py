@@ -1167,7 +1167,7 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
 def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeypatch):
     # Review I26 round 3: the markdown/HTML candidate fits, but the rich table with a header does not.
     from lumen.lumen_formatting import _tg_len
-    from lumen_rich import _rich_html_with_limit
+    from lumen.lumen_rich import _rich_html_with_limit
     from lumen_status import StatusMessage
 
     chat_id = 777

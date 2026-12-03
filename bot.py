@@ -1460,7 +1460,7 @@ from lumen_transport_calls import (
 
 # Sending (rich/guests/ch-text) lives in lumen_rich.py, media downloading in
 # lumen_media_flow.py (P2): here it is only a re-export of names.
-from lumen_rich import (
+from lumen.lumen_rich import (
     is_guest_message,
     _answer_guest_text,
     _is_real_telegram_message,
