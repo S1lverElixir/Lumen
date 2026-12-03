@@ -19,7 +19,7 @@ Project policy for AI coding agents. This file is plain Markdown and is the sing
 ## Autonomy and approvals
 
 - Proceed with local, reversible work inside the explicit task: small bug fixes, tests and documentation.
-- MUST obtain plan approval before editing protected files, even one line: `system_prompt.py`, `lumen_security.py`, `lumen_router_config.py`, `Dockerfile`, `.github/workflows/*`.
+- MUST obtain plan approval before editing protected files, even one line: `lumen/system_prompt.py`, `lumen/security.py`, `lumen/router_config.py`, `Dockerfile`, `.github/workflows/*`.
 - MUST obtain plan approval before adding a dependency; introducing new public behavior or changing external contracts; a major internal architecture rewrite, even within one module; restructuring across modules; changing security, privacy or auth; changing streaming, transport or failover; changing routing, provider or quota semantics. A plan states scope, affected paths and contracts, risks, verification and owner-only live checks; approval covers only that scope.
 - Changes to `opencode.json` or `.dockerignore` require plan approval because they alter enforcement or shipped files.
 - MUST obtain separate confirmation before committing, pushing, merging, deploying, contacting the live bot, or making destructive or external-state changes.
@@ -42,11 +42,11 @@ Project policy for AI coding agents. This file is plain Markdown and is the sing
 
 ## Project map and reading triggers
 
-- `bot.py` is the composition root; `lumen_admin.py` owns FastAPI; `lumen_*.py` contain feature modules. Names ending in `_flow` or `_calls` are Telegram-touching halves.
+- `bot.py` is the composition root; `lumen/admin.py` owns FastAPI; `lumen/*.py` contain feature modules. Names ending in `_flow` or `_calls` are Telegram-touching halves.
 - Runtime is one Python 3.13 FastAPI + aiogram webhook process in Docker, with a Deno relay and a Workers port. `.dockerignore` defines what actually ships.
 - Before routing, provider, search, page-read, image, streaming or deploy work, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Before environment, default or limit changes, read [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) and verify the value in code.
-- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_REFERENCE.md](docs/CLAUDE_REFERENCE.md); copy-only localization fixes need only `lumen_lang.py` and its tests.
+- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_REFERENCE.md](docs/CLAUDE_REFERENCE.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
 - For persona/eval work, read [docs/PROMPT_EVAL.md](docs/PROMPT_EVAL.md); live/paid probes require explicit authorization.
 - CI/deploy truth lives in [.github/workflows/](.github/workflows/), [Dockerfile](Dockerfile) and [.dockerignore](.dockerignore), not in prose.
 
@@ -58,7 +58,7 @@ Install dev dependencies only when missing or requirements changed:
 
 Python gate:
 
-`pyflakes bot.py lumen_*.py system_prompt.py tests/*.py`
+`pyflakes bot.py lumen/*.py tests/*.py`
 
 `pytest -q`
 
@@ -86,7 +86,7 @@ Conditional gates:
 - Tests MUST NOT access the live external network; use fakes or loopback only. Patch the narrow network seam; `tests/conftest.py` is not a hermetic guarantee for arbitrary environment values.
 - Patch the namespace where the name is read. Reuse `tests/bot_test_helpers.py`; neutralize every new import-time env read in `tests/conftest.py`. Every new secret env variable also needs registration in `bot._SECRET_NAMES` for log/Sentry redaction and a regression test.
 - A bug-fix test MUST fail on the old behavior and pass on the fixed one. If fail-before cannot be demonstrated safely, state why in the report. Do not write assertion-free tests, self-comparisons or mocks that reimplement the behavior. Source-text checks MAY protect structural invariants, not substitute for behavior tests.
-- Fixed bot-authored Telegram UI and error strings go through `lumen_lang.py` / `_t`; new keys need all 25 language packs. Command keyboards live mainly in `lumen_commands.py`; streaming controls also live in `lumen_streaming.py`.
+- Fixed bot-authored Telegram UI and error strings go through `lumen/lang.py` / `_t`; new keys need all 25 language packs. Command keyboards live mainly in `lumen/commands.py`; streaming controls also live in `lumen/streaming.py`.
 - Canonical technical documentation uses US English; user-facing bot strings keep their audience language.
 
 ## High-risk invariants
@@ -94,7 +94,7 @@ Conditional gates:
 - Keep the `sys.modules.setdefault("bot", ...)` alias in `bot.py` and function-level `import bot` in modules. Removing either can create two module instances with separate state.
 - New chat handlers and changes to chat concurrency or concurrent Telegram writes MUST use `_run_under_chat_lock`; passive group background uses `background=True`. Cancellation/Stop controls that must interrupt running work stay outside the lock and keep their regression tests. Non-chat state and quota writers keep their own protections. Audit existing handlers, but do not expand unrelated copy-only fixes.
 - Chat writers honor `_state_load_failed` and `_chat_snapshot_unloaded`; index writes honor `_state_load_failed`; quota writers separately honor `_quota_load_failed`. New deletion paths MUST use the protected deletion queue; the low-level `_delete_chat_storage` helper is unguarded and does not provide retry, cancellation or index-tombstone semantics. Never merge these protections.
-- Replies to non-owner users and user-facing errors MUST NOT name a provider or model. Owner-only routing diagnostics such as `/stats` and `/selftest` are the explicit exception. `system_prompt.py` and `lumen_security.py` are the sources of truth.
+- Replies to non-owner users and user-facing errors MUST NOT name a provider or model. Owner-only routing diagnostics such as `/stats` and `/selftest` are the explicit exception. `lumen/system_prompt.py` and `lumen/security.py` are the sources of truth.
 - Routing changes need dated evidence in a comment next to the affected chain. Do not remove a model because of a transient 429/503 or empty answer.
 - Code that ships in the Python container MUST NOT depend on files excluded by `.dockerignore`, including tests, docs, proxy and CI files. The Deno relay and Workers port are separate runtimes with their own contracts.
 - Real streaming transport and failover are not covered by automated tests. Before merge or deploy, give the owner the `docs/ARCHITECTURE.md` smoke checklist and record confirmation or explicit risk acceptance; never drive the live bot yourself.
