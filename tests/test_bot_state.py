@@ -5659,7 +5659,7 @@ def test_mg_evict_if_full_bounds_buffers():
 
 def test_limit_scalars_live_in_owner_module_not_bot():
     # Audit A5-8: scalar copies in bot.X silently diverged from test patches.
-    import lumen_commands
+    from lumen import lumen_commands as lumen_commands
     import lumen_limits
     for name in (
         "RATE_LIMIT_MAX_REQUESTS", "RATE_LIMIT_WINDOW_SEC", "MAX_RATE_LIMIT_KEYS",
