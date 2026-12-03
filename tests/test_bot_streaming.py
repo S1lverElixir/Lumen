@@ -28,6 +28,7 @@ from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
+from lumen.app_context import APP
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -64,9 +65,9 @@ def test_gemini_stream_timeout_covers_a_hanging_first_chunk():
     # a scenario impossible in production (see the _fake_gemini_stream docstring).
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = _fake_gemini_stream(hang_sec=30)
-    original_client = bot.client
+    original_client = APP.client
     original_cap = bot.STREAM_CHUNK_TIMEOUT_SEC
-    bot.client = fake_client
+    APP.client = fake_client
     bot.STREAM_CHUNK_TIMEOUT_SEC = 0.2
     try:
         async def _drain():
@@ -75,7 +76,7 @@ def test_gemini_stream_timeout_covers_a_hanging_first_chunk():
         with pytest.raises(asyncio.TimeoutError):
             asyncio.run(_drain())
     finally:
-        bot.client = original_client
+        APP.client = original_client
         bot.STREAM_CHUNK_TIMEOUT_SEC = original_cap
 
 
@@ -95,15 +96,15 @@ def test_gemini_stream_call_is_awaited():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = async_only
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         async def _drain():
             return [p async for p in lumen_streaming._gemini_stream_pieces("m1", [], None)]
         assert asyncio.run(_drain()) == ["ok"]
         assert calls == ["m1"]
     finally:
-        bot.client = original_client
+        APP.client = original_client
 
 
 def test_try_gemini_streaming_happy_path_accumulates_and_finalizes():
@@ -115,8 +116,8 @@ def test_try_gemini_streaming_happy_path_accumulates_and_finalizes():
     fake_client.aio.models.generate_content_stream = fake_stream
     incoming = _FakeIncomingMessage(chat_id)
 
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer == "Привет, как дела?"
@@ -126,7 +127,7 @@ def test_try_gemini_streaming_happy_path_accumulates_and_finalizes():
         history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": "Привет, как дела?"}
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -142,8 +143,8 @@ def test_try_gemini_streaming_aborts_on_identity_leak_mid_stream():
     fake_client.aio.models.generate_content_stream = fake_stream
     incoming = _FakeIncomingMessage(chat_id)
 
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer == bot._IDENTITY_LEAK_FALLBACK
@@ -156,7 +157,7 @@ def test_try_gemini_streaming_aborts_on_identity_leak_mid_stream():
         history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": bot._IDENTITY_LEAK_FALLBACK}
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -253,8 +254,8 @@ def test_stream_exception_guard_logs_metadata_without_answer_fragment(caplog, mo
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = failing_stream
     incoming = _FakeIncomingMessage(chat_id)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
             answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Who are you?", incoming, bot.DEFAULT_GEMINI_MODEL))
@@ -263,7 +264,7 @@ def test_stream_exception_guard_logs_metadata_without_answer_fragment(caplog, mo
         assert "Gemini" not in caplog.text
         assert "RuntimeError" in caplog.text
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -276,8 +277,8 @@ def test_try_gemini_streaming_returns_none_on_early_failure():
     fake_client.aio.models.generate_content_stream = fake_stream_raises
     incoming = _FakeIncomingMessage(chat_id)
 
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer is None
@@ -289,7 +290,7 @@ def test_try_gemini_streaming_returns_none_on_early_failure():
         # history should NOT have been updated — the caller will fall back to ask_gemini
         assert chat_id not in lumen_chat_state.chat_state or not lumen_chat_state.chat_state[chat_id].get("history")
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -312,10 +313,10 @@ def test_try_gemini_streaming_failed_continuation_does_not_corrupt_first_message
 
     incoming = _FakeIncomingMessage(chat_id)
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = fake_client
-    bot.bot = _FailingBot()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = fake_client
+    APP.bot = _FailingBot()
     try:
         answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Напиши длинный текст", incoming, bot.DEFAULT_GEMINI_MODEL))
         # The function should have returned the accumulated text, not None, and should not have raised an exception
@@ -327,8 +328,8 @@ def test_try_gemini_streaming_failed_continuation_does_not_corrupt_first_message
         assert first_msg_final_text.startswith("А")
         assert "couldn't send the rest of the message" in first_msg_final_text
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -936,7 +937,7 @@ def test_streaming_final_split_sends_missing_continuation(monkeypatch):
             return message
 
     fake_bot = _RecordingBot()
-    monkeypatch.setattr(bot, "bot", fake_bot)
+    monkeypatch.setattr(APP, "bot", fake_bot)
 
     async def pieces():
         for _ in range(4):
@@ -979,7 +980,7 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
             self.sent.append(kwargs)
             return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "bot", _UnknownSendBot())
+    monkeypatch.setattr(APP, "bot", _UnknownSendBot())
     replied = []
 
     async def record_reply(message, text, *args, **kwargs):
@@ -1032,7 +1033,7 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
             self.sent.append((kwargs, message))
             return message
 
-    monkeypatch.setattr(bot, "bot", _RecordingBot())
+    monkeypatch.setattr(APP, "bot", _RecordingBot())
 
     async def pieces():
         yield base
@@ -1057,10 +1058,10 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
         assert shown_first == _md_to_html(frozen_boundary[0])
         # Coverage was not lost: the tail went to continuations; the last displayed
         # the message ends with a model phrase; "…" is not used among continuations.
-        cont_texts = [str(kw.get("text", "")) for kw, _m in bot.bot.sent]
+        cont_texts = [str(kw.get("text", "")) for kw, _m in APP.bot.sent]
         assert cont_texts and "…" not in cont_texts
         last_shown = cont_texts[-1] or ""
-        for _kw, msg in bot.bot.sent:
+        for _kw, msg in APP.bot.sent:
             if msg.edits:
                 last_shown = msg.edits[-1][0]
         assert "written by the model" in last_shown
@@ -1192,7 +1193,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
             return self._real_message(method.message_id)
 
     rich_bot = _CallableRichBot()
-    monkeypatch.setattr(bot, "bot", rich_bot)
+    monkeypatch.setattr(APP, "bot", rich_bot)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
     incoming = _FakeIncomingMessage(chat_id)
     status = StatusMessage(message=rich_bot._real_message(42).as_(rich_bot), lang="en")
@@ -1328,8 +1329,8 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
     fake_client.aio.models.generate_content_stream = fake_stream
     incoming = _FakeIncomingMessage(chat_id)
 
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer == long_text.strip()
@@ -1346,7 +1347,7 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
         history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": long_text.strip()}
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
@@ -1366,15 +1367,15 @@ def test_run_streaming_reply_records_observed_speed_on_success():
     fake_client.aio.models.generate_content_stream = fake_stream
     incoming = _FakeIncomingMessage(chat_id)
 
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         # After a successful stream, the model must get its own EMA entry; that enables
         # self-calibration without manual table edits.
         assert pace_key in lumen_typing_pace._speed_ema
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
@@ -1408,8 +1409,8 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
         sleep_calls.append(seconds)
 
     bot._typing_sleep = counting_sleep
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer == long_text.strip()
@@ -1422,7 +1423,7 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
         assert len(sleep_calls) > 8, sleep_calls
     finally:
         bot._typing_sleep = original_sleep
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
@@ -1456,8 +1457,8 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
         return await orig_tg_call(method, *args, **kwargs)
 
     monkeypatch.setattr(lumen_transport, "_tg_call", rec_tg_call)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer == long_text.strip()
@@ -1467,7 +1468,7 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
         assert gaps, "expected progressive edits during streaming"
         assert min(gaps) >= 0.35
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
@@ -1490,7 +1491,7 @@ def test_send_text_pauses_between_chunks(monkeypatch):
         async def send_message(self, **kwargs):
             return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "bot", _Bot())
+    monkeypatch.setattr(APP, "bot", _Bot())
     incoming = _FakeIncomingMessage(999114)
     text = "слово " * 800
     chunks = lumen_streaming._split_text_chunks(text, lumen_limits.TG_MAX_LEN)
@@ -1546,7 +1547,7 @@ def test_send_text_keeps_reply_markup_only_on_last_chunk(monkeypatch):
             cont_calls.append(kwargs)
             return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "bot", _Bot())
+    monkeypatch.setattr(APP, "bot", _Bot())
     incoming = _FakeIncomingMessage(999115)
     reply_calls: list[dict] = []
 
@@ -1578,8 +1579,8 @@ def test_gemini_streaming_daily_429_marks_exhausted_like_text_path():
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = fake_stream
     incoming = _FakeIncomingMessage(chat_id)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {}).pop(model, None)
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, model))
@@ -1588,7 +1589,7 @@ def test_gemini_streaming_daily_429_marks_exhausted_like_text_path():
         assert entry["exhausted_at"] is not None
         assert lumen_router_config._is_quota_exhausted("gemini", model) is True
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop(model, None)
 
@@ -1596,15 +1597,15 @@ def test_gemini_streaming_daily_429_marks_exhausted_like_text_path():
 def test_rich_send_used_for_final_answer_with_table():
     chat_id = 999401
     incoming = _FakeIncomingMessage(chat_id)
-    original_bot = bot.bot
-    bot.bot = _FakeRichBot()
+    original_bot = APP.bot
+    APP.bot = _FakeRichBot()
     try:
         asyncio.run(lumen_rich._safe_reply(incoming, "| A | B |\n|---|---|\n| 1 | 2 |"))
-        assert len(bot.bot.rich_sent) == 1
-        assert bot.bot.rich_sent[0]["rich_message"].html.startswith("<table bordered>")
+        assert len(APP.bot.rich_sent) == 1
+        assert APP.bot.rich_sent[0]["rich_message"].html.startswith("<table bordered>")
         assert incoming.sent == []
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -1615,39 +1616,39 @@ def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
 
     chat_id = 999403
     incoming = _FakeIncomingMessage(chat_id)
-    original_bot = bot.bot
-    bot.bot = _FakeRichBot()
+    original_bot = APP.bot
+    APP.bot = _FakeRichBot()
     rows = "\n".join(f"| row{i} | a{i} | b{i} | c{i} |" for i in range(40))
     text = "x" * 1000 + "\n| key | a | b | c |\n|---|---|---|---|\n" + rows
     try:
         asyncio.run(lumen_rich._safe_reply(incoming, text))
-        assert len(bot.bot.rich_sent) == 1
-        html = bot.bot.rich_sent[0]["rich_message"].html
+        assert len(APP.bot.rich_sent) == 1
+        html = APP.bot.rich_sent[0]["rich_message"].html
         assert html.count("<table bordered compact>") == 1
         assert _tg_len(html) <= lumen_limits.TG_MAX_LEN
         assert incoming.sent == []
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_failure_falls_back_to_legacy_html():
     chat_id = 999402
     incoming = _FakeIncomingMessage(chat_id)
-    original_bot = bot.bot
-    bot.bot = _FakeRichFailingBot()
+    original_bot = APP.bot
+    APP.bot = _FakeRichFailingBot()
     try:
         asyncio.run(lumen_rich._safe_reply(incoming, "**жирный** текст"))
         assert len(incoming.sent) == 1
         assert incoming.sent[0].edits == []
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_send_unknown_preserves_sentinel(monkeypatch):
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
-    monkeypatch.setattr(bot, "bot", _FakeRichBot())
+    monkeypatch.setattr(APP, "bot", _FakeRichBot())
     calls = []
 
     async def unknown_tg_call(method, *args, **kwargs):
@@ -1663,7 +1664,7 @@ def test_rich_send_unknown_preserves_sentinel(monkeypatch):
 
 def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
-    monkeypatch.setattr(bot, "bot", _FakeRichBot())
+    monkeypatch.setattr(APP, "bot", _FakeRichBot())
     calls = []
 
     async def unknown_tg_call(method, *args, **kwargs):
@@ -1680,7 +1681,7 @@ def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
 
 def test_rich_edit_unknown_preserves_sentinel(monkeypatch):
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
-    monkeypatch.setattr(bot, "bot", _FakeRichBot())
+    monkeypatch.setattr(APP, "bot", _FakeRichBot())
     calls = []
 
     async def unknown_tg_call(method, *args, **kwargs):
@@ -1698,7 +1699,7 @@ def test_edit_message_quietly_unknown_rich_delivery_skips_legacy(monkeypatch):
     # Callers check `if not edited`: unknown must close the retry path,
     # otherwise an HTML/plain duplicate follows an already accepted Rich response.
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
-    monkeypatch.setattr(bot, "bot", _FakeRichBot())
+    monkeypatch.setattr(APP, "bot", _FakeRichBot())
     calls = []
 
     async def unknown_tg_call(method, *args, **kwargs):
@@ -1716,42 +1717,42 @@ def test_edit_message_quietly_unknown_rich_delivery_skips_legacy(monkeypatch):
 def test_rich_disabled_flag_uses_legacy_path(monkeypatch):
     chat_id = 999403
     incoming = _FakeIncomingMessage(chat_id)
-    original_bot = bot.bot
-    bot.bot = _FakeRichBot()
+    original_bot = APP.bot
+    APP.bot = _FakeRichBot()
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     try:
         asyncio.run(lumen_rich._safe_reply(incoming, "**жирный** текст"))
-        assert bot.bot.rich_sent == []
+        assert APP.bot.rich_sent == []
         assert len(incoming.sent) == 1
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_edit_used_for_final_message_edit():
     from aiogram.types import LinkPreviewOptions
     msg = _FakeRichMessage()
-    original_bot = bot.bot
-    bot.bot = _FakeRichBot()
+    original_bot = APP.bot
+    APP.bot = _FakeRichBot()
     try:
         assert asyncio.run(lumen_rich._edit_message_quietly(msg, "## Заголовок")) is True
-        assert len(bot.bot.rich_edited) == 1
-        assert bot.bot.rich_edited[0]["rich_message"].html == "<h3>Заголовок</h3>"
-        assert bot.bot.rich_edited[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
+        assert len(APP.bot.rich_edited) == 1
+        assert APP.bot.rich_edited[0]["rich_message"].html == "<h3>Заголовок</h3>"
+        assert APP.bot.rich_edited[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
         assert msg.edits == []
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 def test_rich_edit_falls_back_to_legacy_on_failure():
     msg = _FakeRichMessage()
-    original_bot = bot.bot
-    bot.bot = _FakeRichFailingBot()
+    original_bot = APP.bot
+    APP.bot = _FakeRichFailingBot()
     try:
         assert asyncio.run(lumen_rich._edit_message_quietly(msg, "**жирный**")) is True
         assert msg.edits and msg.edits[0][0] == "<b>жирный</b>"
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 @pytest.mark.parametrize("rich", [False, True])
@@ -1774,19 +1775,19 @@ def test_not_modified_edit_is_success_without_plain_retry(monkeypatch, rich):
             calls.append(kwargs)
             raise TelegramBadRequest(method="editMessageText", message="message is not modified")
 
-    original_bot = bot.bot
-    bot.bot = Editor()
+    original_bot = APP.bot
+    APP.bot = Editor()
     if rich:
         msg = Message(message_id=42, date=datetime.datetime.now(), chat=Chat(id=777, type="private"))
     else:
         msg = SimpleNamespace(chat=Chat(id=777, type="private"), message_id=42,
-                              edit_text=bot.bot.edit_text)
+                              edit_text=APP.bot.edit_text)
     try:
         assert asyncio.run(lumen_rich._edit_message_quietly(msg, "**жирный**")) is True
         assert len(calls) == 1
         assert calls[0].get("parse_mode") == (None if rich else "HTML")
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 def test_guest_answer_disables_link_previews(monkeypatch):
@@ -1857,7 +1858,7 @@ def test_streaming_falls_back_to_reply_when_edits_die(monkeypatch):
     async def _recorder_fallback(message, text, **kwargs):
         sent_fallback["text"] = text
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_message=send_message))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_message=send_message))
     monkeypatch.setattr(lumen_transport, "_tg_call", _failing_edits_tg_call)
     monkeypatch.setattr(lumen_rich, "_safe_reply", _recorder_fallback)
     try:
@@ -1884,11 +1885,11 @@ def test_stream_search_marker_never_reaches_the_screen_and_keeps_the_bubble():
     fake_client.aio.models.generate_content_stream = _fake_gemini_stream(
         ["[[SE", "ARCH]]", " этот хвост не дойдёт"])
     incoming = _FakeIncomingMessage(chat_id)
-    original_client = bot.client
+    original_client = APP.client
     saved_gemini = dict(lumen_quotas.GLOBAL_QUOTA.get("gemini") or {})
     before_used = sum(int((e or {}).get("used") or 0)
                       for e in saved_gemini.values() if isinstance(e, dict))
-    bot.client = fake_client
+    APP.client = fake_client
     try:
         with pytest.raises(lumen_search._SearchRequested) as caught:
             asyncio.run(bot._try_gemini_streaming(chat_id, "когда вышла Fable 5.2", incoming, bot.DEFAULT_GEMINI_MODEL))
@@ -1900,7 +1901,7 @@ def test_stream_search_marker_never_reaches_the_screen_and_keeps_the_bubble():
         # The "search needed" decision is also a provider call: usage was recorded (audit 16.11.2026).
         assert after_used == before_used + 1
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_quotas.GLOBAL_QUOTA["gemini"] = saved_gemini
         lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -2069,13 +2070,13 @@ def test_group_catchup_uses_the_shorter_ceiling():
     async def counting_sleep(seconds: float) -> None:
         sleep_calls.append(seconds)
 
-    original_sleep, original_client = bot._typing_sleep, bot.client
+    original_sleep, original_client = bot._typing_sleep, APP.client
     bot._typing_sleep = counting_sleep
-    bot.client = fake_client
+    APP.client = fake_client
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
     finally:
-        bot._typing_sleep, bot.client = original_sleep, original_client
+        bot._typing_sleep, APP.client = original_sleep, original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
@@ -2118,8 +2119,8 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
     async def counting_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    saved_client, saved_sleep = bot.client, bot._typing_sleep
-    bot.client, bot._typing_sleep = fake_client, counting_sleep
+    saved_client, saved_sleep = APP.client, bot._typing_sleep
+    APP.client, bot._typing_sleep = fake_client, counting_sleep
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert answer == text.strip()
@@ -2128,7 +2129,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
         assert len(sleeps) <= ceiling, (len(sleeps), ceiling)
         assert len(sleeps) > 8, "хвост длинного ответа всё ещё доводится плавно, а не одним куском"
     finally:
-        bot.client, bot._typing_sleep = saved_client, saved_sleep
+        APP.client, bot._typing_sleep = saved_client, saved_sleep
         lumen_chat_state.chat_state.pop(chat_id, None)
         if saved_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = saved_ema
@@ -2150,15 +2151,15 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = _fake_gemini_stream([text])
-    saved_client = bot.client
-    bot.client = fake_client
+    saved_client = APP.client
+    APP.client = fake_client
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(
             chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL,
         ))
         assert answer == text.strip()
     finally:
-        bot.client = saved_client
+        APP.client = saved_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         if saved_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = saved_ema
@@ -2387,8 +2388,8 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
         events.append(("control", msg))
         return msg
 
-    original_bot = bot.bot
-    bot.bot = _Bot()
+    original_bot = APP.bot
+    APP.bot = _Bot()
     incoming.reply = reply
     placeholder = _FakeSentMessage()
     placeholder.chat = incoming.chat
@@ -2411,7 +2412,7 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
         assert len(controls) == 2
         assert all(msg.deleted for msg in controls)
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -2635,8 +2636,8 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
     async def cancelled_trim(history, state):
         raise asyncio.CancelledError
 
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     monkeypatch.setattr(lumen_chat_state, "_trim_history", cancelled_trim)
     try:
         try:
@@ -2650,7 +2651,7 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
         assert roles.count("assistant") == 1, hist
         assert lumen_chat_state.chat_state[chat_id].get("interrupted") is not True, hist
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -2663,7 +2664,7 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
     fake_client.aio.models.generate_content_stream = _fake_gemini_stream(
         ["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."]
     )
-    original_client = bot.client
+    original_client = APP.client
     original_quota = lumen_quotas._record_quota_usage
     quota_calls = []
 
@@ -2672,7 +2673,7 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
         if len(quota_calls) == 1:
             raise RuntimeError("probe: quota store exploded")
 
-    bot.client = fake_client
+    APP.client = fake_client
     lumen_quotas._record_quota_usage = _flaky_quota
     try:
         asyncio.run(bot._try_gemini_streaming(
@@ -2684,7 +2685,7 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
         assert len(quota_calls) == 2, quota_calls
     finally:
         lumen_quotas._record_quota_usage = original_quota
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -2695,7 +2696,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
     chat_id = 999802
     incoming = _FakeIncomingMessage(chat_id)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
-    original_bot = bot.bot
+    original_bot = APP.bot
     original_quota = lumen_quotas._record_quota_usage
     quota_calls = []
 
@@ -2708,7 +2709,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         if len(quota_calls) == 1:
             raise RuntimeError("probe: quota store exploded")
 
-    bot.bot = _NoContinuationBot()
+    APP.bot = _NoContinuationBot()
     lumen_quotas._record_quota_usage = _flaky_quota
 
     async def big_pieces():
@@ -2735,5 +2736,5 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         assert roles.count("user") == 1 and roles.count("assistant") == 1, roles
     finally:
         lumen_quotas._record_quota_usage = original_quota
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)

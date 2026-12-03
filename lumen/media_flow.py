@@ -34,12 +34,13 @@ class _MediaPathError(RuntimeError):
 
 async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None = None, retries: int = 1) -> tuple[bytes, str]:
     # One getFile/download retry: a single proxy failure otherwise blinded the bot ("NOT_FOUND" in logs).
+    from lumen.app_context import APP
     from lumen import transport_calls as lumen_transport_calls
     import bot
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            file = await asyncio.wait_for(bot.bot.get_file(file_id), timeout=bot.TELEGRAM_GET_FILE_TIMEOUT)
+            file = await asyncio.wait_for(APP.bot.get_file(file_id), timeout=bot.TELEGRAM_GET_FILE_TIMEOUT)
             file_path = getattr(file, "file_path", None) or getattr(file, "path", None)
             if not file_path:
                 raise _MediaPathError("File path is empty")

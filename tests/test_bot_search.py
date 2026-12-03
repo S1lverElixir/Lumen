@@ -26,6 +26,7 @@ from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import quotas as lumen_quotas
 from lumen import routes as lumen_routes
+from lumen.app_context import APP
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
 
@@ -595,7 +596,7 @@ def _stream_turns(monkeypatch, turns):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = _stream
-    monkeypatch.setattr(bot, "client", fake_client)
+    monkeypatch.setattr(APP, "client", fake_client)
 
 
 def _outgoing_texts():

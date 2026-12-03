@@ -423,6 +423,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
     success or failure — it is not an answer to a person. It does not touch chat
     history — the probe must not linger in the owner's context. It never raises:
     failure is returned as a (False, reason, seconds) tuple."""
+    from lumen.app_context import APP
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     start = time.monotonic()
@@ -455,7 +456,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             contents = [types.Content(role="user", parts=[types.Part.from_text(text=_SELFTEST_PING_TEXT)])]
             call_contents, gconfig = bot._build_gemini_call_config(model, contents)
             resp = await asyncio.wait_for(
-                bot.client.aio.models.generate_content(model=model, contents=call_contents, config=gconfig),
+                APP.client.aio.models.generate_content(model=model, contents=call_contents, config=gconfig),
                 timeout=max(1.0, deadline - time.monotonic()),
             )
             ans = await bot._extract_gemini_answer_text(
@@ -595,6 +596,7 @@ def _build_gemini_call_config(
 
 async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents: list, gconfig, deadline: float | None = None, out: dict[str, Any] | None = None) -> str:
     """Gemini response text: resp.text first, otherwise manual parsing of candidates/parts (including a retry WITHOUT tools on MALFORMED_FUNCTION_CALL)."""
+    from lumen.app_context import APP
     import bot
     ans = ""
     tool_calls: list[str] = []
@@ -650,7 +652,7 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                     retry_resp = None
                     if retry_timeout > 0:
                         retry_resp = await asyncio.wait_for(
-                            bot.client.aio.models.generate_content(model=model_id, contents=call_contents, config=retry_gconfig),
+                            APP.client.aio.models.generate_content(model=model_id, contents=call_contents, config=retry_gconfig),
                             timeout=retry_timeout,
                         )
                     retry_text = getattr(retry_resp, "text", "") or "" if retry_resp is not None else ""
@@ -693,6 +695,7 @@ async def ask_gemini(
     history_text: str | None = None, history_meta: dict[str, Any] | None = None,
     effort: str | None = None,
 ) -> str:
+    from lumen.app_context import APP
     from lumen import chat_state as lumen_chat_state
     import bot
     state = lumen_chat_state.get_state(chat_id)
@@ -747,7 +750,7 @@ async def ask_gemini(
             # Use an async client, not to_thread: this way wait_for actually cancels a hung
             # request (a to_thread stream cannot be canceled — it would keep running in the background).
             resp = await asyncio.wait_for(
-                bot.client.aio.models.generate_content(model=curr_model_id, contents=call_contents, config=gconfig),
+                APP.client.aio.models.generate_content(model=curr_model_id, contents=call_contents, config=gconfig),
                 timeout=_attempt_timeout(bot, deadline),
             )
             gem_out: dict[str, Any] = {}

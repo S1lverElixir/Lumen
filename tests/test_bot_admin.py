@@ -20,6 +20,7 @@ from lumen import log_context as lumen_log_context
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import transport_calls as lumen_transport_calls
+from lumen.app_context import APP
 
 
 def _fake_webhook_secret() -> str:
@@ -148,10 +149,10 @@ def test_webhook_non_ascii_secret_returns_false_not_500():
 
 def test_webhook_handler_tracks_dispatched_task_for_shutdown():
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()
+    APP.bot = object()
     bot._inflight_tasks.clear()
 
     release = asyncio.Event()
@@ -180,7 +181,7 @@ def test_webhook_handler_tracks_dispatched_task_for_shutdown():
         asyncio.run(_scenario())
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
 
 
@@ -188,11 +189,11 @@ def test_webhook_returns_503_until_state_is_ready():
     # An update during state loading must not create an empty chat and
     # overwrite deleted history (audit 28.10.2026).
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     original_ready = bot._state_ready
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()
+    APP.bot = object()
     bot._state_ready = False
     process = AsyncMock()
     bot._process_raw_update = process
@@ -206,7 +207,7 @@ def test_webhook_returns_503_until_state_is_ready():
         process.assert_not_called()
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
         bot._state_ready = original_ready
 
@@ -215,10 +216,10 @@ def test_webhook_handler_ignores_duplicate_update_id():
     # Telegram retries delivery on timeout/failure: one update_id must not
     # a second response, a download, and quota usage (audit 28.10.2026).
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()
+    APP.bot = object()
     bot._inflight_tasks.clear()
     from lumen import admin as lumen_admin
     lumen_admin._seen_update_ids.clear()
@@ -238,32 +239,32 @@ def test_webhook_handler_ignores_duplicate_update_id():
         assert len(calls) == 1
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
         lumen_admin._seen_update_ids.clear()
         lumen_admin._seen_update_id_set.clear()
 
 
 def test_healthcheck_reports_not_ready_when_bot_or_client_uninitialized():
-    original_bot, original_client = bot.bot, bot.client
-    bot.bot = None
-    bot.client = None
+    original_bot, original_client = APP.bot, APP.client
+    APP.bot = None
+    APP.client = None
     try:
         result = asyncio.run(bot.healthcheck())
         assert result == {"status": "starting", "ready": False}
     finally:
-        bot.bot, bot.client = original_bot, original_client
+        APP.bot, APP.client = original_bot, original_client
 
 
 def test_healthcheck_reports_ready_when_initialized():
-    original_bot, original_client = bot.bot, bot.client
-    bot.bot = object()
-    bot.client = object()
+    original_bot, original_client = APP.bot, APP.client
+    APP.bot = object()
+    APP.client = object()
     try:
         result = asyncio.run(bot.healthcheck())
         assert result == {"status": "ok", "ready": True}
     finally:
-        bot.bot, bot.client = original_bot, original_client
+        APP.bot, APP.client = original_bot, original_client
 
 
 def test_export_state_rejects_missing_or_wrong_key():
@@ -534,10 +535,10 @@ def test_export_state_serialization_failure_is_retryable_and_private(monkeypatch
 
 def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()  # non-None is enough to pass the "bot is already initialized" check
+    APP.bot = object()  # non-None is enough to pass the "bot is already initialized" check
     calls = []
 
     async def fake_process(raw_update):
@@ -554,7 +555,7 @@ def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
         assert calls == [{"update_id": 1}]
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
 
 
@@ -567,10 +568,10 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
     from lumen import admin as lumen_admin
 
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()
+    APP.bot = object()
     bot._inflight_tasks.clear()
     filler: set = set()
     calls = []
@@ -601,7 +602,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
         assert calls == []
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
         for task in filler:
             task.cancel()
@@ -615,10 +616,10 @@ def test_webhook_503_does_not_burn_update_retry():
     from lumen import admin as lumen_admin
 
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = "real-webhook-secret"
-    bot.bot = object()
+    APP.bot = object()
     bot._inflight_tasks.clear()
     filler: set = set()
     calls = []
@@ -659,7 +660,7 @@ def test_webhook_503_does_not_burn_update_retry():
         assert calls == [{"update_id": 777001}]
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
         for task in filler:
             task.cancel()
@@ -756,10 +757,10 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
     # Background task overflow: 503 with a retry; the update is not silently lost.
     from lumen import admin as lumen_admin
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()
+    APP.bot = object()
     calls = []
 
     async def fake_process(raw_update):
@@ -780,7 +781,7 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
         assert 1 not in lumen_admin._seen_update_id_set
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
 
 
@@ -801,10 +802,10 @@ def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
     # genai.Client are created only after uvicorn starts) — return 503 so that
     # Telegram retried the update, so do not count the drop as a success (AUD-E-003).
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = None
+    APP.bot = None
     calls = []
 
     async def fake_process(raw_update):
@@ -821,17 +822,17 @@ def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
         assert calls == []
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
 
 
 def test_webhook_handler_retries_broken_body_instead_of_swallowing():
     # A malformed body previously returned ok:true and Telegram considered the drop successful (audit M2).
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_bot_obj = bot.bot
+    original_bot_obj = APP.bot
     original_process = bot._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
-    bot.bot = object()
+    APP.bot = object()
     calls = []
 
     async def fake_process(raw_update):
@@ -849,7 +850,7 @@ def test_webhook_handler_retries_broken_body_instead_of_swallowing():
         assert calls == []
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot.bot = original_bot_obj
+        APP.bot = original_bot_obj
         bot._process_raw_update = original_process
 
 
@@ -1124,7 +1125,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
             raise RuntimeError("port busy")
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _DeadServer())
-    orig_bot, orig_client = bot.bot, bot.client
+    orig_bot, orig_client = APP.bot, APP.client
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
     lumen_chat_state._dirty_chat_ids.clear()
@@ -1137,7 +1138,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
         assert exc_info.value.code == 1
         assert "[serve] HTTP server failed" in caplog.text
     finally:
-        bot.bot, bot.client = orig_bot, orig_client
+        APP.bot, APP.client = orig_bot, orig_client
         lumen_chat_state._dirty_chat_ids.clear()
         lumen_chat_state._dirty_chat_ids.update(orig_dirty)
         lumen_chat_state._pending_chat_deletions.clear()
@@ -1181,7 +1182,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _Server())
     orig_media = lumen_transport_calls._media_base_url
-    orig_bot, orig_client = bot.bot, bot.client
+    orig_bot, orig_client = APP.bot, APP.client
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
     lumen_chat_state._dirty_chat_ids.clear()
@@ -1216,7 +1217,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
         assert startup_error not in logged_chain
         assert "CANARY" not in caplog.text
     finally:
-        bot.bot, bot.client = orig_bot, orig_client
+        APP.bot, APP.client = orig_bot, orig_client
         lumen_chat_state._dirty_chat_ids.clear()
         lumen_chat_state._dirty_chat_ids.update(orig_dirty)
         lumen_chat_state._pending_chat_deletions.clear()
@@ -1267,7 +1268,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _StoppedServer())
     orig_media = lumen_transport_calls._media_base_url
-    orig_bot, orig_client = bot.bot, bot.client
+    orig_bot, orig_client = APP.bot, APP.client
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
     lumen_chat_state._dirty_chat_ids.clear()
@@ -1294,7 +1295,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
         assert startup_error not in late_chain
         assert "late startup boom" not in caplog.text
     finally:
-        bot.bot, bot.client = orig_bot, orig_client
+        APP.bot, APP.client = orig_bot, orig_client
         lumen_chat_state._dirty_chat_ids.clear()
         lumen_chat_state._dirty_chat_ids.update(orig_dirty)
         lumen_chat_state._pending_chat_deletions.clear()
@@ -1334,7 +1335,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     emitted = []
     monkeypatch.setattr(bot, "_flush_state_now", lambda: emitted.append("chats"))
     monkeypatch.setattr(bot, "save_global_quota", lambda: emitted.append("quota"))
-    orig_bot, orig_client = bot.bot, bot.client
+    orig_bot, orig_client = APP.bot, APP.client
     orig_ready = bot._state_ready
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
@@ -1359,7 +1360,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
         asyncio.run(bot.main())
         assert "chats" in emitted
     finally:
-        bot.bot, bot.client = orig_bot, orig_client
+        APP.bot, APP.client = orig_bot, orig_client
         bot._state_ready = orig_ready
         lumen_chat_state._dirty_chat_ids.clear()
         lumen_chat_state._dirty_chat_ids.update(orig_dirty)

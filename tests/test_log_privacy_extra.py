@@ -19,6 +19,7 @@ from lumen import config as lumen_config
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen import quotas as lumen_quotas
+from lumen.app_context import APP
 
 
 def _lines(caplog, needle):
@@ -90,8 +91,8 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
         ans = asyncio.run(bot._extract_gemini_answer_text(
@@ -100,7 +101,7 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
         ))
         assert ans == ""
     finally:
-        bot.client = original_client
+        APP.client = original_client
     lines = _lines(caplog, "Retry without tools after MALFORMED_FUNCTION_CALL also failed")
     assert len(lines) == 1
     assert "RuntimeError" in lines[0]
@@ -151,8 +152,8 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
 
     async def failing_munito_request(path, method="GET", *, json_body=None, deadline=None):
         raise lumen_routes.MunitoAPIError("MUNITO-BODY-99", status_code=502)
@@ -163,7 +164,7 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
     try:
         assert asyncio.run(lumen_chat_state._summarize_text("дайджест")) == ""
     finally:
-        bot.client = original_client
+        APP.client = original_client
     first = _lines(caplog, "failed, trying Munito")
     second = _lines(caplog, "Summary via munito/")
     assert len(first) == 1 and len(second) == 1

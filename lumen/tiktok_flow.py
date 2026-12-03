@@ -131,6 +131,7 @@ async def _fit_audio_thumbnail(cover_bytes: bytes) -> bytes | None:
     return cover_bytes
 
 async def _send_tiktok_music(session, media_data: dict, message: Message, author: str, headers: dict) -> None:
+    from lumen.app_context import APP
     from lumen import tiktok as lumen_tiktok
     import bot
     # TikWM returns external JSON: a corrupted field must not break MP3 delivery.
@@ -296,7 +297,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # Via _tg_call: breaker gate, timeout and RetryAfter instead of direct send_audio.
          # None instead of an exception: the rest of the logic is the same as it was in except.
          sent_audio = await lumen_transport._tg_call(
-              bot.bot.send_audio,
+              APP.bot.send_audio,
               chat_id=message.chat.id,
               audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
               title=send_title,
@@ -315,7 +316,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               # failed silently. Retry without the cover art: music matters more than the image.
               log.warning("[tiktok] send_audio with thumbnail failed, retrying without")
               sent_audio = await lumen_transport._tg_call(
-                   bot.bot.send_audio,
+                   APP.bot.send_audio,
                    chat_id=message.chat.id,
                    audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
                    title=send_title,
@@ -403,6 +404,7 @@ async def _try_send_tiktok_slideshow(
     author: str, headers: dict,
 ) -> bool:
     """Slideshow from TikWM images. True means slides were sent; False means there are no images or nothing downloaded, and the caller takes the video branch."""
+    from lumen.app_context import APP
     from lumen import chat_state as lumen_chat_state
     import bot
     images = media_data.get("images")
@@ -554,7 +556,7 @@ async def _try_send_tiktok_slideshow(
                              if value:
                                   slide_kwargs[attr] = value
                         sent_slide = await lumen_transport._tg_call(
-                             bot.bot.send_video,
+                             APP.bot.send_video,
                              chat_id=message.chat.id, video=only_item.media,
                              supports_streaming=True, reply_to_message_id=message.message_id,
                              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
@@ -564,7 +566,7 @@ async def _try_send_tiktok_slideshow(
                         )
                    else:
                         sent_slide = await lumen_transport._tg_call(
-                             bot.bot.send_photo,
+                             APP.bot.send_photo,
                              chat_id=message.chat.id, photo=only_item.media,
                              reply_to_message_id=message.message_id,
                              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
@@ -577,7 +579,7 @@ async def _try_send_tiktok_slideshow(
                    chunks = _chunk_tiktok_media_items(media_items)
                    for chunk_idx, chunk in enumerate(chunks):
                         sent_chunk = await lumen_transport._tg_call(
-                             bot.bot.send_media_group,
+                             APP.bot.send_media_group,
                              chat_id=message.chat.id, media=chunk,
                              reply_to_message_id=message.message_id if chunk_idx == 0 else None,
                              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
@@ -616,6 +618,7 @@ async def _send_tiktok_single_video(
     author: str, headers: dict,
 ) -> None:
     """Try HD quality, then normal, then watermarked; a quota overflow means trying the next option, not giving up."""
+    from lumen.app_context import APP
     from lumen import tiktok as lumen_tiktok
     from lumen import chat_state as lumen_chat_state
     import bot
@@ -689,7 +692,7 @@ async def _send_tiktok_single_video(
               # sending: try the next option, as before when an exception occurred.
               # No blind retry: resending after a failure would produce a duplicate.
               sent_video = await lumen_transport._tg_call(
-                   bot.bot.send_video, **send_kwargs,
+                   APP.bot.send_video, **send_kwargs,
                    call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                    retries=0,
               )

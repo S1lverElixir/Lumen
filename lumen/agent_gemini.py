@@ -80,9 +80,9 @@ async def run_search_turn(
 
     Graceful degradation is an invariant: any failure returns what was gathered
     with failed=True, and the call never causes the answer to the user to fail."""
+    from lumen.app_context import APP
     from lumen import routes as lumen_routes
     from lumen import streaming as lumen_streaming
-    import bot
 
     result = AgentTurnResult()
     if max_searches <= 0 or not gemini_agent_enabled():
@@ -117,7 +117,7 @@ async def run_search_turn(
         started = time.monotonic()
         try:
             response = await asyncio.wait_for(
-                bot.client.aio.models.generate_content(
+                APP.client.aio.models.generate_content(
                     model=model_id, contents=contents, config=config,
                 ),
                 timeout=max(1.0, timeout),

@@ -102,8 +102,8 @@ def _check_bot_token_auth(request: Request) -> bool:
 @app.get("/")
 async def healthcheck() -> dict[str, Any]:
     # Only in-memory readiness (bot/client), no network; the healthcheck must be cheap.
-    import bot
-    ready = bot.bot is not None and bot.client is not None
+    from lumen.app_context import APP
+    ready = APP.bot is not None and APP.client is not None
     return {"status": "ok" if ready else "starting", "ready": ready}
 
 @app.get("/admin_keys")
@@ -184,6 +184,7 @@ def _log_webhook_denied(reason: str) -> None:
 
 @app.post("/webhook")
 async def webhook_handler(request: Request) -> Any:
+    from lumen.app_context import APP
     import bot
     import json as _json
     token = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
@@ -221,7 +222,7 @@ async def webhook_handler(request: Request) -> Any:
                 return {"ok": False}
             chunks.append(chunk)
         body = _json.loads(b"".join(chunks))
-        if bot.bot is None:
+        if APP.bot is None:
             # Return 503 instead of 200: let Telegram retry the update rather than treat
             # it as dropped
             # success. Check BEFORE deduplication: otherwise update_id is marked

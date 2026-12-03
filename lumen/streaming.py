@@ -258,8 +258,9 @@ async def _gemini_stream_pieces(model_id: str, call_contents: list, gconfig, *, 
     `async for chunk in await client.aio.models.generate_content_stream(...)`).
     The actual network wait is handled below: the first chunk goes through __anext__
     under the same _stream_wait."""
+    from lumen.app_context import APP
     import bot
-    stream = await bot.client.aio.models.generate_content_stream(model=model_id, contents=call_contents, config=gconfig)
+    stream = await APP.client.aio.models.generate_content_stream(model=model_id, contents=call_contents, config=gconfig)
     stream_iter = stream.__aiter__()
     try:
         while True:
@@ -416,6 +417,7 @@ async def _run_streaming_reply(
     a leak/injection, HTML finalization, and history recording. Returns (answer, placeholder):
     success -> (text, None); failure before display -> (None, placeholder for the next model);
     failure after display -> (displayed text plus marker, None)."""
+    from lumen.app_context import APP
     from lumen import routes as lumen_routes
     from lumen import chat_state as lumen_chat_state
     import bot
@@ -810,9 +812,9 @@ async def _run_streaming_reply(
                 # (item 6).
                 open_md = tail_chunks[-1][:FIRST_PAINT_MIN_CHARS] if tail_chunks else ""
                 open_html = _stream_reveal_html(open_md, lumen_limits.TG_MAX_LEN) if open_md else "…"
-                # bot.bot — an aiogram Bot instance (the name bot is taken by the module).
+                # APP.bot — an aiogram Bot instance (the name bot is taken by the module).
                 new_msg = await lumen_transport._tg_call(
-                    bot.bot.send_message, chat_id=message.chat.id, text=open_html,
+                    APP.bot.send_message, chat_id=message.chat.id, text=open_html,
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
@@ -918,7 +920,7 @@ async def _run_streaming_reply(
                     parse_mode=ParseMode.HTML, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-                if bot.bot is None:
+                if APP.bot is None:
                     edits_dead = True
                     break
                 # None from _tg_call meant both flood-429 and "message is not modified"—
@@ -930,7 +932,7 @@ async def _run_streaming_reply(
                     break
                 next_chunk = final_chunks[idx + 1]
                 new_msg = await lumen_transport._tg_call(
-                    bot.bot.send_message, chat_id=message.chat.id,
+                    APP.bot.send_message, chat_id=message.chat.id,
                     text=_md_to_html(next_chunk),
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,

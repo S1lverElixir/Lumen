@@ -852,6 +852,7 @@ async def inline_draw(
     prepared_prompt: str | None = None,
 ) -> bool:
     """One image (or edit). Returns True if the photo was actually sent to the chat. prepared_prompt is a description already prepared for the provider (a series prepares it once); otherwise it is prepared here."""
+    from lumen.app_context import APP
     from lumen import media_flow as lumen_media_flow
     from lumen import chat_state as lumen_chat_state
     import bot
@@ -1169,7 +1170,7 @@ async def inline_draw(
             # Read the old button's anchor before sending: below, the state moves to
             # a new photo, and there would no longer be anything to remove the keyboard from.
             _prev_drawn = lumen_chat_state.get_state(cid).get("last_drawn_message_id")
-            _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
+            _markup_editor = getattr(APP.bot, "edit_message_reply_markup", None)
             if reference is None:
                 reply_markup = InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(
@@ -1178,7 +1179,7 @@ async def inline_draw(
                 ]])
             _draw_send_inflight = True
             sent = await lumen_transport._tg_call(
-                bot.bot.send_photo,
+                APP.bot.send_photo,
                 chat_id=cid,
                 photo=BufferedInputFile(image_bytes, filename=image_filename(image_bytes) or "generated.jpg"),
                 caption=caption,
@@ -1191,7 +1192,7 @@ async def inline_draw(
                 # Telegram does not accept photos over 10 MB, while the provider returns up to
                 # IMAGE_MAX_BYTES: without the second path, the person lost an already paid
                 # generation (audit 16.11.2026).
-                _send_doc = getattr(bot.bot, "send_document", None)
+                _send_doc = getattr(APP.bot, "send_document", None)
                 if _send_doc is not None:
                     _draw_send_inflight = True
                     sent = await lumen_transport._tg_call(
@@ -1327,7 +1328,7 @@ async def inline_draw(
         # Return the slot BEFORE editing status: otherwise, cancellation during await stop()
         # consumed the slot until midnight (review 09.11.2026). A cancelled photo/document send
         # may already be delivered, so only a definite non-delivery refunds the reservation.
-        send_methods = (bot.bot.send_photo, getattr(bot.bot, "send_document", None))
+        send_methods = (APP.bot.send_photo, getattr(APP.bot, "send_document", None))
         if not bot._tg_cancelled_unknown(exc, *send_methods):
             lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=0 if sent_ok else 1, draw=0 if (generated or moderation_blocked) else 1)
         if status_obj is not None:
@@ -1461,6 +1462,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     without calling a provider or consuming a daily slot. Returning another person's image
     in a group is forbidden by the same rule as the "Another version" button.
     """
+    from lumen.app_context import APP
     from lumen import chat_state as lumen_chat_state
     from lumen import media_flow as lumen_media_flow
     import bot
@@ -1496,7 +1498,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
         InlineKeyboardButton(text=lumen_chat_state._t(cid, "draw_more_button"), callback_data="draw:more"),
     ]])
     _as_document = bool(isinstance(target, dict) and target.get("as_document"))
-    _method = getattr(bot.bot, "send_document", None) if _as_document else bot.bot.send_photo
+    _method = getattr(APP.bot, "send_document", None) if _as_document else APP.bot.send_photo
     sent = await lumen_transport._tg_call(
         _method,
         chat_id=cid,
@@ -1532,7 +1534,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     if _source is not None:
         lumen_media_flow._save_media_to_history(_source, state, uid)
     lumen_chat_state.mark_state_dirty(cid)
-    _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
+    _markup_editor = getattr(APP.bot, "edit_message_reply_markup", None)
     if _prev_drawn and _markup_editor is not None:
         await lumen_transport._tg_call(
             _markup_editor,
@@ -1565,8 +1567,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
     chat = question_msg.chat
 
     async def _cb_reply(text: str, **kwargs: Any) -> Any:
+        from lumen.app_context import APP
         return await lumen_transport._tg_call(
-            bot.bot.send_message, chat_id=chat.id, text=text,
+            APP.bot.send_message, chat_id=chat.id, text=text,
             reply_to_message_id=getattr(question_msg, "message_id", None),
             **kwargs,
         )
@@ -1695,6 +1698,7 @@ async def cmd_draw(message: Message) -> None:
 
 
 async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
+    from lumen.app_context import APP
     import bot
     def _is_rate_limit(e: Exception) -> bool:
         err_txt = lumen_errors._error_text(e).strip() or e.__class__.__name__
@@ -1708,7 +1712,7 @@ async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
         return bot._is_gemini_daily_quota(err_txt)
 
     return await _lumen_gemini_tts_bytes(
-        bot.client, text, tts_models=bot.GEMINI_TTS_MODELS,
+        APP.client, text, tts_models=bot.GEMINI_TTS_MODELS,
         is_rate_limit_error=_is_rate_limit,
         on_model_exhausted=lambda mname: bot._mark_quota_exhausted("gemini", mname),
         on_model_success=lambda mname: lumen_quotas._record_quota_usage("gemini", mname),
@@ -1889,6 +1893,7 @@ def _refund_tts_left(uid, reservation, keep: int) -> None:
 
 
 async def inline_tts(message: Message, text: str) -> None:
+    from lumen.app_context import APP
     from lumen import chat_state as lumen_chat_state
     import bot
     import lumen.quotas as lq
@@ -2046,7 +2051,7 @@ async def inline_tts(message: Message, text: str) -> None:
             # Флаг ставится вплотную к await: сборка аргументов - не сетевой вызов, и её
             # отказ не должен оставлять чанк заряженным (review 30.11.2026, V2).
             _tts_send_inflight = True
-            sent = await lumen_transport._tg_call(bot.bot.send_voice, **voice_kwargs)
+            sent = await lumen_transport._tg_call(APP.bot.send_voice, **voice_kwargs)
             _tts_send_inflight = False
             if lumen_transport._tg_outcome_unknown(sent):
                 # R4-03: Telegram мог принять файл, но объекта сообщения у нас нет. Чанк
@@ -2090,7 +2095,7 @@ async def inline_tts(message: Message, text: str) -> None:
         # A cancelled send_voice may already be delivered, so keep that chunk charged. Only the
         # interrupted send counts: later chunks were never started.
         _keep = delivered + (
-            1 if _tts_send_inflight and bot._tg_cancelled_unknown(exc, bot.bot.send_voice) else 0
+            1 if _tts_send_inflight and bot._tg_cancelled_unknown(exc, APP.bot.send_voice) else 0
         )
         _refund_tts_left(uid, _tts_reservation, _keep)
         raise
@@ -2163,9 +2168,9 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
 
 async def cmd_reset(message: Message) -> None:
     """Reset chat history. In the menu. Private chat—everyone; group—admins/owner."""
+    from lumen.app_context import APP
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     # Slash commands are registered before the catch-all and did not reach the general limit
@@ -2203,7 +2208,7 @@ async def cmd_reset(message: Message) -> None:
     # Read the button anchor before resetting: after that, removing the keyboard would already
     # to anchor, and the old photo would keep a working button forever (review 10.11.2026).
     _prev_drawn = state.get("last_drawn_message_id")
-    _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
+    _markup_editor = getattr(APP.bot, "edit_message_reply_markup", None)
     if _prev_drawn and _markup_editor is not None:
         await lumen_transport._tg_call(
             _markup_editor,
@@ -2741,11 +2746,11 @@ _WEBHOOK_INFO_TIMEOUT_SEC = 10.0
 
 async def _webhook_info_text() -> str:
     """Webhook line for /stats: queue and last error, otherwise n/a."""
-    import bot
+    from lumen.app_context import APP
     try:
-        if bot.bot is None:
+        if APP.bot is None:
             return "н/д"
-        info = await asyncio.wait_for(bot.bot.get_webhook_info(), timeout=_WEBHOOK_INFO_TIMEOUT_SEC)
+        info = await asyncio.wait_for(APP.bot.get_webhook_info(), timeout=_WEBHOOK_INFO_TIMEOUT_SEC)
     except Exception:
         # Failure/timeout does not crash all statistics: show N/A.
         return "н/д"
@@ -2947,8 +2952,9 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
     from_user = query.from_user
 
     async def _pick_reply(text: str, **kwargs: Any) -> Any:
+        from lumen.app_context import APP
         return await lumen_transport._tg_call(
-            bot.bot.send_message, chat_id=chat.id, text=text,
+            APP.bot.send_message, chat_id=chat.id, text=text,
             reply_to_message_id=getattr(question_msg, "message_id", None),
             **kwargs,
         )

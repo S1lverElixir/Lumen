@@ -33,6 +33,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import transport_calls as lumen_transport_calls
+from lumen.app_context import APP
 
 
 def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
@@ -332,14 +333,14 @@ def test_send_tiktok_music_filename_sanitizes_slashes_and_control_chars():
         return b"fake-bytes"
 
     fake_bot = _FakeAudioBot()
-    original_download, original_bot = lumen_tiktok._download_url_bin, bot.bot
+    original_download, original_bot = lumen_tiktok._download_url_bin, APP.bot
     lumen_tiktok._download_url_bin = fake_download
-    bot.bot = fake_bot
+    APP.bot = fake_bot
     try:
         asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "N", {}))
     finally:
         lumen_tiktok._download_url_bin = original_download
-        bot.bot = original_bot
+        APP.bot = original_bot
     filename = fake_bot.sent_audio["audio"].filename
     assert "/" not in filename and "\\" not in filename and "\x01" not in filename
     assert filename.endswith(".mp3")
@@ -527,7 +528,7 @@ def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
     monkeypatch.setattr(lumen_tiktok_flow, "_fetch_dsp_track_metadata", fake_dsp)
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_write_mp3_tags", lambda *a, **k: None)
-    monkeypatch.setattr(bot, "bot", _AudioBot())
+    monkeypatch.setattr(APP, "bot", _AudioBot())
     media_data = {
         "music": "https://example.com/sound.mp3",
         "music_info": {"title": "original sound - hhh31721", "author": "Hhh"},
@@ -729,14 +730,14 @@ def test_handle_tiktok_single_video_happy_path():
     original_download = lumen_tiktok._download_url_bin
     original_probe = bot._probe_video_dimensions
     original_thumb = bot._generate_video_thumbnail
-    original_bot = bot.bot
+    original_bot = APP.bot
 
     lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     lumen_tiktok._download_url_bin = fake_download_url_bin
     bot._probe_video_dimensions = fake_probe_dims
     bot._generate_video_thumbnail = fake_thumb
-    bot.bot = fake_bot
+    APP.bot = fake_bot
     try:
         asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
         assert len(fake_bot.sent_videos) == 1
@@ -750,7 +751,7 @@ def test_handle_tiktok_single_video_happy_path():
         lumen_tiktok._download_url_bin = original_download
         bot._probe_video_dimensions = original_probe
         bot._generate_video_thumbnail = original_thumb
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 def test_handle_tiktok_normalizes_malformed_containers_before_dispatch(monkeypatch):
@@ -788,7 +789,7 @@ def test_handle_tiktok_normalizes_malformed_containers_before_dispatch(monkeypat
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download_url_bin)
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
     monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "bot", fake_bot)
+    monkeypatch.setattr(APP, "bot", fake_bot)
 
     asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
 
@@ -852,13 +853,13 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
     original_resolve = bot._resolve_tiktok_short
     original_download = lumen_tiktok._download_url_bin
     original_probe_and_thumb = bot._probe_and_thumbnail_from_bytes
-    original_bot = bot.bot
+    original_bot = APP.bot
 
     lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     lumen_tiktok._download_url_bin = fake_download_url_bin
     bot._probe_and_thumbnail_from_bytes = fake_probe_and_thumbnail
-    bot.bot = fake_bot
+    APP.bot = fake_bot
     try:
         with caplog.at_level(logging.DEBUG, logger="bot"):
             asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/456"))
@@ -874,7 +875,7 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
         bot._resolve_tiktok_short = original_resolve
         lumen_tiktok._download_url_bin = original_download
         bot._probe_and_thumbnail_from_bytes = original_probe_and_thumb
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
@@ -925,7 +926,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
     original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
     original_download = lumen_tiktok._download_url_bin
-    original_bot = bot.bot
+    original_bot = APP.bot
     original_slot = bot._media_download_slot
 
     class _NoSlot:
@@ -938,7 +939,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
     lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     lumen_tiktok._download_url_bin = fake_download_url_bin
-    bot.bot = fake_bot
+    APP.bot = fake_bot
     # The global media slot (2) is below the TikTok cap: without releasing it, the test
     # would observe a pair and leave the TikTok cap untested (review 17.11.2026).
     bot._media_download_slot = lambda: _NoSlot()
@@ -954,7 +955,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
         lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
         lumen_tiktok._download_url_bin = original_download
-        bot.bot = original_bot
+        APP.bot = original_bot
         bot._media_download_slot = original_slot
 
 
@@ -1636,11 +1637,11 @@ def test_send_tiktok_music_passes_audio_duration():
     original_download = lumen_tiktok._download_url_bin
     original_write_tags = bot._write_mp3_tags
     original_probe = bot._probe_audio_duration
-    original_bot = bot.bot
+    original_bot = APP.bot
     lumen_tiktok._download_url_bin = fake_download
     bot._write_mp3_tags = fake_write_tags
     bot._probe_audio_duration = fake_probe
-    bot.bot = _AudioBot()
+    APP.bot = _AudioBot()
     try:
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "Nick", {}))
         assert sent.get("duration") == 42
@@ -1649,7 +1650,7 @@ def test_send_tiktok_music_passes_audio_duration():
         lumen_tiktok._download_url_bin = original_download
         bot._write_mp3_tags = original_write_tags
         bot._probe_audio_duration = original_probe
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(999452, None)
 
 
@@ -1673,16 +1674,16 @@ def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
 
     original_download = lumen_tiktok._download_url_bin
     original_write_tags = bot._write_mp3_tags
-    original_bot = bot.bot
+    original_bot = APP.bot
     lumen_tiktok._download_url_bin = fake_download
     bot._write_mp3_tags = fake_write_tags
-    bot.bot = _AudioBot()
+    APP.bot = _AudioBot()
     try:
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, author, {}))
     finally:
         lumen_tiktok._download_url_bin = original_download
         bot._write_mp3_tags = original_write_tags
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
     return sent
 
@@ -1805,10 +1806,10 @@ def test_send_tiktok_music_retries_without_thumbnail_on_failure():
     }
     original_download = lumen_tiktok._download_url_bin
     original_write_tags = bot._write_mp3_tags
-    original_bot = bot.bot
+    original_bot = APP.bot
     lumen_tiktok._download_url_bin = fake_download
     bot._write_mp3_tags = fake_write_tags
-    bot.bot = _FlakyAudioBot()
+    APP.bot = _FlakyAudioBot()
     try:
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "Nick", {}))
         assert len(attempts) == 2
@@ -1818,7 +1819,7 @@ def test_send_tiktok_music_retries_without_thumbnail_on_failure():
     finally:
         lumen_tiktok._download_url_bin = original_download
         bot._write_mp3_tags = original_write_tags
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(999455, None)
 
 
@@ -1850,7 +1851,7 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
     }
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_write_mp3_tags", fake_write_tags)
-    monkeypatch.setattr(bot, "bot", _DecodeFailingAudioBot())
+    monkeypatch.setattr(APP, "bot", _DecodeFailingAudioBot())
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
@@ -1908,7 +1909,7 @@ def test_single_video_status_deleted_after_music():
     original_download = lumen_tiktok._download_url_bin
     original_probe = bot._probe_video_dimensions
     original_thumb = bot._generate_video_thumbnail
-    original_bot = bot.bot
+    original_bot = APP.bot
     original_delete = lumen_rich._delete_message_quietly
     original_music = lumen_tiktok_flow._send_tiktok_music
     lumen_transport._get_http_session = fake_get_http_session
@@ -1916,7 +1917,7 @@ def test_single_video_status_deleted_after_music():
     lumen_tiktok._download_url_bin = fake_download_url_bin
     bot._probe_video_dimensions = fake_probe_dims
     bot._generate_video_thumbnail = fake_thumb
-    bot.bot = fake_bot
+    APP.bot = fake_bot
     lumen_rich._delete_message_quietly = rec_delete
     lumen_tiktok_flow._send_tiktok_music = rec_music
     try:
@@ -1932,7 +1933,7 @@ def test_single_video_status_deleted_after_music():
         lumen_tiktok._download_url_bin = original_download
         bot._probe_video_dimensions = original_probe
         bot._generate_video_thumbnail = original_thumb
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_rich._delete_message_quietly = original_delete
         lumen_tiktok_flow._send_tiktok_music = original_music
 
@@ -1964,7 +1965,7 @@ def test_single_video_send_goes_through_tg_call(monkeypatch):
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
     monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    monkeypatch.setattr(bot, "bot", _DirectBot())
+    monkeypatch.setattr(APP, "bot", _DirectBot())
     incoming = _FakeIncomingMessage(999456)
     incoming.message_id = 1
     media_data = {"play": "https://tikwm.com/v.mp4", "size": 100, "author": {"nickname": "Nick"}}
@@ -2001,7 +2002,7 @@ def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
     monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "bot", _FlakyBot())
+    monkeypatch.setattr(APP, "bot", _FlakyBot())
     incoming = _FakeIncomingMessage(999457)
     incoming.message_id = 1
     media_data = {"play": "https://tikwm.com/v.mp4", "size": 100, "author": {"nickname": "Nick"}}
@@ -2042,7 +2043,7 @@ def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
     monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "bot", _DecodeFailingVideoBot())
+    monkeypatch.setattr(APP, "bot", _DecodeFailingVideoBot())
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
@@ -2222,12 +2223,12 @@ def test_http_session_connector_uses_public_only_resolver():
         finally:
             await session.close()
 
-    orig = bot._http_session
-    bot._http_session = None
+    orig = APP.http_session
+    APP.http_session = None
     try:
         assert asyncio.run(_check()) is True
     finally:
-        bot._http_session = orig
+        APP.http_session = orig
 
 
 def test_fetch_tikwm_media_data_skips_huge_content_length():
@@ -2554,7 +2555,7 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _PhotoBot())
+    monkeypatch.setattr(APP, "bot", _PhotoBot())
     incoming = _FakeIncomingMessage(999990)
     incoming.message_id = 12
     media_data = {"images": [f"http://x/{i}.jpg" for i in range(len(payloads))]}
@@ -2602,7 +2603,7 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _FakeTgBot())
+    monkeypatch.setattr(APP, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999985)
     incoming.message_id = 7
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
@@ -2644,7 +2645,7 @@ def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _SlideshowCapBot())
+    monkeypatch.setattr(APP, "bot", _SlideshowCapBot())
     incoming = _FakeIncomingMessage(999984)
     incoming.message_id = 7
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
@@ -2694,7 +2695,7 @@ def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch)
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _FakeTgBot())
+    monkeypatch.setattr(APP, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 7
     media_data = {"images": [f"http://x/{i}.jpg" for i in range(5)]}
@@ -2770,7 +2771,7 @@ def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
     monkeypatch.setattr(bot, "_probe_and_thumbnail_from_bytes", fake_probe)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _VideoBot())
+    monkeypatch.setattr(APP, "bot", _VideoBot())
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 8
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg"]}
@@ -2841,7 +2842,7 @@ def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", telegram_bot)
+    monkeypatch.setattr(APP, "bot", telegram_bot)
     incoming = _FakeIncomingMessage(999988)
     incoming.message_id = 10
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
@@ -2957,15 +2958,15 @@ def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
         return 99999
 
     fake_bot = _FakeAudioBot()
-    original = (lumen_tiktok._download_url_bin, bot._write_mp3_tags, bot.bot, bot._probe_audio_duration)
+    original = (lumen_tiktok._download_url_bin, bot._write_mp3_tags, APP.bot, bot._probe_audio_duration)
     lumen_tiktok._download_url_bin = fake_download
     bot._write_mp3_tags = lambda *a, **k: None
-    bot.bot = fake_bot
+    APP.bot = fake_bot
     bot._probe_audio_duration = fake_probe
     try:
         asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "N", {}))
     finally:
-        (lumen_tiktok._download_url_bin, bot._write_mp3_tags, bot.bot,
+        (lumen_tiktok._download_url_bin, bot._write_mp3_tags, APP.bot,
          bot._probe_audio_duration) = original
     assert fake_bot.sent_audio is not None, "track never reached send_audio"
     assert len(fake_bot.sent_audio["title"]) <= 128, len(fake_bot.sent_audio["title"])
