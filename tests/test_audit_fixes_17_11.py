@@ -15,7 +15,7 @@ import bot
 import lumen.lumen_chat_state as lcs
 from lumen import lumen_commands as lumen_commands
 from lumen import lumen_errors as lumen_errors
-import lumen_images
+from lumen import lumen_images as lumen_images
 import lumen_model_speed
 import lumen_quotas as lq
 import lumen_router_config
@@ -994,7 +994,7 @@ def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
 
 @pytest.mark.parametrize("status", [403, 500])
 def test_moderation_marker_behind_long_detail_is_terminal(status):
-    import lumen_images
+    from lumen import lumen_images as lumen_images
     long_detail = "x" * 500 + " Your output has been flagged by moderation"
     data = {"messages": [{"message": long_detail}], "success": False}
     with pytest.raises(lumen_images.ImageModerationError):
@@ -1002,7 +1002,7 @@ def test_moderation_marker_behind_long_detail_is_terminal(status):
 
 
 def test_generic_500_without_marker_is_provider_error():
-    import lumen_images
+    from lumen import lumen_images as lumen_images
     with pytest.raises(lumen_images.ImageProviderError) as exc:
         lumen_images._cloudflare_image_result(500, None, {"messages": [{"message": "x" * 500}]})
     assert not isinstance(exc.value, lumen_images.ImageModerationError)

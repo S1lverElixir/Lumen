@@ -19,7 +19,7 @@ import aiohttp
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-import lumen_images
+from lumen import lumen_images as lumen_images
 from lumen_state_storage import (
     CHAT_STATE_SCHEMA_VERSION,
     _is_json_integer,

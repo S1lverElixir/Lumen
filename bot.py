@@ -1888,7 +1888,7 @@ GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 # image generation (Cloudflare Workers AI + Pollinations reserve)
 #
 # Image generation belongs in lumen_images.py (pure functions; the caller passes the session).
-from lumen_images import (
+from lumen.lumen_images import (
     ImageBudgetExhaustedError,
     ImageModerationError,
     ImageProviderError,

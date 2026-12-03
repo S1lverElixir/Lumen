@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import bot
 from lumen import lumen_chat_state as lumen_chat_state
-import lumen_images
+from lumen import lumen_images as lumen_images
 import lumen_message_core
 import lumen_message_parse
 import lumen_quotas

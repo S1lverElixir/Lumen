@@ -11,7 +11,7 @@ import bot
 import contextlib
 from lumen import lumen_chat_state as lumen_chat_state
 from lumen import lumen_commands as lumen_commands
-import lumen_images
+from lumen import lumen_images as lumen_images
 import lumen_limits
 import pytest
 import time
@@ -660,7 +660,7 @@ def test_gemini_tts_wrapper_passes_expected_error_callback(monkeypatch):
 def test_expected_provider_outcome_uses_types_and_specific_phrases():
     import aiohttp
     from google.genai.errors import ServerError
-    from lumen_images import ImageProviderError
+    from lumen.lumen_images import ImageProviderError
     try:
         import httpx
     except ImportError:
