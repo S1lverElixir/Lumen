@@ -177,7 +177,7 @@ def _bot_global_state_guard():
     # to the test, chat locks are bound to a closed loop, webhook deduplication swallows
     # update_id from another file, and a forgotten aiohttp session emits Unclosed
     # client session for the entire suite (review 17.11.2026).
-    import lumen.lumen_admin as _admin_module
+    import lumen.admin as _admin_module
     stream_stops_snapshot = dict(_bot_module._STREAM_STOPS)
     lock_waiters_snapshot = dict(_bot_module._chat_lock_waiters)
     bg_waiters_snapshot = dict(_bot_module._chat_lock_background_waiters)

@@ -26,7 +26,7 @@ def _fake_webhook_secret() -> str:
 @pytest.fixture(autouse=True)
 def _clear_webhook_update_dedup():
     """update_id deduplication is global: tests must not see each other IDs."""
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     lumen_admin._seen_update_ids.clear()
     lumen_admin._seen_update_id_set.clear()
     bot._state_ready = True
@@ -215,7 +215,7 @@ def test_webhook_handler_ignores_duplicate_update_id():
     bot.WEBHOOK_SECRET = _fake_webhook_secret()
     bot.bot = object()
     bot._inflight_tasks.clear()
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     lumen_admin._seen_update_ids.clear()
     lumen_admin._seen_update_id_set.clear()
     calls = []
@@ -292,7 +292,7 @@ def test_export_state_refuses_while_state_is_loading():
 
 def test_export_state_logs_denied_attempt(caplog):
     import logging
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     # Отказы логируются гроздьями раз в 60с: сбрасываем окно, иначе соседний
     # тест уже израсходовал его и WARNING не выйдет.
     lumen_admin._admin_denied_count = 0
@@ -423,7 +423,7 @@ def test_export_state_refuses_unresolved_chat_replacement(monkeypatch):
     bot._serialize_chat_state({"history": [{"role": "user", "content": 123}]}),
 ])
 def test_export_state_refuses_structurally_invalid_snapshot(monkeypatch, snapshot):
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     import lumen.lumen_chat_state as lcs
 
     chat_id = 999813
@@ -454,7 +454,7 @@ def test_export_state_refuses_empty_snapshot(monkeypatch):
 
 
 def test_export_validator_accepts_integral_json_numbers():
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
 
     snapshot = bot._serialize_chat_state({"history": [{"role": "user", "content": "hi"}]})
     snapshot["schema_version"] = float(snapshot["schema_version"])
@@ -506,7 +506,7 @@ def test_export_state_refuses_unrepresentable_quota_number(monkeypatch, quota):
 
 
 def test_export_state_serialization_failure_is_retryable_and_private(monkeypatch, caplog):
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     import lumen.lumen_chat_state as lcs
 
     chat_id = 999814
@@ -559,7 +559,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
     # and created more tasks than the cap. The recheck sits directly before create_task.
     # R1-03 (audit 26.11.2026): the set is now populated while awaiting the body read —
     # only window between the first check and the recheck.
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
 
     original_secret = bot.WEBHOOK_SECRET
     original_bot_obj = bot.bot
@@ -607,7 +607,7 @@ def test_webhook_503_does_not_burn_update_retry():
     # R1-03 (audit 26.11.2026): in the old order, deduplication ran before rechecking
     # cap, and an update sent during a 503 was already considered seen — a Telegram retry
     # was silently lost. Refusal due to the cap must not touch deduplication.
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
 
     original_secret = bot.WEBHOOK_SECRET
     original_bot_obj = bot.bot
@@ -687,7 +687,7 @@ def test_webhook_handler_rejects_invalid_or_missing_secret_and_does_not_dispatch
 
 def test_webhook_handler_rejects_oversized_body_before_reading():
     # A body over the cap: reject before parsing; do not read the raw bytes in full.
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     original_secret = bot.WEBHOOK_SECRET
     bot.WEBHOOK_SECRET = _fake_webhook_secret()
     try:
@@ -722,7 +722,7 @@ def test_webhook_handler_rejects_oversized_body_before_reading():
 def test_webhook_denied_log_is_throttled(caplog):
     # Log a burst of errors on one line, not a WARNING for every queue request.
     import logging
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     orig_count = lumen_admin._webhook_denied_count
     orig_last = lumen_admin._webhook_denied_last_log
     lumen_admin._webhook_denied_count = 0
@@ -749,7 +749,7 @@ def test_webhook_denied_log_is_throttled(caplog):
 
 def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
     # Background task overflow: 503 with a retry; the update is not silently lost.
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     original_secret = bot.WEBHOOK_SECRET
     original_bot_obj = bot.bot
     original_process = bot._process_raw_update
@@ -771,7 +771,7 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
         assert result.status_code == 503
         assert calls == []
         # 503 must not mark update_id as processed, otherwise the retry will be lost.
-        from lumen import lumen_admin as lumen_admin
+        from lumen import admin as lumen_admin
         assert 1 not in lumen_admin._seen_update_id_set
     finally:
         bot.WEBHOOK_SECRET = original_secret
@@ -784,7 +784,7 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
 ])
 def test_diag_budget_sec_falls_back_on_garbage(monkeypatch, env_value, expected):
     # Bare float() produced 500 on garbage in env, while 0 silently broke all probes.
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
     monkeypatch.setenv("DIAG_TOTAL_BUDGET_SEC", env_value)
     assert lumen_admin._diag_budget_sec() == expected
     monkeypatch.delenv("DIAG_TOTAL_BUDGET_SEC", raising=False)
@@ -1485,7 +1485,7 @@ def test_export_state_refuses_after_failed_startup_load(flag):
 
 def test_redact_secret_never_echoes_short_value():
     # A short value returned whole is the secret itself, not a fingerprint.
-    from lumen import lumen_admin as lumen_admin
+    from lumen import admin as lumen_admin
 
     assert lumen_admin._redact_secret("") == "<empty>"
     assert lumen_admin._redact_secret("abc") == "<short>"
