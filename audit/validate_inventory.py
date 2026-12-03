@@ -139,7 +139,7 @@ for snapshot, elements in (("baseline", baseline_elements), ("working-tree", cur
 python_files = [p for p in tracked if p.endswith(".py")]
 modules = [r for r in baseline_elements if r["element_type"] == "module"]
 assert sorted(python_files) == sorted(r["path"] for r in modules), "Python module coverage mismatch"
-assert any(r["path"] == "lumen.lumen_commands.py" and r["qualified_name"] == "inline_draw.<locals>._sized_call" for r in baseline_elements), "nested function missing"
+assert any(r["path"] == "lumen_commands.py" and r["qualified_name"] == "inline_draw.<locals>._sized_call" for r in baseline_elements), "nested function missing"
 assert Counter(r["element_type"] for r in baseline_elements)["deno_test"] > 0
 assert Counter(r["element_type"] for r in baseline_elements)["ts_function"] > 0
 
