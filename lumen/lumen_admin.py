@@ -497,7 +497,7 @@ async def devtrace(request: Request, n: str = "200") -> Any:
     if not _check_admin_key(request):
         _log_denied(request, "GET /devtrace")
         return _forbidden()
-    import lumen_devtrace as _devtrace
+    import lumen.lumen_devtrace as _devtrace
     try:
         count = int(n)
     except (TypeError, ValueError):
