@@ -22,7 +22,7 @@ from lumen.lumen_formatting import _split_text_chunks, _strip_provider_artifacts
 from lumen.lumen_lang import DEFAULT_LANG
 from lumen.lumen_media import _is_gemini_supported_mime
 from lumen_message_parse import _clean_history_entry, _history_user_text
-import lumen_memory
+from lumen import lumen_memory as lumen_memory
 from lumen_model_speed import (
     speed_key as _model_speed_key,
     record_response as _record_model_latency,

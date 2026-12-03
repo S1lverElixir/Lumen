@@ -142,7 +142,7 @@ async def _resolve_edit_references(
     own generation; for strong edit verbs, a recent photo from the author. Up to two images:
     "combine this with this" works with klein as multi-image (measurement 10.11.2026)."""
     import bot
-    import lumen_memory
+    from lumen import lumen_memory as lumen_memory
     from lumen.lumen_media import _media_file_id_and_mime, _msg_media_source
 
     def _is_image(src: Any) -> bool:
