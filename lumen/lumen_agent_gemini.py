@@ -46,7 +46,7 @@ so the prompt and model behavior do not depend on the provider."""
 
 
 def _config(effort: str | None, model_id: str) -> types.GenerateContentConfig:
-    from lumen_router_config import gemini_thinking_for
+    from lumen.lumen_router_config import gemini_thinking_for
 
     kwargs: dict[str, Any] = {
         "tools": [types.Tool(function_declarations=[_search_declaration()])],

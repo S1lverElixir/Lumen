@@ -40,7 +40,7 @@ OUT_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Lumen" / "p
 sys.path.insert(0, str(REPO))
 
 from lumen.lumen_errors import get_system_prompt  # noqa: E402
-from lumen_router_config import _looks_like_heavy_query  # noqa: E402
+from lumen.lumen_router_config import _looks_like_heavy_query  # noqa: E402
 from lumen_security import _LATIN_LETTERS_RE, _polish_answer  # noqa: E402
 
 # Munito: the same default as bot.MUNITO_BASE_URL (the value comes from the environment/.env).
@@ -331,7 +331,7 @@ def call_munito(target: Target, history: list[dict], user_text: str, *, system_t
         # The same fields the bot sends (reasoning_effort from lumen_router_config), so that
         # the measurement measures the production route. The judge is called with its own system prompt and keeps
         # thinking enabled: a low-effort judge lowers evaluation quality.
-        from lumen_router_config import _munito_payload_extras, pick_reasoning_effort
+        from lumen.lumen_router_config import _munito_payload_extras, pick_reasoning_effort
         # Use the same effort-selection rule as the production route: without
         # the argument, _munito_payload_extras returns the old flat low, and the measurement
         # would measure old behavior rather than automatic selection (12.11.2026).
