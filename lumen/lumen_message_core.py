@@ -1791,7 +1791,7 @@ async def _handle_message_core(
                 if agent_pages:
                     # Read pages are the same kind of untrusted text, but more complete
                     # snippet: they go in a separate block after the results (audit 16.11.2026).
-                    from lumen_read_page import format_pages_for_prompt
+                    from lumen.lumen_read_page import format_pages_for_prompt
                     turn_reference += format_pages_for_prompt(agent_pages)
                 turn_reference += evidence_trace(model_queries)
                 snippets_injected = True
@@ -2010,7 +2010,7 @@ async def _handle_message_core(
                 if mark_snippets:
                     turn_reference += format_snippets_for_prompt(mark_snippets)
                 if mark_pages:
-                    from lumen_read_page import format_pages_for_prompt
+                    from lumen.lumen_read_page import format_pages_for_prompt
                     turn_reference += format_pages_for_prompt(mark_pages)
                 turn_reference += evidence_trace(mark_queries)
                 snippets_injected = True
