@@ -1223,7 +1223,7 @@ def test_intent_terms_reach_beyond_cyrillic_and_latin():
     # Measured 12.11.2026: “what time is sunrise tomorrow” armed the free open-meteo layer
     # in two languages out of 25, a currency rate in three. The inline regexes are
     # Cyrillic/Latin only, so the layer stayed silent on a perfectly local question.
-    from lumen import lumen_search_terms as lumen_search_terms
+    from lumen import search_terms as lumen_search_terms
 
     arabic = "متى شروق الشمس غدا"
     assert not (lumen_search._WEATHER_RE.search(arabic) or lumen_search._SKY_ASK_RE.search(arabic))
