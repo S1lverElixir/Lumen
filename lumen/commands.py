@@ -2551,7 +2551,7 @@ once per minute. Successful probes are counted against quota."""
     # The search layer has no probe of its own: the switches and remaining daily
     # call budget — this line shows whether the cycle is active after a restart.
     from lumen import agent as lumen_agent
-    from lumen import lumen_read_page as lumen_read_page
+    from lumen import read_page as lumen_read_page
     from lumen import lumen_search as lumen_search
     rows.append(
         f"Поиск: {'включён' if lumen_search.web_search_is_enabled() else 'выключен'}"

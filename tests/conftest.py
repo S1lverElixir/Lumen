@@ -206,7 +206,7 @@ def _bot_global_state_guard():
     # страниц, tombstones удалений, флаги created-during-outage и счётчик отказов вебхука
     # переходили в следующий тест (review 30.11.2026). _inflight_tasks в снимок не берём: сброс
     # живых задач обходил бы дренаж при завершении теста.
-    import lumen.lumen_read_page as _read_module
+    import lumen.read_page as _read_module
     media_semaphores_snapshot = dict(_bot_module._media_semaphores)
     user_reads_snapshot = dict(_read_module._USER_READS)
     deleted_chat_ids_snapshot = set(_chat_state_module._deleted_chat_ids)
