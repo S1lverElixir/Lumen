@@ -263,7 +263,7 @@ def test_safe_exception_leaves_no_child_text_behind():
 
 
 def test_provider_and_safe_status_priority_is_identical():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     cases = [
         (RuntimeError("error code 400; HTTP 429"), "error code 400; HTTP 429"),
@@ -491,7 +491,7 @@ def _tts_script(monkeypatch, results, nchunks, reply_mode="record"):
 
     Patching stays narrow on purpose: the real _tg_call keeps working, so the "unknown
     outcome" branch is reached the way production reaches it."""
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     from tests.bot_test_helpers import _FakeVoiceBot
 
     monkeypatch.setattr(
@@ -589,7 +589,7 @@ def test_inline_tts_over_limit_text_is_refused_before_any_spend(monkeypatch):
     # Круг 10, критик F4: предыдущий тест повторял соседний и ничего не закреплял. Здесь —
     # контракт TTS_MAX_PARTS: девять чанков отказывают ДО генерации, и пользователь не платит
     # за текст, который бот даже не начал озвучивать.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     uid, chat_id = 777503, 999903
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12362)
     fake_bot, notices = _tts_script(monkeypatch, ["ok"] * 9, 9)
@@ -658,7 +658,7 @@ def _draw_case(monkeypatch, uid, chat_id, message_id, photo_bot, tg_call=None):
 def test_inline_draw_caption_follows_the_sent_prompt_not_the_user_text(monkeypatch):
     # A short description of a long request is sent whole, so the "prompt was truncated"
     # caption used to lie (review 30.11.2026).
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     uid, chat_id = 777506, 999906
     captured = {}
@@ -681,7 +681,7 @@ def test_inline_draw_caption_follows_the_sent_prompt_not_the_user_text(monkeypat
 
 
 def test_inline_draw_long_description_is_clipped_and_announced(monkeypatch):
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     from lumen import lumen_images as lumen_images
 
     uid, chat_id = 777507, 999907
@@ -710,7 +710,7 @@ def test_prepare_draw_prompt_leaves_clipping_to_the_sender(monkeypatch):
     # Clipping inside _prepare_draw_prompt made the caller measure the cap against a string
     # it never sends; now the cap is applied once, in inline_draw.
     import time
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     from lumen import lumen_images as lumen_images
 
     long_answer = "word " * 400
@@ -728,7 +728,7 @@ def test_prepare_draw_prompt_leaves_clipping_to_the_sender(monkeypatch):
 def test_inline_draw_unknown_send_keeps_slot_and_previous_anchor(monkeypatch):
     # _TG_UNKNOWN means the photo may be in the chat while we hold no message object:
     # committing the state as a success overwrote the anchor and emptied the versions.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     uid, chat_id = 777508, 999908
 
@@ -765,7 +765,7 @@ def test_inline_draw_unknown_send_keeps_slot_and_previous_anchor(monkeypatch):
 def test_inline_draw_send_exception_keeps_the_personal_slot(monkeypatch):
     # An exception escaping _tg_call means the request had already left: only None is a
     # definite non-delivery, so the slot stays charged (review 30.11.2026).
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     uid, chat_id = 777509, 999909
     notices = []
@@ -900,12 +900,12 @@ def test_quota_day_change_breaks_the_check_throttle(monkeypatch):
 def test_draw_prompt_ascii_folds_fraction_slash():
     # NFKD turns ½ into "1 U+2044 2", and the ascii-ignore step ate the slash: one cup
     # became a dozen (review 30.11.2026).
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     assert lumen_commands._draw_prompt_ascii("a \u00bd cup") == "a 1/2 cup"
 
 
 def test_draw_prompt_keeps_letters_when_folding_drops_them():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     assert lumen_commands._draw_prompt_ascii("café") == "cafe"
     assert lumen_commands._draw_prompt_ascii("кот в шляпе") == "кот в шляпе"
 
@@ -914,7 +914,7 @@ def test_clean_draw_answer_exposes_the_none_sentinel_and_new_refusals():
     # Markdown wrappers and a stacked preamble hid "NONE" from the caller's sentinel check,
     # so a marked refusal reached the image provider as a prompt (review 30.11.2026).
     import re
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     cleaned = lumen_commands._clean_draw_answer("**Here is the prompt:** NONE")
     assert cleaned == "NONE"
     assert re.match(r"^NONE\b", cleaned.upper())
@@ -924,7 +924,7 @@ def test_clean_draw_answer_exposes_the_none_sentinel_and_new_refusals():
 
 
 def test_clean_draw_answer_strips_preamble_but_keeps_the_subject():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     assert lumen_commands._clean_draw_answer("**Sure:** a red cat") == "a red cat"
     # The window may not swallow a comma: the subject of the scene is behind it.
     kept = lumen_commands._clean_draw_answer(
@@ -1005,7 +1005,7 @@ def test_clean_draw_answer_protects_the_subject_and_strips_labels():
     # Подводка снимается только как ярлык: раньше окно до двоеточия съедало объект в
     # "Sure — the cat image: golden light" и не снимало "Sure, here is the prompt: NONE"
     # (review 30.11.2026, V1).
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     assert lc._clean_draw_answer("**Here is the prompt:** NONE") == "NONE"
     assert lc._clean_draw_answer("Sure, here is the prompt: NONE") == "NONE"
@@ -1030,7 +1030,7 @@ def test_clean_draw_answer_protects_the_subject_and_strips_labels():
 def test_draw_description_rejects_sentinel_behind_a_preamble_and_bare_acks(monkeypatch, answer):
     # NONE после длинной подводки и ответ из одного междометия: раньше оба уходили в
     # провайдера как описание (review 30.11.2026, V1).
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     from lumen import lumen_router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
@@ -1055,7 +1055,7 @@ def test_draw_description_rejects_sentinel_behind_a_preamble_and_bare_acks(monke
 def test_strip_draw_markup_keeps_a_minus_before_a_digit():
     # Тире/точка перед числом — знак, а не маркер списка: "-4 degrees morning light" теряла
     # минус (review 30.11.2026, V1).
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     assert lc._clean_draw_answer("-4 degrees morning light") == "-4 degrees morning light"
     assert lc._clean_draw_answer("- golden light over a lake") == "golden light over a lake"
@@ -1065,7 +1065,7 @@ def test_rate_limit_outcome_survives_a_bare_chained_cause():
     # `raise exc from primary_error` даёт внешний HTTP 429 и внутренний TypeError без
     # статуса: раньше последний узел стирал найденный лимит, и минутный кулдаун TTS не
     # ставился (review 30.11.2026, V4).
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     exc = RuntimeError("HTTP 429 Too Many Requests")
     assert lc._is_rate_limit_outcome(exc, "HTTP 429 Too Many Requests") is True
@@ -1344,7 +1344,7 @@ def test_safe_exception_is_total_against_hostile_properties():
 
 
 def test_draw_none_sentinel_sees_a_line_break_and_a_long_preamble():
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     # Отказ за переводом строки и за длинной подводкой раньше доходил до провайдера как
     # промпт: окно ярлыка не пересекало "\n" и было ограничено 80 символами
@@ -1359,7 +1359,7 @@ def test_draw_none_sentinel_sees_a_line_break_and_a_long_preamble():
 
 
 def test_draw_prompt_gate_rejects_filler_and_keeps_short_edit_instructions(monkeypatch):
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     def _patch(answer):
         async def fake(system, user_text, deadline, **kwargs):
@@ -1381,7 +1381,7 @@ def test_draw_prompt_gate_rejects_filler_and_keeps_short_edit_instructions(monke
 
 
 def test_clean_draw_answer_keeps_the_number_sign_and_balanced_quotes():
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     assert lc._clean_draw_answer("#1 bestseller cover with a cat on it").startswith("#1 bestseller")
     assert lc._clean_draw_answer("#FF0000 red circle poster").startswith("#FF0000")
@@ -1891,7 +1891,7 @@ def test_unsettled_day_still_charges_stats_and_daily_counters(monkeypatch):
 def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
     import time
 
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     # Круг 9 (критик draw F1): без границы токена «nothing» читалось и как no+thing, и как одно
     # слово; перебор всех разбиений на 177 символах занимал больше 12 секунд в общем
@@ -1933,7 +1933,7 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
 
 
 def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypatch):
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen import lumen_router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
@@ -2206,7 +2206,7 @@ def test_tts_rejects_a_wav_header_larger_than_its_payload():
 
 def test_gemini_tts_no_audio_outcome_is_expected_not_an_error_log():
     from lumen.lumen_tts import TtsNoAudioError, _gemini_tts_bytes as synth
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
 
     class _Interactions:
         async def create(self, **kwargs):
@@ -2229,7 +2229,7 @@ def test_gemini_tts_no_audio_outcome_is_expected_not_an_error_log():
 
 
 def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen.lumen_tts import TtsContainerUnusableError
 
     async def no_ffmpeg(*args, **kwargs):
@@ -2415,7 +2415,7 @@ def test_tts_rejects_a_wav_header_lying_by_exactly_its_header_size():
 
 
 def test_tts_container_comes_from_magic_bytes_not_the_defaulted_mime(monkeypatch):
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen.lumen_tts import TtsContainerUnusableError
 
     seen = {}
@@ -2530,7 +2530,7 @@ def test_relay_redirect_is_an_unknown_outcome_and_never_retried(monkeypatch):
     assert "redirects are disabled" in src and "_lumen_tg_unknown = True" in src
 
 def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch):
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen.lumen_tts import TtsContainerUnusableError
 
     async def fake_exec(*args, **kwargs):
@@ -2566,7 +2566,7 @@ def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
     # Круг 12 (панель C): отказ по одному только voice_duration == 0 срабатывал и на годном
     # контейнере, если ffprobe молчал (rc!=0, пустой stdout). Теперь пустой файл отличают от
     # молчаливого зонда по размеру: 451 Б — это реальная озвучка в 1 мс.
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen.lumen_tts import TtsContainerUnusableError
 
     async def fake_exec(*args, **kwargs):
@@ -2772,7 +2772,7 @@ def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup
 
 
 def test_clean_draw_answer_keeps_a_noun_label_that_starts_the_description():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     # Круг 13 (панель draw): существительные-ярлыки из _DRAW_FILLER снимались как подводка.
     for text in (
         "Portrait: woman in red dress",
@@ -2785,7 +2785,7 @@ def test_clean_draw_answer_keeps_a_noun_label_that_starts_the_description():
 
 
 def test_draw_none_sentinel_reads_a_refusal_behind_a_noun_label():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     # Круг 13 (панель draw): широкий срез живёт только в поиске отказа.
     for text in ("Portrait: NONE", "The picture: NONE", "Scene: NONE", "Sure: NONE"):
         assert lumen_commands._draw_none_sentinel(text), text
@@ -2796,7 +2796,7 @@ def test_draw_none_sentinel_reads_a_refusal_behind_a_noun_label():
 
 
 def test_draw_none_sentinel_keeps_a_description_that_begins_with_no():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     # Круг 15 (панель draw): «No, none of them are missing» — описание, а не отказ: срез
     # подводки оставлял «none of them are missing», и lenient-правило считало это NONE.
     for text in ("No, none of them are missing", "Now, none of the flags are missing",
@@ -2805,7 +2805,7 @@ def test_draw_none_sentinel_keeps_a_description_that_begins_with_no():
 
 
 def test_draw_prompt_ascii_keeps_a_fraction_attached_to_its_integer():
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     # Круг 13 (панель draw): «1½ cup» складывалось в «11/2 cup», «2×3 m» — в «23 m».
     assert lumen_commands._draw_prompt_ascii("1\u00bd cup") == "1 1/2 cup"
     assert lumen_commands._draw_prompt_ascii("a \u00be inch") == "a 3/4 inch"
@@ -2858,7 +2858,7 @@ def test_tts_needs_a_full_frame_header_to_call_bytes_mp3():
 def test_tts_routes_a_compressed_container_instead_of_wrapping_pcm(monkeypatch):
     # Круг 13 (панель TTS): OggS/fLaC/ftyp попадали в ветку «сырой PCM», и ffmpeg делал из
     # них беззвучный OGG длительностью 1 с, который ещё и списывал нейроны.
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen.lumen_tts import TtsContainerUnusableError
 
     seen = {}
@@ -2998,7 +2998,7 @@ def test_tg_call_localized_network_error_is_counted_as_unknown(monkeypatch):
 
 def _r14_guard_probe_containers():
     import lumen.chat_state as lcs
-    import lumen.lumen_commands as lcmd
+    import lumen.commands as lcmd
     import lumen.lumen_limits as ll
     import lumen.lumen_model_speed as lms
     import lumen.lumen_search as ls
@@ -3128,7 +3128,7 @@ def test_exception_group_children_iterates_any_exceptions_container():
 
 
 def test_draw_bare_ack_never_becomes_a_prompt():
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     # Круг 15 (панель draw, F3): междометие из 20+ символов проходило гейт длины и
     # становилось промптом; edit-ветка проверяет только однословный гейт.
     for ack in ("Perfect! Here you go.", "Sounds good, coming up!", "Great!", "Understood.",
@@ -3142,7 +3142,7 @@ def test_draw_bare_ack_never_becomes_a_prompt():
 
 
 def test_draw_happy_scene_keeps_its_adjective():
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     # Круг 15 (панель draw, F5): happy был в якоре снятия, и «Happy, colorful circus scene»
     # теряло определение настроения. Срез по междометию остаётся.
     assert lc._strip_draw_preamble(
@@ -3152,7 +3152,7 @@ def test_draw_happy_scene_keeps_its_adjective():
 
 
 def test_draw_prompt_ascii_folds_glyphs_without_losing_letters():
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     # Круг 15 (панель draw, F4): № и римские цифры NFKD раскладывает в буквы, и прежний
     # строгий гейт откатывал весь фолд — промпт оставался не-ASCII и sana отказывала.
     assert lc._draw_prompt_ascii("dom № 5 in Moscow").isascii()
@@ -3168,7 +3168,7 @@ def test_draw_prompt_ascii_folds_glyphs_without_losing_letters():
 
 def test_draw_filler_words_cannot_blow_up_the_regexes():
     import time
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     # Круг 15: список служебных слов участвует в трёх regex; граница токена обязана остаться,
     # иначе webhook-процесс (он один на всех) виснет на экспоненциальном переборе.
     for probe in (("good " * 120) + "x", ("sounds good " * 60) + "!", "хорошо " * 120):
@@ -3303,7 +3303,7 @@ def test_falsy_exception_node_ships_no_cause_or_children():
 
 
 def test_draw_none_sentinel_cuts_a_label_only_at_a_strong_separator():
-    from lumen.lumen_commands import _draw_none_sentinel
+    from lumen.commands import _draw_none_sentinel
     # Круг 15 (критик draw): срез подводки до последнего NONE терял отказы вида «ярлык: NONE of
     # them», а срез до первого сильного разделителя (кроме запятой и точки) ловит их, не трогая
     # описания, начатые с «No, none ...».
@@ -3363,7 +3363,7 @@ def test_tts_mp3_guess_reads_the_real_layer_bits():
 
 
 def test_tts_refuses_a_container_ffmpeg_could_not_decode(monkeypatch):
-    import lumen.lumen_commands as lc
+    import lumen.commands as lc
     from lumen.lumen_tts import TtsContainerUnusableError
     # Круг 15 (панель TTS): PCM, у которого первые байты — валидный MPEG-заголовок, уходил в чат
     # как speech.mp3 (48000 Б сырого PCM, duration 0) либо как шумовой OGG со списанием нейронов.
@@ -4006,7 +4006,7 @@ def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
     # Круг 18 (панель Q): advisory-проверка серии читала peek голым int(...), а int(float("inf"))
     # бросает OverflowError, которого в except-кортеже не было, — падал весь входящий апдейт,
     # а не только отказ по картинкам. Мусор обязан читаться нулём: «не блокировать», как и раньше.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     uid, chat_id = 777531, 999931
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12401)

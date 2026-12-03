@@ -289,13 +289,13 @@ def _mp3_client():
 
 
 def test_split_tts_chunks_short_text_unchanged():
-    from lumen.lumen_commands import _split_tts_chunks
+    from lumen.commands import _split_tts_chunks
     assert _split_tts_chunks("Привет, мир", 800) == ["Привет, мир"]
     assert _split_tts_chunks("   ", 800) == []
 
 
 def test_split_tts_chunks_packs_sentences_within_limit():
-    from lumen.lumen_commands import _split_tts_chunks
+    from lumen.commands import _split_tts_chunks
     s1 = "Первое предложение про котиков. "
     s2 = "Второе предложение про погоду за окном. "
     s3 = "Третье предложение про смысл жизни и всё такое."
@@ -307,7 +307,7 @@ def test_split_tts_chunks_packs_sentences_within_limit():
 
 
 def test_split_tts_chunks_hard_cuts_single_long_sentence():
-    from lumen.lumen_commands import _split_tts_chunks
+    from lumen.commands import _split_tts_chunks
     long_single = "Слово " * 200
     chunks = _split_tts_chunks(long_single.strip(), 800)
     assert all(len(c) <= 800 for c in chunks)
@@ -316,7 +316,7 @@ def test_split_tts_chunks_hard_cuts_single_long_sentence():
 
 def test_inline_tts_sends_long_text_in_parts():
     # Split long text into parts instead of failing: two voice messages, the first in response.
-    from lumen.lumen_commands import TTS_MAX_PARTS
+    from lumen.commands import TTS_MAX_PARTS
     assert TTS_MAX_PARTS >= 2
     limit = bot.TTS_MAX_CHARS
     part = "Предложение номер раз про интересные вещи. "
@@ -342,7 +342,7 @@ def test_inline_tts_sends_long_text_in_parts():
 
 
 def test_inline_tts_refuses_beyond_parts_cap_without_sending():
-    from lumen.lumen_commands import TTS_MAX_PARTS
+    from lumen.commands import TTS_MAX_PARTS
     limit = bot.TTS_MAX_CHARS
     text = "Слово " * ((limit * TTS_MAX_PARTS) // 6 + 10)
 
@@ -373,7 +373,7 @@ def test_pcm_to_wav_rejects_non_wav_riff():
 
 def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
     # Audit D2: with zero total budget, synthesis does not start at all; an honest error is returned immediately.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     async def must_not_synthesize(text):
         raise AssertionError("synthesis must not start on zero budget")
@@ -395,7 +395,7 @@ def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
 
 def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
     # Audit D2: the second chunk hung; the first is sent, and the user is told about the truncation.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     class _CountingVoiceBot(_FakeVoiceBot):
         def __init__(self):
@@ -439,7 +439,7 @@ def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
     # Audit 28.10.2026: the “Voice synthesis” status was already removed, and send_voice returned None —
     # previously left the user in complete silence. Now there is an honest error,
     # while an unsent chunk is returned to the daily limit.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     class _SilentVoiceBot(_FakeVoiceBot):
         async def send_voice(self, **kwargs):
@@ -471,7 +471,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
     # JSON failed after sending: the voice may have been accepted. None would refund the
     # slot and show an error over audio that may already have been delivered.
     import json
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     class _DecodeFailingVoiceBot(_FakeVoiceBot):
         def __init__(self):
@@ -551,7 +551,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
 
 def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
     # R2-14 review: a capacity refusal is not a personal-limit refusal.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     import lumen.lumen_quotas as lq
 
     incoming = _FakeIncomingMessage(999987)
@@ -580,7 +580,7 @@ def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
 
 def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
     # R2-14 review: a stale over-limit draw counter must not block or silence TTS.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 12350
@@ -658,7 +658,7 @@ def test_inline_tts_charges_each_synthesized_chunk():
 
 def test_inline_tts_refuses_when_chunks_would_exceed_limit(monkeypatch):
     # The check counts all chunks up front: 4/5 plus text spanning 3 chunks — reject before synthesis.
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     from types import SimpleNamespace
     limit = bot.TTS_MAX_CHARS
     part = "Предложение номер раз про интересные вещи. "

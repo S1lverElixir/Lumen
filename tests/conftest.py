@@ -138,7 +138,7 @@ def _bot_global_state_guard():
     themselves; the snapshot is extended only for confirmed leaks."""
     import bot as _bot_module
     import lumen.chat_state as _chat_state_module
-    import lumen.lumen_commands as _commands_module
+    import lumen.commands as _commands_module
     import lumen.lumen_typing_pace as _pace_module
     chat_state_snapshot = copy.deepcopy(_bot_module.chat_state)
     quota_snapshot = copy.deepcopy(_bot_module.GLOBAL_QUOTA)
