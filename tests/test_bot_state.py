@@ -13,7 +13,7 @@ import contextlib
 import json
 import logging
 from lumen import chat_state as lumen_chat_state
-from lumen import lumen_limits as lumen_limits
+from lumen import limits as lumen_limits
 from lumen import lumen_media_flow as lumen_media_flow
 import lumen.lumen_quotas as lq
 import pathlib
@@ -3819,7 +3819,7 @@ def test_ordinary_question_gets_no_file_notice(rate_guard_setup, monkeypatch):
 def test_rate_limit_dict_has_hard_cap_on_fresh_flood(monkeypatch):
     # External audit: cleanup removed only stale entries — flooding with fresh IDs grew the dictionary without a cap.
     import time as _time
-    from lumen import lumen_limits as lumen_limits
+    from lumen import limits as lumen_limits
     monkeypatch.setattr(lumen_limits, "MAX_RATE_LIMIT_KEYS", 5)
     lumen_limits.user_rate_limits.clear()
     try:
@@ -5660,7 +5660,7 @@ def test_mg_evict_if_full_bounds_buffers():
 def test_limit_scalars_live_in_owner_module_not_bot():
     # Audit A5-8: scalar copies in bot.X silently diverged from test patches.
     from lumen import commands as lumen_commands
-    from lumen import lumen_limits as lumen_limits
+    from lumen import limits as lumen_limits
     for name in (
         "RATE_LIMIT_MAX_REQUESTS", "RATE_LIMIT_WINDOW_SEC", "MAX_RATE_LIMIT_KEYS",
         "PICK_TTL_SEC", "MAX_PENDING_PICKS",
