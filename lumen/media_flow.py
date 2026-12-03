@@ -191,7 +191,7 @@ async def _resolve_edit_references(
     # Include implicit context only when there are no explicit references: otherwise
     # 'combine these two' would also pull an old picture from history.
     if not collected and _fresh_generation_ref(state, sender_id):
-        from lumen.lumen_message_parse import _find_recent_media_by_category
+        from lumen.message_parse import _find_recent_media_by_category
 
         buckets = state.get("recent_media_ids") if isinstance(state, dict) else None
         if isinstance(buckets, dict):

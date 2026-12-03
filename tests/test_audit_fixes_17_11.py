@@ -1320,7 +1320,7 @@ def test_draw_budget_treats_zero_as_exhausted():
 
 
 def test_history_service_regex_requires_a_closed_marker():
-    import lumen.lumen_message_parse as mp
+    import lumen.message_parse as mp
     content = "[Web search results без скобки и мой текст"
     entry = mp._clean_history_entry({"role": "user", "content": content})
     assert entry is not None and entry["content"] == content
@@ -1682,7 +1682,7 @@ def test_group_memory_prompts_bind_facts_and_lines_to_authors():
 def test_group_wake_word_matrix():
     # Positives: name at the start, delimiter, request after. Negatives: part of a word,
     # mid-sentence, third person, a bare name, a mention, a URL.
-    from lumen.lumen_message_parse import strip_group_wake_word as wake
+    from lumen.message_parse import strip_group_wake_word as wake
     for q in (
         "Люмен, сколько будет 2+2?",
         "люмен: привет",

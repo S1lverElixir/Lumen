@@ -9,7 +9,7 @@ import bot
 from lumen import chat_state as lumen_chat_state
 from lumen import images as lumen_images
 from lumen import message_core as lumen_message_core
-from lumen import lumen_message_parse as lumen_message_parse
+from lumen import message_parse as lumen_message_parse
 from lumen import lumen_quotas as lumen_quotas
 from lumen import lumen_rich as lumen_rich
 import lumen.lumen_transport_calls as ltc

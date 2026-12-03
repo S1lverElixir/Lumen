@@ -2028,7 +2028,7 @@ from lumen.lumen_streaming import (
 
 # Pure parsing functions — in lumen_message_parse.py. clean_mention remains
 # here: it needs BOT_USERNAME from this module.
-from lumen.lumen_message_parse import (
+from lumen.message_parse import (
     DRAW_TRIGGER_PREFIXES,
     strip_group_wake_word,
     TTS_TRIGGER_PREFIXES,
