@@ -1112,7 +1112,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(bot, "_webhook_startup", _never)
-    monkeypatch.setattr(bot, "_flush_dirty_state", _never)
+    monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
     monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
@@ -1165,7 +1165,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(bot, "_webhook_startup", _fail_startup)
-    monkeypatch.setattr(bot, "_flush_dirty_state", _never)
+    monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     drain = AsyncMock()
     close = AsyncMock()
     monkeypatch.setattr(bot, "_drain_inflight_tasks", drain)
@@ -1253,7 +1253,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
         return {server_task}, set()
 
     monkeypatch.setattr(bot, "_webhook_startup", _fail_startup)
-    monkeypatch.setattr(bot, "_flush_dirty_state", _never)
+    monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
     monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
@@ -1319,7 +1319,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
         await asyncio.sleep(3600)
 
     monkeypatch.setattr(bot, "_webhook_startup", _never)
-    monkeypatch.setattr(bot, "_flush_dirty_state", _never)
+    monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
     monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())

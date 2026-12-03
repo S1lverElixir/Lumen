@@ -1405,7 +1405,7 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
             log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
             return False
         _order, generation = _reserve_state_write(chat_id)
-        return await asyncio.to_thread(bot._save_chat_payload, chat_id, payload, generation=generation, order=_order)
+        return await asyncio.to_thread(_save_chat_payload, chat_id, payload, generation=generation, order=_order)
 
 def _save_chat_payload(
     chat_id: int, payload: str, *, generation: int | None = None,
@@ -1451,7 +1451,6 @@ def _save_chat_payload_locked(chat_id: int, payload: str) -> bool:
         return False
 
 async def _delete_chat_storage_limited(chat_id: int) -> bool:
-    import bot
     async with _flush_semaphore():
         # The chat may have been recreated while this deletion waited for a
         # semaphore slot. Never let the stale task supersede that newer state.
@@ -1459,7 +1458,7 @@ async def _delete_chat_storage_limited(chat_id: int) -> bool:
             _cancel_chat_deletion(chat_id)
             return True
         _order, generation = _reserve_state_write(chat_id)
-        return await asyncio.to_thread(bot._delete_chat_storage, chat_id, generation=generation, order=_order)
+        return await asyncio.to_thread(_delete_chat_storage, chat_id, generation=generation, order=_order)
 
 def mark_state_dirty(chat_id: int | None = None) -> None:
     """Marks a chat state as requiring persistence.
@@ -1719,7 +1718,7 @@ def _flush_state_now() -> None:
             log.warning('[state] Shutdown: skip deleting chat %s, snapshot not restored.', cid)
             continue
         try:
-            deleted = bot._delete_chat_storage(cid)
+            deleted = _delete_chat_storage(cid)
         except Exception as exc:
             deleted = False
             log.warning('[state] Deleting chat %s failed: %s', cid, exc)

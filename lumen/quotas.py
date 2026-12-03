@@ -109,7 +109,7 @@ async def _maybe_alert_gemini_exhausted() -> None:
     if now - _last_gemini_exhausted_alert_monotonic < bot.GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC:
         return
     _last_gemini_exhausted_alert_monotonic = now
-    await bot._notify_owner(lumen_chat_state._t(lumen_config.OWNER_ID, "owner_quota_notice"))
+    await lumen_chat_state._notify_owner(lumen_chat_state._t(lumen_config.OWNER_ID, "owner_quota_notice"))
 
 # -1e9, not 0: on a fresh runner monotonic() < 60, and the first daily reset
 # was skipped, and yesterday's used/exhausted survived until the next minute (review 17.11.2026).

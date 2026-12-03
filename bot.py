@@ -1397,6 +1397,7 @@ __all__ = [
     "_mark_new_chat_id",
     "mark_quota_dirty",
     "_flush_dirty_state_once",
+    "_flush_dirty_state",
     "_prune_old_chats",
     "_quota_entry",
     "_stats_entry",
@@ -2403,7 +2404,7 @@ async def main() -> None:
             raise RuntimeError(f"Webhook startup exited with code {exc.code}") from exc
 
     startup_task = asyncio.create_task(_startup_task(), name="webhook_startup")
-    flush_task = asyncio.create_task(_flush_dirty_state(), name="state_flush")
+    flush_task = asyncio.create_task(lumen_chat_state._flush_dirty_state(), name="state_flush")
     media_watchdog = asyncio.create_task(lumen_transport_calls._telegram_media_relay_watchdog(), name="media_relay_watchdog")
     srv_config = uvicorn.Config(
         # log_level=None: uvicorn itself enables uvicorn.access at any level

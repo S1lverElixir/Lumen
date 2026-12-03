@@ -1828,7 +1828,7 @@ def test_trimmed_summary_is_accepted_by_the_next_request(monkeypatch):
 
     monkeypatch.setattr(lumen_chat_state, "_summarize_text", fake_summarize)
     try:
-        asyncio.run(bot._trim_history(state["history"], state))
+        asyncio.run(lumen_chat_state._trim_history(state["history"], state))
         msgs = asyncio.run(bot._build_openai_turn_messages(chat_id, "новый вопрос", "probe/m1"))
         assert "Люди: m1st. Факты: кот рыжий." in msgs[0]["content"]
     finally:

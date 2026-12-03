@@ -171,7 +171,7 @@ def test_flush_skips_deletes_of_frozen_and_failed_state():
         return True
 
     try:
-        with patch("bot._delete_chat_storage", side_effect=fake_delete), \
+        with patch("lumen.chat_state._delete_chat_storage", side_effect=fake_delete), \
              patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
             asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert frozen_chat not in deleted, "снимок не прочитан — удалённую копию не трогаем"
@@ -182,7 +182,7 @@ def test_flush_skips_deletes_of_frozen_and_failed_state():
         lcs._pending_chat_deletions.update({ok_chat, frozen_chat})
         lcs._chat_snapshot_unloaded.clear()
         lcs._state_load_failed = True
-        with patch("bot._delete_chat_storage", side_effect=fake_delete), \
+        with patch("lumen.chat_state._delete_chat_storage", side_effect=fake_delete), \
              patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
             asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert deleted == [], "при сбое загрузки никакие удаления не выполняются"
@@ -566,7 +566,7 @@ def test_shutdown_flush_skips_frozen_chat_deletes():
         deleted.append(cid)
         return True
 
-    with patch("bot._delete_chat_storage", side_effect=fake_delete):
+    with patch("lumen.chat_state._delete_chat_storage", side_effect=fake_delete):
         lcs._flush_state_now()
     assert frozen_chat not in deleted
     assert frozen_chat in lcs._pending_chat_deletions
@@ -783,7 +783,7 @@ def test_shutdown_flush_skips_all_deletes_on_load_failure():
         deleted.append(cid)
         return True
 
-    with patch("bot._delete_chat_storage", side_effect=fake_delete):
+    with patch("lumen.chat_state._delete_chat_storage", side_effect=fake_delete):
         lcs._flush_state_now()
     assert deleted == []
     assert {998393, 998394} <= lcs._pending_chat_deletions
@@ -1770,7 +1770,7 @@ def test_background_lock_timeout_never_answers_busy(monkeypatch):
 
     monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: None)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg)
-    monkeypatch.setattr(bot, "acquire_chat_lock", no_lock)
+    monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", no_lock)
     monkeypatch.setattr(bot, "_chat_lock_background_waiters", {})
     message = SimpleNamespace(chat=SimpleNamespace(id=559), from_user=SimpleNamespace(id=1))
     asyncio.run(mc._run_under_chat_lock(message, lambda: None, background=True))
@@ -1792,7 +1792,7 @@ def test_background_wait_skips_the_people_waiter_cap(monkeypatch):
         ran.append("run")
 
     monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: None)
-    monkeypatch.setattr(bot, "acquire_chat_lock", fake_acquire)
+    monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
     monkeypatch.setattr(bot, "_chat_lock_background_waiters", {})
     bot._chat_lock_waiters[560] = bot._MAX_CHAT_LOCK_WAITERS
     message = SimpleNamespace(chat=SimpleNamespace(id=560), from_user=SimpleNamespace(id=1))

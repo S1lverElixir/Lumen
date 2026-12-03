@@ -820,7 +820,7 @@ def test_tg_call_timeouts_and_disconnects_trip_the_breaker(monkeypatch):
         notified.append(text)
 
     monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", [])
-    monkeypatch.setattr(bot, "_notify_owner", fake_notify)
+    monkeypatch.setattr(lumen_chat_state, "_notify_owner", fake_notify)
     breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=2)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", breaker)
 
@@ -981,7 +981,7 @@ def _r6_breaker(monkeypatch, mode: str) -> tuple[object, list]:
         notified.append(text)
 
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", rot)
-    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
     return breaker, notified
 
 
@@ -2706,7 +2706,7 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
             outer.cancel()
             await asyncio.sleep(3600)
 
-        monkeypatch.setattr(bot, "_flush_dirty_state", hostile_forever)
+        monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", hostile_forever)
         monkeypatch.setattr(bot, "_webhook_startup", hostile_forever)
         await bot.main()
 
@@ -3418,7 +3418,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
     async def no_rotate():
         return False
 
-    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
 
     async def scenario():
@@ -3581,7 +3581,7 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
     async def no_rotate():
         return False
 
-    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
 
     seen = []
@@ -3623,7 +3623,7 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
     async def no_rotate():
         return False
 
-    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
 
     async def one(body):
@@ -3705,7 +3705,7 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
     async def no_rotate():
         return False
 
-    monkeypatch.setattr(bot, "_notify_owner", notify)
+    monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
 
     fragment = fake[3:33]
