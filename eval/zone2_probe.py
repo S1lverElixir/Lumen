@@ -50,7 +50,7 @@ async def main() -> None:
     import bot
     from lumen import lumen_agent as lumen_agent
     from search_trigger_corpus import SHOULD_NOT_SEARCH
-    from lumen_router_config import _MUNITO_ORDER
+    from lumen.lumen_router_config import _MUNITO_ORDER
 
     base = _env("MUNITO_BASE_URL", BASE_DEFAULT).rstrip("/")
     bot.MUNITO_API_KEY = key
@@ -80,7 +80,7 @@ async def main() -> None:
     bot._munito_request = fake_request
     bot._build_openai_turn_messages = fake_build
 
-    from lumen_router_config import agent_max_searches as _prod_max_searches
+    from lumen.lumen_router_config import agent_max_searches as _prod_max_searches
     head = _MUNITO_ORDER[0]
     print(f"голова: {head} · зона 2 · вопросов {len(SHOULD_NOT_SEARCH)}")
     false_searches = []

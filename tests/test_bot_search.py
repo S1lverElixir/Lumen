@@ -24,7 +24,7 @@ _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-fla
 
 
 def _kill_search_quota(monkeypatch):
-    import lumen_router_config
+    from lumen import lumen_router_config as lumen_router_config
     monkeypatch.setattr(
         lumen_router_config,
         "_is_quota_exhausted",

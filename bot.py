@@ -1487,7 +1487,7 @@ from lumen.lumen_media_flow import (
 # model list
 #
 # Model configuration and routing live in lumen_router_config.py (imported where the former GEMINI_MODELS was; only names actually used).
-from lumen_router_config import (
+from lumen.lumen_router_config import (
     DEFAULT_GEMINI_MODEL,
     _check_unconfirmed_model_quotas,
     _MUNITO_ORDER,

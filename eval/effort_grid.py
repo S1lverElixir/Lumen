@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-from lumen_router_config import pick_reasoning_effort  # noqa: E402
+from lumen.lumen_router_config import pick_reasoning_effort  # noqa: E402
 
 # (wording, expected level,=is_heavy,=needs_freshness)
 CASES: list[tuple[str, str, bool, bool]] = [
