@@ -5,6 +5,7 @@ import time
 from types import SimpleNamespace
 
 from lumen import memory as lumen_memory
+from lumen import chat_state as lumen_chat_state
 
 
 def _state(**extra):
@@ -150,7 +151,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
         for i in range(6)
     ]
     chat_id = 999771
-    bot.chat_state[chat_id] = {"history": history}
+    lumen_chat_state.chat_state[chat_id] = {"history": history}
 
     async def fake_fetch(file_id, mime):
         return b"img", mime
@@ -174,7 +175,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
         assert images(plain) == lumen_memory.PHOTO_CONTEXT_MAX
         assert images(off) == 0
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_recent_media_zero_limit_returns_nothing():

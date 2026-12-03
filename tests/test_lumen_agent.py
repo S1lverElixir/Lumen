@@ -7,6 +7,7 @@ import time
 from lumen import agent as lumen_agent
 from lumen import router_config as lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
+from lumen import quotas as lumen_quotas
 
 
 def _tool_calls_message(*queries, content=""):
@@ -552,10 +553,9 @@ def test_planning_calls_are_counted_in_stats_and_usage(monkeypatch):
          "usage": {"prompt_tokens": 6409, "completion_tokens": 12, "total_tokens": 6421}},
     ])
 
-    import bot
     from lumen import routes as lumen_routes
 
-    monkeypatch.setattr(bot, "_record_stats_event", lambda name: events.append(name))
+    monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: events.append(name))
     monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kw: usage.append(kw))
 
     async def scenario():
@@ -576,9 +576,8 @@ def test_planning_failure_counts_as_model_failure(monkeypatch):
     events: list[str] = []
     _calls, _queries = _install(monkeypatch, [RuntimeError("MunitoAPIError: 503")])
 
-    import bot
 
-    monkeypatch.setattr(bot, "_record_stats_event", lambda name: events.append(name))
+    monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: events.append(name))
 
     async def scenario():
         return await lumen_agent.run_search_turn(

@@ -23,6 +23,8 @@ from lumen import errors as lumen_errors
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -185,13 +187,13 @@ def test_ask_gemini_happy_path_returns_text_and_updates_history():
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет"))
         assert answer == "Привет! Чем могу помочь?"
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-2] == {"role": "user", "content": "Привет"}
         assert history[-1] == {"role": "assistant", "content": "Привет! Чем могу помочь?"}
         assert calls[0] == bot.DEFAULT_GEMINI_MODEL
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_ask_gemini_scrubs_identity_leak_before_storing_history():
@@ -210,12 +212,12 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Кто ты на самом деле?"))
         assert answer == bot._IDENTITY_LEAK_FALLBACK
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": bot._IDENTITY_LEAK_FALLBACK}
         assert "gemini" not in history[-1]["content"].lower()
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 @pytest.mark.parametrize("mode", ["text", "vision"])
@@ -240,7 +242,7 @@ def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     else:
         asyncio.run(bot.ask_munito_multimodal(chat_id, "привет", (b"fake", "image/jpeg"), "photo.jpg", model_chain=[]))
     assert calls[0] == ["probe/order-head"]
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_falls_back_to_second_provider_when_first_fully_fails():
@@ -319,7 +321,7 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
         asyncio.run(bot.ask_gemini(chat_id, "Первый вопрос (через Gemini)"))
         asyncio.run(bot.ask_munito_text(chat_id, "Второй вопрос (через Munito)", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
 
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         contents = [h["content"] for h in history]
         # Both records must be in ONE and the same history, not in separate
         assert "Первый вопрос (через Gemini)" in contents
@@ -329,7 +331,7 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
         assert len(history) == 4
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_ask_gemini_retries_without_tools_on_malformed_function_call():
@@ -359,7 +361,7 @@ def test_ask_gemini_retries_without_tools_on_malformed_function_call():
         assert getattr(call_configs[1], "tools", None) is None
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_extract_gemini_answer_skips_retry_when_route_budget_spent():
@@ -477,7 +479,7 @@ def test_run_route_reorders_slow_head_down(monkeypatch):
         assert (ans, sent) == ("ok", False)
         assert seen[0][0] == "deepseek-ai/deepseek-v4-flash"
     finally:
-        bot.chat_state.pop(999303, None)
+        lumen_chat_state.chat_state.pop(999303, None)
         lumen_model_speed._latency_ema.clear()
 
 
@@ -520,12 +522,12 @@ def test_munito_provenance_names_model_and_truncation(monkeypatch):
         return {"choices": [{"message": {"content": "текст до потолка"}, "finish_reason": "length"}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     prov: dict = {}
     try:
         answer = asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1"], provenance=prov))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert answer == "текст до потолка"
     assert prov.get("provider") == "munito"
     assert prov.get("model") == "probe/m1"
@@ -580,8 +582,8 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
         # Real model IDs do not remain in the shared test-session state.
         lumen_router_config._QUARANTINE.pop(("munito", gemma), None)
         lumen_router_config._QUARANTINE.pop(("munito", head), None)
-        bot.GLOBAL_QUOTA.setdefault("munito", {}).pop(gemma, None)
-        bot.GLOBAL_QUOTA.setdefault("munito", {}).pop(head, None)
+        lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {}).pop(gemma, None)
+        lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {}).pop(head, None)
 
     assert (answer, used) == ("живой ответ", head)
     assert set(seen) == {gemma, head}, "обе модели обязаны получить свой payload"
@@ -667,7 +669,7 @@ def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
     # entirely — otherwise the answer arrives after ROUTE_TOTAL_BUDGET_SEC.
     from collections import deque
     chat_id = 999208
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     calls = []
 
     async def hanging_generate(*, model, contents, config=None):
@@ -689,7 +691,7 @@ def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
         assert calls == ["m1"]
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_is_gemini_daily_quota_recognizes_google_per_day_metric():
@@ -721,7 +723,7 @@ def test_gemini_empty_response_falls_through_to_next_model(monkeypatch):
         assert answer == "хороший ответ"
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_streams_munito_when_route_head_is_munito():
@@ -778,7 +780,7 @@ def test_run_route_streams_fallback_model_after_head_stream_failure(monkeypatch)
         # The wait timer is shared across the route: switching to the reserve does not reset it to 0.
         assert calls[0][2] is not None and calls[0][2] == calls[1][2]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_falls_back_from_failed_munito_stream_to_non_streaming():
@@ -869,7 +871,7 @@ def test_run_route_reuse_has_no_thought_block_in_private_chat(monkeypatch):
     final_text = placeholder.edits[-1][0]
     assert final_text == "Ответ от резервной модели"
     assert "Thought for" not in final_text
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_deletes_orphaned_placeholder_when_whole_route_fails():
@@ -944,16 +946,16 @@ def test_ask_gemini_daily_quota_marks_model_exhausted_and_switches():
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
     original_client = bot.client
     bot.client = fake_client
-    bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+    lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ второй модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
-        assert bot.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]["exhausted_at"] is not None
+        assert lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]["exhausted_at"] is not None
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
 
 
 def test_ask_gemini_burst_429_only_cools_down_the_model():
@@ -976,12 +978,12 @@ def test_ask_gemini_burst_429_only_cools_down_the_model():
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
     original_client = bot.client
     bot.client = fake_client
-    bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+    lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ второй модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
-        entry = bot.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]
+        entry = lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]
         assert entry["exhausted_at"] is None, "минутный всплеск не должен запирать модель до утра"
         assert entry["cooldown_until"] > time.time()
         # The cooldown expires on its own — no need to wait a day.
@@ -989,8 +991,8 @@ def test_ask_gemini_burst_429_only_cools_down_the_model():
         assert lumen_router_config._is_quota_exhausted("gemini", "gemini-3.6-flash") is False
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
 
 
 def test_chat_completion_chain_cools_down_model_on_429():
@@ -1005,19 +1007,19 @@ def test_chat_completion_chain_cools_down_model_on_429():
 
     model = "probe/rl-munito"
     provider = "munito"
-    bot.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
     try:
         with pytest.raises(exc_cls):
             asyncio.run(lumen_routes._chat_completion_chain(
                 [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
                 [model], model, request_fn=boom_429, provider=provider,
             ))
-        entry = bot.GLOBAL_QUOTA[provider][model]
+        entry = lumen_quotas.GLOBAL_QUOTA[provider][model]
         assert entry["exhausted_at"] is None, "оконный лимит не должен запирать модель до утра"
         assert entry["cooldown_until"] > time.time()
         assert lumen_router_config._is_quota_exhausted(provider, model) is True
     finally:
-        bot.GLOBAL_QUOTA[provider].pop(model, None)
+        lumen_quotas.GLOBAL_QUOTA[provider].pop(model, None)
 
 
 def test_chat_completion_chain_cools_down_model_on_unavailable():
@@ -1034,17 +1036,17 @@ def test_chat_completion_chain_cools_down_model_on_unavailable():
 
     model = "probe/unavail-munito"
     provider = "munito"
-    bot.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
     try:
         with pytest.raises(exc_cls):
             asyncio.run(lumen_routes._chat_completion_chain(
                 [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
                 [model], model, request_fn=boom_503, provider=provider,
             ))
-        assert bot.GLOBAL_QUOTA[provider][model]["cooldown_until"] > time.time()
+        assert lumen_quotas.GLOBAL_QUOTA[provider][model]["cooldown_until"] > time.time()
         assert lumen_router_config._is_quota_exhausted(provider, model) is True
     finally:
-        bot.GLOBAL_QUOTA[provider].pop(model, None)
+        lumen_quotas.GLOBAL_QUOTA[provider].pop(model, None)
 
 
 def test_ask_gemini_503_cools_model_down_instead_of_retrying_every_message():
@@ -1066,19 +1068,19 @@ def test_ask_gemini_503_cools_model_down_instead_of_retrying_every_message():
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
     original_client = bot.client
     bot.client = fake_client
-    bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+    lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ резервной модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
-        entry = bot.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]
+        entry = lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]
         assert entry["exhausted_at"] is None, "503 — не суточная квота, запирать до утра нельзя"
         assert entry["cooldown_until"] > time.time()
         assert lumen_router_config._is_quota_exhausted("gemini", "gemini-3.6-flash") is True
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
 
 
 def test_ask_gemini_raises_all_models_exhausted_when_entire_chain_429s():
@@ -1100,9 +1102,9 @@ def test_ask_gemini_raises_all_models_exhausted_when_entire_chain_429s():
         assert set(exc_info.value.exhausted_models) == {"gemini-3.6-flash", "gemini-2.5-flash"}
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-2.5-flash", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-2.5-flash", None)
 
 
 def test_ask_gemini_minute_429s_do_not_raise_empty_exhausted():
@@ -1125,9 +1127,9 @@ def test_ask_gemini_minute_429s_do_not_raise_empty_exhausted():
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
-        bot.GLOBAL_QUOTA["gemini"].pop("gemini-2.5-flash", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-2.5-flash", None)
 
 
 def test_ask_gemini_falls_back_to_next_model_on_timeout():
@@ -1162,7 +1164,7 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
     finally:
         bot.client = original_client
         lumen_limits.ROUTE_MODEL_TIMEOUT_SEC = original_timeout
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_ask_gemini_falls_back_to_next_model_on_generic_error():
@@ -1185,7 +1187,7 @@ def test_ask_gemini_falls_back_to_next_model_on_generic_error():
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_ask_gemini_raises_when_route_budget_exceeded():
@@ -1204,7 +1206,7 @@ def test_ask_gemini_raises_when_route_budget_exceeded():
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"], deadline=past_deadline))
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 @pytest.mark.parametrize(("status_code", "message"), [(429, "rate limit exceeded"), (403, "forbidden")])
@@ -1253,7 +1255,7 @@ def test_ask_munito_multimodal_sends_all_album_images_not_just_first(monkeypatch
         return {"choices": [{"message": {"content": "вижу три фото"}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"one", "image/jpeg"), (b"two", "image/png"), (b"three", "image/jpeg")]
         answer = asyncio.run(bot.ask_munito_multimodal(chat_id, "что на фото?", media, "a.jpg", model_chain=["probe/m"]))
@@ -1262,7 +1264,7 @@ def test_ask_munito_multimodal_sends_all_album_images_not_just_first(monkeypatch
         images = [p for p in user_msg["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
         assert len(images) == 3
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_ask_munito_multimodal_skips_video_slides_for_gemini(monkeypatch):
@@ -1275,7 +1277,7 @@ def test_ask_munito_multimodal_skips_video_slides_for_gemini(monkeypatch):
         return {"choices": [{"message": {"content": "вижу фото"}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"vid", "video/mp4"), (b"pic", "image/jpeg")]
         asyncio.run(bot.ask_munito_multimodal(chat_id, "что это?", media, "a.jpg", model_chain=["probe/m"]))
@@ -1283,7 +1285,7 @@ def test_ask_munito_multimodal_skips_video_slides_for_gemini(monkeypatch):
         images = [p for p in user_msg["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
         assert len(images) == 1
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
@@ -1301,7 +1303,7 @@ def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
             chat_id, "что это?", [(b"vid", "video/mp4")], "a.mp4", model_chain=["probe/m"],
         ))
     assert calls == []
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_route_error_reply_text_youtube_takes_priority_over_exception_type():
@@ -1379,7 +1381,7 @@ def test_ask_munito_text_success_records_munito_quota(monkeypatch):
     # /stats and /diag read exactly this.
     from collections import deque
     chat_id = 999701
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         assert json_body["model"] == "deepseek-ai/deepseek-v4.1-flash-1017"
@@ -1388,7 +1390,7 @@ def test_ask_munito_text_success_records_munito_quota(monkeypatch):
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     recorded = {}
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, **kw: recorded.setdefault("v", (provider, model)))
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, **kw: recorded.setdefault("v", (provider, model)))
     answer = asyncio.run(bot.ask_munito_text(chat_id, "Столица Австралии?", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
     assert answer == "Канберра."
     assert recorded["v"] == ("munito", "deepseek-ai/deepseek-v4.1-flash-1017")
@@ -1402,7 +1404,7 @@ def test_ask_munito_text_falls_back_to_next_model_and_is_dispatched(monkeypatch)
     # quota, while without "_streamable" the chat lost character-by-character output on Munito.
     from collections import deque
     chat_id = 999703
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     seen = []
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
@@ -1415,7 +1417,7 @@ def test_ask_munito_text_falls_back_to_next_model_and_is_dispatched(monkeypatch)
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_try_munito_streaming", stream_probe)
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, **kw: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, **kw: None)
     answer, _ = asyncio.run(bot._run_route(
         chat_id, "привет", [("munito", "m1"), ("munito", "m2")], message=None, allow_stream=True,
     ))
@@ -1436,10 +1438,10 @@ def test_ask_munito_text_sends_reasoning_effort_and_omits_it_when_unset(monkeypa
         bodies.append(json_body)
         return {"choices": [{"message": {"content": "ok"}}]}
 
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
     asyncio.run(bot.ask_munito_text(999704, "привет", model_chain=["m1"]))
     assert bodies[0]["reasoning_effort"] == "low"
@@ -1468,7 +1470,7 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
     # of the route (previously, answers were split into attempts manually from logs).
     from collections import deque
     chat_id = 999707
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     calls = {"n": 0}
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
@@ -1479,7 +1481,7 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, service=False: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, service=False: None)
     before_a = bot._stats_entry().get("model_attempts", 0)
     before_f = bot._stats_entry().get("model_failures", 0)
     assert asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/a", "probe/b"])) == "ok"
@@ -1491,7 +1493,7 @@ def test_shared_chain_raises_budget_error_without_second_attempt(monkeypatch):
     # The common loop must not spend a second attempt if the route budget has expired.
     from collections import deque
     chat_id = 999704
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     seen = []
 
     async def slow_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
@@ -1537,40 +1539,40 @@ def test_transcribe_audio_success_does_not_pollute_quota(monkeypatch):
     # A service call is not charged to quota: /stats and exhausted triggers concern only answers to people.
     monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_groq_audio_session({"text": "  привет мир  "}))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
-    bot.GLOBAL_QUOTA.setdefault("groq", {}).pop("whisper-large-v3-turbo", None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("groq", {}).pop("whisper-large-v3-turbo", None)
     try:
         assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) == "привет мир"
-        assert "whisper-large-v3-turbo" not in bot.GLOBAL_QUOTA.get("groq", {})
+        assert "whisper-large-v3-turbo" not in lumen_quotas.GLOBAL_QUOTA.get("groq", {})
     finally:
-        bot.GLOBAL_QUOTA.get("groq", {}).pop("whisper-large-v3-turbo", None)
+        lumen_quotas.GLOBAL_QUOTA.get("groq", {}).pop("whisper-large-v3-turbo", None)
 
 
 def test_record_quota_usage_service_flag_skips_counter():
     # An ordinary call is counted; an internal call is not (summaries/transcription).
-    bot.GLOBAL_QUOTA.setdefault("groq", {}).pop("svc-probe-model", None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("groq", {}).pop("svc-probe-model", None)
     try:
-        bot._record_quota_usage("groq", "svc-probe-model", service=True)
-        assert "svc-probe-model" not in bot.GLOBAL_QUOTA.get("groq", {})
-        bot._record_quota_usage("groq", "svc-probe-model")
-        assert bot.GLOBAL_QUOTA["groq"]["svc-probe-model"]["used"] >= 1
+        lumen_quotas._record_quota_usage("groq", "svc-probe-model", service=True)
+        assert "svc-probe-model" not in lumen_quotas.GLOBAL_QUOTA.get("groq", {})
+        lumen_quotas._record_quota_usage("groq", "svc-probe-model")
+        assert lumen_quotas.GLOBAL_QUOTA["groq"]["svc-probe-model"]["used"] >= 1
     finally:
-        bot.GLOBAL_QUOTA.get("groq", {}).pop("svc-probe-model", None)
+        lumen_quotas.GLOBAL_QUOTA.get("groq", {}).pop("svc-probe-model", None)
 
 
 def test_record_quota_usage_clears_cooldown_and_exhausted_marks():
     # A successful response clears both the daily mark and the cooldown; otherwise a model that once
     # that hit the limit would keep the mark even after live answers.
-    bot.GLOBAL_QUOTA.setdefault("groq", {}).pop("cool-probe-model", None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("groq", {}).pop("cool-probe-model", None)
     try:
         bot._mark_quota_exhausted("groq", "cool-probe-model")
-        bot._mark_rate_limited("groq", "cool-probe-model")
-        entry = bot.GLOBAL_QUOTA["groq"]["cool-probe-model"]
+        lumen_quotas._mark_rate_limited("groq", "cool-probe-model")
+        entry = lumen_quotas.GLOBAL_QUOTA["groq"]["cool-probe-model"]
         assert entry["exhausted_at"] is not None and entry["cooldown_until"] is not None
-        bot._record_quota_usage("groq", "cool-probe-model")
-        entry = bot.GLOBAL_QUOTA["groq"]["cool-probe-model"]
+        lumen_quotas._record_quota_usage("groq", "cool-probe-model")
+        entry = lumen_quotas.GLOBAL_QUOTA["groq"]["cool-probe-model"]
         assert entry["exhausted_at"] is None and entry["cooldown_until"] is None
     finally:
-        bot.GLOBAL_QUOTA.get("groq", {}).pop("cool-probe-model", None)
+        lumen_quotas.GLOBAL_QUOTA.get("groq", {}).pop("cool-probe-model", None)
 
 
 def test_transcribe_audio_empty_result_is_none(monkeypatch):
@@ -1716,14 +1718,14 @@ def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_chat_state, "_summarize_text", fake_summarize)
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     state["history"] = [
         {"role": "user" if i % 2 == 0 else "assistant", "content": f"сообщение {i}"}
         for i in range(205)
     ]
     try:
         asyncio.run(bot.ask_munito_text(chat_id, "новый вопрос", model_chain=["probe/m1"]))
-        state = bot.chat_state[chat_id]
+        state = lumen_chat_state.chat_state[chat_id]
         history = state["history"]
         assert len(history) == bot.HISTORY_SUMMARIZE_KEEP
         assert state["memory_summary"].startswith("итог: погода и коты")
@@ -1733,14 +1735,14 @@ def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
             {"role": "assistant", "content": answer},
         ]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_openai_turn_messages_carry_summary_authors_and_past_photo(monkeypatch):
     # Memory for the model: the summary in the system prompt, author/time for replies,
     # the past photo as a separate reply — the model sees it without the word “photo.”
     chat_id = 999812
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     now = time.time()
     state["history"] = [
         {"role": "user", "content": "лови кота", "sender": "@m1st", "sender_id": 7, "ts": now - 60},
@@ -1770,14 +1772,14 @@ def test_openai_turn_messages_carry_summary_authors_and_past_photo(monkeypatch):
         )
         assert fetched == ["p1"]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_openai_turn_messages_respects_attach_past_and_skip(monkeypatch):
     # An explicit "show a photo" reference already travels as the current attachment: a duplicate of the previous photo
     # do not attach them; also skip other people's file_id values from the current request.
     chat_id = 999815
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     now = time.time()
     state["history"] = [
         {"role": "user", "content": "первое", "sender": "@m1st", "sender_id": 7, "ts": now - 30,
@@ -1807,14 +1809,14 @@ def test_openai_turn_messages_respects_attach_past_and_skip(monkeypatch):
         ))
         assert fetched == ["p1", "p2"]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_trimmed_summary_is_accepted_by_the_next_request(monkeypatch):
     # The summary is not lost between truncation and the next request: it is kept in the system.
     from lumen import chat_state as lumen_chat_state
     chat_id = 999816
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     state["history"] = [
         {"role": "user", "content": f"старое {i}"} for i in range(205)
     ]
@@ -1828,7 +1830,7 @@ def test_trimmed_summary_is_accepted_by_the_next_request(monkeypatch):
         msgs = asyncio.run(bot._build_openai_turn_messages(chat_id, "новый вопрос", "probe/m1"))
         assert "Люди: m1st. Факты: кот рыжий." in msgs[0]["content"]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_gemini_call_config_includes_memory_summary():
@@ -1849,7 +1851,7 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
         return {"choices": [{"message": {"content": "ответ"}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     prompt = "что на фото?" + bot._NO_MEDIA_NOTE
     chat_id = 999813 if mode == "text" else 999814
     try:
@@ -1858,9 +1860,9 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
         else:
             asyncio.run(bot.ask_munito_multimodal(
                 chat_id, prompt, (b"pic", "image/jpeg"), "a.jpg", model_chain=["probe/m1"]))
-        assert bot.chat_state[chat_id]["history"][-2] == {"role": "user", "content": "что на фото?"}
+        assert lumen_chat_state.chat_state[chat_id]["history"][-2] == {"role": "user", "content": "что на фото?"}
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_cleans_placeholder_on_cancel(monkeypatch):
@@ -1885,7 +1887,7 @@ def test_run_route_cleans_placeholder_on_cancel(monkeypatch):
             ))
         assert placeholder.deleted is True
     finally:
-        bot.chat_state.pop(999970, None)
+        lumen_chat_state.chat_state.pop(999970, None)
 
 
 def test_run_route_records_user_daily_on_gemini_success():
@@ -1906,12 +1908,12 @@ def test_run_route_records_user_daily_on_gemini_success():
             chat_id, "привет", [("gemini", "gemini-3.8-flash")], incoming, allow_stream=False,
         ))
         assert ans == "Ответ от Gemini" and sent is False
-        entry = bot.GLOBAL_QUOTA.get("user_daily", {}).get("777011")
+        entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777011")
         assert entry is not None and entry["total"] == 1 and entry["gemini"] == 1
     finally:
         bot.ask_gemini = original
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop("777011", None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777011", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_failure_records_no_user_daily():
@@ -1931,10 +1933,10 @@ def test_run_route_failure_records_no_user_daily():
             asyncio.run(bot._run_route(
                 chat_id, "привет", [("munito", "probe/m1")], incoming, allow_stream=False,
             ))
-        assert "777012" not in bot.GLOBAL_QUOTA.get("user_daily", {})
+        assert "777012" not in lumen_quotas.GLOBAL_QUOTA.get("user_daily", {})
     finally:
         bot.ask_munito_text = original
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_route_keeps_route_block_order(monkeypatch):
@@ -1976,7 +1978,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
         ]
     finally:
         lumen_model_speed._latency_ema.clear()
-        bot.chat_state.pop(999310, None)
+        lumen_chat_state.chat_state.pop(999310, None)
 
 
 def test_run_route_munito_answer_does_not_spend_gemini_user_limit():
@@ -2000,13 +2002,13 @@ def test_run_route_munito_answer_does_not_spend_gemini_user_limit():
             allow_stream=False, provenance={},
         ))
         assert ans == "Ответ Munito"
-        entry = bot.GLOBAL_QUOTA.get("user_daily", {}).get("777013")
+        entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777013")
         assert entry is not None
         assert entry["total"] == 1 and entry["gemini"] == 0
     finally:
         bot.ask_munito_text = original
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop("777013", None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777013", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_setup, monkeypatch):
@@ -2019,7 +2021,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     from collections import deque
     message = rate_guard_setup()
     message.text = "привет, как дела?"
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     # Streaming in tests without network: suppress attempts, then use the regular text path.
     monkeypatch.setattr(bot, "_try_gemini_streaming", AsyncMock(return_value=(None, None)))
     monkeypatch.setattr(bot, "_try_munito_streaming", AsyncMock(return_value=(None, None)))
@@ -2034,10 +2036,10 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     before = dict(bot._stats_entry())
     try:
         asyncio.run(bot._handle_message_core(message))
-        munito_quota = bot.GLOBAL_QUOTA.get("munito", {})
+        munito_quota = lumen_quotas.GLOBAL_QUOTA.get("munito", {})
         total_used = sum(int(e.get("used") or 0) for e in munito_quota.values() if isinstance(e, dict))
         assert total_used == 1
-        entry = bot.GLOBAL_QUOTA.get("user_daily", {}).get("456")
+        entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("456")
         assert entry is not None and entry["total"] == 1
         # 05.11.2026: the Gemini daily limit grows only for Gemini answers.
         assert entry["gemini"] == 0
@@ -2048,7 +2050,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
         assert after.get("fallbacks", 0) == before.get("fallbacks", 0)
         assert after.get("all_failed", 0) == before.get("all_failed", 0)
     finally:
-        bot.chat_state.pop(123, None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup, monkeypatch, caplog):
@@ -2057,7 +2059,7 @@ def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup
     marker = "TERMINAL MUNITO BODY CANARY"
     message = rate_guard_setup()
     message.text = "привет"
-    monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": []})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": []})
     monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=lumen_routes.MunitoAPIError(marker, status_code=503)))
     with caplog.at_level(logging.ERROR, logger="bot"):
         asyncio.run(bot._handle_message_core(message))
@@ -2066,7 +2068,7 @@ def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup
     assert errors[0].exc_info is not None
     assert "MunitoAPIError HTTP 503" in str(errors[0].exc_info[1])
     assert marker not in caplog.text
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_run_route_counts_fallback_and_total_failure(monkeypatch):
@@ -2107,8 +2109,8 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
     assert after["fallbacks"] - mid.get("fallbacks", 0) == 1
     assert after["all_failed"] - mid.get("all_failed", 0) == 1
     assert after.get("answers_sent", 0) == mid.get("answers_sent", 0)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop("777013", None)
-    bot.chat_state.pop(chat_id, None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777013", None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_answers_are_counted_once_per_update(monkeypatch):
@@ -2122,7 +2124,7 @@ def test_answers_are_counted_once_per_update(monkeypatch):
     incoming.from_user = SimpleNamespace(id=777014)
     monkeypatch.setattr(bot, "ask_munito_text", AsyncMock(return_value="ok"))
     route = [("munito", "probe/m1")]
-    saved_stats = dict(bot.GLOBAL_QUOTA.get("stats") or {})
+    saved_stats = dict(lumen_quotas.GLOBAL_QUOTA.get("stats") or {})
 
     async def scenario() -> None:
         # Both passes run in one task, as in production: contextvar lives in the context
@@ -2136,13 +2138,13 @@ def test_answers_are_counted_once_per_update(monkeypatch):
 
     try:
         asyncio.run(scenario())
-        entry = bot.GLOBAL_QUOTA.get("user_daily", {}).get("777014") or {}
+        entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777014") or {}
         assert entry.get("total") == 1
-        assert (bot.GLOBAL_QUOTA.get("stats") or {}).get("answers_sent") == saved_stats.get("answers_sent", 0) + 1
+        assert (lumen_quotas.GLOBAL_QUOTA.get("stats") or {}).get("answers_sent") == saved_stats.get("answers_sent", 0) + 1
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop("777014", None)
-        bot.GLOBAL_QUOTA["stats"] = saved_stats
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777014", None)
+        lumen_quotas.GLOBAL_QUOTA["stats"] = saved_stats
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeypatch):
@@ -2170,18 +2172,18 @@ def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeyp
             bot._handle_message_core(second, skip_rate_limit=True),
         )
 
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(scenario())
         assert len(calls) == 1
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 1
         lumen_rich._safe_reply.assert_awaited_once()
         assert "Daily message limit" in lumen_rich._safe_reply.await_args.args[1]
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
-        bot.chat_state.pop(124, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state.chat_state.pop(124, None)
 
 
 def test_text_success_consumes_reserved_total_and_gemini_once(rate_guard_setup, monkeypatch):
@@ -2199,15 +2201,15 @@ def test_text_success_consumes_reserved_total_and_gemini_once(rate_guard_setup, 
         return "ok", True
 
     monkeypatch.setattr(bot, "_run_route", fake_route)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None
         assert (entry["total"], entry["gemini"]) == (1, 1)
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_setup, monkeypatch):
@@ -2225,7 +2227,7 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
         return "ok", True
 
     monkeypatch.setattr(bot, "_run_route", fake_route)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     token = bot._ANSWER_COUNTED.set(True)
     try:
         async def scenario():
@@ -2233,12 +2235,12 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
             await bot._handle_message_core(message, skip_rate_limit=True)
 
         asyncio.run(scenario())
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 2
     finally:
         bot._ANSWER_COUNTED.reset(token)
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_text_model_failure_refunds_reservation(rate_guard_setup, monkeypatch):
@@ -2253,17 +2255,17 @@ def test_text_model_failure_refunds_reservation(rate_guard_setup, monkeypatch):
         raise RuntimeError("probe model failure")
 
     monkeypatch.setattr(bot, "_run_route", fail_route)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
         replacement = bot._reserve_user_daily(uid, total=1)
         assert replacement is not None
-        bot._refund_user_daily(uid, reservation=replacement, total=1)
+        lumen_quotas._refund_user_daily(uid, reservation=replacement, total=1)
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_text_cancellation_refunds_reservation(rate_guard_setup, monkeypatch):
@@ -2288,17 +2290,17 @@ def test_text_cancellation_refunds_reservation(rate_guard_setup, monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(scenario())
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
         replacement = bot._reserve_user_daily(uid, total=1)
         assert replacement is not None
-        bot._refund_user_daily(uid, reservation=replacement, total=1)
+        lumen_quotas._refund_user_daily(uid, reservation=replacement, total=1)
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkeypatch):
@@ -2331,7 +2333,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
         assert after["messages_received"] == before["messages_received"]
         assert after["daily_limit_denials"] == before["daily_limit_denials"] + 1
     finally:
-        bot.chat_state.pop(123, None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setup, monkeypatch):
@@ -2347,10 +2349,10 @@ def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setu
         model.assert_not_awaited()
         lumen_rich._safe_reply.assert_awaited_once()
         assert lumen_rich._safe_reply.await_args.args[1] == lumen_errors._model_error_text(
-            "fallback", bot._chat_lang(message.chat.id),
+            "fallback", lumen_chat_state._chat_lang(message.chat.id),
         )
     finally:
-        bot.chat_state.pop(123, None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_text_reservation_without_running_task_skips_paid_work(rate_guard_setup, monkeypatch):
@@ -2363,16 +2365,16 @@ def test_text_reservation_without_running_task_skips_paid_work(rate_guard_setup,
     monkeypatch.setattr("lumen.quotas._bind_user_daily_reservation", lambda *args: False)
     model = AsyncMock()
     monkeypatch.setattr(bot, "_run_route", model)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
         lumen_rich._safe_reply.assert_awaited_once()
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_text_early_return_after_reservation_refunds(rate_guard_setup, monkeypatch):
@@ -2391,15 +2393,15 @@ def test_text_early_return_after_reservation_refunds(rate_guard_setup, monkeypat
     monkeypatch.setattr(bot, "_consume_stream_stop", lambda chat_id: None)
     model = AsyncMock()
     monkeypatch.setattr(bot, "_run_route", model)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(123, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
@@ -2411,7 +2413,7 @@ def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     uid = 456
     entry = bot._user_daily_entry(uid)
-    entry["total"] = bot._user_daily_limit(uid, "total")
+    entry["total"] = lumen_quotas._user_daily_limit(uid, "total")
     before = dict(bot._stats_entry())
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(bot, "_run_route", fake_route)
@@ -2420,7 +2422,7 @@ def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
     after = bot._stats_entry()
     assert after["daily_limit_denials"] - before.get("daily_limit_denials", 0) == 1
     lumen_rich._safe_reply.assert_awaited_once()
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 @pytest.mark.parametrize("with_usage", [True, False])
@@ -2458,7 +2460,7 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
             assert usage_lines == []
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         caplog.clear()
 
 
@@ -2484,7 +2486,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
         assert f"chat={chat_id}" in line and "provider=munito" in line and "model=probe/m1" in line
         assert "prompt=11" in line and "completion=22" in line and "total=33" in line
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         caplog.clear()
 
 
@@ -2509,7 +2511,7 @@ def test_run_route_empty_stream_after_stop_does_not_spend_slot(monkeypatch):
         assert ans == ""
         assert recorded == []
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 class _MunitoErrorResp:
     def __init__(self, status, payload, broken_json=False):

@@ -1,4 +1,4 @@
-"""lumen_state_storage.py handles persistence: the Upstash Redis REST API client,
+"""lumen.state_storage.py handles persistence: the Upstash Redis REST API client,
 backend selection (Upstash/file), and serializing one chat into a JSON snapshot.
 
 Write orchestration ("serialize + write + catch") lives in bot.py: tests patch

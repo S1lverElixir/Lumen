@@ -92,6 +92,8 @@ from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 log = logging.getLogger("bot")
 
@@ -519,7 +521,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         t_text = main_msg.text or main_msg.caption or ""
         # Files 2..10 of a passive album also enter the general log: otherwise
         # "what is in the second photo" will not find them (order matches the album).
-        _passive_state = bot.get_state(main_msg.chat.id)
+        _passive_state = lumen_chat_state.get_state(main_msg.chat.id)
         await bot._record_passive_group_context(
             main_msg, _passive_state, t_text,
             extra_sources=[_msg_media_source(m) for m in messages[1:]],
@@ -532,8 +534,8 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         return
     # Daily limits — before downloading extras: a global-quota rejection still
     # downloaded nine files (audit 26.10.2026).
-    uid = bot._user_key_for_message(main_msg)
-    entry = bot._user_daily_peek(uid)
+    uid = lumen_quotas._user_key_for_message(main_msg)
+    entry = lumen_quotas._user_daily_peek(uid)
     if await _refuse_daily_total(main_msg, uid, entry):
         return
     # A video slide makes the entire album Gemini-only: without this check, extras
@@ -541,7 +543,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     if any(_direct_attachment_needs_gemini(m) for m in messages) and await _refuse_daily_gemini(main_msg, uid, entry):
         return
     extra_media: list[tuple[bytes, str]] = []
-    album_state = bot.get_state(main_msg.chat.id)
+    album_state = lumen_chat_state.get_state(main_msg.chat.id)
     album_user_id = main_msg.from_user.id if main_msg.from_user else None
     targets = _album_extra_sources(messages, main_msg)
     # Download in parallel rather than sequentially; otherwise a 9-photo album could wait ~10-20 s for consecutive downloads.
@@ -679,7 +681,7 @@ async def _record_passive_group_context(
     bot._save_media_to_history(_msg_media_source(message), state, _uid)
     for source in extra_sources or []:
         bot._save_media_to_history(source, state, _uid)
-    bot.mark_state_dirty(message.chat.id)
+    lumen_chat_state.mark_state_dirty(message.chat.id)
 
 
 # How much reply text to carry to the model: enough for a quote without bloating the chat.
@@ -957,16 +959,16 @@ async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | N
         return False
     hours, mins = bot._user_daily_reset_in()
     # Daily /stats counter: a limit refusal means there will be no model response.
-    bot._record_stats_event("daily_limit_denials")
+    lumen_quotas._record_stats_event("daily_limit_denials")
     # The refusal must be visible in logs: prod 11.11.2026, a chat received a refusal due to
     # the limit, and there was not a single line in Space logs, so "the bot is silent" was
     # indistinguishable from "the bot refused due to quota". Counters only: no id
     # and no text.
     log.info("[quota] daily message limit reached (used=%s, limit=%s, reset in %dh%dm) — refused before the model",
-             (entry or {}).get("total", 0), bot._user_daily_limit(uid, "total", entry), hours, mins)
+             (entry or {}).get("total", 0), lumen_quotas._user_daily_limit(uid, "total", entry), hours, mins)
     await lumen_rich._safe_reply(message, bot._t_no_create(
         message.chat.id, "user_daily_total",
-        used=(entry or {}).get("total", 0), limit=bot._user_daily_limit(uid, "total", entry),
+        used=(entry or {}).get("total", 0), limit=lumen_quotas._user_daily_limit(uid, "total", entry),
         hours=hours, mins=mins,
     ))
     return True
@@ -977,12 +979,12 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
     import bot
     if not bot._user_daily_gemini_exhausted(uid, entry):
         return False
-    bot._record_stats_event("daily_limit_denials")
+    lumen_quotas._record_stats_event("daily_limit_denials")
     log.info("[quota] daily heavy-model limit reached (used=%s, limit=%s) — refused before the model",
-             (entry or {}).get("gemini", 0), bot._user_daily_limit(uid, "gemini", entry))
+             (entry or {}).get("gemini", 0), lumen_quotas._user_daily_limit(uid, "gemini", entry))
     await lumen_rich._safe_reply(message, bot._t_no_create(
         message.chat.id, "user_daily_gemini",
-        used=(entry or {}).get("gemini", 0), limit=bot._user_daily_limit(uid, "gemini", entry),
+        used=(entry or {}).get("gemini", 0), limit=lumen_quotas._user_daily_limit(uid, "gemini", entry),
     ))
     return True
 
@@ -1181,7 +1183,7 @@ async def _handle_message_core(
 
     if bot._should_only_record_passively(message, t, is_private=is_private, is_guest=is_guest, mentioned=mentioned):
         # Passive background is the only place where state is needed BEFORE the limit.
-        await bot._record_passive_group_context(message, bot.get_state(message.chat.id), t)
+        await bot._record_passive_group_context(message, lumen_chat_state.get_state(message.chat.id), t)
         lumen_devtrace.record_passive(message.chat.id, t, is_private=is_private, mentioned=mentioned)
         return
 
@@ -1197,8 +1199,8 @@ async def _handle_message_core(
     # downloading consumes neither tokens nor a generation, while rejection under the shared limit
     # looked like a broken bot. Once we decide how to pay for
     # download, the condition below is removed together with the comment.
-    uid_early = bot._user_key_for_message(message)
-    _early_entry = bot._user_daily_peek(uid_early)
+    uid_early = lumen_quotas._user_key_for_message(message)
+    _early_entry = lumen_quotas._user_daily_peek(uid_early)
     url = extract_url(t)
     wants_tiktok = bool(url) and is_tiktok(url)
     if not wants_tiktok and await _refuse_daily_total(message, uid_early, _early_entry):
@@ -1210,7 +1212,7 @@ async def _handle_message_core(
     if not wants_tiktok and _direct_attachment_needs_gemini(message) and await _refuse_daily_gemini(message, uid_early, _early_entry):
         return
 
-    state = bot.get_state(message.chat.id)
+    state = lumen_chat_state.get_state(message.chat.id)
 
     # Check for download links (TikTok — always immediately, even in groups without a mention)
 
@@ -1220,7 +1222,7 @@ async def _handle_message_core(
     if url:
         if is_tiktok(url):
             # Count only what reached processing: background and earlier refusals do not count.
-            bot._record_stats_event("messages_received")
+            lumen_quotas._record_stats_event("messages_received")
             await bot.handle_tiktok(message, url)
             return
         # The model reads YouTube/a site itself (file_uri/url_context); the server does not download external content.
@@ -1545,7 +1547,7 @@ async def _handle_message_core(
         # The network/proxy did not return the file: the exception escaped the handler,
         # the user was left without an answer (audit 27.10.2026).
         log.warning("[media] Attachment download failed, replying with a fallback: %s", _exc_for_log(exc))
-        await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+        await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
         return
 
     if media_too_big_mb and media_tuple is None:
@@ -1601,7 +1603,7 @@ async def _handle_message_core(
               if media_too_big_mb:
                    await lumen_rich._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
               else:
-                   await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+                   await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
               return
          if mentioned:
               await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "status_listening"))
@@ -1656,8 +1658,8 @@ async def _handle_message_core(
     # Per-user daily limits — it is already too late after downloading/routing, but not before
     # model calls: refusals and failures do not count, only successful answers.
     # A probe without creation: otherwise a refusal would create a record and inflate day_users.
-    uid = bot._user_key_for_message(message)
-    _late_entry = bot._user_daily_peek(uid)
+    uid = lumen_quotas._user_key_for_message(message)
+    _late_entry = lumen_quotas._user_daily_peek(uid)
     if not wants_tiktok and await _refuse_daily_total(message, uid, _late_entry):
         return
     user_gemini_limited = False
@@ -1682,23 +1684,23 @@ async def _handle_message_core(
         daily_reservation = bot._reserve_user_daily(uid, total=1)
         if daily_reservation is None:
             if bot._user_daily_admission_blocked(uid):
-                bot._record_stats_event("daily_limit_denials")
+                lumen_quotas._record_stats_event("daily_limit_denials")
                 await lumen_rich._safe_reply(
                     message,
-                    lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
+                    lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)),
                 )
             else:
-                await _refuse_daily_total(message, uid, bot._user_daily_peek(uid), force=True)
+                await _refuse_daily_total(message, uid, lumen_quotas._user_daily_peek(uid), force=True)
             return
         if not _bind_user_daily_reservation(uid, daily_reservation):
             _release_user_daily_reservation(uid, daily_reservation)
-            await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+            await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
             return
         # Direct or nested core calls do not pass through handle_message's reset.
         answer_count_token = bot._ANSWER_COUNTED.set(False)
 
     # Processing was reached: background, injections, and refusals above were already filtered out.
-    bot._record_stats_event("messages_received")
+    lumen_quotas._record_stats_event("messages_received")
 
     # The second zone is substantive content that is not a question: the freshness
     #     regex catches it alone,
@@ -1737,7 +1739,7 @@ async def _handle_message_core(
         if not is_guest and early_status:
             status_key, status_timed = _initial_status(needs_youtube, needs_website, media_mime, search_will_run)
             status_task = asyncio.create_task(
-                StatusMessage.start(message, bot._chat_lang(message.chat.id), status_key, timed=status_timed)
+                StatusMessage.start(message, lumen_chat_state._chat_lang(message.chat.id), status_key, timed=status_timed)
             )
 
         # Author and reply in the prompt: the model knows who is asking and what is being answered.
@@ -1823,7 +1825,7 @@ async def _handle_message_core(
                         await status.stop()
                     await lumen_rich._edit_message_quietly(
                         status.message, bot._t(message.chat.id, "stream_note_stopped").strip())
-                bot.mark_state_dirty(message.chat.id)
+                lumen_chat_state.mark_state_dirty(message.chat.id)
                 return
             if status is not None:
                 # One closed stage for the ENTIRE answer: two "searched · found N" entries in the trace
@@ -1975,9 +1977,9 @@ async def _handle_message_core(
             # nothing, although the second pass is still ahead (review 12.11.2026).
             with contextlib.suppress(Exception):
                 if status is None and stream_bubble is not None:
-                    status = StatusMessage.from_message(stream_bubble, bot._chat_lang(message.chat.id), "progress_searching")
+                    status = StatusMessage.from_message(stream_bubble, lumen_chat_state._chat_lang(message.chat.id), "progress_searching")
                 elif status is None and not is_guest:
-                    status = await StatusMessage.start(message, bot._chat_lang(message.chat.id), "progress_searching")
+                    status = await StatusMessage.start(message, lumen_chat_state._chat_lang(message.chat.id), "progress_searching")
                 elif status is not None and not snippets_injected:
                     await status.set_phase("progress_searching")
             mark_snippets: list = []
@@ -2066,7 +2068,7 @@ async def _handle_message_core(
                 web_search_failed = True
             if not ans.strip() and not reply_already_sent:
                 # The second text pass yielded nothing: no empty message is sent to the chat.
-                ans = lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id))
+                ans = lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id))
         if needs_freshness and not search_requested and not snippets_injected and not answered_grounded and not reply_already_sent and not no_search_note:
             # Search before routing found nothing, and the model answered without live
             # search: try again and one retry with snippets; if that fails —
@@ -2191,7 +2193,7 @@ async def _handle_message_core(
             state["interrupted"] = True
         else:
             state.pop("interrupted", None)
-        bot.mark_state_dirty(message.chat.id)
+        lumen_chat_state.mark_state_dirty(message.chat.id)
         # truncated — the provider output cap; partial — an interrupted stream: without this
         # a truncated answer is indistinguishable from a complete one in the trace (backup sample 05.11.2026).
         _truncated = provenance.get("finish_reason") == "length"
@@ -2258,7 +2260,7 @@ async def _handle_message_core(
                 await status.delete()
             status = None
         try:
-            notice = bot._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=bot._chat_lang(message.chat.id))
+            notice = bot._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=lumen_chat_state._chat_lang(message.chat.id))
         except BaseException:
             # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
             # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).
@@ -2353,7 +2355,7 @@ async def _process_raw_update(raw_update: dict) -> None:
             try:
                  msg_obj = Message.model_validate(guest, context={"bot": bot})
                  guest_user = getattr(msg_obj, "from_user", None)
-                 if guest_user is not None and bot._is_banned(guest_user.id):
+                 if guest_user is not None and lumen_chat_state._is_banned(guest_user.id):
                      # A banned guest is ignored like a regular message.
                      return
                  gq_id = guest.get("guest_query_id")

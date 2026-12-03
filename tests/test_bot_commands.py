@@ -26,6 +26,7 @@ from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
 from lumen import router_config as lumen_router_config
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
 
 
 @pytest.fixture(autouse=True)
@@ -115,7 +116,7 @@ def test_cmd_logs_uses_unique_temp_file(monkeypatch):
                 os.unlink(bot.LOG_FILE_PATH)
         else:
             bot.LOG_FILE_PATH.write_bytes(prior)
-        bot.chat_state.pop(555002, None)
+        lumen_chat_state.chat_state.pop(555002, None)
 
 
 def test_cmd_stats_counts_only_recently_active_chats():
@@ -131,15 +132,15 @@ def test_cmd_stats_counts_only_recently_active_chats():
 
     original_owner = lumen_config.OWNER_ID
     original_tg_call = lumen_transport._tg_call
-    real_quota = dict(bot.GLOBAL_QUOTA)
-    real_states = dict(bot.chat_state)
+    real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
+    real_states = dict(lumen_chat_state.chat_state)
     now = time.time()
     lumen_config.OWNER_ID = 777002
     lumen_transport._tg_call = fake_tg_call
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
-    bot.chat_state.clear()
-    bot.chat_state.update({
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
+    lumen_chat_state.chat_state.clear()
+    lumen_chat_state.chat_state.update({
         111: {"history": [], "last_activity": now - 3600},
         222: {"history": [], "last_activity": now - 25 * 3600},
         # A record without a marker (an old snapshot) is inactive, not "just now".
@@ -151,10 +152,10 @@ def test_cmd_stats_counts_only_recently_active_chats():
     finally:
         lumen_config.OWNER_ID = original_owner
         lumen_transport._tg_call = original_tg_call
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
-        bot.chat_state.clear()
-        bot.chat_state.update(real_states)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
+        lumen_chat_state.chat_state.clear()
+        lumen_chat_state.chat_state.update(real_states)
 
 
 @pytest.mark.parametrize("munito_limit", [250, 20])
@@ -178,11 +179,11 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
 
     original_owner = lumen_config.OWNER_ID
     original_tg_call = lumen_transport._tg_call
-    real_quota = dict(bot.GLOBAL_QUOTA)
+    real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
     lumen_config.OWNER_ID = 777001
     lumen_transport._tg_call = fake_tg_call
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({
         "gemini": {
             "gemini-3.6-flash": {"used": 3, "exhausted_at": None},
             "gemini-other": {"used": 1, "exhausted_at": None},
@@ -210,9 +211,9 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
     finally:
         lumen_config.OWNER_ID = original_owner
         lumen_transport._tg_call = original_tg_call
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -230,11 +231,11 @@ def test_cmd_stats_hides_munito_section_without_key(monkeypatch):
         sent["text"] = args[0] if args else kwargs.get("text", "")
         return SimpleNamespace()
 
-    real_quota = dict(bot.GLOBAL_QUOTA)
+    real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
     monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({
         "gemini": {"gemini-3.6-flash": {"used": 3, "exhausted_at": None}},
         "munito": {},
         "quota_day": bot._current_quota_day(),
@@ -244,9 +245,9 @@ def test_cmd_stats_hides_munito_section_without_key(monkeypatch):
         assert "Munito" not in sent["text"]
         assert "gemini-3.6-flash: 3" in sent["text"]
     finally:
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -272,9 +273,9 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
     monkeypatch.setattr(lcs, "_LAST_STORAGE_WRITE_TS", 1728000000.0)
-    real_quota = dict(bot.GLOBAL_QUOTA)
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({
+    real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({
         "quota_day": bot._current_quota_day(),
         "user_daily": {"1": {"total": 2, "gemini": 1, "tts": 0, "bonus": 0}},
         "stats": {"messages_received": 7, "answers_sent": 5, "all_failed": 1, "fallbacks": 2, "daily_limit_denials": 3},
@@ -293,9 +294,9 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
         assert "Хранилище: локальный диск, запись:" in text
         assert len(text) <= lumen_limits.TG_MAX_LEN
     finally:
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         lcs.chat_state.pop(chat_id, None)
 
 
@@ -317,16 +318,16 @@ def test_cmd_stats_webhook_error_and_failure_paths(monkeypatch):
         monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
         monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
         monkeypatch.setattr(bot, "bot", fake_bot)
-        real_quota = dict(bot.GLOBAL_QUOTA)
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
+        real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
         try:
             asyncio.run(bot.cmd_stats(incoming))
             return sent["text"]
         finally:
-            bot.GLOBAL_QUOTA.clear()
-            bot.GLOBAL_QUOTA.update(real_quota)
-            bot.chat_state.pop(chat_id, None)
+            lumen_quotas.GLOBAL_QUOTA.clear()
+            lumen_quotas.GLOBAL_QUOTA.update(real_quota)
+            lumen_chat_state.chat_state.pop(chat_id, None)
             lcs.chat_state.pop(chat_id, None)
 
     async def _info_with_error():
@@ -365,10 +366,10 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
     monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
-    real_quota = dict(bot.GLOBAL_QUOTA)
+    real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
     many = {f"model-{i:04d}-with-long-name": {"used": 1, "exhausted_at": None} for i in range(400)}
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({
         "quota_day": bot._current_quota_day(),
         "gemini": dict(many),
         "munito": dict(many),
@@ -380,9 +381,9 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
         lt, gt = text.rfind("<"), text.rfind(">")
         assert not (lt > gt), "обрезка разорвала HTML-тег"
     finally:
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         lcs.chat_state.pop(chat_id, None)
 
 
@@ -514,7 +515,7 @@ def test_draw_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypat
     assert len(replied) == 1
     # The default chat language is English; compare meaning, not exact text.
     assert "unavailable" in replied[0].lower() or "fail" in replied[0].lower()
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatch):
@@ -543,7 +544,7 @@ def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatc
     monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
     asyncio.run(bot.cmd_tts(message))
     assert len(replied) == 1
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypatch, caplog):
@@ -568,7 +569,7 @@ def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypa
         asyncio.run(bot.cmd_tts(message))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("TTS synthesis failed" in record.message for record in caplog.records)
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_expected_provider_timeout_accepts_wait_for_cancelled_cause():
@@ -616,7 +617,7 @@ def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, cap
     assert marker not in str(errors[0].exc_info[1])
     assert marker not in caplog.text
     assert edited == [bot._t(123, "tts_err_generic")]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_tts_rate_limit_classifier_rejects_503(monkeypatch):
@@ -790,7 +791,7 @@ def test_draw_translation_rejects_identity_refusal_and_none(monkeypatch, answer)
     monkeypatch.setattr(lumen_commands, "_description_budget_left", lambda: True)
     monkeypatch.setattr(lumen_commands, "_note_description_call", lambda: None)
     recorded = []
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
 
     async def fake_request(*_args, **_kwargs):
         return {"choices": [{"message": {"content": answer}}]}
@@ -829,7 +830,7 @@ def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, mon
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("TTS synthesis failed" in record.message for record in caplog.records)
     assert edited == [bot._t(123, "tts_err_generic")]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_tts_fallback_success_does_not_hide_unexpected_model_error(monkeypatch, caplog):
@@ -935,7 +936,7 @@ def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch
     with caplog.at_level(logging.WARNING, logger="bot"):
         asyncio.run(bot.cmd_tts(message))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_setup, monkeypatch, caplog):
@@ -965,7 +966,7 @@ def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_se
         cause = cause.__cause__
     assert any("TypeError" in item for item in chain)
     assert marker not in caplog.text
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 @pytest.mark.parametrize("answer", ["Sure: NONE", "Конечно: NONE"])
@@ -979,7 +980,7 @@ def test_draw_description_rejects_preamble_prefixed_none(monkeypatch, answer):
     monkeypatch.setattr(lumen_commands, "_description_budget_left", lambda: True)
     monkeypatch.setattr(lumen_commands, "_note_description_call", lambda: None)
     recorded = []
-    monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: recorded.append((args, kwargs)))
 
     async def fake_request(*_args, **_kwargs):
         return {"choices": [{"message": {"content": answer}}]}
@@ -1013,14 +1014,14 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
     monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
-    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
     with pytest.raises(RuntimeError):
         asyncio.run(lumen_commands.inline_tts(message, "привет"))
     # Первый чанк был в полёте, когда сеть оборвалась: он остаётся заряженным,
     # в чат не вернулся ни один, и второй возвращается в резерв.
     assert any(kwargs.get("tts") == 1 for kwargs in refunds), refunds
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, monkeypatch):
@@ -1050,12 +1051,12 @@ def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
     monkeypatch.setattr(lumen_transport, "_tg_call", refused_tg_call)
     monkeypatch.setattr(lumen_rich, "_safe_reply", record_notice)
-    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
     asyncio.run(lumen_commands.inline_tts(message, "привет"))
     assert notices, "Явный отказ отправки остался без уведомления"
     assert any(kwargs.get("tts") == 2 for kwargs in refunds), refunds
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_inline_draw_shared_exception_object_logs_once(monkeypatch, caplog):
@@ -1090,7 +1091,7 @@ def test_inline_draw_shared_exception_object_logs_once(monkeypatch, caplog):
     ]
     # One object, one ERROR: an id() set could also drop a genuinely new error.
     assert len(errors) == 1, [record.message for record in errors]
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_tts_logs_each_unexpected_model_error(monkeypatch, caplog):
@@ -1239,7 +1240,7 @@ def test_cmd_start_group_notice_only_in_groups(monkeypatch, chat_type, is_group)
         else:
             assert notice not in text
     finally:
-        bot.chat_state.pop(9101, None)
+        lumen_chat_state.chat_state.pop(9101, None)
 
 
 def _one_image_provider(monkeypatch, call):
@@ -1275,10 +1276,10 @@ def test_inline_draw_does_not_touch_chat_state(monkeypatch):
     bot.bot = _FakePhotoBot()
     try:
         asyncio.run(bot.inline_draw(incoming, "нарисуй девушку в стиле аниме на пляже"))
-        assert "image_model" not in bot.get_state(chat_id)
+        assert "image_model" not in lumen_chat_state.get_state(chat_id)
     finally:
         bot.bot = original_bot_obj
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
@@ -1307,7 +1308,7 @@ def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
         # cost the person the entire DRAW_TOTAL_BUDGET_SEC (prod 09.11.2026).
         assert captured["timeout"] <= 7
     finally:
-        bot.chat_state.pop(999431, None)
+        lumen_chat_state.chat_state.pop(999431, None)
 
 
 def test_inline_draw_parks_unreachable_provider(monkeypatch):
@@ -1354,7 +1355,7 @@ def test_inline_draw_refuses_when_user_total_limit_exhausted(monkeypatch):
     incoming.from_user = SimpleNamespace(id=777021)
     monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 2)
-    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
     bot._record_user_daily(777021)
     bot._record_user_daily(777021)
 
@@ -1373,8 +1374,8 @@ def test_inline_draw_refuses_when_user_total_limit_exhausted(monkeypatch):
         assert len(replies) == 1
         assert bot._user_daily_entry(777021)["total"] == 2
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop("777021", None)
-        bot.chat_state.pop(999491, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777021", None)
+        lumen_chat_state.chat_state.pop(999491, None)
 
 
 def test_inline_draw_records_user_daily_on_success(monkeypatch):
@@ -1398,8 +1399,8 @@ def test_inline_draw_records_user_daily_on_success(monkeypatch):
         asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
         assert bot._user_daily_entry(777022)["total"] == 1
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop("777022", None)
-        bot.chat_state.pop(999492, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777022", None)
+        lumen_chat_state.chat_state.pop(999492, None)
 
 
 def test_inline_draw_stops_fallback_chain_when_time_budget_exceeded(monkeypatch):
@@ -1492,7 +1493,7 @@ def test_inline_draw_rate_limit_does_not_skip_other_provider(monkeypatch):
     assert attempts == ["cloudflare", "pollinations"]
     # The pause is specific to that provider and no shorter than its Retry-After.
     assert bot._image_provider_ready("cloudflare") is False
-    assert bot.GLOBAL_QUOTA["image"]["cloudflare"]["cooldown_until"] > time.time() + 30
+    assert lumen_quotas.GLOBAL_QUOTA["image"]["cloudflare"]["cooldown_until"] > time.time() + 30
     assert bot._image_provider_ready("pollinations") is True
 
 
@@ -1514,7 +1515,7 @@ def test_inline_draw_service_rate_limit_says_overloaded(monkeypatch, caplog):
     # The final status text is what the user will actually see.
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_overloaded")
     # The image is missing, so the daily slot was returned.
-    assert bot._user_daily_peek(chat_id)["draw"] == 0
+    assert lumen_quotas._user_daily_peek(chat_id)["draw"] == 0
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("Image generation failed" in record.message for record in caplog.records)
 
@@ -1544,7 +1545,7 @@ def test_inline_draw_503_quota_text_logs_error(monkeypatch, caplog):
     assert marker not in str(errors[0].exc_info[1])
     assert marker not in caplog.text
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_client_payload_error_logs_warning_and_unavailable(monkeypatch, caplog):
@@ -1561,7 +1562,7 @@ def test_inline_draw_client_payload_error_logs_warning_and_unavailable(monkeypat
         asyncio.run(bot.inline_draw(incoming, "кот"))
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_terminal_5xx_without_unavailable_word_uses_unavailable_text(monkeypatch):
@@ -1575,7 +1576,7 @@ def test_inline_draw_terminal_5xx_without_unavailable_word_uses_unavailable_text
     incoming.message_id = 2
     asyncio.run(bot.inline_draw(incoming, "кот"))
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_unexpected_terminal_error_after_rate_limit_logs_error(monkeypatch, caplog):
@@ -1602,7 +1603,7 @@ def test_inline_draw_unexpected_terminal_error_after_rate_limit_logs_error(monke
         chain.append(exc)
         exc = exc.__cause__
     assert any("Provider error: TypeError" in str(item) for item in chain)
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_send_failure_after_rate_limit_logs_error(monkeypatch, caplog):
@@ -1634,7 +1635,7 @@ def test_inline_draw_send_failure_after_rate_limit_logs_error(monkeypatch, caplo
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
     assert len(errors) == 1
     assert "Provider error: RuntimeError" in str(errors[0].exc_info[1])
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_unexpected_error_with_successful_fallback_logs_error(monkeypatch, caplog):
@@ -1664,7 +1665,7 @@ def test_inline_draw_unexpected_error_with_successful_fallback_logs_error(monkey
     assert isinstance(errors[0].exc_info[1], RuntimeError)
     assert "TypeError" in str(errors[0].exc_info[1])
     assert "bad provider response" not in str(errors[0].exc_info[1])
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_cancel_after_unexpected_error_logs_it(monkeypatch, caplog):
@@ -1707,7 +1708,7 @@ def test_inline_draw_cancel_after_unexpected_error_logs_it(monkeypatch, caplog):
     assert isinstance(errors[0].exc_info[1], RuntimeError)
     assert "TypeError" in str(errors[0].exc_info[1])
     assert "bad provider response" not in str(errors[0].exc_info[1])
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_send_failure_overrides_earlier_provider_error(monkeypatch, caplog):
@@ -1738,7 +1739,7 @@ def test_inline_draw_send_failure_overrides_earlier_provider_error(monkeypatch, 
     assert len(errors) == 2
     assert any("Provider error: RuntimeError" in str(record.exc_info[1]) for record in errors)
     assert any("Provider error: TypeError" in str(record.exc_info[1]) for record in errors)
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_same_type_send_failure_is_not_deduplicated(monkeypatch, caplog):
@@ -1775,7 +1776,7 @@ def test_inline_draw_same_type_send_failure_is_not_deduplicated(monkeypatch, cap
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
     assert len(errors) == 2
     assert all("Provider error: TypeError" in str(record.exc_info[1]) for record in errors)
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_expected_wrapper_with_unexpected_cause_logs_error(monkeypatch, caplog):
@@ -1804,7 +1805,7 @@ def test_inline_draw_expected_wrapper_with_unexpected_cause_logs_error(monkeypat
         chain.append(cause)
         cause = cause.__cause__
     assert any("Provider error: TypeError" in str(item) for item in chain)
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_logs_multiple_unexpected_provider_errors(monkeypatch, caplog):
@@ -1829,7 +1830,7 @@ def test_inline_draw_logs_multiple_unexpected_provider_errors(monkeypatch, caplo
         "Provider error: ValueError",
         "Provider error: RuntimeError",
     }
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_logs_multiple_unexpected_errors_before_success(monkeypatch, caplog):
@@ -1867,7 +1868,7 @@ def test_inline_draw_logs_multiple_unexpected_errors_before_success(monkeypatch,
         "Provider error: ValueError",
         "Provider error: RuntimeError",
     }
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_unexpected_error_before_timeout_is_not_hidden(monkeypatch, caplog):
@@ -1891,7 +1892,7 @@ def test_inline_draw_unexpected_error_before_timeout_is_not_hidden(monkeypatch, 
     assert isinstance(errors[0].exc_info[1], RuntimeError)
     assert "Provider error: TypeError" in str(errors[0].exc_info[1])
     assert "bad provider response" not in str(errors[0].exc_info[1])
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_timeout_with_successful_fallback_logs_no_error(monkeypatch, caplog):
@@ -1916,7 +1917,7 @@ def test_inline_draw_timeout_with_successful_fallback_logs_no_error(monkeypatch,
     with caplog.at_level(logging.WARNING, logger="bot"):
         assert asyncio.run(bot.inline_draw(incoming, "кот")) is True
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_timeout_with_unexpected_cause_logs_error(monkeypatch, caplog):
@@ -1951,7 +1952,7 @@ def test_inline_draw_timeout_with_unexpected_cause_logs_error(monkeypatch, caplo
     assert cause.__cause__ is not None
     assert "TypeError" in str(cause.__cause__)
     assert "CANARY" not in caplog.text
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_budget_out_takes_priority_over_rate_limit(monkeypatch):
@@ -1970,7 +1971,7 @@ def test_inline_draw_budget_out_takes_priority_over_rate_limit(monkeypatch):
     incoming.message_id = 2
     asyncio.run(bot.inline_draw(incoming, "кот"))
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_gone")
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_terminal_timeout_overrides_sticky_budget(monkeypatch):
@@ -1987,7 +1988,7 @@ def test_inline_draw_terminal_timeout_overrides_sticky_budget(monkeypatch):
     incoming.message_id = 2
     asyncio.run(bot.inline_draw(incoming, "кот"))
     assert incoming.sent[0].edits[-1][0] == bot._t(chat_id, "draw_err_unavailable")
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_moderation_with_unexpected_cause_logs_error(monkeypatch, caplog):
@@ -2006,7 +2007,7 @@ def test_inline_draw_moderation_with_unexpected_cause_logs_error(monkeypatch, ca
         asyncio.run(bot.inline_draw(incoming, "кот"))
     errors = [record for record in caplog.records if record.levelno >= logging.ERROR and "Image generation failed" in record.message]
     assert errors
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_global_budget_refuses_before_provider(monkeypatch):
@@ -2033,7 +2034,7 @@ def test_inline_draw_global_budget_refuses_before_provider(monkeypatch):
     asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
     assert replies == [bot._t(chat_id, "draw_day_over", limit=2)]
     # The refusal did not charge the user's daily slot.
-    assert bot._user_daily_peek(chat_id) is None
+    assert lumen_quotas._user_daily_peek(chat_id) is None
 
 
 def test_inline_draw_user_draw_limit_refuses(monkeypatch):
@@ -2069,8 +2070,8 @@ def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypa
     uid = 777040
     monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
-    monkeypatch.setitem(bot.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
         str(i): {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
         for i in (777038, 777039)
     })
@@ -2088,8 +2089,8 @@ def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypa
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(id=uid)
     assert asyncio.run(bot.inline_draw(incoming, "нарисуй кота")) is False
-    assert replies == [lumen_errors._model_error_text("fallback", bot._chat_lang(chat_id))]
-    assert bot._user_daily_peek(uid) is None
+    assert replies == [lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(chat_id))]
+    assert lumen_quotas._user_daily_peek(uid) is None
 
 
 def test_inline_draw_one_generation_at_a_time_per_user(monkeypatch):
@@ -2166,27 +2167,27 @@ def test_inline_draw_records_generated_photo_in_media_history(monkeypatch):
 
     _one_image_provider(monkeypatch, ok)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "mark_state_dirty", lambda cid: marked.append(cid))
+    monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda cid: marked.append(cid))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(id=uid)
     try:
         asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
-        bucket = bot.get_state(chat_id)["recent_media_ids"][str(uid)]
+        bucket = lumen_chat_state.get_state(chat_id)["recent_media_ids"][str(uid)]
         # The MIME type comes from PhotoSize, so the "photo" category will match during search.
         assert list(bucket)[-1] == ("gen-file-id", "image/jpeg")
         # The cart must be persisted: otherwise, after a restart, an edit will not find the photo.
         assert chat_id in marked
         # Fresh-generation marker: weak verbs ("add") use it to find the image.
-        assert bot.get_state(chat_id)["last_drawn_at"] > 0
-        assert bot.get_state(chat_id)["last_drawn_user"] == uid
+        assert lumen_chat_state.get_state(chat_id)["last_drawn_at"] > 0
+        assert lumen_chat_state.get_state(chat_id)["last_drawn_user"] == uid
         # The description is preserved for "another option".
-        assert bot.get_state(chat_id)["last_draw_prompt"] == "нарисуй кота"
+        assert lumen_chat_state.get_state(chat_id)["last_draw_prompt"] == "нарисуй кота"
         # The button sits below the photo, so its id is stored on the photo, not the message
         # person: otherwise the 'tap is not under the latest picture' safeguard cut off everything.
-        assert bot.get_state(chat_id)["last_drawn_message_id"] == 4242
+        assert lumen_chat_state.get_state(chat_id)["last_drawn_message_id"] == 4242
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_marks_fresh_generation_even_if_media_history_raises(monkeypatch):
@@ -2220,12 +2221,12 @@ def test_inline_draw_marks_fresh_generation_even_if_media_history_raises(monkeyp
     incoming.from_user = SimpleNamespace(id=uid)
     try:
         assert asyncio.run(bot.inline_draw(incoming, "нарисуй кота в шляпе")) is True
-        state = bot.get_state(chat_id)
+        state = lumen_chat_state.get_state(chat_id)
         assert state["last_drawn_at"] > 0
         assert state["last_drawn_user"] == uid
         assert state["last_draw_prompt"] == "нарисуй кота в шляпе"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_send_failure_keeps_the_draw_slot(monkeypatch):
@@ -2730,7 +2731,7 @@ def test_draw_more_callback_regenerates_last_prompt(monkeypatch):
     async def fake_inline(message, prompt, *, reference=None):
         captured.append((prompt, reference))
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
@@ -2757,7 +2758,7 @@ def test_draw_more_callback_refuses_foreign_and_stale_taps(monkeypatch):
     async def fake_inline(message, prompt, *, reference=None):
         called.append(prompt)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
@@ -2799,7 +2800,7 @@ def test_draw_more_callback_refuses_rate_limited_tap(monkeypatch):
     async def fake_inline(message, prompt, *, reference=None):
         called.append(prompt)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
@@ -2860,7 +2861,7 @@ def test_draw_more_callback_rechecks_state_after_reset_while_waiting(monkeypatch
         "last_drawn_user": user_id,
         "last_drawn_message_id": 11,
     }
-    bot.chat_state[chat_id] = state
+    lumen_chat_state.chat_state[chat_id] = state
     monkeypatch.setattr(bot, "_chat_locks", {})
     waiting = _observe_chat_lock_wait(monkeypatch)
     generated = []
@@ -2908,7 +2909,7 @@ def test_draw_more_callback_rapid_double_tap_generates_once(monkeypatch):
         "last_drawn_user": user_id,
         "last_drawn_message_id": 11,
     }
-    bot.chat_state[chat_id] = state
+    lumen_chat_state.chat_state[chat_id] = state
     monkeypatch.setattr(bot, "_chat_locks", {})
     second_waiting = _observe_chat_lock_wait(monkeypatch, wait_number=2)
     generation_started = asyncio.Event()
@@ -2954,7 +2955,7 @@ def test_draw_more_callback_rejects_stale_button_after_state_replacement(monkeyp
         "last_drawn_user": user_id,
         "last_drawn_message_id": 11,
     }
-    bot.chat_state[chat_id] = state
+    lumen_chat_state.chat_state[chat_id] = state
     monkeypatch.setattr(bot, "_chat_locks", {})
     waiting = _observe_chat_lock_wait(monkeypatch)
     generated = []
@@ -3053,7 +3054,7 @@ def test_repeat_variant_redraws_last_prompt(rate_guard_setup, monkeypatch):
         "last_drawn_at": time.time(),
         "last_drawn_user": uid,
     }
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     message.text = "ещё вариант"
     asyncio.run(bot._handle_message_core(message))
     bot.inline_draw.assert_awaited_once_with(message, "красное яблоко на белом столе 16:9")
@@ -3204,7 +3205,7 @@ def test_draw_more_words_with_new_subject_generate_it(rate_guard_setup, monkeypa
         "last_drawn_at": time.time(),
         "last_drawn_user": 456,
     }
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     message.text = "нарисуй ещё кота"
     asyncio.run(bot._handle_message_core(message))
     bot.inline_draw.assert_awaited_once_with(
@@ -3236,7 +3237,7 @@ def test_repeat_variant_without_fresh_draw_goes_to_llm(rate_guard_setup, monkeyp
         "last_drawn_at": time.time() - bot.DRAW_EDIT_CONTEXT_TTL_SEC - 5,
         "last_drawn_user": 456,
     }
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
 
     async def fake_route(*args, **kwargs):
         return "обычный ответ", False
@@ -3917,16 +3918,16 @@ def test_cmd_descriptions_are_short_and_filled():
 
 
 def test_lang_callback_sets_language_and_confirms_in_new_language():
-    bot.chat_state.pop(777, None)
+    lumen_chat_state.chat_state.pop(777, None)
     q = _make_lang_query("lang:uk")
     try:
         asyncio.run(bot.handle_lang_callback(q))
-        assert bot.get_state(777).get("lang") == "uk"
+        assert lumen_chat_state.get_state(777).get("lang") == "uk"
         assert q.answered and q.answered[0] == (None, False)
         assert len(q.message.edits) == 1
         assert q.message.edits[0][0] == "Мова: Українська."
     finally:
-        bot.chat_state.pop(777, None)
+        lumen_chat_state.chat_state.pop(777, None)
 
 
 def test_lang_callback_denied_without_privileges(monkeypatch):
@@ -3936,8 +3937,8 @@ def test_lang_callback_denied_without_privileges(monkeypatch):
     q = _make_lang_query("lang:uk", chat_type="group")
     asyncio.run(bot.handle_lang_callback(q))
     assert any(alert is True for _, alert in q.answered)
-    assert bot.get_state(777).get("lang") != "uk"
-    bot.chat_state.pop(777, None)
+    assert lumen_chat_state.get_state(777).get("lang") != "uk"
+    lumen_chat_state.chat_state.pop(777, None)
 
 
 def test_lang_callback_ignores_foreign_callbacks():
@@ -3953,7 +3954,7 @@ def test_lang_menu_lists_languages_alphabetically(monkeypatch):
         reply=AsyncMock(),
     )
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: {"lang": "ru"})
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: {"lang": "ru"})
     # /lang now uses the shared limit (a group spammer could loop the menu without
     # restriction), so
     # language order matters here, not the limit (the same technique as in the /start test).
@@ -4147,7 +4148,7 @@ def test_inline_draw_sends_photo_via_tg_call(monkeypatch):
     try:
         asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert any("photo" in kw for _, kw in calls)
     send_kwargs = next(kw for _, kw in calls if "photo" in kw)
     assert send_kwargs.get("call_timeout") == lumen_limits.TELEGRAM_MEDIA_TIMEOUT
@@ -4181,9 +4182,9 @@ def test_inline_draw_send_failure_reports_service_error(monkeypatch):
     try:
         asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert replied and replied[-1] == bot._t(chat_id, "draw_err_unavailable")
-    bot.chat_state.pop(chat_id, None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_cancelled_accepted_send_keeps_reservation(monkeypatch):
@@ -4207,7 +4208,7 @@ def test_inline_draw_cancelled_accepted_send_keeps_reservation(monkeypatch):
             raise exc
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     _one_image_provider(monkeypatch, ok)
     monkeypatch.setattr(lumen_transport, "_tg_call", cancelled_send)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
@@ -4216,7 +4217,7 @@ def test_inline_draw_cancelled_accepted_send_keeps_reservation(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(bot.inline_draw(incoming, "нарисуй кота"))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert refunds == []
     assert bot._user_daily_entry(uid)["draw"] == 1
 
@@ -4244,7 +4245,7 @@ def test_inline_tts_sends_voice_via_tg_call(monkeypatch):
     try:
         asyncio.run(bot.inline_tts(incoming, "привет"))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert any("voice" in kw for _, kw in calls)
     send_kwargs = next(kw for _, kw in calls if "voice" in kw)
     assert send_kwargs.get("call_timeout") == lumen_limits.TELEGRAM_MEDIA_TIMEOUT
@@ -4272,7 +4273,7 @@ def test_inline_tts_cancelled_accepted_send_keeps_current_chunk(monkeypatch):
             raise exc
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(lumen_transport, "_tg_call", cancelled_send)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
@@ -4280,7 +4281,7 @@ def test_inline_tts_cancelled_accepted_send_keeps_current_chunk(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(bot.inline_tts(incoming, "привет"))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert refunds == []
     assert bot._user_daily_entry(uid)["tts"] == 1
 
@@ -4311,7 +4312,7 @@ def test_inline_tts_cancelled_second_send_refunds_only_unstarted_chunks(monkeypa
             return SimpleNamespace()
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
+    monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(lumen_transport, "_tg_call", cancelled_second_send)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda text, limit: ["one", "two", "three"])
@@ -4320,7 +4321,7 @@ def test_inline_tts_cancelled_second_send_refunds_only_unstarted_chunks(monkeypa
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(bot.inline_tts(incoming, "one two three"))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert voice_calls == 2
     assert [(item["total"], item["tts"]) for item in refunds] == [(1, 1)]
 
@@ -4352,7 +4353,7 @@ def test_inline_tts_send_failure_replies_with_error(monkeypatch):
         asyncio.run(bot.inline_tts(incoming, "привет"))
         assert replies == [bot._t(chat_id, "tts_err_generic")]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def _make_selftest_message(chat_id, user_id, text="/selftest", group=False):
@@ -4517,18 +4518,18 @@ def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monke
                 "usage": {"prompt_tokens": 4001, "completion_tokens": 2, "total_tokens": 4003}}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
-    before = ((bot.GLOBAL_QUOTA.get("munito") or {}).get(head) or {}).get("used") or 0
+    before = ((lumen_quotas.GLOBAL_QUOTA.get("munito") or {}).get(head) or {}).get("used") or 0
     marks = {"used": before, "exhausted_at": 1700000000.0, "cooldown_until": 1700000100.0}
-    bot.GLOBAL_QUOTA.setdefault("munito", {})[head] = dict(marks)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[head] = dict(marks)
     ema_before = dict(lumen_model_speed._latency_ema)
     try:
         ok, detail, elapsed = asyncio.run(lumen_routes.selftest_llm_head("munito", chat_id=1))
         assert lumen_model_speed._latency_ema == ema_before
-        assert bot.GLOBAL_QUOTA["munito"][head] == marks
+        assert lumen_quotas.GLOBAL_QUOTA["munito"][head] == marks
     finally:
         lumen_model_speed._latency_ema.clear()
         lumen_model_speed._latency_ema.update(ema_before)
-        bot.GLOBAL_QUOTA.get("munito", {}).pop(head, None)
+        lumen_quotas.GLOBAL_QUOTA.get("munito", {}).pop(head, None)
     assert ok is True and detail == "" and elapsed >= 0
     assert seen["model"] == head
     # Probe — service call: no counter, exhaustion marks, or EMA (run-2 audit).
@@ -4545,10 +4546,10 @@ def test_selftest_llm_head_munito_error_returns_false_without_quota(monkeypatch)
         raise RuntimeError("boom-429")
 
     monkeypatch.setattr(bot, "_munito_request", boom)
-    before = ((bot.GLOBAL_QUOTA.get("munito") or {}).get(head) or {}).get("used") or 0
+    before = ((lumen_quotas.GLOBAL_QUOTA.get("munito") or {}).get(head) or {}).get("used") or 0
     ok, detail, elapsed = asyncio.run(lumen_routes.selftest_llm_head("munito", chat_id=1))
     assert ok is False and "boom-429" in detail and elapsed >= 0
-    after = ((bot.GLOBAL_QUOTA.get("munito") or {}).get(head) or {}).get("used") or 0
+    after = ((lumen_quotas.GLOBAL_QUOTA.get("munito") or {}).get(head) or {}).get("used") or 0
     assert after == before
 
 
@@ -4596,15 +4597,15 @@ def test_ban_flow_by_id_unban_and_list(monkeypatch):
     # Full cycle: ID ban, list, unban, repeated unban — skip.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 101001)
     sent = _capture_replies(monkeypatch)
-    assert bot._is_banned(777002) is False
+    assert lumen_chat_state._is_banned(777002) is False
     asyncio.run(bot.cmd_ban(_make_ban_message(999801, 101001, "/ban 777002")))
     assert sent["text"] == bot._t(999801, "ban_done", user_id=777002)
-    assert bot._is_banned(777002) is True
+    assert lumen_chat_state._is_banned(777002) is True
     asyncio.run(bot.cmd_banlist(_make_ban_message(999801, 101001, "/banlist")))
     assert "777002" in sent["text"]
     asyncio.run(bot.cmd_unban(_make_ban_message(999801, 101001, "/unban 777002")))
     assert sent["text"] == bot._t(999801, "unban_done", user_id=777002)
-    assert bot._is_banned(777002) is False
+    assert lumen_chat_state._is_banned(777002) is False
     asyncio.run(bot.cmd_unban(_make_ban_message(999801, 101001, "/unban 777002")))
     assert sent["text"] == bot._t(999801, "unban_missing", user_id=777002)
     asyncio.run(bot.cmd_banlist(_make_ban_message(999801, 101001, "/banlist")))
@@ -4617,12 +4618,12 @@ def test_ban_by_reply_and_usage_and_owner_refuse(monkeypatch):
     sent = _capture_replies(monkeypatch)
     replied = SimpleNamespace(from_user=SimpleNamespace(id=555003))
     asyncio.run(bot.cmd_ban(_make_ban_message(999802, 102001, "/ban", reply_to=replied)))
-    assert bot._is_banned(555003) is True
+    assert lumen_chat_state._is_banned(555003) is True
     asyncio.run(bot.cmd_ban(_make_ban_message(999802, 102001, "/ban вообще")))
     assert sent["text"] == bot._t(999802, "ban_usage")
     asyncio.run(bot.cmd_ban(_make_ban_message(999802, 102001, "/ban 102001")))
     assert sent["text"] == bot._t(999802, "ban_owner_refuse")
-    assert bot._is_banned(102001) is False
+    assert lumen_chat_state._is_banned(102001) is False
 
 
 def test_ban_denies_non_owner_and_group(monkeypatch):
@@ -4633,7 +4634,7 @@ def test_ban_denies_non_owner_and_group(monkeypatch):
     assert sent["text"] == bot._t(999803, "stats_deny")
     asyncio.run(bot.cmd_ban(_make_ban_message(999803, 103001, "/ban 123", group=True)))
     assert sent["text"] == bot._t(999803, "ban_group_only")
-    assert bot._is_banned(123) is False
+    assert lumen_chat_state._is_banned(123) is False
 
 
 def test_handle_message_ignores_banned_user(monkeypatch):
@@ -4665,12 +4666,12 @@ def test_banned_list_survives_quota_reload(monkeypatch):
     import json
     monkeypatch.setattr(lumen_config, "OWNER_ID", 105001)
     bot._ban_user(606001)
-    snapshot = json.dumps(dict(bot.GLOBAL_QUOTA), ensure_ascii=False)
+    snapshot = json.dumps(dict(lumen_quotas.GLOBAL_QUOTA), ensure_ascii=False)
     monkeypatch.setattr(bot, "_storage_read_text", lambda *args, **kwargs: snapshot)
-    bot.GLOBAL_QUOTA.pop(bot.BANNED_KEY, None)
-    assert bot._is_banned(606001) is False
+    lumen_quotas.GLOBAL_QUOTA.pop(bot.BANNED_KEY, None)
+    assert lumen_chat_state._is_banned(606001) is False
     bot.load_global_quota()
-    assert bot._is_banned(606001) is True
+    assert lumen_chat_state._is_banned(606001) is True
 
 
 def test_pick_callback_ignores_banned_user(monkeypatch):
@@ -4727,7 +4728,7 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
     from collections import deque
     from unittest.mock import AsyncMock
     chat_id = 999806
-    bot.chat_state[chat_id] = {
+    lumen_chat_state.chat_state[chat_id] = {
         "history": [{"role": "user", "content": "hi"}],
         "memory_summary": "старая память",
         "memory_pending": [{"role": "user", "content": "в очереди"}],
@@ -4748,7 +4749,7 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     try:
         asyncio.run(bot.cmd_reset(incoming))
-        state = bot.chat_state[chat_id]
+        state = lumen_chat_state.chat_state[chat_id]
         assert state["history"] == []
         assert state["memory_summary"] == ""
         assert state["memory_pending"] == []
@@ -4760,7 +4761,7 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
         for _draw_key in ("last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id"):
             assert _draw_key not in state
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_banned_user_commands_send_nothing(monkeypatch):
@@ -4847,18 +4848,18 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
 
     fake_models = _FakeModels()
     monkeypatch.setattr(bot, "client", SimpleNamespace(aio=SimpleNamespace(models=fake_models)))
-    before = ((bot.GLOBAL_QUOTA.get("gemini") or {}).get(head) or {}).get("used") or 0
+    before = ((lumen_quotas.GLOBAL_QUOTA.get("gemini") or {}).get(head) or {}).get("used") or 0
     marks = {"used": before, "exhausted_at": 1700000000.0, "cooldown_until": 1700000100.0}
-    bot.GLOBAL_QUOTA.setdefault("gemini", {})[head] = dict(marks)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})[head] = dict(marks)
     ema_before = dict(lumen_model_speed._latency_ema)
     try:
         ok, detail, elapsed = asyncio.run(lumen_routes.selftest_llm_head("gemini", chat_id=1))
         assert lumen_model_speed._latency_ema == ema_before
-        assert bot.GLOBAL_QUOTA["gemini"][head] == marks
+        assert lumen_quotas.GLOBAL_QUOTA["gemini"][head] == marks
     finally:
         lumen_model_speed._latency_ema.clear()
         lumen_model_speed._latency_ema.update(ema_before)
-        bot.GLOBAL_QUOTA.get("gemini", {}).pop(head, None)
+        lumen_quotas.GLOBAL_QUOTA.get("gemini", {}).pop(head, None)
     assert ok is True and detail == "" and elapsed >= 0
     assert fake_models.calls == [head]
     # A probe is a service call: no counter, exhaustion marks, or EMA (run-2 audit).
@@ -4917,7 +4918,7 @@ def test_tts_trigger_right_after_generation_is_audio_not_edit(rate_guard_setup, 
         ref_calls.append(True)
         return [(b"photo-bytes", "image/jpeg")]
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
     message.text = "сделай голосовое: привет"
     asyncio.run(bot._handle_message_core(message))
@@ -4942,7 +4943,7 @@ def test_variants_inside_edit_window_stay_generation(rate_guard_setup, monkeypat
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         captured.update(prompt=prompt, variants=variants, reference=reference)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(bot, "inline_draw_variants", fake_variants)
     message.text = "сделай 2 варианта кота"
@@ -4961,7 +4962,7 @@ def test_repeat_trigger_with_new_subject_draws_the_subject(rate_guard_setup, mon
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         captured.update(prompt=prompt, variants=variants)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "inline_draw_variants", fake_variants)
     message.text = "ещё вариант кота в шляпе"
     asyncio.run(bot._handle_message_core(message))
@@ -5006,7 +5007,7 @@ def test_inline_draw_parks_relay_5xx(monkeypatch):
         assert attempts == ["cloudflare", "pollinations"]
         assert bot._image_provider_ready("cloudflare") is False
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch, caplog):
@@ -5046,7 +5047,7 @@ def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch, caplog):
         assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
         assert any("Image generation failed" in record.message for record in caplog.records)
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_refunds_slot_even_if_failure_notice_explodes(monkeypatch):
@@ -5071,8 +5072,8 @@ def test_inline_draw_refunds_slot_even_if_failure_notice_explodes(monkeypatch):
         assert asyncio.run(bot.inline_draw(incoming, "cat")) is False
         assert bot._user_daily_entry(uid).get("draw", 0) == 0
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
@@ -5127,8 +5128,8 @@ def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
         assert isinstance(strips[0]["reply_markup"], InlineKeyboardMarkup)
         assert strips[0]["reply_markup"].inline_keyboard == []
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_sends_photo_when_markup_editor_is_absent(monkeypatch):
@@ -5158,15 +5159,15 @@ def test_inline_draw_sends_photo_when_markup_editor_is_absent(monkeypatch):
     _one_image_provider(monkeypatch, ok)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", _SendOnlyBot())
-    bot.chat_state[chat_id] = {"last_drawn_message_id": 999, "last_drawn_at": time.time()}
+    lumen_chat_state.chat_state[chat_id] = {"last_drawn_message_id": 999, "last_drawn_at": time.time()}
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(id=uid)
     try:
         assert asyncio.run(bot.inline_draw(incoming, "cat")) is True
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_reply_to_foreign_photo_lands_in_that_photos_owner_bucket(monkeypatch):
@@ -5255,7 +5256,7 @@ def test_repeat_trigger_reply_to_text_message_does_not_paint_the_reply(rate_guar
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         variants_calls.append(prompt)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "inline_draw_variants", fake_variants)
     message.text = "ещё вариант"
     message.reply_to_message = SimpleNamespace(
@@ -5323,7 +5324,7 @@ def test_inline_draw_edit_leaves_the_generation_button_alone(monkeypatch):
     monkeypatch.setattr(bot, "_cloudflare_edit_to_image", ok_edit)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", fake_bot)
-    bot.chat_state[chat_id] = {
+    lumen_chat_state.chat_state[chat_id] = {
         "last_drawn_message_id": 4242, "last_drawn_at": time.time(),
         "last_drawn_user": uid, "last_draw_prompt": "cat",
     }
@@ -5336,13 +5337,13 @@ def test_inline_draw_edit_leaves_the_generation_button_alone(monkeypatch):
         assert [fn for fn, _ in calls if fn is fake_bot.edit_message_reply_markup] == []
         sends = [kw for fn, kw in calls if fn is fake_bot.send_photo]
         assert len(sends) == 1 and sends[0]["reply_markup"] is None, "у правки кнопки нет"
-        st = bot.chat_state[chat_id]
+        st = lumen_chat_state.chat_state[chat_id]
         assert st["last_drawn_message_id"] == 4242, "правка не двигает якорь кнопки"
         assert st["last_draw_prompt"] == "cat", "правка не перезаписывает описание"
         assert st["last_drawn_at"] > time.time() - 5, "свежесть для слабых глаголов обновляется"
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_draw_prompt_ascii_without_latin_returns_original():
@@ -5363,7 +5364,7 @@ def test_repeat_trigger_without_letters_repeats_stored_prompt(rate_guard_setup, 
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         variants_calls.append(prompt)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "inline_draw_variants", fake_variants)
     message.text = "ещё вариант..."
     asyncio.run(bot._handle_message_core(message))
@@ -5384,7 +5385,7 @@ def test_repeat_trigger_with_stale_draw_context_stays_text(rate_guard_setup, mon
     async def fake_variants(msg, prompt, *, variants=1, reference=None):
         variants_calls.append(prompt)
 
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "inline_draw_variants", fake_variants)
     monkeypatch.setattr(bot, "_run_route", AsyncMock(return_value=("ok", False)))
     message.text = "другой вариант перевода письма"
@@ -5417,8 +5418,8 @@ def test_inline_draw_moderation_refusal_keeps_the_personal_slot(monkeypatch):
         assert asyncio.run(bot.inline_draw(incoming, "cat")) is False
         assert bot._user_daily_entry(uid).get("draw", 0) == 1
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
@@ -5435,7 +5436,7 @@ def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
         return SimpleNamespace()
 
     editor = AsyncMock()
-    bot.chat_state[chat_id] = {
+    lumen_chat_state.chat_state[chat_id] = {
         "history": [{"role": "user", "content": "hi"}],
         "last_draw_prompt": "секретное описание",
         "last_drawn_at": time.time(),
@@ -5455,7 +5456,7 @@ def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
         assert strips[0]["reply_markup"].inline_keyboard == []
         assert isinstance(strips[0]["reply_markup"], InlineKeyboardMarkup)
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_draw_attempt_timeout_excludes_translation_budget(monkeypatch):
@@ -5488,8 +5489,8 @@ def test_draw_attempt_timeout_excludes_translation_budget(monkeypatch):
     try:
         assert asyncio.run(bot.inline_draw(incoming, "кот в шляпе")) is False
     finally:
-        bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert len(recorded) == 1
     # Half a second of headroom is enough: assembly before translation takes milliseconds.
     assert recorded[0] < 59.5, "таймаут попытки должен учитывать уже потраченный перевод"
@@ -5531,8 +5532,8 @@ def test_cmd_draw_runs_under_chat_lock(monkeypatch):
 def _prep_teardown(chat_id):
     # The slot and chat state after each run: otherwise user_daily
     # leaks into neighboring tests.
-    bot.chat_state.pop(chat_id, None)
-    bot.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
+    lumen_chat_state.chat_state.pop(chat_id, None)
+    lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
 
 
 def _draw_prep_env(monkeypatch, chat_id, reply=""):
@@ -5768,9 +5769,9 @@ def test_variants_skip_paid_prepare_when_draw_limit_hit(monkeypatch):
     incoming.from_user = SimpleNamespace(id=uid)
     # Quota days must match today's, otherwise reset-if-new-day
     # the seed before peek (the same pattern as in state tests).
-    saved_day = bot.GLOBAL_QUOTA.get("quota_day")
-    bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
-    bucket = bot.GLOBAL_QUOTA.setdefault("user_daily", {})
+    saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    bucket = lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {})
     saved = bucket.get(str(uid))
     bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 999, "bonus": 0}
     try:
@@ -5784,10 +5785,10 @@ def test_variants_skip_paid_prepare_when_draw_limit_hit(monkeypatch):
         else:
             bucket[str(uid)] = saved
         if saved_day is None:
-            bot.GLOBAL_QUOTA.pop("quota_day", None)
+            lumen_quotas.GLOBAL_QUOTA.pop("quota_day", None)
         else:
-            bot.GLOBAL_QUOTA["quota_day"] = saved_day
-        bot.chat_state.pop(chat_id, None)
+            lumen_quotas.GLOBAL_QUOTA["quota_day"] = saved_day
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_reserve_translation_memoized_per_text(monkeypatch):
@@ -6056,11 +6057,11 @@ def test_image_budget_counts_neurons_not_only_pictures():
     import json as _json
     import lumen.quotas as lq
 
-    real_quota = _json.loads(_json.dumps(bot.GLOBAL_QUOTA))
+    real_quota = _json.loads(_json.dumps(lumen_quotas.GLOBAL_QUOTA))
     real_limit = bot.IMAGE_DAILY_NEURONS
     try:
-        bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
-        bot.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {}
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {}
         bot._note_image_success("cloudflare")
         assert bot._image_usage_total() == 1
         assert abs(bot._image_neurons_total() - lq.IMAGE_UNIT_NEURONS) < 0.01
@@ -6069,15 +6070,15 @@ def test_image_budget_counts_neurons_not_only_pictures():
         bot._note_image_success("cloudflare", units=3.4)
         assert bot._image_usage_total() == 2
         bot.IMAGE_DAILY_NEURONS = int(lq.IMAGE_UNIT_NEURONS * 4)
-        assert len(bot.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER]) == 1
+        assert len(lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER]) == 1
         assert bot._image_budget_exhausted() is True
 
-        bot.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {"cloudflare": {"used": 80}}
+        lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {"cloudflare": {"used": 80}}
         bot.IMAGE_DAILY_NEURONS = int(lq.IMAGE_UNIT_NEURONS * 80)
         assert bot._image_budget_exhausted() is True
     finally:
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
         bot.IMAGE_DAILY_NEURONS = real_limit
 
 
@@ -6089,12 +6090,12 @@ def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
     import json as _json
     import lumen.quotas as lq
 
-    real_quota = _json.loads(_json.dumps(bot.GLOBAL_QUOTA))
+    real_quota = _json.loads(_json.dumps(lumen_quotas.GLOBAL_QUOTA))
     real_limit = bot.IMAGE_DAILY_NEURONS
     real_pending = lq._pending_image_neurons
     try:
-        bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
-        bot.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {}
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {}
         lq._pending_image_neurons = 0.0
         bot.IMAGE_DAILY_NEURONS = lq.IMAGE_UNIT_NEURONS * 2
         assert bot._reserve_image_neurons(1) is True
@@ -6106,8 +6107,8 @@ def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
         assert bot._reserve_image_neurons(1) is True
     finally:
         lq._pending_image_neurons = real_pending
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real_quota)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real_quota)
         bot.IMAGE_DAILY_NEURONS = real_limit
 
 
@@ -6134,7 +6135,7 @@ def test_inline_draw_holds_neuron_reserve_during_provider_call(monkeypatch):
         assert lq._pending_image_neurons == 0.0  # a failed attempt restored the reserve
     finally:
         lq._pending_image_neurons = real_pending
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_inline_draw_falls_back_to_document_when_photo_is_rejected(monkeypatch):
@@ -6176,7 +6177,7 @@ def test_inline_draw_falls_back_to_document_when_photo_is_rejected(monkeypatch):
         assert doc_kwargs["caption"] == photo_kwargs["caption"]
         assert doc_kwargs["reply_markup"] == photo_kwargs["reply_markup"]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_bare_read_trigger_does_not_swallow_explain_requests():

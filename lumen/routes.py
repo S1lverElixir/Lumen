@@ -42,6 +42,8 @@ from lumen import errors as lumen_errors
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
@@ -207,7 +209,7 @@ the cooldown expires on its own, and a successful response clears the mark anywa
             # (adversarial pass no. 2).
             if not _MODEL_MISSING_RE.search(txt):
                 return False
-        bot._mark_rate_limited(provider, model_id)
+        lumen_quotas._mark_rate_limited(provider, model_id)
         return True
     except Exception:
         return False
@@ -217,9 +219,8 @@ def _raise_if_search_requested(answer: str, provider: str, model_id: str) -> str
     """The response is exactly the [[SEARCH]] marker: data was insufficient and the model requests a search. Stops the route BEFORE writing to chat memory (the marker in history would prime subsequent turns); the call quota is still recorded because the call really happened (measured 11.11.2026)."""
     if not search_marker_requested(answer):
         return strip_search_marker(answer)
-    import bot
     log.info('[router] %s/%s asked for a web search instead of answering', provider, model_id)
-    bot._record_quota_usage(provider, model_id)
+    lumen_quotas._record_quota_usage(provider, model_id)
     raise _SearchRequested()
 
 
@@ -246,13 +247,13 @@ async def _chat_completion_chain(
             log.warning('[%s] Route time budget exhausted before model %s. Tried: %s', label, model_trial, ", ".join(tried) or "none")
             raise bot.RouteBudgetExceededError(tried)
         tried.append(model_trial)
-        bot._record_stats_event("model_attempts")
+        lumen_quotas._record_stats_event("model_attempts")
         system_text = bot.get_system_prompt(model_trial)
         if chat_id is not None:
             # The builder already includes memory; overwriting it with a bare prompt lost the memory
             # on every non-streaming Munito attempt (review 17.11.2026).
             system_text = lumen_memory.system_prompt_with_memory(
-                system_text, bot.get_state(chat_id))
+                system_text, lumen_chat_state.get_state(chat_id))
         messages[0]["content"] = system_text
         attempt_start = time.monotonic()
         try:
@@ -297,7 +298,7 @@ async def _chat_completion_chain(
             raise
         except Exception as exc:
             last_exc = exc
-            bot._record_stats_event("model_failures")
+            lumen_quotas._record_stats_event("model_failures")
             _mark_model_unavailable(provider, model_trial, exc)
             # 429 goes into cooldown, like streaming above: Munito has windowed limits
             # (200 requests per 30-second window), and a daily quota that was worth
@@ -310,7 +311,7 @@ async def _chat_completion_chain(
                 status = bot._error_status(exc, _txt)
                 kind = bot._classify_model_error(status, _txt)
                 if kind == "rate_limit":
-                    bot._mark_rate_limited(provider, model_trial)
+                    lumen_quotas._mark_rate_limited(provider, model_trial)
             except Exception:
                 pass
             # Логи — публикация (AGENTS.md): str() у google-genai APIError равен
@@ -329,7 +330,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
     """Text through Munito AI: one attempt per model, identity leak scrubbing, charged to the \"munito\" quota. Memory is a single log of up to 200 messages; past photos are attached as a separate message."""
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     trial_models = list(dict.fromkeys(model_chain)) or [_MUNITO_ORDER[0]]
     primary_model_id = trial_models[0]
     messages = await bot._build_openai_turn_messages(
@@ -352,7 +353,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
-    bot._record_quota_usage("munito", model_trial)
+    lumen_quotas._record_quota_usage("munito", model_trial)
     return answer
 
 async def ask_munito_multimodal(
@@ -364,7 +365,7 @@ async def ask_munito_multimodal(
     """Images through Munito AI (vision verified by a live call on 05.11.2026): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     if isinstance(media_tuple, tuple) and media_tuple and isinstance(media_tuple[0], bytes):
         media_items = [media_tuple]
     else:
@@ -401,7 +402,7 @@ async def ask_munito_multimodal(
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
     await bot._trim_history(state["history"], state)
-    bot._record_quota_usage("munito", model_trial)
+    lumen_quotas._record_quota_usage("munito", model_trial)
     return answer
 
 _SELFTEST_PING_TEXT = "Reply with exactly: ok"
@@ -443,7 +444,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             # A trial ping is a service call: it must not count toward the quota or clear exhaustion marks
             # it is not written; otherwise one check restores the entire provider.
             # Do not record latency either: record_latency=False is set above.
-            bot._record_quota_usage("munito", used, service=True)
+            lumen_quotas._record_quota_usage("munito", used, service=True)
             return True, "", round(time.monotonic() - start, 2)
         if provider == "gemini":
             # The scarcest quota gets a minimal probe: bare text without a system
@@ -470,7 +471,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
                            prompt=_gpt, completion=_gct, total=_gtt)
             # A few-token ping does not feed the overall latency EMA: it would shift
             # model order and the first timeout for all chats (audit run-2).
-            bot._record_quota_usage("gemini", model, service=True)
+            lumen_quotas._record_quota_usage("gemini", model, service=True)
             return True, "", round(time.monotonic() - start, 2)
         raise ValueError(f"unknown selftest provider: {provider}")
     except Exception as exc:
@@ -488,7 +489,7 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     if len(audio_bytes) > bot.VOICE_TRANSCRIBE_MAX_BYTES:
         log.warning("[groq] Voice message too big for transcription (%d bytes), leaving to Gemini.", len(audio_bytes))
         return None
-    lang = bot._chat_lang(chat_id)
+    lang = lumen_chat_state._chat_lang(chat_id)
     suffix = _mime_suffix(mime) or ".ogg"
     filename = "voice" + suffix
     form = aiohttp.FormData()
@@ -522,7 +523,7 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     # An untrimmed long voice note would hit the model limits further down the route.
     if len(text) > _TRANSCRIPT_MAX_CHARS:
         text = text[:_TRANSCRIPT_MAX_CHARS].rstrip() + "…"
-    bot._record_quota_usage("groq", "whisper-large-v3-turbo", service=True)
+    lumen_quotas._record_quota_usage("groq", "whisper-large-v3-turbo", service=True)
     return text
 
 async def _gemini_history_contents(history: list[dict]) -> list[types.Content]:
@@ -692,7 +693,7 @@ async def ask_gemini(
     effort: str | None = None,
 ) -> str:
     import bot
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     chain = list(model_chain) if model_chain else list(GEMINI_DEFAULT_CHAIN)
     if deadline is None:
         deadline = time.monotonic() + bot.ROUTE_TOTAL_BUDGET_SEC
@@ -733,7 +734,7 @@ async def ask_gemini(
             log.warning('[gemini] Route time budget exhausted. Tried: %s', ", ".join(sorted(tried_models)) or "none")
             raise bot.RouteBudgetExceededError(sorted(tried_models))
         tried_models.add(curr_model_id)
-        bot._record_stats_event("model_attempts")
+        lumen_quotas._record_stats_event("model_attempts")
         call_contents, gconfig = bot._build_gemini_call_config(
             curr_model_id, contents, memory_summary=state.get("memory_summary") or "",
             effort=effort,
@@ -760,11 +761,11 @@ async def ask_gemini(
                 raise
             next_model = bot._next_fallback_model(tried_models, chain)
             if next_model:
-                bot._record_stats_event("model_failures")
+                lumen_quotas._record_stats_event("model_failures")
                 log.warning("[gemini] Model %s timed out (%.0fs). Switching to %s", curr_model_id, lumen_limits.ROUTE_MODEL_TIMEOUT_SEC, next_model)
                 curr_model_id = next_model
                 continue
-            bot._record_stats_event("model_failures")
+            lumen_quotas._record_stats_event("model_failures")
             log.warning("[gemini] Model %s timed out and no fallback models remain in route.", curr_model_id)
             raise
         except Exception as exc:
@@ -783,10 +784,10 @@ async def ask_gemini(
                     bot._mark_quota_exhausted("gemini", curr_model_id)
                     quota_exhausted_models.append(curr_model_id)
                 else:
-                    bot._mark_rate_limited("gemini", curr_model_id)
+                    lumen_quotas._mark_rate_limited("gemini", curr_model_id)
                 next_model = bot._next_fallback_model(tried_models, chain)
                 if next_model:
-                    bot._record_stats_event("model_failures")
+                    lumen_quotas._record_stats_event("model_failures")
                     log.warning("[gemini] Model %s quota exhausted (429). Switching to %s", curr_model_id, next_model)
                     curr_model_id = next_model
                     continue
@@ -802,12 +803,12 @@ async def ask_gemini(
             _mark_model_unavailable("gemini", curr_model_id, exc)
             next_model = bot._next_fallback_model(tried_models, chain)
             if next_model:
-                bot._record_stats_event("model_failures")
+                lumen_quotas._record_stats_event("model_failures")
                 reason = f"{kind}/{status_code}" if status_code else f"{kind}/{exc_class}"
                 log.warning("[gemini] Model %s failed (%s). Switching to %s", curr_model_id, reason, next_model)
                 curr_model_id = next_model
                 continue
-            bot._record_stats_event("model_failures")
+            lumen_quotas._record_stats_event("model_failures")
             log.warning("[gemini] Model %s failed (%s) and no fallback models remain in route.", curr_model_id, exc_class)
             raise
 
@@ -829,7 +830,7 @@ async def ask_gemini(
     lumen_memory.append_assistant(state, ans, replied_to=lumen_memory.assistant_replied_to(history_meta))
     # Trim old content with a summary (see _trim_history), rather than silently slicing.
     await bot._trim_history(state["history"], state)
-    bot._record_quota_usage("gemini", curr_model_id)
+    lumen_quotas._record_quota_usage("gemini", curr_model_id)
     if provenance is not None:
         # Тот же контракт, что у Munito: строка "length" для обрезки по потолку вывода.
         provenance.update(provider="gemini", model=curr_model_id, finish_reason=str(gem_out.get("finish_reason") or ""))
@@ -841,7 +842,7 @@ async def _build_gemini_turn_contents(
 ) -> list[types.Content]:
     """Contents for one turn: memory with authors, past photos, and the current question."""
     import bot
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     contents = await bot._gemini_history_contents(state.get("history") or [])
     meta = history_meta if isinstance(history_meta, dict) else {}
     skip = set(meta.get("skip_file_ids") or [])
@@ -888,7 +889,7 @@ async def _build_openai_turn_messages(
 
 Past photos are attached as a separate user message rather than to the current question, so the model does not confuse them with the newly sent attachment."""
     import bot
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     meta = history_meta if isinstance(history_meta, dict) else {}
     system_text = lumen_memory.system_prompt_with_memory(bot.get_system_prompt(model_id), state)
     messages: list[dict] = [{"role": "system", "content": system_text}]
@@ -1024,8 +1025,8 @@ async def _run_route(
         if bot._ANSWER_COUNTED.get():
             return
         bot._ANSWER_COUNTED.set(True)
-        bot._record_user_daily(bot._user_key_for_message(message), gemini=provider_name == "gemini")
-        bot._record_stats_event("answers_sent")
+        bot._record_user_daily(lumen_quotas._user_key_for_message(message), gemini=provider_name == "gemini")
+        lumen_quotas._record_stats_event("answers_sent")
 
     # Who actually answered (production 12.10.2026): for post-checking live search.
     def _note_answered(provider_name: str, model_id: str | None) -> None:
@@ -1207,7 +1208,7 @@ async def _run_route(
             log.warning('[router] Provider %s failed completely (%s%s), trying the next one on the route, if any.', provider, exc.__class__.__name__, f" HTTP {_exc_status}" if _exc_status else "")
             # Daily /stats counter: someone later in the route can answer it.
             if any(ids for _, ids in runs[run_index + 1:]):
-                bot._record_stats_event("fallbacks")
+                lumen_quotas._record_stats_event("fallbacks")
                 if status is not None:
                     await status.set_phase("progress_retry")
 
@@ -1218,7 +1219,7 @@ async def _run_route(
         await lumen_rich._delete_message_quietly(reusable_placeholder)
 
     # Daily /stats counter: the route is exhausted; there will be no response.
-    bot._record_stats_event("all_failed")
+    lumen_quotas._record_stats_event("all_failed")
     if last_exc is None and time.monotonic() > deadline:
         # The budget ended before the first attempt: raise RouteBudgetExceededError,
         # not a vague RuntimeError, or the response text and statistics will be wrong

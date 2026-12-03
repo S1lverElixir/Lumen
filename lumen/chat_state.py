@@ -1,4 +1,4 @@
-"""lumen_chat_state.py — chat state, quotas, and locks: ChatState/chat_state,
+"""lumen.chat_state.py — chat state, quotas, and locks: ChatState/chat_state,
 persistence (file/Upstash), flushing dirty state, get_state/_t,
 chat locks, and owner utilities. The link to bot.py is through deferred imports only.
 """
@@ -92,6 +92,8 @@ from lumen.quotas import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 __all__ = [
     "GLOBAL_QUOTA",
@@ -2058,7 +2060,7 @@ def load_state_from_disk() -> None:
             # Legacy migration creates discoverable IDs only when the new index lands.
             _legacy_migration_pending_ids.update(chat_state.keys())
             _unindexed_chat_ids.update(chat_state.keys())
-            bot.mark_state_dirty()
+            lumen_chat_state.mark_state_dirty()
     except Exception as exc:
         _state_load_failed = True
         log.warning("[state] Restoring states failed: %s", exc)
@@ -2096,18 +2098,16 @@ def get_state(chat_id: int) -> dict[str, Any]:
 def _chat_lang(chat_id: int | None) -> str:
     """Language of system messages for the chat: the state "lang" field, otherwise "en".
     Never fails; any garbage in the field falls back to the default."""
-    import bot
     try:
         if chat_id is None:
             return DEFAULT_LANG
-        return normalize_lang(bot.get_state(chat_id).get("lang", DEFAULT_LANG))
+        return normalize_lang(lumen_chat_state.get_state(chat_id).get("lang", DEFAULT_LANG))
     except Exception:
         return DEFAULT_LANG
 
 def _t(chat_id: int | None, key: str, **kwargs: Any) -> str:
     """A localized key utterance in the chat language (see lumen_lang.py)."""
-    import bot
-    return _lang_t(bot._chat_lang(chat_id), key, **kwargs)
+    return _lang_t(lumen_chat_state._chat_lang(chat_id), key, **kwargs)
 
 
 def _peek_chat_lang(chat_id: int | None) -> str:
@@ -2235,39 +2235,35 @@ def _is_owner(user_id: int | None) -> bool:
 BANNED_KEY = "banned_users"
 
 def _banned_map() -> dict[str, Any]:
-    import bot
-    raw = bot.GLOBAL_QUOTA.get(BANNED_KEY)
+    raw = lumen_quotas.GLOBAL_QUOTA.get(BANNED_KEY)
     if not isinstance(raw, dict):
         raw = {}
-        bot.GLOBAL_QUOTA[BANNED_KEY] = raw
+        lumen_quotas.GLOBAL_QUOTA[BANNED_KEY] = raw
     return raw
 
 def _is_banned(user_id: int | None) -> bool:
     """Whether the user is blocked. The owner cannot be banned; always False."""
-    import bot
-    if user_id is None or bot._is_owner(user_id):
+    if user_id is None or lumen_chat_state._is_owner(user_id):
         return False
     return str(user_id) in _banned_map()
 
 def _ban_user(user_id: int) -> bool:
     """True if added just now, False if already present (or this is the owner)."""
-    import bot
-    if bot._is_owner(user_id):
+    if lumen_chat_state._is_owner(user_id):
         return False
     entry = _banned_map()
     if str(user_id) in entry:
         return False
     entry[str(user_id)] = int(time.time())
-    bot.mark_quota_dirty()
+    lumen_chat_state.mark_quota_dirty()
     return True
 
 def _unban_user(user_id: int) -> bool:
     """True if it was in the list and removed."""
-    import bot
     if str(user_id) not in _banned_map():
         return False
     del _banned_map()[str(user_id)]
-    bot.mark_quota_dirty()
+    lumen_chat_state.mark_quota_dirty()
     return True
 
 def _banned_list() -> list[int]:
@@ -2293,7 +2289,7 @@ async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | No
     import bot
     if chat_type == ChatType.PRIVATE:
         return True
-    if bot._is_owner(user_id):
+    if lumen_chat_state._is_owner(user_id):
         return True
     if user_id is None or bot.bot is None:
         return False
@@ -2431,7 +2427,7 @@ async def _summarize_text(text: str) -> str:
             )
             answer = (getattr(resp, "text", "") or "").strip()
             if answer:
-                bot._record_quota_usage("gemini", gemini_model, service=True)
+                lumen_quotas._record_quota_usage("gemini", gemini_model, service=True)
                 return answer
         except Exception as exc:
             # Круг 22: только имя класса — тело genai-ошибки может цитировать дайджест.
@@ -2456,7 +2452,7 @@ async def _summarize_text(text: str) -> str:
         choices = resp.get("choices") or []
         answer = bot._or_extract_text(choices[0].get("message") or "").strip() if choices else ""
         if answer:
-            bot._record_quota_usage("munito", model, service=True)
+            lumen_quotas._record_quota_usage("munito", model, service=True)
             return answer
     except Exception as exc:
         log.warning("[history] Summary via munito/%s failed: %s", model, exc.__class__.__name__)

@@ -17,6 +17,7 @@ from lumen.search import (
     web_search_timeout_sec,
 )
 from lumen.read_page import read_page_tool_result
+from lumen import quotas as lumen_quotas
 
 log = logging.getLogger("bot")
 
@@ -332,7 +333,7 @@ async def _plan_call(
     }
     timeout = (_STEP_CALL_MAX_SEC if remaining is None
                else min(_STEP_CALL_MAX_SEC, remaining - network_reserve))
-    bot._record_stats_event("model_attempts")
+    lumen_quotas._record_stats_event("model_attempts")
     try:
         resp = await bot._munito_request(
             "chat/completions", "POST", json_body=payload,
@@ -345,11 +346,11 @@ async def _plan_call(
         # but the attempt and outcome are visible in /stats; otherwise, "Model attempts" would be fewer than
         # requests were actually spent (the owner's decision on 12.11.2026).
         log.warning("[agent] planning call failed (%s): %s", model_id, exc.__class__.__name__)
-        bot._record_stats_event("model_failures")
+        lumen_quotas._record_stats_event("model_failures")
         return None
     choices = resp.get("choices") or []
     if not choices:
-        bot._record_stats_event("model_failures")
+        lumen_quotas._record_stats_event("model_failures")
         return None
     from lumen.routes import _log_llm_usage, _usage_from_openai_response
 

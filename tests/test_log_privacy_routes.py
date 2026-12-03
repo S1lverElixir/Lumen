@@ -16,6 +16,7 @@ from google.genai import errors as genai_errors
 import bot
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
+from lumen import quotas as lumen_quotas
 
 MARKER = "MARKER-PROMPT-ECHO-7c1f"
 LEAK_URL = "https://dl.example/f?token=sk-third-party-9"
@@ -78,7 +79,7 @@ def test_chat_completion_chain_logs_class_when_status_unknown(caplog):
 def test_chat_completion_chain_still_marks_rate_limit(monkeypatch, caplog):
     # Лог починен — поведение маршрута трогать нельзя: 429 по-прежнему уходит в кулдаун.
     marks = []
-    monkeypatch.setattr(bot, "_mark_rate_limited", lambda p, m: marks.append((p, m)))
+    monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda p, m: marks.append((p, m)))
 
     async def boom(payload, deadline):
         raise _provider_error()
