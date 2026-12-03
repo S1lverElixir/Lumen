@@ -21,7 +21,7 @@ import lumen.quotas as lq
 from lumen import router_config as lumen_router_config
 from lumen import routes as lumen_routes
 import lumen.state_storage as lss
-from lumen import lumen_status as lumen_status
+from lumen import status as lumen_status
 import pytest
 from tests.bot_test_helpers import _FakeIncomingMessage
 
@@ -1641,7 +1641,7 @@ def test_identity_questions_do_not_trigger_web_search():
 def test_note_extra_thought_never_lowers_the_block():
     # Production 17.11.2026: "Thought for 2 s" after a twenty-second wait. The block takes
     # the maximum of the time to the first chunk and to the first text on screen.
-    from lumen.lumen_status import StatusMessage
+    from lumen.status import StatusMessage
     st = StatusMessage.__new__(StatusMessage)
     st._thought_seconds = 2
     st.note_extra_thought(20)

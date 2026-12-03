@@ -83,7 +83,7 @@ from lumen.search import (
     web_search_timeout_sec,
 )
 from lumen.security import _looks_like_injection_probe
-from lumen.lumen_status import StatusMessage, discard_status_start
+from lumen.status import StatusMessage, discard_status_start
 from lumen.rich import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory

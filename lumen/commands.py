@@ -929,7 +929,7 @@ async def inline_draw(
         )
 
     try:
-        from lumen.lumen_status import StatusMessage
+        from lumen.status import StatusMessage
         session = await bot._get_http_session()
         # Do not apply the message ceiling (90 s) to an image: it would be counted only after
         # queue and preparation, and the last provider would be called on the remainder in
@@ -1932,7 +1932,7 @@ async def inline_tts(message: Message, text: str) -> None:
             bot._model_error_text("fallback", bot._chat_lang(message.chat.id)),
         )
         return
-    from lumen.lumen_status import StatusMessage
+    from lumen.status import StatusMessage
     try:
         status_obj = await StatusMessage.start_action(
             message, bot._chat_lang(message.chat.id), bot._t(message.chat.id, "status_voicing"),

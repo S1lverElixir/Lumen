@@ -10,9 +10,9 @@ Run:
 import asyncio
 
 import bot
-from lumen import lumen_status as lumen_status
+from lumen import status as lumen_status
 import pytest
-from lumen.lumen_status import StatusMessage, discard_status_start
+from lumen.status import StatusMessage, discard_status_start
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 
 
@@ -155,7 +155,7 @@ def test_action_status_keeps_animation_and_live_seconds(monkeypatch):
     # At 0 s, the action counter is removed entirely, without printing "· 0 seconds"
     # (smoke 11.11.2026).
     assert "0 seconds" not in live
-    from lumen import lumen_status as lumen_status
+    from lumen import status as lumen_status
     assert live[0] in lumen_status._TRIO_FRAMES
     bot.chat_state.pop(999904, None)
 
@@ -484,7 +484,7 @@ def test_status_clear_reply_markup_removes_keyboard(monkeypatch):
 
 
 def test_discard_status_start_deletes_unclaimed_status_once():
-    from lumen.lumen_status import discard_status_start
+    from lumen.status import discard_status_start
 
     class FakeStatus:
         delete_count = 0
