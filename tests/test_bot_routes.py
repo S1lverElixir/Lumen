@@ -1698,7 +1698,7 @@ def test_transcribe_audio_capped_by_own_limit(monkeypatch):
 def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
     # Audit A4-05: history was silently sliced instead of using _trim_history with a summary.
     # Regression: summaries get cut (an expensive call) — and then long turns disappear without a trace.
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     chat_id = 999811
     answer = "ответ"
 
@@ -1806,7 +1806,7 @@ def test_openai_turn_messages_respects_attach_past_and_skip(monkeypatch):
 
 def test_trimmed_summary_is_accepted_by_the_next_request(monkeypatch):
     # The summary is not lost between truncation and the next request: it is kept in the system.
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     chat_id = 999816
     state = bot.get_state(chat_id)
     state["history"] = [

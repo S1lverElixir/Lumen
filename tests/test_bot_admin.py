@@ -378,7 +378,7 @@ def test_export_state_returns_chats_and_quota_with_valid_key():
     ["_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"],
 )
 def test_export_state_refuses_known_incomplete_state(attribute, monkeypatch):
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     chat_id = 999812
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
@@ -394,7 +394,7 @@ def test_export_state_refuses_known_incomplete_state(attribute, monkeypatch):
 
 
 def test_export_state_refuses_unresolved_chat_replacement(monkeypatch):
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     chat_id = 999812
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
@@ -424,7 +424,7 @@ def test_export_state_refuses_unresolved_chat_replacement(monkeypatch):
 ])
 def test_export_state_refuses_structurally_invalid_snapshot(monkeypatch, snapshot):
     from lumen import lumen_admin as lumen_admin
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     chat_id = 999813
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
@@ -440,7 +440,7 @@ def test_export_state_refuses_structurally_invalid_snapshot(monkeypatch, snapsho
 
 
 def test_export_state_refuses_empty_snapshot(monkeypatch):
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
     monkeypatch.setattr(bot, "chat_state", {})
@@ -470,7 +470,7 @@ def test_export_validator_accepts_integral_json_numbers():
 
 
 def test_export_state_refuses_malformed_nested_quota(monkeypatch):
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     chat_id = 999815
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
@@ -490,7 +490,7 @@ def test_export_state_refuses_malformed_nested_quota(monkeypatch):
     {"munito": {"model": {"used": 1, "future": float("inf")}}},
 ])
 def test_export_state_refuses_unrepresentable_quota_number(monkeypatch, quota):
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     chat_id = 999816
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
@@ -507,7 +507,7 @@ def test_export_state_refuses_unrepresentable_quota_number(monkeypatch, quota):
 
 def test_export_state_serialization_failure_is_retryable_and_private(monkeypatch, caplog):
     from lumen import lumen_admin as lumen_admin
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     chat_id = 999814
     monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", "real-admin-key")
@@ -1097,7 +1097,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
     # with code 0. The server exception is now logged and produces SystemExit(1).
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
@@ -1146,7 +1146,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     # The startup task already logs a warning after retry exhaustion; main must
     # emit the single terminal Sentry event with the exception context.
     from types import SimpleNamespace
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
@@ -1225,7 +1225,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
     # A startup failure that lands after asyncio.wait returned must not be
     # swallowed by finally during an otherwise graceful server stop.
     from types import SimpleNamespace
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
@@ -1304,7 +1304,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     # session closures must complete (audit 28.10.2026).
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
@@ -1466,7 +1466,7 @@ def test_probe_url_returns_ok_shape_and_redacts_secret_on_error():
 @pytest.mark.parametrize("flag", ["_state_load_failed", "_quota_load_failed"])
 def test_export_state_refuses_after_failed_startup_load(flag):
     # Review 17.11.2026: 200 with an empty snapshot after a load failure — the backup would overwrite the good one.
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     original_key = bot.ADMIN_PANEL_KEY
     original_state = lcs._state_load_failed
     original_quota = lcs._quota_load_failed

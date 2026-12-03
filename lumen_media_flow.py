@@ -8,7 +8,7 @@ import time
 from collections import deque
 from typing import Any
 
-from lumen_chat_state import MAX_MEDIA_BUCKETS_PER_CHAT, MAX_MEDIA_RECENT_IDS
+from lumen.lumen_chat_state import MAX_MEDIA_BUCKETS_PER_CHAT, MAX_MEDIA_RECENT_IDS
 from lumen_media import (
     _sanitize_mime_type,
     _media_file_id_and_mime,

@@ -78,7 +78,7 @@ def _validate_global_quota(raw: Any) -> bool:
     if any(not _is_json_integer(value) or value < 0
            for value in stats.values()):
         return False
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     banned = raw.get(lcs.BANNED_KEY, {})
     if not isinstance(banned, dict):
         return False
@@ -183,7 +183,7 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
 def _read_global_quota() -> dict[str, Any] | None:
     """Read and validate a quota snapshot without touching live state."""
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     raw = bot._storage_read_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE)
     if raw is None:
         return None
@@ -197,7 +197,7 @@ def _read_global_quota() -> dict[str, Any] | None:
 
 def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     """Replace live quota buckets with a validated snapshot on the caller's thread."""
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     for provider in _QUOTA_PROVIDERS:
         if provider in loaded:
             if isinstance(loaded[provider], dict):
@@ -266,7 +266,7 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
 def load_global_quota() -> bool:
     """Load a remote quota object and report whether it replaced live state."""
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     try:
         loaded = _read_global_quota()
         if loaded is None:
@@ -328,7 +328,7 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
     до применения удалённого снимка, поэтому второе слияние в том же
     дне удвоит наработки (круг 18, панель D; V3 круга 15 это не проверила).
     """
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     # Bans are not tied to days: always merge them, or a ban placed
     # during a failure, disappears when midnight is crossed (adversarial pass 17.11.2026).
     for uid, ts in (local.get(lcs.BANNED_KEY) or {}).items():
@@ -457,7 +457,7 @@ def _quota_recovery_due() -> bool:
 def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
     """Merge a recovered snapshot with mutations made while its read was pending."""
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     local = copy.deepcopy(GLOBAL_QUOTA)
     if not _validate_global_quota(loaded):
         lcs._quota_load_failed = True
@@ -473,7 +473,7 @@ def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
 async def recover_global_quota_async() -> bool:
     """Offload only quota I/O and parsing, then apply and merge on the event loop."""
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     if not lcs._quota_load_failed:
         return True
     if not _quota_recovery_due():
@@ -504,7 +504,7 @@ async def recover_global_quota_async() -> bool:
 
 def recover_global_quota() -> Any:
     """Recover synchronously, or only read when called by the async recovery worker."""
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     if _quota_recovery_read_only.get():
         try:
             return _read_global_quota()
@@ -527,7 +527,7 @@ def recover_global_quota() -> Any:
 
 def save_global_quota() -> None:
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     if lcs._quota_load_failed:
         # A worker cannot safely merge live counters; the event-loop flush owns recovery.
         log.warning('[quota] Skip quota save: startup load failed, keeping remote data intact.')
@@ -901,7 +901,7 @@ int() OverflowError'ом, и тот же самый отрицательный �
 def _user_daily_admission_blocked(user_id: int | None) -> bool:
     """Report a capacity or integrity refusal separately from a personal limit."""
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     if user_id is None or bot._is_owner(user_id):
         return False
     if lcs._quota_load_failed:
@@ -1035,7 +1035,7 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
         # Unlimited callers still need a truthy token so existing command flows proceed.
         return _UserDailyReservation(user_id or 0, str(GLOBAL_QUOTA.get("quota_day") or ""), 0, 0, 0)
     # Untrusted quota state cannot safely admit new paid work.
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     if lcs._quota_load_failed:
         return None
     # Reservation boundaries cannot inherit the ordinary one-minute rollover delay.

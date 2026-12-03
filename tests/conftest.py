@@ -137,7 +137,7 @@ def _bot_global_state_guard():
     Tests restore other module state (TELEGRAM_API_BASE_URL, etc.)
     themselves; the snapshot is extended only for confirmed leaks."""
     import bot as _bot_module
-    import lumen_chat_state as _chat_state_module
+    import lumen.lumen_chat_state as _chat_state_module
     import lumen_commands as _commands_module
     import lumen_typing_pace as _pace_module
     chat_state_snapshot = copy.deepcopy(_bot_module.chat_state)
@@ -465,7 +465,7 @@ def _settled_quota_day():
     # словарь, и изоляция держалась бы только на _bot_global_state_guard (круг 9, критик F).
     saved = {key: copy.deepcopy(bot.GLOBAL_QUOTA[key]) if key in bot.GLOBAL_QUOTA else missing
              for key in keys}
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     # getattr: фикстур не обязан падать на всей подборе из-за переименованного поля
     # (review 30.11.2026, круг 8).
     saved_throttle = (getattr(lq, "_last_quota_check_monotonic", missing),
