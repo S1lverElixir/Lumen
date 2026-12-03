@@ -23,8 +23,8 @@ chat_index*
 chat_replacements*
 # State backups contain full conversations; devtrace contains prompts and answers.
 export_state.json*
-devtrace*
-**/devtrace*
+devtrace*.jsonl*
+**/devtrace*.jsonl*
 
 # Local audit notes.
 audit-*.md
