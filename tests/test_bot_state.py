@@ -37,6 +37,7 @@ from lumen import message_core as lumen_message_core
 from lumen import lang as lumen_lang
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
+from lumen.app_context import APP
 
 
 def test_split_text_chunks_short_text_returns_single_chunk():
@@ -180,7 +181,7 @@ def test_evict_orphan_chat_locks_keeps_live_and_held_locks():
     bot._evict_orphan_chat_locks()
     orphan_cid, live_cid, held_cid = 900001, 900002, 900003
     for cid in (orphan_cid, live_cid, held_cid):
-        bot._chat_locks.pop(cid, None)
+        APP.chat_locks.pop(cid, None)
     lumen_chat_state.chat_state.pop(live_cid, None)
     lumen_chat_state.chat_state[live_cid] = {"history": [], "last_activity": time.time()}
     bot.get_chat_lock(orphan_cid)
@@ -193,13 +194,13 @@ def test_evict_orphan_chat_locks_keeps_live_and_held_locks():
 
     try:
         assert asyncio.run(_hold_and_evict()) == 1
-        assert orphan_cid not in bot._chat_locks
-        assert live_cid in bot._chat_locks
-        assert held_cid in bot._chat_locks
+        assert orphan_cid not in APP.chat_locks
+        assert live_cid in APP.chat_locks
+        assert held_cid in APP.chat_locks
     finally:
-        bot._chat_locks.pop(orphan_cid, None)
-        bot._chat_locks.pop(held_cid, None)
-        bot._chat_locks.pop(live_cid, None)
+        APP.chat_locks.pop(orphan_cid, None)
+        APP.chat_locks.pop(held_cid, None)
+        APP.chat_locks.pop(live_cid, None)
         lumen_chat_state.chat_state.pop(live_cid, None)
 
 
@@ -2476,7 +2477,7 @@ def test_media_relay_outage_error_resets_after_recovery(monkeypatch, caplog, rec
     monkeypatch.setattr(lumen_transport_calls, "_media_relay_outage_reported", False)
     initial_api = bot.TelegramAPIServer.from_base("https://relay.example")
     session = SimpleNamespace(api=initial_api)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(session=session))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(session=session))
     monkeypatch.setattr(lumen_transport_calls, "_probe_telegram_base", fake_probe)
     monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", fake_choose)
     with caplog.at_level(logging.ERROR, logger="bot"), pytest.raises(asyncio.CancelledError):
@@ -3296,7 +3297,7 @@ def test_get_state_does_not_prune_the_chat_it_is_creating():
          patch.dict(lcs._deleted_chat_ids, {}, clear=True), \
          patch.dict(lcs._dirty_chat_ids, {}, clear=True), \
          patch.dict(lcs._index_extra_ids, {}, clear=True), \
-         patch.dict(bot._chat_locks, {}, clear=True), \
+         patch.dict(APP.chat_locks, {}, clear=True), \
          patch.object(lcs, "MAX_CHAT_LIMIT", 1), \
          patch.object(lcs, "PRUNED_CHAT_TARGET", 0), \
          patch.object(lcs, "_state_load_failed", False), \
@@ -3324,7 +3325,7 @@ def test_prune_old_chats_keeps_recreated_chat_and_barrier():
          patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch.object(lumen_chat_state, "PRUNED_CHAT_TARGET", 1), \
-         patch.dict(bot._chat_locks, {}, clear=True):
+         patch.dict(APP.chat_locks, {}, clear=True):
         lumen_chat_state._prune_old_chats()
         assert old_id in lumen_chat_state.chat_state
         assert old_id in lumen_chat_state._unindexed_chat_ids
@@ -3353,8 +3354,8 @@ def test_prune_old_chats_never_drops_a_chat_with_held_lock():
     real_lock = asyncio.Lock()
     lcs._pending_chat_deletions.discard(busy_id)
     lcs._pending_chat_deletions.discard(idle_id)
-    original_locks = bot._chat_locks
-    bot._chat_locks = {busy_id: real_lock, idle_id: asyncio.Lock()}
+    original_locks = APP.chat_locks
+    APP.chat_locks = {busy_id: real_lock, idle_id: asyncio.Lock()}
     try:
         async def run():
             await real_lock.acquire()
@@ -3365,7 +3366,7 @@ def test_prune_old_chats_never_drops_a_chat_with_held_lock():
         assert busy_id not in lcs._pending_chat_deletions
         assert idle_id in lcs._pending_chat_deletions
     finally:
-        bot._chat_locks = original_locks
+        APP.chat_locks = original_locks
         lcs.PRUNED_CHAT_TARGET = orig_target
         lcs.chat_state.clear()
         lcs.chat_state.update(orig_states)
@@ -3395,7 +3396,7 @@ def test_prune_old_chats_never_drops_a_chat_with_accepted_waiters(counter_name):
          patch.object(lcs, "_legacy_migration_pending_ids", set()), \
          patch.object(lcs, "_state_load_failed", False), \
          patch.object(lcs, "PRUNED_CHAT_TARGET", 0), \
-         patch.dict(bot._chat_locks, {waiting_id: asyncio.Lock(), idle_id: asyncio.Lock()}, clear=True):
+         patch.dict(APP.chat_locks, {waiting_id: asyncio.Lock(), idle_id: asyncio.Lock()}, clear=True):
         lcs._prune_old_chats()
         assert waiting_id in lcs.chat_state
         assert waiting_id not in lcs._pending_chat_deletions
@@ -3413,7 +3414,7 @@ def test_prune_old_chats_keeps_ceiling_with_mostly_busy_chats():
 
     orig_target = lcs.PRUNED_CHAT_TARGET
     orig_states = dict(lcs.chat_state)
-    orig_locks = bot._chat_locks
+    orig_locks = APP.chat_locks
     lcs.PRUNED_CHAT_TARGET = 2
     lcs.chat_state.clear()
     busy_id, busy_id2 = 999815, 999816
@@ -3421,7 +3422,7 @@ def test_prune_old_chats_keeps_ceiling_with_mostly_busy_chats():
     all_ids = [busy_id, busy_id2, *idle_ids]
     lcs.chat_state.update({cid: {"last_activity": float(i), "history": []} for i, cid in enumerate(all_ids)})
     real_locks = {cid: _asyncio.Lock() for cid in all_ids}
-    bot._chat_locks = real_locks
+    APP.chat_locks = real_locks
     try:
         async def run():
             await real_locks[busy_id].acquire()
@@ -3434,7 +3435,7 @@ def test_prune_old_chats_keeps_ceiling_with_mostly_busy_chats():
         # The oldest by activity were evicted.
         assert idle_ids[0] not in lcs.chat_state
     finally:
-        bot._chat_locks = orig_locks
+        APP.chat_locks = orig_locks
         lcs.PRUNED_CHAT_TARGET = orig_target
         lcs.chat_state.clear()
         lcs.chat_state.update(orig_states)
@@ -4010,11 +4011,11 @@ def test_active_trim_summarizes_queued_passive_facts(monkeypatch):
 
 def test_message_core_sends_typing_indicator(rate_guard_setup, monkeypatch):
     # Regression: the call went to bot.send_chat_action (no such function) instead
-    # of bot.bot.send_chat_action, so the "typing" indicator silently never appeared.
+    # of APP.bot.send_chat_action, so the "typing" indicator silently never appeared.
     message = rate_guard_setup()
     message.text = "столица Венгрии?"
     fake_bot = SimpleNamespace(send_chat_action=AsyncMock())
-    monkeypatch.setattr(bot, "bot", fake_bot)
+    monkeypatch.setattr(APP, "bot", fake_bot)
     _run_core_capturing_prompt(message, monkeypatch)
     fake_bot.send_chat_action.assert_awaited_once_with(chat_id=123, action="typing")
 
@@ -4025,7 +4026,7 @@ def test_typing_starts_before_media_download(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "что на фото?"
     fake_bot = SimpleNamespace(send_chat_action=AsyncMock())
-    monkeypatch.setattr(bot, "bot", fake_bot)
+    monkeypatch.setattr(APP, "bot", fake_bot)
     seen = {}
 
     async def resolve(*args, **kwargs):
@@ -4056,7 +4057,7 @@ def test_message_core_does_not_wait_for_typing_before_model(rate_guard_setup, mo
         await asyncio.sleep(0)
         return "ok", False
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_chat_action=slow_typing))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_chat_action=slow_typing))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     asyncio.run(lumen_message_core._handle_message_core(message))
     assert order == ["route", "typing"]
@@ -4183,14 +4184,14 @@ def test_summarize_prefers_gemini_and_falls_back_to_munito(monkeypatch):
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     try:
-        bot.client = _Client()
+        APP.client = _Client()
         assert asyncio.run(lumen_chat_state._summarize_text("digest")) == "Люди: m1st. Факты: кот рыжий."
         assert munito_calls == []
-        bot.client = _Client(fail=True)
+        APP.client = _Client(fail=True)
         assert asyncio.run(lumen_chat_state._summarize_text("digest")) == "память из munito"
         assert len(munito_calls) == 1
     finally:
-        bot.client = None
+        APP.client = None
 
 
 def test_reset_during_summary_does_not_resurrect_memory(monkeypatch):
@@ -5007,40 +5008,40 @@ def test_resolve_incoming_media_sticker_request_finds_older_sticker_past_newer_p
 
 
 def test_notify_owner_sends_message_when_owner_and_bot_configured():
-    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    original_owner, original_bot = lumen_config.OWNER_ID, APP.bot
     lumen_config.OWNER_ID = 12345
     fake = _FakeOwnerBot()
-    bot.bot = fake
+    APP.bot = fake
     try:
         asyncio.run(lumen_chat_state._notify_owner("тестовый алерт"))
         assert len(fake.sent) == 1
         assert fake.sent[0]["chat_id"] == 12345
         assert fake.sent[0]["text"] == "тестовый алерт"
     finally:
-        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, APP.bot = original_owner, original_bot
 
 
 def test_notify_owner_noop_without_owner_id():
-    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    original_owner, original_bot = lumen_config.OWNER_ID, APP.bot
     lumen_config.OWNER_ID = None
     fake = _FakeOwnerBot()
-    bot.bot = fake
+    APP.bot = fake
     try:
         asyncio.run(lumen_chat_state._notify_owner("не должно уйти"))
         assert fake.sent == []
     finally:
-        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, APP.bot = original_owner, original_bot
 
 
 def test_notify_owner_never_raises_on_send_failure():
-    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    original_owner, original_bot = lumen_config.OWNER_ID, APP.bot
     lumen_config.OWNER_ID = 12345
 
     class _FailingBot:
         async def send_message(self, **kwargs):
             raise RuntimeError("boom")
 
-    bot.bot = _FailingBot()
+    APP.bot = _FailingBot()
     try:
         # An explicit failure instead of an implicit pass: a regression will produce a clear report rather than a bare error.
         try:
@@ -5048,7 +5049,7 @@ def test_notify_owner_never_raises_on_send_failure():
         except Exception as exc:
             raise AssertionError(f"_notify_owner must never raise, got {exc!r}") from exc
     finally:
-        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, APP.bot = original_owner, original_bot
 
 
 def test_maybe_alert_gemini_exhausted_throttled():
@@ -5058,10 +5059,10 @@ def test_maybe_alert_gemini_exhausted_throttled():
     # ago" needs
     # be expressed relative to the current time.monotonic(), not a literal 0.0.
     original_last = lq._last_gemini_exhausted_alert_monotonic
-    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    original_owner, original_bot = lumen_config.OWNER_ID, APP.bot
     lumen_config.OWNER_ID = 12345
     fake = _FakeOwnerBot()
-    bot.bot = fake
+    APP.bot = fake
     lq._last_gemini_exhausted_alert_monotonic = time.monotonic() - bot.GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC - 10.0
     try:
         asyncio.run(bot._maybe_alert_gemini_exhausted())
@@ -5069,7 +5070,7 @@ def test_maybe_alert_gemini_exhausted_throttled():
         assert len(fake.sent) == 1  # a second call immediately afterward — throttling blocks the repeat
     finally:
         lq._last_gemini_exhausted_alert_monotonic = original_last
-        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, APP.bot = original_owner, original_bot
 
 
 def test_passive_group_message_does_not_consume_quota(rate_guard_setup, monkeypatch):
@@ -5695,17 +5696,17 @@ def test_acquire_chat_lock_retakes_after_registry_swap(monkeypatch):
         return real_get(cid)
 
     monkeypatch.setattr(lumen_chat_state, "get_chat_lock", _flaky_get)
-    monkeypatch.setattr(bot, "_chat_locks", {})
+    monkeypatch.setattr(APP, "chat_locks", {})
     try:
         lock = asyncio.run(lumen_chat_state.acquire_chat_lock(chat_id, timeout=5.0))
         try:
-            assert lock is bot._chat_locks[chat_id]
+            assert lock is APP.chat_locks[chat_id]
             assert lock.locked()
             assert not stale.locked()
         finally:
             lock.release()
     finally:
-        bot._chat_locks.pop(chat_id, None)
+        APP.chat_locks.pop(chat_id, None)
 
 
 # ─────────────── B1: size caps (D1) ───────────────
@@ -5720,7 +5721,7 @@ def test_download_refuses_oversize_by_declared_size(monkeypatch):
     def must_not_run(*args, **kwargs):
         raise AssertionError("no network for oversize file")
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=fake_get_file))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_file=fake_get_file))
     monkeypatch.setattr(bot, "_get_telegram_session", must_not_run)
     with pytest.raises(lumen_media_flow._MediaTooLargeError):
         asyncio.run(bot._download_telegram_file_bytes("fid"))
@@ -5756,7 +5757,7 @@ def test_download_aborts_mid_stream_over_cap(monkeypatch):
     async def fake_session():
         return _Session()
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=fake_get_file))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_file=fake_get_file))
     monkeypatch.setattr(bot, "_get_telegram_session", fake_session)
     monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", 1024 * 1024)
     with pytest.raises(lumen_media_flow._MediaTooLargeError):
@@ -5802,7 +5803,7 @@ def test_download_retry_warning_redacts_bot_token(monkeypatch, caplog):
     async def boom_session():
         raise AssertionError("no session expected")
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=boom_get_file))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_file=boom_get_file))
     monkeypatch.setattr(bot, "_get_telegram_session", boom_session)
     with caplog.at_level(logging.WARNING, logger="bot"):
         with pytest.raises(RuntimeError):

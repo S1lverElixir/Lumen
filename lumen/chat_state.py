@@ -2106,6 +2106,7 @@ _DELETED_CHAT_IDS_CAP = 5000
 
 
 def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
+    from lumen.app_context import APP
     import bot
     global _index_dirty, _index_generation
     sorted_ids = sorted(chat_state.keys(), key=lambda cid: chat_state[cid].get("last_activity", 0))
@@ -2114,7 +2115,8 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     # a new lock — two parallel answers in one chat and history corruption
     # (audit 26.09.2026). Such a chat is simply excluded from the sample.
     def _is_busy(cid: int) -> bool:
-        lock = bot._chat_locks.get(cid)
+        from lumen.app_context import APP
+        lock = APP.chat_locks.get(cid)
         # A queued waiter is accepted work even during the handoff window where
         # the holder released the lock but the waiter has not resumed yet.
         return ((lock is not None and lock.locked())
@@ -2146,7 +2148,7 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     for cid in removed_ids:
         chat_state.pop(cid, None)
         _index_extra_ids.discard(cid)
-        bot._chat_locks.pop(cid, None)
+        APP.chat_locks.pop(cid, None)
     # Evicted chats must actually disappear from storage (otherwise their own
     # orphaned keys/files accumulate forever) — queue them for deletion,
     # handled in _flush_dirty_state along with the regular flush.
@@ -2168,11 +2170,11 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
         _index_generation += 1
 
 def get_chat_lock(chat_id: int) -> asyncio.Lock:
-    import bot
-    lock = bot._chat_locks.get(chat_id)
+    from lumen.app_context import APP
+    lock = APP.chat_locks.get(chat_id)
     if lock is None:
         lock = asyncio.Lock()
-        bot._chat_locks[chat_id] = lock
+        APP.chat_locks[chat_id] = lock
     return lock
 
 _CHAT_LOCK_MAX_RETRIES = 3
@@ -2183,11 +2185,11 @@ async def acquire_chat_lock(chat_id: int, timeout: float) -> asyncio.Lock:
     then belongs to someone else, so release it and retry. Without the check, two
     messages could be answered concurrently, corrupting history (audit A5-10).
     The timeout applies to each attempt, with at most three rounds."""
-    import bot
+    from lumen.app_context import APP
     for _ in range(_CHAT_LOCK_MAX_RETRIES):
         lock = get_chat_lock(chat_id)
         await asyncio.wait_for(lock.acquire(), timeout=timeout)
-        if bot._chat_locks.get(chat_id) is lock:
+        if APP.chat_locks.get(chat_id) is lock:
             return lock
         lock.release()
     # Without the generation check, a fourth attempt could acquire another caller's lock:
@@ -2196,10 +2198,10 @@ async def acquire_chat_lock(chat_id: int, timeout: float) -> asyncio.Lock:
 
 def _evict_orphan_chat_locks() -> int:
     """Removes locks for chats that no longer exist in chat_state and are not held by anyone — otherwise _chat_locks grows forever (AUD-G-001). Busy locks are left alone."""
-    import bot
-    orphan = [cid for cid, lock in bot._chat_locks.items() if cid not in chat_state and not lock.locked()]
+    from lumen.app_context import APP
+    orphan = [cid for cid, lock in APP.chat_locks.items() if cid not in chat_state and not lock.locked()]
     for cid in orphan:
-        bot._chat_locks.pop(cid, None)
+        APP.chat_locks.pop(cid, None)
     return len(orphan)
 
 def _is_owner(user_id: int | None) -> bool:
@@ -2253,23 +2255,23 @@ def _banned_list() -> list[int]:
 
 async def _notify_owner(text: str) -> None:
     """Direct message to the owner about rare important events; throttled by the caller and never raises."""
-    import bot
-    if lumen_config.OWNER_ID is None or bot.bot is None:
+    from lumen.app_context import APP
+    if lumen_config.OWNER_ID is None or APP.bot is None:
         return
     with contextlib.suppress(Exception):
-        await lumen_transport._tg_call(bot.bot.send_message, chat_id=lumen_config.OWNER_ID, text=text, call_timeout=10.0)
+        await lumen_transport._tg_call(APP.bot.send_message, chat_id=lumen_config.OWNER_ID, text=text, call_timeout=10.0)
 
 async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | None) -> bool:
     """Shared chat settings: DMs always, owner everywhere, groups only creator/admin."""
-    import bot
+    from lumen.app_context import APP
     if chat_type == ChatType.PRIVATE:
         return True
     if _is_owner(user_id):
         return True
-    if user_id is None or bot.bot is None:
+    if user_id is None or APP.bot is None:
         return False
     try:
-        member = await bot.bot.get_chat_member(chat_id, user_id)
+        member = await APP.bot.get_chat_member(chat_id, user_id)
         return getattr(member, "status", None) in ("creator", "administrator")
     except Exception as exc:
         log.warning('[perm] Failed to check admin status in chat %s: %s', chat_id, exc)
@@ -2372,6 +2374,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
 
 
 async def _summarize_text(text: str) -> str:
+    from lumen.app_context import APP
     from lumen import streaming as lumen_streaming
     from lumen import routes as lumen_routes
     """Updated chat memory: Gemini flash-lite, then the Munito head; empty means failure."""
@@ -2385,12 +2388,12 @@ async def _summarize_text(text: str) -> str:
     gemini_model = "gemini-2.5-flash-lite"
     # Freeze all three state aspects together: a snapshot while one of them is
     #     being replaced loses the old history.
-    if bot.client is not None:
+    if APP.client is not None:
         try:
             from google.genai import types
             gemini_timeout = max(1.0, min(budget * 0.6, 12.0))
             resp = await asyncio.wait_for(
-                bot.client.aio.models.generate_content(
+                APP.client.aio.models.generate_content(
                     model=gemini_model,
                     contents=[types.Content(role="user", parts=[types.Part.from_text(text=text)])],
                     config=types.GenerateContentConfig(

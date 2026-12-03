@@ -21,6 +21,7 @@ from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
+from lumen.app_context import APP
 
 
 def test_inline_tts_records_quota_usage_on_success():
@@ -43,10 +44,10 @@ def test_inline_tts_records_quota_usage_on_success():
     incoming = _FakeIncomingMessage(999801)
     incoming.message_id = 12345  # inline_tts uses it for reply_to_message_id
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = fake_client
-    bot.bot = _FakeVoiceBot()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = fake_client
+    APP.bot = _FakeVoiceBot()
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
@@ -54,8 +55,8 @@ def test_inline_tts_records_quota_usage_on_success():
         assert entry is not None
         assert entry["used"] >= 1
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
 
 
@@ -80,10 +81,10 @@ def test_inline_tts_marks_quota_exhausted_on_daily_quota():
     incoming = _FakeIncomingMessage(999802)
     incoming.message_id = 12346
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = fake_client
-    bot.bot = _FakeVoiceBot()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = fake_client
+    APP.bot = _FakeVoiceBot()
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_FALLBACK, None)
     try:
@@ -94,8 +95,8 @@ def test_inline_tts_marks_quota_exhausted_on_daily_quota():
         succeeded = lumen_quotas.GLOBAL_QUOTA["gemini"].get(TTS_FALLBACK)
         assert succeeded is not None and succeeded["used"] >= 1
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_FALLBACK, None)
 
@@ -124,10 +125,10 @@ def test_inline_tts_burst_rate_limit_only_cools_down():
     incoming = _FakeIncomingMessage(999803)
     incoming.message_id = 12347
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = fake_client
-    bot.bot = _FakeVoiceBot()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = fake_client
+    APP.bot = _FakeVoiceBot()
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_FALLBACK, None)
     try:
@@ -137,8 +138,8 @@ def test_inline_tts_burst_rate_limit_only_cools_down():
         assert entry is not None and entry.get("exhausted_at") is None
         assert entry.get("cooldown_until", 0) > _time.time()
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_FALLBACK, None)
 
@@ -333,19 +334,19 @@ def test_inline_tts_sends_long_text_in_parts():
     incoming = _FakeIncomingMessage(999804)
     incoming.message_id = 12348
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = _mp3_client()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = _mp3_client()
     counting = _CountingVoiceBot()
-    bot.bot = counting
+    APP.bot = counting
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert len(counting.voices) == 2
         assert counting.voices[0].get("reply_to_message_id") == 12348
         assert counting.voices[1].get("reply_to_message_id") is None
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
 
 
 def test_inline_tts_refuses_beyond_parts_cap_without_sending():
@@ -356,18 +357,18 @@ def test_inline_tts_refuses_beyond_parts_cap_without_sending():
     incoming = _FakeIncomingMessage(999805)
     incoming.message_id = 12349
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = _wav_client()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = _wav_client()
     counting = _CountingVoiceBot()
-    bot.bot = counting
+    APP.bot = counting
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert counting.voices == []
         assert len(incoming.sent) >= 1  # the tts_too_long text was sent
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
 
 
 def test_pcm_to_wav_rejects_non_wav_riff():
@@ -388,14 +389,14 @@ def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", must_not_synthesize)
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 12350
-    original_bot = bot.bot
-    bot.bot = _FakeVoiceBot()
+    original_bot = APP.bot
+    APP.bot = _FakeVoiceBot()
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         shown = [text for msg in incoming.sent for text, _ in msg.edits]
         assert shown, "пользователь должен увидеть ошибку, а не тишину"
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
         lumen_chat_state.chat_state.pop(999986, None)
 
 
@@ -429,7 +430,7 @@ def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", flaky_synth)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     voice_bot = _CountingVoiceBot()
-    monkeypatch.setattr(bot, "bot", voice_bot)
+    monkeypatch.setattr(APP, "bot", voice_bot)
     incoming = _FakeIncomingMessage(999987)
     incoming.message_id = 12351
     lumen_chat_state.get_state(999987)["lang"] = "ru"
@@ -461,7 +462,7 @@ def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "bot", _SilentVoiceBot())
+    monkeypatch.setattr(APP, "bot", _SilentVoiceBot())
     incoming = _FakeIncomingMessage(999989)
     incoming.message_id = 12353
     lumen_chat_state.chat_state.pop(999989, None)
@@ -504,7 +505,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
         cooldown_sec=20.0, trip_threshold=5,
     ))
     voice_bot = _DecodeFailingVoiceBot()
-    monkeypatch.setattr(bot, "bot", voice_bot)
+    monkeypatch.setattr(APP, "bot", voice_bot)
     incoming = _FakeIncomingMessage(999990)
     incoming.message_id = 12354
     incoming.from_user = SimpleNamespace(id=777099)
@@ -537,8 +538,8 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fail_generate)
-    monkeypatch.setattr(bot, "client", fake_client)
-    monkeypatch.setattr(bot, "bot", _FakeVoiceBot())
+    monkeypatch.setattr(APP, "client", fake_client)
+    monkeypatch.setattr(APP, "bot", _FakeVoiceBot())
     replies = []
 
     async def fake_safe_reply(msg, text, **kwargs):
@@ -598,7 +599,7 @@ def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
     })
     synth = AsyncMock(return_value=(b"audio", "speech.ogg", 1))
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
-    monkeypatch.setattr(bot, "bot", _FakeVoiceBot())
+    monkeypatch.setattr(APP, "bot", _FakeVoiceBot())
     asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
     assert synth.await_count == 1
     entry = lumen_quotas._user_daily_peek(777011)
@@ -619,8 +620,8 @@ def test_inline_tts_records_user_daily_on_success(monkeypatch):
     incoming = _FakeIncomingMessage(999989)
     incoming.message_id = 12353
     incoming.from_user = SimpleNamespace(id=777014)
-    monkeypatch.setattr(bot, "client", fake_client)
-    monkeypatch.setattr(bot, "bot", _FakeVoiceBot())
+    monkeypatch.setattr(APP, "client", fake_client)
+    monkeypatch.setattr(APP, "bot", _FakeVoiceBot())
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777014")
@@ -644,11 +645,11 @@ def test_inline_tts_charges_each_synthesized_chunk():
     incoming.message_id = 12360
     incoming.from_user = SimpleNamespace(id=777015)
 
-    original_client = bot.client
-    original_bot = bot.bot
-    bot.client = _mp3_client()
+    original_client = APP.client
+    original_bot = APP.bot
+    APP.client = _mp3_client()
     counting = _CountingVoiceBot()
-    bot.bot = counting
+    APP.bot = counting
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert len(counting.voices) == 2
@@ -656,8 +657,8 @@ def test_inline_tts_charges_each_synthesized_chunk():
         assert entry is not None
         assert entry["tts"] == 2 and entry["total"] == 2
     finally:
-        bot.client = original_client
-        bot.bot = original_bot
+        APP.client = original_client
+        APP.bot = original_bot
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777015", None)
         lumen_chat_state.chat_state.pop(999810, None)
 

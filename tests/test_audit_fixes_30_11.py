@@ -33,6 +33,7 @@ from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
 from lumen import message_core as lumen_message_core
+from lumen.app_context import APP
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -541,7 +542,7 @@ def _tts_script(monkeypatch, results, nchunks, reply_mode="record"):
             return outcome
 
     fake_bot = _ScriptedVoiceBot()
-    monkeypatch.setattr(bot, "bot", fake_bot)
+    monkeypatch.setattr(APP, "bot", fake_bot)
     return fake_bot, notices
 
 
@@ -661,7 +662,7 @@ def _draw_env(monkeypatch):
 
 def _draw_case(monkeypatch, uid, chat_id, message_id, photo_bot, tg_call=None):
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, message_id)
-    monkeypatch.setattr(bot, "bot", photo_bot)
+    monkeypatch.setattr(APP, "bot", photo_bot)
     if tg_call is not None:
         monkeypatch.setattr(lumen_transport, "_tg_call", tg_call)
     return incoming, saved_day
@@ -1428,7 +1429,7 @@ def _r8_revert_env(monkeypatch, cid=999520):
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(lumen_media_flow, "_save_media_to_history", lambda *a, **k: None)
     monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda cid_: None)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(
         send_photo=MagicMock(), send_document=MagicMock(), edit_message_reply_markup=MagicMock(),
     ))
     message = SimpleNamespace(
@@ -1483,8 +1484,8 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     media = [kw for kw in calls if "photo" in kw or "document" in kw]
     assert media and "document" in media[0] and media[0]["document"] == "fidDoc"
     # Тот же исход через send_photo дал бы 400: проверяем именно метод, а не только ключ.
-    assert bot.bot.send_document in calls.methods
-    assert bot.bot.send_photo not in calls.methods
+    assert APP.bot.send_document in calls.methods
+    assert APP.bot.send_photo not in calls.methods
 
     # Определённый отказ обязан ответить: без этого человек повторял команду в тишину.
     async def failing_tg_call(method, *args, **kwargs):

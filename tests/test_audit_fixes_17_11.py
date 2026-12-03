@@ -35,6 +35,7 @@ from lumen import transport_calls as lumen_transport_calls
 from lumen import streaming as lumen_streaming
 from lumen import tiktok as lumen_tiktok
 from lumen import message_core as lumen_message_core
+from lumen.app_context import APP
 
 
 @pytest.fixture(autouse=True)
@@ -473,7 +474,7 @@ def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(mo
             return SimpleNamespace()
 
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "bot", _FakeTgBot())
+    monkeypatch.setattr(APP, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(998351)
     incoming.message_id = 7
     media_data = {
@@ -709,7 +710,7 @@ def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
     monkeypatch.setattr(lumen_transport, "_tg_call", hang_send)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock()))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_voice=AsyncMock()))
     monkeypatch.setattr(lumen_rich, "_delete_message_quietly", AsyncMock())
     monkeypatch.setattr(lumen_status.StatusMessage, "start_action", AsyncMock(return_value=None))
     asyncio.run(scenario())
@@ -1495,8 +1496,8 @@ def test_proxy_rotation_defers_old_session_close(monkeypatch):
     monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", ["https://a", "https://b"])
     monkeypatch.setattr(lumen_transport_calls, "_telegram_proxy_idx", 0)
     monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://a")
-    original_bot = bot.bot
-    bot.bot = SimpleNamespace(session=_OldSession())
+    original_bot = APP.bot
+    APP.bot = SimpleNamespace(session=_OldSession())
 
     async def scenario():
         await tc._rotate_telegram_proxy()
@@ -1510,7 +1511,7 @@ def test_proxy_rotation_defers_old_session_close(monkeypatch):
     try:
         asyncio.run(scenario())
     finally:
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 # ── F-014: a channel post is banned by sender_chat ──
@@ -1839,7 +1840,7 @@ def test_guard_leak_probe_producer():
     lumen_streaming._STREAM_STOPS[999471] = {"token": "probe"}
     bot._chat_lock_waiters[999471] = 1
     bot._chat_lock_background_waiters[999471] = 1
-    bot._chat_locks[999471] = asyncio.Lock()
+    APP.chat_locks[999471] = asyncio.Lock()
     from lumen import admin as lumen_admin
     lumen_admin._seen_update_ids.append(777001)
     lumen_admin._seen_update_id_set.add(777001)
@@ -1849,7 +1850,7 @@ def test_guard_leak_probe_producer():
         return aiohttp.ClientSession()
 
     _LEAK_PROBE["session"] = asyncio.run(_mk())
-    bot._http_session = _LEAK_PROBE["session"]
+    APP.http_session = _LEAK_PROBE["session"]
 
 
 def test_guard_restores_leaked_module_and_loop_state():
@@ -1858,10 +1859,10 @@ def test_guard_restores_leaked_module_and_loop_state():
     assert 999471 not in lumen_streaming._STREAM_STOPS
     assert 999471 not in bot._chat_lock_waiters
     assert 999471 not in bot._chat_lock_background_waiters
-    assert 999471 not in bot._chat_locks
+    assert 999471 not in APP.chat_locks
     from lumen import admin as lumen_admin
     assert 777001 not in lumen_admin._seen_update_id_set
     assert 777001 not in list(lumen_admin._seen_update_ids)
     leaked = _LEAK_PROBE.pop("session")
-    assert bot._http_session is not leaked
+    assert APP.http_session is not leaked
     assert leaked.closed is True

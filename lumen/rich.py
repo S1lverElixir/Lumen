@@ -105,7 +105,8 @@ def _answer_sender(message: Message):
             # Text as a separate kwarg: partial(chat_id=...) + positional text
             # caused "multiple values for argument 'chat_id'" and killed the stream
             # with responses in DMs (production 28.10.2026).
-            return await bot.bot.send_message(chat_id=chat.id, text=text, **kwargs)
+            from lumen.app_context import APP
+            return await APP.bot.send_message(chat_id=chat.id, text=text, **kwargs)
         return _send
     return message.reply
 
@@ -113,10 +114,11 @@ def _answer_sender(message: Message):
 async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bool, **kwargs: Any) -> Any:
     """Rich send; definite failure returns None, unknown delivery preserves the sentinel.
     Only the first chunk is threaded, so each piece does not make a separate notification sound."""
+    from lumen.app_context import APP
     import bot
     if not lumen_limits.RICH_MESSAGES_ENABLED:
         return None
-    sender = getattr(bot.bot, "send_rich_message", None)
+    sender = getattr(APP.bot, "send_rich_message", None)
     if sender is None or message is None:
         return None
     kwargs.pop("parse_mode", None)
@@ -138,10 +140,11 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
 
 async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> Any:
     """Rich edit; True on success, None/False on definite failure, sentinel on unknown delivery."""
+    from lumen.app_context import APP
     import bot
     if not lumen_limits.RICH_MESSAGES_ENABLED or msg is None:
         return False
-    editor = getattr(bot.bot, "edit_message_text", None)
+    editor = getattr(APP.bot, "edit_message_text", None)
     chat = getattr(msg, "chat", None)
     chat_id = getattr(chat, "id", None)
     message_id = getattr(msg, "message_id", None)
@@ -160,6 +163,7 @@ async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> 
 
 
 async def _send_text(message: Message, text: str, parse_html: bool = True, **kwargs: Any) -> None:
+    from lumen.app_context import APP
     import bot
     if bot.is_guest_message(message):
         await bot._answer_guest_text(message, text)
@@ -201,7 +205,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                 )
         else:
             res = await lumen_transport._tg_call(
-                bot.bot.send_message,
+                APP.bot.send_message,
                 chat_id=message.chat.id, text=_md_to_html(chunk) if parse_html else chunk,
                 call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 parse_mode=ParseMode.HTML if parse_html else None,
@@ -209,7 +213,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             )
             if res is None and parse_html:
                 await lumen_transport._tg_call(
-                    bot.bot.send_message,
+                    APP.bot.send_message,
                     chat_id=message.chat.id, text=_strip_markdown(chunk),
                     call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,

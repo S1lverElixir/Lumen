@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys as _sys
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen.app_context import APP
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
@@ -34,7 +35,6 @@ from pathlib import Path
 from typing import Any
 import urllib.request as _urllib_request
 
-import aiohttp
 import sentry_sdk
 import uvicorn
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -1077,12 +1077,16 @@ from lumen.limits import (
 )
 
 # Initialize clients inside the event-processing loop (fixes RuntimeError).
-bot: Bot | None = None
 dp = Dispatcher()
-client: genai.Client | None = None
 
-_http_session: aiohttp.ClientSession | None = None
-_chat_locks: dict[int, asyncio.Lock] = {}
+@dp.update.outer_middleware()
+async def _inject_app_context(handler, event, data):
+    """B3: handlers may declare workflow_data["app_ctx"] instead of importing bot."""
+    wf = data.setdefault("workflow_data", {})
+    wf["app_ctx"] = APP
+    return await handler(event, data)
+
+
 
 
 
@@ -2061,7 +2065,7 @@ async def _profile_pending_payloads() -> list[tuple[str, dict[str, str]]]:
     pending: list[tuple[str, dict[str, str]]] = []
     for method_name, kwargs in _profile_payloads():
         read = _PROFILE_READ_METHODS.get(method_name)
-        method = getattr(bot, read[0], None) if read else None
+        method = getattr(APP.bot, read[0], None) if read else None
         if method is None:
             pending.append((method_name, kwargs))
             continue
@@ -2081,7 +2085,7 @@ async def _profile_pending_payloads() -> list[tuple[str, dict[str, str]]]:
 async def _register_bot_profile(limit: int | None = None) -> int:
     """The bot profile name and “About” text are set from code, not only through BotFather; otherwise they drift from lumen_lang and are not covered by tests. Nothing is raised: the profile does not affect message reception, so startup must not fail because of it."""
     global _profile_queue
-    if bot is None:
+    if APP.bot is None:
         log.warning("[webhook] Bot profile skipped: bot instance is not initialized")
         return 0
     if not _profile_queue:
@@ -2097,7 +2101,7 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             # retries=0: retrying on flood control only worsens the penalty.
             # R4-03 (audit 26.11.2026): an unknown result is not success — the profile write
             # is idempotent and will be rescheduled on the next startup; false-ok would suppress retries.
-            _profile_res = await lumen_transport._tg_call(getattr(bot, method_name), **kwargs, call_timeout=15.0, retries=0)
+            _profile_res = await lumen_transport._tg_call(getattr(APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:
             # str(exc) здесь — единственный путь, где текст узла мог бы попасть в лог
@@ -2372,7 +2376,7 @@ def _capture_signals_gracefully(server: Any):
 
 
 async def main() -> None:
-    global bot, client, _state_ready
+    global _state_ready
 
     _require_bot_token()
 
@@ -2390,10 +2394,10 @@ async def main() -> None:
         sess = IPv4AiohttpSession(
             proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
         )
-    bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
+    APP.bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
     # v1beta: system_instruction (“Developer instruction”) and response_modalities
     # on v1 respond "not enabled for api version v1" (prod 17.11.2026).
-    client = genai.Client(
+    APP.client = genai.Client(
         api_key=lumen_config.GEMINI_API_KEY,
         http_options=types.HttpOptions(api_version="v1beta"),
     )
@@ -2507,3 +2511,14 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+_APP_RUNTIME_FIELDS = {"bot": "bot", "client": "client",
+                       "_http_session": "http_session", "_chat_locks": "chat_locks"}
+
+
+def __getattr__(name):
+    """B3 read bridge: legacy hub attribute access maps to AppContext; deleted in B4."""
+    field = _APP_RUNTIME_FIELDS.get(name)
+    if field is not None:
+        return getattr(APP, field)
+    raise AttributeError(name)

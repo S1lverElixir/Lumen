@@ -28,6 +28,7 @@ from lumen import chat_state as lumen_chat_state
 from lumen import media_flow as lumen_media_flow
 from lumen import streaming as lumen_streaming
 from lumen import message_core as lumen_message_core
+from lumen.app_context import APP
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -185,8 +186,8 @@ def test_ask_gemini_happy_path_returns_text_and_updates_history():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет"))
         assert answer == "Привет! Чем могу помочь?"
@@ -195,7 +196,7 @@ def test_ask_gemini_happy_path_returns_text_and_updates_history():
         assert history[-1] == {"role": "assistant", "content": "Привет! Чем могу помочь?"}
         assert calls[0] == bot.DEFAULT_GEMINI_MODEL
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -210,8 +211,8 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Кто ты на самом деле?"))
         assert answer == bot._IDENTITY_LEAK_FALLBACK
@@ -219,7 +220,7 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
         assert history[-1] == {"role": "assistant", "content": bot._IDENTITY_LEAK_FALLBACK}
         assert "gemini" not in history[-1]["content"].lower()
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -312,8 +313,8 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         return {"choices": [{"message": {"content": "Ответ от Munito"}}]}
@@ -333,7 +334,7 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
         assert "Ответ от Munito" in contents
         assert len(history) == 4
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -352,8 +353,8 @@ def test_ask_gemini_retries_without_tools_on_malformed_function_call():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Сколько будет 2+2?"))
         assert answer == "Ответ без инструментов"
@@ -363,7 +364,7 @@ def test_ask_gemini_retries_without_tools_on_malformed_function_call():
         # the second (after retry) — now without tools
         assert getattr(call_configs[1], "tools", None) is None
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -376,8 +377,8 @@ def test_extract_gemini_answer_skips_retry_when_route_budget_spent():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=must_not_run)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
         started = time.monotonic()
@@ -391,7 +392,7 @@ def test_extract_gemini_answer_skips_retry_when_route_budget_spent():
         # and the route moves to the next model.
         assert ans == ""
     finally:
-        bot.client = original_client
+        APP.client = original_client
 
 
 def test_extract_gemini_answer_returns_empty_for_blocked_response():
@@ -421,8 +422,8 @@ def test_extract_gemini_answer_retries_without_tools_on_tool_only_response():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = retry_ok
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         ans = asyncio.run(bot._extract_gemini_answer_text(
             resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
@@ -430,7 +431,7 @@ def test_extract_gemini_answer_retries_without_tools_on_tool_only_response():
         assert ans == "Ответ без инструментов"
         assert "Tool call" not in ans
     finally:
-        bot.client = original_client
+        APP.client = original_client
 
 
 @pytest.mark.parametrize("retry_outcome", ["raises", "empty"])
@@ -448,8 +449,8 @@ def test_extract_gemini_answer_failed_retry_goes_to_next_model(retry_outcome):
     retry_fn = retry_raises if retry_outcome == "raises" else retry_empty
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = retry_fn
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
         ans = asyncio.run(bot._extract_gemini_answer_text(
@@ -457,7 +458,7 @@ def test_extract_gemini_answer_failed_retry_goes_to_next_model(retry_outcome):
         ))
         assert ans == ""
     finally:
-        bot.client = original_client
+        APP.client = original_client
 
 
 def test_run_route_reorders_slow_head_down(monkeypatch):
@@ -681,8 +682,8 @@ def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = hanging_generate
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         started = time.monotonic()
         with pytest.raises(lumen_routes.RouteBudgetExceededError):
@@ -693,7 +694,7 @@ def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
         assert elapsed < 3, f"маршрут с бюджетом 0.6с обязан остановиться быстро: {elapsed:.1f}с"
         assert calls == ["m1"]
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -719,13 +720,13 @@ def test_gemini_empty_response_falls_through_to_next_model(monkeypatch):
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(return_value=MagicMock())
     monkeypatch.setattr(bot, "_extract_gemini_answer_text", fake_extract)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["m1", "m2"]))
         assert answer == "хороший ответ"
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -947,8 +948,8 @@ def test_ask_gemini_daily_quota_marks_model_exhausted_and_switches():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
@@ -956,7 +957,7 @@ def test_ask_gemini_daily_quota_marks_model_exhausted_and_switches():
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
         assert lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]["exhausted_at"] is not None
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
 
@@ -979,8 +980,8 @@ def test_ask_gemini_burst_429_only_cools_down_the_model():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
@@ -993,7 +994,7 @@ def test_ask_gemini_burst_429_only_cools_down_the_model():
         entry["cooldown_until"] = time.time() - 1.0
         assert lumen_router_config._is_quota_exhausted("gemini", "gemini-3.6-flash") is False
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
 
@@ -1069,8 +1070,8 @@ def test_ask_gemini_503_cools_model_down_instead_of_retrying_every_message():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
@@ -1081,7 +1082,7 @@ def test_ask_gemini_503_cools_model_down_instead_of_retrying_every_message():
         assert entry["cooldown_until"] > time.time()
         assert lumen_router_config._is_quota_exhausted("gemini", "gemini-3.6-flash") is True
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
 
@@ -1097,14 +1098,14 @@ def test_ask_gemini_raises_all_models_exhausted_when_entire_chain_429s():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         with pytest.raises(lumen_errors.GeminiAllModelsExhaustedError) as exc_info:
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert set(exc_info.value.exhausted_models) == {"gemini-3.6-flash", "gemini-2.5-flash"}
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-2.5-flash", None)
@@ -1123,13 +1124,13 @@ def test_ask_gemini_minute_429s_do_not_raise_empty_exhausted():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         with pytest.raises(_Minute429):
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
         lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-2.5-flash", None)
@@ -1154,8 +1155,8 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = fake_generate_content
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     lumen_limits.ROUTE_MODEL_TIMEOUT_SEC = 0.05
     try:
         started = time.monotonic()
@@ -1165,7 +1166,7 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
         assert elapsed < 5, f"фолбэк по таймауту обязан уложиться быстрее висящей модели: {elapsed:.1f}с"
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_limits.ROUTE_MODEL_TIMEOUT_SEC = original_timeout
         lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -1182,14 +1183,14 @@ def test_ask_gemini_falls_back_to_next_model_on_generic_error():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ от второй модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -1201,14 +1202,14 @@ def test_ask_gemini_raises_when_route_budget_exceeded():
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         past_deadline = time.monotonic() - 1.0
         with pytest.raises(lumen_routes.RouteBudgetExceededError):
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"], deadline=past_deadline))
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -2447,8 +2448,8 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         with caplog.at_level(logging.INFO, logger="bot"):
             answer = asyncio.run(bot.ask_gemini(chat_id, "Привет"))
@@ -2462,7 +2463,7 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
         else:
             assert usage_lines == []
     finally:
-        bot.client = original_client
+        APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         caplog.clear()
 

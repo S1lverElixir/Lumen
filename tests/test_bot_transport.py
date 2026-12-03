@@ -23,6 +23,7 @@ from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import transport_calls as lumen_transport_calls
 from lumen import streaming as lumen_streaming
+from lumen.app_context import APP
 
 
 def test_circuit_breaker_starts_closed():
@@ -161,11 +162,11 @@ def test_rotate_telegram_proxy_advances_and_reports_lap(start_idx, expected_idx,
     original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
     original_idx = lumen_transport_calls._telegram_proxy_idx
     original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
-    original_bot = bot.bot
+    original_bot = APP.bot
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://primary.example.com", "https://fallback.example.com"]
     lumen_transport_calls._telegram_proxy_idx = start_idx
     lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://primary.example.com" if start_idx == 0 else "https://fallback.example.com"
-    bot.bot = None  # without a real aiogram Bot; we are checking only URL switching
+    APP.bot = None  # without a real aiogram Bot; we are checking only URL switching
     try:
         switched = asyncio.run(bot._rotate_telegram_proxy())
         assert switched is expected_switched
@@ -175,7 +176,7 @@ def test_rotate_telegram_proxy_advances_and_reports_lap(start_idx, expected_idx,
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
         lumen_transport_calls._telegram_proxy_idx = original_idx
         lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
@@ -184,11 +185,11 @@ def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
     original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
     original_idx = lumen_transport_calls._telegram_proxy_idx
     original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
-    original_bot = bot.bot
+    original_bot = APP.bot
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://one.example.com", "https://two.example.com", "https://three.example.com"]
     lumen_transport_calls._telegram_proxy_idx = 0
     lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://one.example.com"
-    bot.bot = None
+    APP.bot = None
     try:
         async def _two_rotations():
             return await asyncio.gather(bot._rotate_telegram_proxy(), bot._rotate_telegram_proxy())
@@ -201,7 +202,7 @@ def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
         lumen_transport_calls._telegram_proxy_idx = original_idx
         lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
-        bot.bot = original_bot
+        APP.bot = original_bot
 
 
 def test_tikwm_proxy_candidates_single_empty_string_when_unset():
@@ -333,7 +334,7 @@ def test_get_http_session_reuses_cached_and_rebuilds_closed(monkeypatch):
     # and recreated only after close. A session per call would burn through container
     # sockets. Other tests replace _get_http_session entirely, so caching needs this test.
     from lumen.transport_calls import _get_http_session
-    monkeypatch.setattr(bot, "_http_session", None)
+    monkeypatch.setattr(APP, "http_session", None)
 
     async def _run():
         s1 = await _get_http_session()
@@ -360,7 +361,7 @@ def test_get_http_session_connector_ipv4_limit_and_public_resolver(monkeypatch):
     import socket
     from lumen.tiktok import _PublicOnlyResolver
     from lumen import transport_calls as lumen_transport_calls
-    monkeypatch.setattr(bot, "_http_session", None)
+    monkeypatch.setattr(APP, "http_session", None)
     captured = {}
     real_connector = aiohttp.TCPConnector
 
@@ -535,7 +536,7 @@ def test_handle_proxy_failure_does_not_reenter_on_failing_notify(monkeypatch):
     monkeypatch.setattr(bot, "_handle_proxy_failure", counting_handler)
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", fake_rotate)
     monkeypatch.setattr(lumen_config, "OWNER_ID", 999001)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_message=always_garbage))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_message=always_garbage))
     saved = _save_breaker_state()
     breaker = lumen_transport_calls._tg_proxy_breaker
     breaker.consecutive_failures = breaker.trip_threshold - 1

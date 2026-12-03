@@ -15,6 +15,7 @@ from multidict import CIMultiDict
 from lumen import limits as lumen_limits
 from lumen import errors as lumen_errors
 from lumen import routes as lumen_routes
+from lumen.app_context import APP
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 
@@ -70,7 +71,7 @@ def test_download_failure_log_and_error_are_quiet(monkeypatch, caplog):
     async def boom(file_id):
         raise _cdn_error()
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=boom))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_file=boom))
     caplog.set_level(logging.WARNING, logger="bot")
     with pytest.raises(RuntimeError) as caught:
         asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid", retries=1))
@@ -111,7 +112,7 @@ def test_media_too_large_is_not_relabelled_as_network_error(monkeypatch, caplog)
             file_size=lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES + 1,
         )
 
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(get_file=big))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_file=big))
     caplog.set_level(logging.WARNING, logger="bot")
     with pytest.raises(lumen_media_flow._MediaTooLargeError):
         asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid", retries=1))

@@ -71,7 +71,7 @@ async def _rotate_telegram_proxy() -> bool:
     no candidates or all have been tried, and the caller pauses for the breaker. The
     aiogram session is recreated (the server is baked into it); the aiohttp session
     is not (the URL is assembled on the fly)."""
-    import bot
+    from lumen.app_context import APP
     global _telegram_proxy_idx, TELEGRAM_API_BASE_URL
     async with _proxy_rotation_lock:
         if len(_TELEGRAM_PROXY_CANDIDATES) < 2:
@@ -83,7 +83,7 @@ async def _rotate_telegram_proxy() -> bool:
         # оставлял TELEGRAM_API_BASE_URL уже переведённым на адрес, который ни один сеанс не
         # использует, - ротация применялась наполовину и счётчик индекса уезжал вперёд.
         new_session = None
-        if bot.bot is not None:
+        if APP.bot is not None:
             new_session = IPv4AiohttpSession(
                 api=TelegramAPIServer.from_base(new_url),
                 proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=_TELEGRAM_PROXY_CANDIDATES,
@@ -93,8 +93,8 @@ async def _rotate_telegram_proxy() -> bool:
         # Session replacement and closure also happen under the lock: otherwise, two concurrent failures
         # read the same old_session and leave the new one unclosed (audit 16.11.2026).
         if new_session is not None:
-            old_session = bot.bot.session
-            bot.bot.session = new_session
+            old_session = APP.bot.session
+            APP.bot.session = new_session
             # Do not close under live requests: defer and keep a reference.
             task = asyncio.create_task(_close_session_later(old_session))
             _deferred_session_closes.add(task)
@@ -103,10 +103,11 @@ async def _rotate_telegram_proxy() -> bool:
     return new_idx != 0
 
 async def _get_http_session() -> aiohttp.ClientSession:
+    from lumen.app_context import APP
     import bot
-    if bot._http_session is None or bot._http_session.closed:
+    if APP.http_session is None or APP.http_session.closed:
         from lumen.tiktok import _PublicOnlyResolver
-        bot._http_session = aiohttp.ClientSession(
+        APP.http_session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=60),
             # limit 40 (24.07.2026): TikTok slideshows of up to 35 slides download concurrently via gather; with the old 16, some would wait in the queue. Other consumers use an order of magnitude fewer connections.
             connector=aiohttp.TCPConnector(
@@ -123,15 +124,15 @@ async def _get_http_session() -> aiohttp.ClientSession:
                 ),
             ),
         )
-    return bot._http_session
+    return APP.http_session
 
 async def _close_sessions() -> None:
-    import bot
+    from lumen.app_context import APP
     await _lumen_close_telegram_session()
-    if bot._http_session is not None and not bot._http_session.closed:
-        await bot._http_session.close()
-    if bot.bot is not None and hasattr(bot.bot, "session") and bot.bot.session:
-        await bot.bot.session.close()
+    if APP.http_session is not None and not APP.http_session.closed:
+        await APP.http_session.close()
+    if APP.bot is not None and hasattr(APP.bot, "session") and APP.bot.session:
+        await APP.bot.session.close()
 
 # safe wrappers around Telegram calls
 
@@ -786,7 +787,7 @@ _media_relay_outage_reported = False
 
 async def _telegram_media_relay_watchdog() -> None:
     """Once a minute, checks the current media database and switches the aiogram session to a healthy "large" relay. Direct api.telegram.org is not touched."""
-    import bot  # hub Bot object lives in bot.py until B3
+    from lumen.app_context import APP
     global _media_base_url, _media_probe_failures, _media_relay_outage_reported
     while True:
         await asyncio.sleep(60)
@@ -805,9 +806,9 @@ async def _telegram_media_relay_watchdog() -> None:
             _media_relay_outage_reported = False
         if chosen and chosen != _media_base_url:
             _media_base_url = chosen
-            if bot.bot is not None and getattr(bot.bot, "session", None) is not None:
+            if APP.bot is not None and getattr(APP.bot, "session", None) is not None:
                 with contextlib.suppress(Exception):
-                    bot.bot.session.api = TelegramAPIServer.from_base(chosen)
+                    APP.bot.session.api = TelegramAPIServer.from_base(chosen)
             log.warning("[telegram] Media relay switched to %s", _proxy_host(chosen) or "direct")
         elif not chosen:
             if _media_relay_outage_reported:

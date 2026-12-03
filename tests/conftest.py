@@ -122,6 +122,7 @@ from lumen import chat_state as lumen_chat_state
 from lumen import streaming as lumen_streaming
 from lumen import transport_calls as lumen_transport_calls
 from lumen import commands as lumen_commands
+from lumen.app_context import APP
 
 
 @pytest.fixture(autouse=True)
@@ -133,7 +134,7 @@ def _bot_global_state_guard():
     ID would enter quarantine after three tests and start filtering routes.
 
     Dozens of tests in test_bot_*.py manually saved/restored
-    lumen_chat_state.chat_state/lumen_quotas.GLOBAL_QUOTA/bot.client/bot.bot in try/finally — workable, but
+    lumen_chat_state.chat_state/lumen_quotas.GLOBAL_QUOTA/APP.client/APP.bot in try/finally — workable, but
     repetitive boilerplate and a potential source of subtle leakage between tests
     as the suite grows (a forgotten finally silently \"poisons\" subsequent tests).
     This is an ADDITIONAL safety net, not a replacement — existing tests with their
@@ -163,8 +164,8 @@ def _bot_global_state_guard():
     unloaded_snapshot = set(_chat_state_module._chat_snapshot_unloaded)
     index_dirty_snapshot = _chat_state_module._index_dirty
     index_generation_snapshot = _chat_state_module._index_generation
-    client_snapshot = _bot_module.client
-    bot_snapshot = _bot_module.bot
+    client_snapshot = APP.client
+    bot_snapshot = APP.bot
     # In-flight generation and the proxy switch live outside the chat snapshot: the remaining uid
     # blocked the next test with "already in flight," while tripped down_until
     # turned photo sending into None (review 10.11.2026 mutant run).
@@ -188,10 +189,10 @@ def _bot_global_state_guard():
     stream_stops_snapshot = dict(lumen_streaming._STREAM_STOPS)
     lock_waiters_snapshot = dict(_bot_module._chat_lock_waiters)
     bg_waiters_snapshot = dict(_bot_module._chat_lock_background_waiters)
-    chat_locks_snapshot = dict(_bot_module._chat_locks)
+    chat_locks_snapshot = dict(APP.chat_locks)
     seen_ids_snapshot = list(_admin_module._seen_update_ids)
     seen_set_snapshot = set(_admin_module._seen_update_id_set)
-    http_session_snapshot = _bot_module._http_session
+    http_session_snapshot = APP.http_session
     # Круг 14 (панель test-infra, F5): окна правок печати, EMA скорости, флаги публикации замен,
     # счётчики поиска, кэш трек-метаданных и мемо переводов живут вне chat_state и переходили в
     # следующий тест (review 30.11.2026).
@@ -276,8 +277,8 @@ def _bot_global_state_guard():
     _chat_state_module._dirty_chat_ids.update(dirty_snapshot)
     _chat_state_module._index_dirty = index_dirty_snapshot
     _chat_state_module._index_generation = index_generation_snapshot
-    _bot_module.client = client_snapshot
-    _bot_module.bot = bot_snapshot
+    APP.client = client_snapshot
+    APP.bot = bot_snapshot
     _commands_module._draw_inflight.clear()
     _commands_module._draw_inflight.update(inflight_snapshot)
     _pace_module._speed_ema.clear()
@@ -301,14 +302,14 @@ def _bot_global_state_guard():
     _bot_module._chat_lock_background_waiters.update(bg_waiters_snapshot)
     # Locks created by a test on a closed asyncio.run loop cannot survive the test:
     # keep only snapshot entries; discard the others (including locked-state leaks).
-    _bot_module._chat_locks.clear()
-    _bot_module._chat_locks.update(chat_locks_snapshot)
+    APP.chat_locks.clear()
+    APP.chat_locks.update(chat_locks_snapshot)
     _admin_module._seen_update_ids.clear()
     _admin_module._seen_update_ids.extend(seen_ids_snapshot)
     _admin_module._seen_update_id_set.clear()
     _admin_module._seen_update_id_set.update(seen_set_snapshot)
-    if _bot_module._http_session is not http_session_snapshot:
-        leaked = _bot_module._http_session
+    if APP.http_session is not http_session_snapshot:
+        leaked = APP.http_session
         try:
             if leaked is not None:
                 # aiogram AiohttpSession and aiohttp>=3.14 ClientSession.close() are coroutines;
@@ -322,7 +323,7 @@ def _bot_global_state_guard():
         finally:
             # Even if closing raises, return the reference to the snapshot; otherwise a leaked
             # the session becomes the "baseline" for all subsequent guard snapshots (review 17.11.2026).
-            _bot_module._http_session = http_session_snapshot
+            APP.http_session = http_session_snapshot
 
 
 @pytest.fixture(autouse=True)

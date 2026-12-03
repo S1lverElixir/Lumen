@@ -1538,8 +1538,9 @@ async def _handle_message_core(
     # Do not wait for a response: a round trip to Telegram must not delay the model.
     if not is_guest:
         async def _send_typing() -> None:
+            from lumen.app_context import APP
             with contextlib.suppress(Exception):
-                await bot.bot.send_chat_action(chat_id=message.chat.id, action="typing")
+                await APP.bot.send_chat_action(chat_id=message.chat.id, action="typing")
 
         bot._track_inflight_task(asyncio.create_task(_send_typing()))
 
@@ -2355,6 +2356,7 @@ def _exc_for_log(exc: BaseException) -> str:
 
 
 async def _process_raw_update(raw_update: dict) -> None:
+    from lumen.app_context import APP
     from lumen import chat_state as lumen_chat_state
     import bot
     if not isinstance(raw_update, dict):
@@ -2381,7 +2383,7 @@ async def _process_raw_update(raw_update: dict) -> None:
                  log.warning("[guest] Guest processing failed: %s", _exc_for_log(exc))
             return
         upd = Update.model_validate(raw_update, context={"bot": bot})
-        await bot.dp.feed_update(bot.bot, upd)
+        await bot.dp.feed_update(APP.bot, upd)
     except Exception as exc:
         # Тот же круг 19: input_value из ValidationError — это текст пользователя.
         log.warning("[update] Raw update processing failed: %s", _exc_for_log(exc))

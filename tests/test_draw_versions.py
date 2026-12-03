@@ -25,6 +25,7 @@ from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
 from lumen import routes as lumen_routes
 from lumen import message_core as lumen_message_core
+from lumen.app_context import APP
 
 
 def _photo_message(mid=10):
@@ -57,7 +58,7 @@ def revert_env(monkeypatch):
         return SimpleNamespace()
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(
         send_photo=AsyncMock(), edit_message_reply_markup=AsyncMock(),
     ))
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
@@ -202,7 +203,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: False)
     sent = []
     if failure == "sentinel":
-        monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock(), send_document=AsyncMock()))
+        monkeypatch.setattr(APP, "bot", SimpleNamespace(send_photo=AsyncMock(), send_document=AsyncMock()))
 
         async def unknown_tg_call(method, *args, **kwargs):
             sent.append(kwargs)
@@ -221,7 +222,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
                 sent.append(kwargs)
                 return SimpleNamespace(message_id=1)
 
-        monkeypatch.setattr(bot, "bot", _DecodeFailingBot())
+        monkeypatch.setattr(APP, "bot", _DecodeFailingBot())
         monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
             cooldown_sec=20.0, trip_threshold=5,
         ))
@@ -259,7 +260,7 @@ def test_generation_records_versions_and_caps_at_five(monkeypatch):
     # Check the version cap, not the quota: the owner is exempt, or the sixth drawing
     # would hit the daily limit, and the test would measure the wrong thing.
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock()))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_photo=AsyncMock()))
 
     async def fake_tg_call(method, *args, **kwargs):
         if "photo" in kwargs:
@@ -303,7 +304,7 @@ def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
     monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("pollinations",))
     monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_provider)
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(
         send_photo=AsyncMock(), edit_message_reply_markup=AsyncMock(),
     ))
 
@@ -351,7 +352,7 @@ def test_reset_forgets_versions(monkeypatch):
         chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE),
         from_user=SimpleNamespace(id=456), message_id=1, reply=AsyncMock(),
     )
-    monkeypatch.setattr(bot, "bot", SimpleNamespace(edit_message_reply_markup=AsyncMock()))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(edit_message_reply_markup=AsyncMock()))
     monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     try:
