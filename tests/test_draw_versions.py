@@ -389,7 +389,7 @@ def test_versions_survive_serialize_and_restore():
     # so after the very first deploy, "restore the previous version" replied
     # "no versions", although the images remained in the chat.
     from lumen import chat_state as lumen_chat_state
-    from lumen import lumen_state_storage as lumen_state_storage
+    from lumen import state_storage as lumen_state_storage
     cid = 999560
     state = _versions_state(3)
     state["draw_redo"] = [{"file_id": "fidR", "mime": "image/jpeg", "prompt": "кот R", "user": 456, "ts": 1.0}]

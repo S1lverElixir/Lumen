@@ -20,7 +20,7 @@ from lumen import model_speed as lumen_model_speed
 import lumen.quotas as lq
 from lumen import router_config as lumen_router_config
 from lumen import routes as lumen_routes
-import lumen.lumen_state_storage as lss
+import lumen.state_storage as lss
 from lumen import lumen_status as lumen_status
 import pytest
 from tests.bot_test_helpers import _FakeIncomingMessage
