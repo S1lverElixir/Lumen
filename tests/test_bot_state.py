@@ -285,7 +285,7 @@ def test_upstash_get_parses_result_field():
 def test_upstash_delete_hits_del_endpoint():
     # The use_upstash=True branch (_storage_delete_text) and _upstash_delete were not
     # covered by no test, even though this is the entire production backend (audit 26.09.2026).
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
     calls = []
     with patch.object(lss, "_upstash_request", side_effect=lambda url, token, path, **kw: calls.append((path, kw))):
         lss._upstash_delete("https://fake", "tok", "lumen:chat:42")
@@ -296,7 +296,7 @@ def test_storage_write_read_delete_use_upstash_branch(tmp_path):
     # The same gap: the use_upstash=True branches in _storage_write_text/_storage_read_text/
     # _storage_delete_text calls bypassed tests. Check that they actually invoke
     # Upstash and do NOT touch local files.
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
     cfg = lss.StorageConfig(
         use_upstash=True, upstash_url="https://fake", upstash_token="tok", chats_dir=tmp_path,
     )
@@ -5172,7 +5172,7 @@ def test_chat_lang_defaults_to_english_and_survives_garbage(monkeypatch):
 
 
 def test_serialize_chat_state_persists_lang():
-    import lumen_state_storage
+    from lumen import lumen_state_storage as lumen_state_storage
     snap = lumen_state_storage._serialize_chat_state({"history": [], "recent_media_ids": {}, "lang": "kk"})
     assert snap["lang"] == "kk"
     snap2 = lumen_state_storage._serialize_chat_state({"history": []})
@@ -7284,7 +7284,7 @@ def _seed_replacement_remote(remote, chat_id, history="old"):
 
 
 def test_replacement_generation_snapshot_contract():
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
 
     state = {"history": [], "recent_media_ids": {}}
     assert "replacement_generation" not in lss._serialize_chat_state(state)
@@ -7316,14 +7316,14 @@ def test_replacement_generation_snapshot_contract():
     ({"role": "user"}, False),
 ])
 def test_validate_chat_snapshot_history_entry_contract(entry, valid):
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
 
     snapshot = lss._serialize_chat_state({"history": [entry]})
     assert lss._validate_chat_snapshot(snapshot) is valid
 
 
 def test_finite_json_numbers_handles_deep_input_and_nonfinite_leaf():
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
 
     valid = 1
     for _ in range(200):
@@ -7342,7 +7342,7 @@ def test_finite_json_numbers_handles_deep_input_and_nonfinite_leaf():
 
 
 def test_finite_json_numbers_enforces_node_budget():
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
 
     assert lss._has_finite_json_numbers([0] * (lss._MAX_JSON_NODES + 1)) is False
 
@@ -8153,7 +8153,7 @@ def test_delete_intent_write_failure_prevents_snapshot_delete(replacement_store,
 
 def test_replacement_journal_kind_is_backward_compatible_and_fail_closed(replacement_store):
     import lumen.lumen_chat_state as lcs
-    import lumen_state_storage as lss
+    import lumen.lumen_state_storage as lss
 
     legacy = {"schema_version": 1, "pending": {"1": "a" * 32}}
     deletion = {"schema_version": 1, "pending": {"2": {"kind": "delete"}}}
