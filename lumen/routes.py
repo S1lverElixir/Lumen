@@ -34,7 +34,7 @@ from lumen.router_config import (
     _looks_like_heavy_query,
 )
 from lumen.search import _SearchRequested, search_marker_requested, strip_search_marker
-from lumen.lumen_security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
+from lumen.security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
 from lumen.rich import NO_LINK_PREVIEW
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.

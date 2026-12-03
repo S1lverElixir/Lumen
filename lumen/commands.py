@@ -710,7 +710,7 @@ is unavailable, the answer is unusable, or no budget remains."""
     if _meta_refusal(answer):
         log.info("[draw] Description refused as text (len=%d) — keeping the user's words.", len(answer))
         return ""
-    from lumen.lumen_security import _detect_identity_leak
+    from lumen.security import _detect_identity_leak
     if _detect_identity_leak(answer):
         # A description containing a model name: do not let it out, and do not cancel generation.
         log.warning("[draw] Description leaked identity (len=%d) — ignored.", len(answer))
@@ -813,7 +813,7 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
         # The preamble is removed before NONE/refusal: "Sure: NONE" otherwise reached the
         # image provider and charged the budget (review 30.11.2026).
         answer = _clean_draw_answer(answer)
-        from lumen.lumen_security import _detect_identity_leak
+        from lumen.security import _detect_identity_leak
         if not answer or _detect_identity_leak(answer):
             log.warning("[draw] Prompt translation leaked identity or became empty (len=%d) — keeping original.", len(answer))
             return prompt

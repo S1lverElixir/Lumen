@@ -37,7 +37,7 @@ from lumen.search import (
     search_marker_requested,
     strip_search_marker,
 )
-from lumen.lumen_security import (
+from lumen.security import (
     _LeakScanState,
     _IDENTITY_LEAK_FALLBACK,
     _INJECTED_PAYLOAD_ECHO_FALLBACK,
