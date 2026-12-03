@@ -10,7 +10,7 @@ import re
 import bot
 import contextlib
 from lumen import lumen_chat_state as lumen_chat_state
-import lumen_commands
+from lumen import lumen_commands as lumen_commands
 import lumen_images
 import lumen_limits
 import pytest
@@ -384,7 +384,7 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
 def test_build_version_caches_git_call(monkeypatch):
     # Protects the version cache: a git call blocks the loop for up to 5s; without caching, every
     # /stats stops the bot. Regression: a direct subprocess on every call.
-    import lumen_commands as lc
+    import lumen.lumen_commands as lc
     monkeypatch.setattr(lc, "_BUILD_VERSION_CACHED", None)
     calls = []
 
@@ -4361,7 +4361,7 @@ def _make_selftest_message(chat_id, user_id, text="/selftest", group=False):
 
 def _setup_selftest_fakes(monkeypatch, fail_heads=()):
     # Fake head and network probes plus response capture. Returns (calls, fake_tg_call).
-    import lumen_commands
+    from lumen import lumen_commands as lumen_commands
     calls = []
 
     async def fake_head(provider, *, chat_id=None):
