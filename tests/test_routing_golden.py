@@ -1,0 +1,63 @@
+"""B0.2 golden: registration order of the Dispatcher handlers.
+
+feed_update is called exactly once in production (lumen/message_core.py) and never in tests, so a
+silent reordering of dp registrations is the class of outage a green pytest does NOT catch. This
+golden freezes the observed order; changing it must be an explicit, reviewed edit here.
+"""
+
+
+# 2026-12-03, pin after A2/A4/B0: (kind, callback qualname). Order and count are the contract.
+GOLDEN = [
+    ("msg", "cmd_start"),
+    ("msg", "cmd_draw"),
+    ("msg", "chat_locked.<locals>._run"),
+    ("msg", "chat_locked.<locals>._run"),
+    ("msg", "cmd_stop"),
+    ("msg", "cmd_lang"),
+    ("msg", "cmd_logs"),
+    ("msg", "cmd_stats"),
+    ("msg", "cmd_selftest"),
+    ("msg", "cmd_ban"),
+    ("msg", "cmd_unban"),
+    ("msg", "cmd_banlist"),
+    ("msg", "handle_message"),
+    ("cb", "handle_draw_more_callback"),
+    ("cb", "handle_stop_callback"),
+    ("cb", "handle_lang_callback"),
+    ("cb", "handle_pick_callback"),
+]
+
+
+def _observed():
+    import bot
+    out = []
+    for kind, lst in (("msg", bot.dp.message.handlers), ("cb", bot.dp.callback_query.handlers)):
+        for h in lst:
+            out.append((kind, getattr(h.callback, "__qualname__", repr(h.callback))))
+    return out
+
+
+def test_registration_order_matches_golden():
+    assert _observed() == GOLDEN, "dp handler order changed; update the golden only deliberately"
+
+
+def test_command_resolution_is_first_match():
+    # /start must resolve to cmd_start (first message handler wins), mirroring test_bot_commands.
+    import asyncio
+    import datetime
+    from aiogram import Bot
+    from aiogram.types import Chat as TgChat
+    from aiogram.types import Message as TgMessage
+    import bot
+    real = Bot(token="123456:" + "x" * 35)
+    message = TgMessage(
+        message_id=1, date=datetime.datetime.now(),
+        chat=TgChat(id=999812, type="private"), text="/start",
+    )
+    resolved = None
+    for handler in bot.dp.message.handlers:
+        if asyncio.run(handler.check(message, bot=real))[0]:
+            resolved = handler.callback
+            break
+    asyncio.run(real.session.close())
+    assert resolved is bot.cmd_start
