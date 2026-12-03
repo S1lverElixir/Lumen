@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import time
 
-import lumen_agent
+from lumen import lumen_agent as lumen_agent
 import lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
 

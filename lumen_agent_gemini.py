@@ -10,7 +10,7 @@ from typing import Any
 
 from google.genai import types
 
-from lumen_agent import (
+from lumen.lumen_agent import (
     AgentTurnResult,
     WEB_SEARCH_TOOL,
     _clean_preamble,
