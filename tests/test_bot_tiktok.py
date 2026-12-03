@@ -31,6 +31,7 @@ from tests.bot_test_helpers import (
 )
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
 
 
 def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
@@ -312,7 +313,7 @@ def test_handle_tiktok_guest_gets_dm_hint_not_placeholder():
         assert answered[0] == bot._t(999503, "tiktok_guest_dm_hint")
     finally:
         bot._answer_guest_text = original
-        bot.chat_state.pop(999503, None)
+        lumen_chat_state.chat_state.pop(999503, None)
 
 
 def test_send_tiktok_music_filename_sanitizes_slashes_and_control_chars():
@@ -536,7 +537,7 @@ def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
         assert sent.get("title") == "Dont Sleep (Interlude)"
         assert sent.get("performer") == "Philos"
     finally:
-        bot.chat_state.pop(999601, None)
+        lumen_chat_state.chat_state.pop(999601, None)
 
 
 def test_log_safe_url_strips_user_query():
@@ -989,7 +990,7 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
     finally:
         lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
-        bot.chat_state.pop(999421, None)
+        lumen_chat_state.chat_state.pop(999421, None)
 
 
 def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(caplog):
@@ -1590,17 +1591,17 @@ def test_slideshow_status_uses_localized_key():
     try:
         text = bot._t(chat_id, "tiktok_dl_slideshow", shown=35, total=40)
         assert "35/40" in text
-        assert text == lang_t(bot._chat_lang(chat_id), "tiktok_dl_slideshow", shown=35, total=40)
+        assert text == lang_t(lumen_chat_state._chat_lang(chat_id), "tiktok_dl_slideshow", shown=35, total=40)
         for code in ("ru", "en", "be", "kk"):
             localized = lang_t(code, "tiktok_dl_slideshow", shown=7, total=9)
             assert "7/9" in localized, code
             # Same numbers as text: otherwise the strings differ only by 35/40
             # against 7/9 and "broken localization" passed (review 17.11.2026).
             same_args = lang_t(code, "tiktok_dl_slideshow", shown=35, total=40)
-            if code != bot._chat_lang(chat_id):
+            if code != lumen_chat_state._chat_lang(chat_id):
                 assert same_args != text, f"{code} повторяет язык чата"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_send_tiktok_music_passes_audio_duration():
@@ -1648,7 +1649,7 @@ def test_send_tiktok_music_passes_audio_duration():
         bot._write_mp3_tags = original_write_tags
         bot._probe_audio_duration = original_probe
         bot.bot = original_bot
-        bot.chat_state.pop(999452, None)
+        lumen_chat_state.chat_state.pop(999452, None)
 
 
 def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
@@ -1681,7 +1682,7 @@ def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
         bot._download_url_bin = original_download
         bot._write_mp3_tags = original_write_tags
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     return sent
 
 
@@ -1817,7 +1818,7 @@ def test_send_tiktok_music_retries_without_thumbnail_on_failure():
         bot._download_url_bin = original_download
         bot._write_mp3_tags = original_write_tags
         bot.bot = original_bot
-        bot.chat_state.pop(999455, None)
+        lumen_chat_state.chat_state.pop(999455, None)
 
 
 def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(monkeypatch):
@@ -1857,7 +1858,7 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
         assert len(attempts) == 1
         assert attempts[0].get("thumbnail") is not None
     finally:
-        bot.chat_state.pop(999458, None)
+        lumen_chat_state.chat_state.pop(999458, None)
 
 
 def test_single_video_status_deleted_after_music():
@@ -1972,7 +1973,7 @@ def test_single_video_send_goes_through_tg_call(monkeypatch):
                 None, media_data, incoming, None, "Nick", {}))
         assert direct_calls == []
     finally:
-        bot.chat_state.pop(999456, None)
+        lumen_chat_state.chat_state.pop(999456, None)
 
 
 def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
@@ -2009,7 +2010,7 @@ def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
                 None, media_data, incoming, None, "Nick", {}))
         assert len(attempts) == 1
     finally:
-        bot.chat_state.pop(999457, None)
+        lumen_chat_state.chat_state.pop(999457, None)
 
 
 def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
@@ -2059,7 +2060,7 @@ def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
         assert len(attempts) == 1
         assert music_calls == [1]
     finally:
-        bot.chat_state.pop(999459, None)
+        lumen_chat_state.chat_state.pop(999459, None)
 
 
 # ─────────────── S9: DNS in streaming, manual redirects, caps, N/A, WebM ───────────────
@@ -2566,7 +2567,7 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
         assert [item.media.data for item in groups] == [jpeg, png, webp]
         assert all(isinstance(item, InputMediaPhoto) for item in groups)
     finally:
-        bot.chat_state.pop(999990, None)
+        lumen_chat_state.chat_state.pop(999990, None)
 
 
 def test_slideshow_stops_at_post_budget(monkeypatch):
@@ -2612,7 +2613,7 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
         assert calls.get("photo") == 1
         assert "group" not in calls
     finally:
-        bot.chat_state.pop(999985, None)
+        lumen_chat_state.chat_state.pop(999985, None)
 
 
 class _SlideshowCapBot:
@@ -2654,7 +2655,7 @@ def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
         assert all(cap is not None and cap <= 1500 for cap in seen_caps.values())
         assert all(cap <= lumen_tiktok.TIKTOK_DOWNLOAD_MAX_BYTES for cap in seen_caps.values())
     finally:
-        bot.chat_state.pop(999984, None)
+        lumen_chat_state.chat_state.pop(999984, None)
 
 
 def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch):
@@ -2703,7 +2704,7 @@ def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch)
         assert result is True
         assert len(sent_media) == 5
     finally:
-        bot.chat_state.pop(999986, None)
+        lumen_chat_state.chat_state.pop(999986, None)
 
 
 def test_group_tiktok_link_passive_only_when_mention_required(monkeypatch):
@@ -2781,7 +2782,7 @@ def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
         assert sent.get("width") == 1080 and sent.get("height") == 1920
         assert sent.get("thumbnail") is not None
     finally:
-        bot.chat_state.pop(999986, None)
+        lumen_chat_state.chat_state.pop(999986, None)
 
 
 def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
@@ -2805,7 +2806,7 @@ def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
                 None, media_data, incoming, None, "author", {},
             ))
     finally:
-        bot.chat_state.pop(999987, None)
+        lumen_chat_state.chat_state.pop(999987, None)
 
 
 def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
@@ -2853,7 +2854,7 @@ def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
         assert replies and replies[0] == bot._t(
             999988, "tiktok_dl_slideshow", shown=2, total=3)
     finally:
-        bot.chat_state.pop(999988, None)
+        lumen_chat_state.chat_state.pop(999988, None)
 
 
 def test_slideshow_of_video_files_falls_back_to_single_video(monkeypatch):
@@ -2877,7 +2878,7 @@ def test_slideshow_of_video_files_falls_back_to_single_video(monkeypatch):
         ))
         assert result is False
     finally:
-        bot.chat_state.pop(999989, None)
+        lumen_chat_state.chat_state.pop(999989, None)
 
 
 def test_itunes_transient_failure_is_not_cached(monkeypatch):

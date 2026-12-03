@@ -7,6 +7,7 @@ from lumen import devtrace as lumen_devtrace
 from tests.bot_test_helpers import _FakeAdminRequest
 from lumen import config as lumen_config
 from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
 
 
 def _enable_trace(monkeypatch, tmp_path):
@@ -97,4 +98,4 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
     entries = lumen_devtrace.read_tail(10)
     assert entries and entries[-1]["kind"] == "passive"
     assert "фоновый" in entries[-1]["text"]
-    bot.chat_state.pop(777002, None)
+    lumen_chat_state.chat_state.pop(777002, None)

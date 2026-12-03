@@ -39,6 +39,7 @@ from lumen.status import StatusMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
@@ -215,7 +216,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          if is_original_sound:
                # in performers — the author of the AUDIO (not the video: other posts reuse the audio).
                performer_name = raw_music_author or author_uniq_clean
-               cleaned_title = _original_sound_label(sender_language_code, bot._chat_lang(message.chat.id))
+               cleaned_title = _original_sound_label(sender_language_code, lumen_chat_state._chat_lang(message.chat.id))
          else:
               # A named track or an "original" with a title — the real title matters more than the label; use the cleaned remainder if there was a prefix.
               cleaned_title = residual_title if (mentions_generic_phrase and residual_title) else raw_music_title
@@ -713,7 +714,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
          await bot._answer_guest_text(message, bot._t(message.chat.id, "tiktok_guest_dm_hint"))
          return
     status = await StatusMessage.start_action(
-        message, bot._chat_lang(message.chat.id), bot._t(message.chat.id, "tiktok_processing"),
+        message, lumen_chat_state._chat_lang(message.chat.id), bot._t(message.chat.id, "tiktok_processing"),
     )
     try:
          session = await lumen_transport._get_http_session()

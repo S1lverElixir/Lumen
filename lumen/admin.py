@@ -28,6 +28,8 @@ from lumen.state_storage import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 log = logging.getLogger("bot")
 
@@ -388,7 +390,6 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
 
 def _export_snapshot_incomplete_reason() -> str | None:
     """Return a privacy-safe reason when the live state is known to be partial."""
-    import bot
     import lumen.chat_state as lcs
 
     if lcs._chat_snapshot_unloaded:
@@ -399,7 +400,7 @@ def _export_snapshot_incomplete_reason() -> str | None:
         return "pending_chat_deletions"
     if lcs._deleting_chat_ids:
         return "chat_deletion_in_flight"
-    if lcs._index_extra_ids - set(bot.chat_state):
+    if lcs._index_extra_ids - set(lumen_chat_state.chat_state):
         return "indexed_chats_not_loaded"
     return None
 
@@ -461,9 +462,9 @@ async def export_state(request: Request) -> Any:
         # Snapshot of live structures: export returned references to mutable objects:
         # a write between the return and response serialization produced an inconsistent
         # backup.
-        chats = {str(cid): _serialize_chat_state(state) for cid, state in list(bot.chat_state.items())}
+        chats = {str(cid): _serialize_chat_state(state) for cid, state in list(lumen_chat_state.chat_state.items())}
         # The quota is nested (per-model counters) — only deepcopy detaches it completely.
-        quota = copy.deepcopy(dict(bot.GLOBAL_QUOTA))
+        quota = copy.deepcopy(dict(lumen_quotas.GLOBAL_QUOTA))
         payload = {
             "export_schema_version": 1,
             "complete": True,

@@ -17,6 +17,7 @@ from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
 
 
 async def _passthrough(method, *args, **kwargs):
@@ -80,8 +81,8 @@ def test_status_message_renders_done_lines_and_timer(monkeypatch):
     assert status.compose_answer_with_reason("| a | b |\n|---|---|\n| 1 | 2 |")[2] == "table"
     # The status language is a language code, not chat_id: the string "en" must not
     # into chat_state as a key (prod 28.10.2026).
-    assert "en" not in bot.chat_state
-    bot.chat_state.pop(999900, None)
+    assert "en" not in lumen_chat_state.chat_state
+    lumen_chat_state.chat_state.pop(999900, None)
 
 
 def test_simple_thought_activity_is_italic_not_quote(monkeypatch):
@@ -101,7 +102,7 @@ def test_simple_thought_activity_is_italic_not_quote(monkeypatch):
     html_block, plain = status.activity_prefix()
     assert html_block.startswith("<i>") and "blockquote" not in html_block
     assert "Thought for 2 seconds" in plain
-    bot.chat_state.pop(999902, None)
+    lumen_chat_state.chat_state.pop(999902, None)
 
 
 def test_media_stage_becomes_done_and_thinking_timer(monkeypatch):
@@ -126,7 +127,7 @@ def test_media_stage_becomes_done_and_thinking_timer(monkeypatch):
     _, plain = status.activity_prefix()
     assert "✓ Viewed the image" in plain
     assert "Thought for 2 seconds" in plain
-    bot.chat_state.pop(999903, None)
+    lumen_chat_state.chat_state.pop(999903, None)
 
 
 def test_initial_status_never_calls_audio_or_documents_a_video():
@@ -160,7 +161,7 @@ def test_action_status_keeps_animation_and_live_seconds(monkeypatch):
     assert "0 seconds" not in live
     from lumen import status as lumen_status
     assert live[0] in lumen_status._TRIO_FRAMES
-    bot.chat_state.pop(999904, None)
+    lumen_chat_state.chat_state.pop(999904, None)
 
 
 def test_start_action_unknown_send_leaves_no_status(monkeypatch):
@@ -175,7 +176,7 @@ def test_start_action_unknown_send_leaves_no_status(monkeypatch):
     monkeypatch.setattr(lumen_status, "_send_status_message", unknown_send)
     status = asyncio.run(StatusMessage.start_action(incoming, "en", "Processing the TikTok link"))
     assert status is None
-    bot.chat_state.pop(999907, None)
+    lumen_chat_state.chat_state.pop(999907, None)
 
 
 def test_start_unknown_send_leaves_no_status(monkeypatch):
@@ -190,7 +191,7 @@ def test_start_unknown_send_leaves_no_status(monkeypatch):
     monkeypatch.setattr(lumen_status, "_send_status_message", unknown_send)
     status = asyncio.run(StatusMessage.start(incoming, "en", "progress_searching"))
     assert status is None
-    bot.chat_state.pop(999908, None)
+    lumen_chat_state.chat_state.pop(999908, None)
 
 
 def test_status_delete_is_idempotent_across_route_and_handler_cleanup(monkeypatch):
@@ -214,7 +215,7 @@ def test_status_delete_is_idempotent_across_route_and_handler_cleanup(monkeypatc
 
     status = asyncio.run(scenario())
     assert deleted == [status.message]
-    bot.chat_state.pop(999905, None)
+    lumen_chat_state.chat_state.pop(999905, None)
 
 
 def test_discard_status_start_waits_for_inflight_send(monkeypatch):
@@ -252,7 +253,7 @@ def test_discard_status_start_waits_for_inflight_send(monkeypatch):
     task = asyncio.run(scenario())
     assert task.cancelled() is False
     assert deleted == [status.message]
-    bot.chat_state.pop(999906, None)
+    lumen_chat_state.chat_state.pop(999906, None)
 
 
 def test_status_start_cancellation_deletes_already_sent_message(monkeypatch):
@@ -291,7 +292,7 @@ def test_status_start_cancellation_deletes_already_sent_message(monkeypatch):
 
     asyncio.run(scenario())
     assert deleted == [sent]
-    bot.chat_state.pop(999908, None)
+    lumen_chat_state.chat_state.pop(999908, None)
 
 
 def test_status_delete_can_retry_after_cancellation(monkeypatch):
@@ -325,7 +326,7 @@ def test_status_delete_can_retry_after_cancellation(monkeypatch):
 
     status = asyncio.run(scenario())
     assert deleted == [status.message]
-    bot.chat_state.pop(999907, None)
+    lumen_chat_state.chat_state.pop(999907, None)
 
 
 def test_status_delete_retries_after_telegram_failure(monkeypatch):
@@ -350,7 +351,7 @@ def test_status_delete_retries_after_telegram_failure(monkeypatch):
     status = asyncio.run(scenario())
     assert attempts == 2
     assert status._deleted is True
-    bot.chat_state.pop(999909, None)
+    lumen_chat_state.chat_state.pop(999909, None)
 
 
 def test_retry_phase_is_not_a_completed_step(monkeypatch):
@@ -373,7 +374,7 @@ def test_retry_phase_is_not_a_completed_step(monkeypatch):
     _, plain = status.activity_prefix()
     assert "Trying again" not in plain
     assert "Thought for 2 seconds" in plain
-    bot.chat_state.pop(999901, None)
+    lumen_chat_state.chat_state.pop(999901, None)
 
 def test_progress_strings_plural_and_zero_across_languages():
     # Smoke regression 11.11.2026: "Thought for 1 seconds" and a live
@@ -416,7 +417,7 @@ def test_live_thinking_line_no_number_at_zero_singular_at_one(monkeypatch):
     zero, one = asyncio.run(scenario())
     assert zero.endswith("Thinking…") and "0" not in zero
     assert one.endswith("Thinking… 1 second") and "1 seconds" not in one
-    bot.chat_state.pop(999906, None)
+    lumen_chat_state.chat_state.pop(999906, None)
 
 
 def test_subsecond_answer_shows_no_thought_line(monkeypatch):
@@ -435,7 +436,7 @@ def test_subsecond_answer_shows_no_thought_line(monkeypatch):
     assert status.activity_prefix() == ("", "")
     html_block, plain_block = status.compose_answer("ответ")
     assert html_block is None and plain_block == "ответ"
-    bot.chat_state.pop(999905, None)
+    lumen_chat_state.chat_state.pop(999905, None)
 def test_status_from_message_keeps_existing_stop_button():
     from types import SimpleNamespace
 
@@ -483,7 +484,7 @@ def test_status_clear_reply_markup_removes_keyboard(monkeypatch):
     status = asyncio.run(scenario())
     assert status.reply_markup is None
     assert status.message.markup_edits[-1]["reply_markup"].inline_keyboard == []
-    bot.chat_state.pop(999908, None)
+    lumen_chat_state.chat_state.pop(999908, None)
 
 
 def test_discard_status_start_deletes_unclaimed_status_once():

@@ -23,6 +23,7 @@ from lumen.message_parse import (
 )
 from lumen import config as lumen_config
 from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
 
 DRAW_INTENTS = [
     # A wrapper before the verb does not change the meaning of the request.
@@ -284,7 +285,7 @@ def _ctx_env(monkeypatch, rate_guard_setup, text, answer):
     ]}
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     message._ctx_calls = calls
     return message
 
@@ -387,7 +388,7 @@ def test_core_repeat_after_filler_repeats_the_subject(rate_guard_setup, monkeypa
     message = rate_guard_setup()
     message.text = "ну ещё вариант кота"
     state = {"last_draw_prompt": "A ginger cat.", "last_drawn_at": time.time(), "last_drawn_user": 456}
-    monkeypatch.setattr(bot, "get_state", lambda cid: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
     drawn = []
 
     async def fake_variants(msg, prompt, *, variants=1, reference=None, prepared=None):

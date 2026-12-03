@@ -25,6 +25,8 @@ from lumen import config as lumen_config
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -120,11 +122,11 @@ def test_try_gemini_streaming_happy_path_accumulates_and_finalizes():
         assert placeholder is None  # success — the placeholder has already been edited to the final text
         # the final edit must include HTML parse_mode (full markdown conversion)
         assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": "Привет, как дела?"}
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_try_gemini_streaming_aborts_on_identity_leak_mid_stream():
@@ -150,11 +152,11 @@ def test_try_gemini_streaming_aborts_on_identity_leak_mid_stream():
         # only the last one, because intermediate edits could briefly expose the leak.
         for shown_text, _parse_mode in incoming.sent[0].edits:
             assert "gemini" not in shown_text.lower()
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": bot._IDENTITY_LEAK_FALLBACK}
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stream_scans_with_prior_context_when_final_piece_ends_sentence(caplog):
@@ -179,7 +181,7 @@ def test_stream_scans_with_prior_context_when_final_piece_ends_sentence(caplog):
         assert all("gemini" not in text.lower() for text, _mode in incoming.sent[0].edits)
         assert "started leaking internal details" in caplog.text
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stream_withholds_reverse_order_identity_until_subject_arrives(caplog):
@@ -202,7 +204,7 @@ def test_stream_withholds_reverse_order_identity_until_subject_arrives(caplog):
         assert all("gemini" not in text.lower() for text, _mode in incoming.sent[0].edits)
         assert "started leaking internal details" in caplog.text
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 @pytest.mark.parametrize("first, second, forbidden", [
@@ -229,7 +231,7 @@ def test_stream_detects_direct_patterns_split_across_newlines(caplog, first, sec
         assert all(forbidden not in text.lower() for text, _mode in incoming.sent[0].edits)
         assert "started leaking internal details" in caplog.text
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stream_exception_guard_logs_metadata_without_answer_fragment(caplog, monkeypatch):
@@ -261,7 +263,7 @@ def test_stream_exception_guard_logs_metadata_without_answer_fragment(caplog, mo
         assert "RuntimeError" in caplog.text
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_try_gemini_streaming_returns_none_on_early_failure():
@@ -284,10 +286,10 @@ def test_try_gemini_streaming_returns_none_on_early_failure():
         assert placeholder is incoming.sent[0]
         assert incoming.sent[0].deleted is False
         # history should NOT have been updated — the caller will fall back to ask_gemini
-        assert chat_id not in bot.chat_state or not bot.chat_state[chat_id].get("history")
+        assert chat_id not in lumen_chat_state.chat_state or not lumen_chat_state.chat_state[chat_id].get("history")
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_try_gemini_streaming_failed_continuation_does_not_corrupt_first_message():
@@ -326,7 +328,7 @@ def test_try_gemini_streaming_failed_continuation_does_not_corrupt_first_message
     finally:
         bot.client = original_client
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_sse_fake_response_body_cannot_be_replayed():
@@ -531,7 +533,7 @@ def test_streaming_history_goes_through_summarizing_trim(monkeypatch):
     # a long history in streaming goes through _trim_history with summaries,
     # rather than a silent slice.
     chat_id = 999981
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     state["history"] = [{"role": "user", "content": f"q{i}"} for i in range(120)]
 
     async def fake_pieces():
@@ -553,7 +555,7 @@ def test_streaming_history_goes_through_summarizing_trim(monkeypatch):
         assert answer == "готово"
         assert calls.get("n", 0) >= 1
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 @pytest.mark.parametrize("deadline_mode", ["none", "expired"])
@@ -614,9 +616,9 @@ def test_try_munito_streaming_happy_path_accumulates_and_finalizes(monkeypatch):
     assert answer == "Привет, как дела?"
     assert placeholder is None
     assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
-    history = bot.chat_state[chat_id]["history"]
+    history = lumen_chat_state.chat_state[chat_id]["history"]
     assert history[-1] == {"role": "assistant", "content": "Привет, как дела?"}
-    assert bot.GLOBAL_QUOTA["munito"]["deepseek-ai/deepseek-v4.1-flash-1017"]["used"] >= 1
+    assert lumen_quotas.GLOBAL_QUOTA["munito"]["deepseek-ai/deepseek-v4.1-flash-1017"]["used"] >= 1
 
 
 def test_streaming_abandons_hung_first_chunk_within_limit(monkeypatch):
@@ -649,7 +651,7 @@ def test_streaming_abandons_hung_first_chunk_within_limit(monkeypatch):
         # missed a real 25 s wait, so the test verified nothing.
         assert elapsed < 5, f"тест ждёт настоящего таймаута, а не подменённого: {elapsed:.1f}с"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_respects_route_deadline(monkeypatch):
@@ -678,7 +680,7 @@ def test_streaming_respects_route_deadline(monkeypatch):
         # A hanging second chunk (3600s) must be stopped by the budget, not hang forever.
         assert elapsed < 30, f"стрим ждал висящий кусок мимо дедлайна: {elapsed:.1f}с"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_first_chunk_limit_capped_by_route_deadline(monkeypatch):
@@ -710,7 +712,7 @@ def test_streaming_first_chunk_limit_capped_by_route_deadline(monkeypatch):
         assert answer == "готово"
         assert seen["limit"] <= 1.1
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_starts_model_request_before_placeholder():
@@ -740,7 +742,7 @@ def test_streaming_starts_model_request_before_placeholder():
         assert answer == "готово"
         assert order[:2] == ["model", "placeholder"]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def _streaming_rate_limit_quotas(chat_id, model_id, error_text):
@@ -754,9 +756,9 @@ def _streaming_rate_limit_quotas(chat_id, model_id, error_text):
             piece_agen=pieces_429(),
         ))
         assert answer is None
-        return dict(bot.GLOBAL_QUOTA["munito"][model_id])
+        return dict(lumen_quotas.GLOBAL_QUOTA["munito"][model_id])
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 # The "daily" text is also a munito 429 here: the provider returns windowed limits
@@ -767,7 +769,7 @@ def test_streaming_rate_limit_only_cools_down(error_text):
     # Regression (hostile review 27.09.2026): a burst of 429s set the daily mark, and
     # the model dropped out of the route until midnight — there was no way to clear the mark, because
     # a known-dead model is not called. Now this is a short cooldown.
-    provider = bot.GLOBAL_QUOTA.setdefault("munito", {})
+    provider = lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})
     had_model = "probe-y" in provider
     old_model = dict(provider.get("probe-y", {}))
     try:
@@ -807,7 +809,7 @@ def test_streaming_unknown_placeholder_send_abands_quietly(monkeypatch):
         assert answer is None
         assert placeholder is None
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
@@ -843,7 +845,7 @@ def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
     assert [text[0] for text, _ in placeholder.edits] == list(lumen_status._TRIO_FRAMES[1:4])
     assert all(kw.get("reply_markup") is markup for kw in placeholder.edit_kwargs)
     # The language code must not leak into chat_state as a string key (production 28.10.2026).
-    assert "en" not in bot.chat_state
+    assert "en" not in lumen_chat_state.chat_state
 
 
 def test_streaming_fast_path_shows_no_dots_frames():
@@ -869,7 +871,7 @@ def test_streaming_fast_path_shows_no_dots_frames():
         # the answer prefix, neither a ticker frame nor addenda.
         assert all("Привет".startswith(t) for t in texts), texts
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_plain_text_has_no_thought_line():
@@ -893,7 +895,7 @@ def test_streaming_plain_text_has_no_thought_line():
         assert "Thought for" not in final_text
         assert "<blockquote" not in final_text
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_slow_first_chunk_has_no_synthetic_thought_line():
@@ -915,7 +917,7 @@ def test_streaming_slow_first_chunk_has_no_synthetic_thought_line():
         assert all("✻" not in text for text, _ in incoming.sent[0].edits)
         assert incoming.sent[0].edits[-1][0].strip() == "Привет"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_final_split_sends_missing_continuation(monkeypatch):
@@ -960,7 +962,7 @@ def test_streaming_final_split_sends_missing_continuation(monkeypatch):
         # "not modified" and replaced HTML with plain text (audit 28.10.2026).
         assert fake_bot.sent[0][1].edits == []
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch):
@@ -1005,7 +1007,7 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
         assert final_visible.startswith("в" * 100)
         assert "https://example.com" not in final_visible
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
@@ -1062,7 +1064,7 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
                 last_shown = msg.edits[-1][0]
         assert "written by the model" in last_shown
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_stores_clean_history_text_not_full_prompt():
@@ -1081,11 +1083,11 @@ def test_streaming_stores_clean_history_text_not_full_prompt():
             history_text="чистый вопрос",
         ))
         assert answer == "Ответ"
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-2] == {"role": "user", "content": "чистый вопрос"}
         assert history[-1] == {"role": "assistant", "content": "Ответ"}
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_reuses_status_bubble_instead_of_sending_new_placeholder():
@@ -1126,7 +1128,7 @@ def test_streaming_reuses_status_bubble_instead_of_sending_new_placeholder():
         assert "Привет" in final_edit
         assert "Thought for" in final_edit
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 @pytest.mark.parametrize("kind", ["plain", "table"])
@@ -1164,9 +1166,9 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
         assert final_edit == (_md_to_html(answer) if kind == "table" else answer)
         assert "Thought for" not in final_edit
         assert _tg_len(final_edit) <= lumen_limits.TG_MAX_LEN
-        assert bot.chat_state[chat_id]["history"][-1] == {"role": "assistant", "content": answer}
+        assert lumen_chat_state.chat_state[chat_id]["history"][-1] == {"role": "assistant", "content": answer}
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeypatch):
@@ -1215,7 +1217,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
         assert "Thought for" not in html
         assert _tg_len(html) <= lumen_limits.TG_MAX_LEN
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_whitespace_only_returns_none_not_empty_response():
@@ -1236,7 +1238,7 @@ def test_streaming_whitespace_only_returns_none_not_empty_response():
         assert answer is None
         assert placeholder is incoming.sent[0]
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_reveal_follows_arrival_pace_not_full_dump():
@@ -1260,7 +1262,7 @@ def test_streaming_reveal_follows_arrival_pace_not_full_dump():
         first_edit = incoming.sent[0].edits[0][0]
         assert 0 < len(first_edit) < len(full)
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_try_munito_streaming_returns_none_on_early_failure(monkeypatch):
@@ -1276,7 +1278,7 @@ def test_try_munito_streaming_returns_none_on_early_failure(monkeypatch):
     assert answer is None
     assert placeholder is incoming.sent[0]
     assert incoming.sent[0].deleted is False
-    assert chat_id not in bot.chat_state or not bot.chat_state[chat_id].get("history")
+    assert chat_id not in lumen_chat_state.chat_state or not lumen_chat_state.chat_state[chat_id].get("history")
 
 
 def test_run_streaming_reply_reuses_given_placeholder():
@@ -1305,7 +1307,7 @@ def test_run_streaming_reply_reuses_given_placeholder():
         assert reused.edits
     finally:
         lumen_rich._answer_sender = original_sender
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text():
@@ -1340,11 +1342,11 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
         assert all("**" not in p for p in partial_edits)
         # The final edit is already HTML with the full text, as before.
         assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": long_text.strip()}
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
         else:
@@ -1372,7 +1374,7 @@ def test_run_streaming_reply_records_observed_speed_on_success():
         assert pace_key in lumen_typing_pace._speed_ema
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
         else:
@@ -1420,7 +1422,7 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
     finally:
         bot._typing_sleep = original_sleep
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
         else:
@@ -1465,7 +1467,7 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
         assert min(gaps) >= 0.35
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
         else:
@@ -1496,7 +1498,7 @@ def test_send_text_pauses_between_chunks(monkeypatch):
         asyncio.run(bot._send_text(incoming, text))
         assert sleeps == [bot.STREAM_TYPING_TICK_SEC] * (len(chunks) - 1)
     finally:
-        bot.chat_state.pop(999114, None)
+        lumen_chat_state.chat_state.pop(999114, None)
 
 
 def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
@@ -1526,7 +1528,7 @@ def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", capture_tg_call)
     assert asyncio.run(lumen_rich._edit_message_quietly(msg, "https://developer.mozilla.org/ru/")) is True
     assert edit_calls[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
-    bot.chat_state.pop(999117, None)
+    lumen_chat_state.chat_state.pop(999117, None)
 
 
 def test_send_text_keeps_reply_markup_only_on_last_chunk(monkeypatch):
@@ -1557,7 +1559,7 @@ def test_send_text_keeps_reply_markup_only_on_last_chunk(monkeypatch):
     try:
         asyncio.run(bot._send_text(incoming, text, reply_markup=keyboard))
     finally:
-        bot.chat_state.pop(999115, None)
+        lumen_chat_state.chat_state.pop(999115, None)
     assert len(bot._split_text_chunks(text, lumen_limits.TG_MAX_LEN)) >= 3
     assert len(cont_calls) >= 2
     # The first chunk goes through message.reply; continuations go through bot.send_message.
@@ -1577,17 +1579,17 @@ def test_gemini_streaming_daily_429_marks_exhausted_like_text_path():
     incoming = _FakeIncomingMessage(chat_id)
     original_client = bot.client
     bot.client = fake_client
-    bot.GLOBAL_QUOTA.setdefault("gemini", {}).pop(model, None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {}).pop(model, None)
     try:
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, model))
         assert answer is None
-        entry = bot.GLOBAL_QUOTA["gemini"][model]
+        entry = lumen_quotas.GLOBAL_QUOTA["gemini"][model]
         assert entry["exhausted_at"] is not None
         assert lumen_router_config._is_quota_exhausted("gemini", model) is True
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
-        bot.GLOBAL_QUOTA["gemini"].pop(model, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"].pop(model, None)
 
 
 def test_rich_send_used_for_final_answer_with_table():
@@ -1602,7 +1604,7 @@ def test_rich_send_used_for_final_answer_with_table():
         assert incoming.sent == []
     finally:
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
@@ -1625,7 +1627,7 @@ def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
         assert incoming.sent == []
     finally:
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_failure_falls_back_to_legacy_html():
@@ -1639,7 +1641,7 @@ def test_rich_failure_falls_back_to_legacy_html():
         assert incoming.sent[0].edits == []
     finally:
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_send_unknown_preserves_sentinel(monkeypatch):
@@ -1722,7 +1724,7 @@ def test_rich_disabled_flag_uses_legacy_path(monkeypatch):
         assert len(incoming.sent) == 1
     finally:
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_rich_edit_used_for_final_message_edit():
@@ -1828,7 +1830,7 @@ def test_streaming_limits_chunk_resplits(monkeypatch):
         assert answer is not None and "кусок29" in answer
         assert calls["n"] < 30, f"разбиение на каждый кусок: {calls['n']}"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_streaming_falls_back_to_reply_when_edits_die(monkeypatch):
@@ -1864,10 +1866,10 @@ def test_streaming_falls_back_to_reply_when_edits_die(monkeypatch):
         ))
         assert answer is not None and "часть4" in answer
         assert "часть4" in sent_fallback.get("text", "")
-        history = bot.chat_state[chat_id]["history"]
+        history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1]["content"] == answer
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 
@@ -1882,7 +1884,7 @@ def test_stream_search_marker_never_reaches_the_screen_and_keeps_the_bubble():
         ["[[SE", "ARCH]]", " этот хвост не дойдёт"])
     incoming = _FakeIncomingMessage(chat_id)
     original_client = bot.client
-    saved_gemini = dict(bot.GLOBAL_QUOTA.get("gemini") or {})
+    saved_gemini = dict(lumen_quotas.GLOBAL_QUOTA.get("gemini") or {})
     before_used = sum(int((e or {}).get("used") or 0)
                       for e in saved_gemini.values() if isinstance(e, dict))
     bot.client = fake_client
@@ -1891,15 +1893,15 @@ def test_stream_search_marker_never_reaches_the_screen_and_keeps_the_bubble():
             asyncio.run(bot._try_gemini_streaming(chat_id, "когда вышла Fable 5.2", incoming, bot.DEFAULT_GEMINI_MODEL))
         assert incoming.sent[0].edits == []
         assert caught.value.placeholder is incoming.sent[0]
-        assert bot.chat_state[chat_id].get("history") == []
+        assert lumen_chat_state.chat_state[chat_id].get("history") == []
         after_used = sum(int((e or {}).get("used") or 0)
-                         for e in (bot.GLOBAL_QUOTA.get("gemini") or {}).values() if isinstance(e, dict))
+                         for e in (lumen_quotas.GLOBAL_QUOTA.get("gemini") or {}).values() if isinstance(e, dict))
         # The "search needed" decision is also a provider call: usage was recorded (audit 16.11.2026).
         assert after_used == before_used + 1
     finally:
         bot.client = original_client
-        bot.GLOBAL_QUOTA["gemini"] = saved_gemini
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA["gemini"] = saved_gemini
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_live_stream_is_not_cut_by_the_route_budget(monkeypatch):
@@ -1925,7 +1927,7 @@ def test_live_stream_is_not_cut_by_the_route_budget(monkeypatch):
         assert "кусочек29" in answer, answer
         assert not any("interrupted" in (t or "").lower() for t, _ in incoming.sent[0].edits)
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stream_extension_never_exceeds_the_message_budget():
@@ -1967,12 +1969,12 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer():
         assert "не должен попасть" not in answer
         note = bot._t(chat_id, "stream_note_stopped").strip()
         assert any(note in (text or "") for text, _ in incoming.sent[0].edits)
-        assert bot.chat_state[chat_id]["interrupted"] is True
-        assert bot.chat_state[chat_id].get("stopped_by_user") is True
-        assert bot.chat_state[chat_id].get("stream_interrupted") is None
+        assert lumen_chat_state.chat_state[chat_id]["interrupted"] is True
+        assert lumen_chat_state.chat_state[chat_id].get("stopped_by_user") is True
+        assert lumen_chat_state.chat_state[chat_id].get("stream_interrupted") is None
         assert bot._STREAM_STOPS.get(chat_id) is None
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         bot._STREAM_STOPS.pop(chat_id, None)
 
 
@@ -1993,10 +1995,10 @@ def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
         assert answer == bot._IDENTITY_LEAK_FALLBACK
         assert placeholder is None
         assert all("gemini" not in text.lower() for text, _mode in incoming.sent[0].edits)
-        assert bot.chat_state[chat_id]["history"][-1]["content"] == bot._IDENTITY_LEAK_FALLBACK
+        assert lumen_chat_state.chat_state[chat_id]["history"][-1]["content"] == bot._IDENTITY_LEAK_FALLBACK
         assert "[identity-leak] Detected and blocked an identity leak" in caplog.text
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         bot._STREAM_STOPS.pop(chat_id, None)
 
 
@@ -2028,7 +2030,7 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
         assert "G" in shown
         assert bot._t(chat_id, "stream_note_stopped").strip() in shown
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         bot._STREAM_STOPS.pop(chat_id, None)
 
 
@@ -2074,7 +2076,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
         answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
     finally:
         bot._typing_sleep, bot.client = original_sleep, original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if original_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = original_ema
         else:
@@ -2127,7 +2129,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
         assert len(sleeps) > 8, "хвост длинного ответа всё ещё доводится плавно, а не одним куском"
     finally:
         bot.client, bot._typing_sleep = saved_client, saved_sleep
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if saved_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = saved_ema
         else:
@@ -2157,7 +2159,7 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
         assert answer == text.strip()
     finally:
         bot.client = saved_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         if saved_ema is not None:
             lumen_typing_pace._speed_ema[pace_key] = saved_ema
         else:
@@ -2256,7 +2258,7 @@ def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
         assert all("reply_markup" not in kw for kw in placeholder.text_edits)
         assert control.deleted is True and remover.deleted is True
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
@@ -2318,7 +2320,7 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
         asyncio.run(scenario())
         assert delete_accesses == []
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_hard_cancel_keeps_the_partial_stream_turn():
@@ -2349,13 +2351,13 @@ def test_hard_cancel_keeps_the_partial_stream_turn():
 
     try:
         asyncio.run(scenario())
-        hist = bot.chat_state[chat_id]["history"]
+        hist = lumen_chat_state.chat_state[chat_id]["history"]
         assert [entry["role"] for entry in hist] == ["user", "assistant"], hist
         assert "Первый кусок текста." in hist[1]["content"], hist
-        assert bot.chat_state[chat_id]["interrupted"] is True
-        assert bot.chat_state[chat_id]["stream_interrupted"] is True
+        assert lumen_chat_state.chat_state[chat_id]["interrupted"] is True
+        assert lumen_chat_state.chat_state[chat_id]["stream_interrupted"] is True
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         bot._STREAM_STOPS.pop(chat_id, None)
 
 
@@ -2410,7 +2412,7 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
         assert all(msg.deleted for msg in controls)
     finally:
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
@@ -2476,7 +2478,7 @@ def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
         assert events == ["control_sent", "status_stop", "keyboard_remove", "control_delete"]
         assert control.deleted is True and remover.deleted is True
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
@@ -2523,7 +2525,7 @@ def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
         assert status.stopped is False
         assert placeholder.reply_markup is None
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_private_stop_keyboard_uses_prelock_stop_command(monkeypatch):
@@ -2642,14 +2644,14 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
                 chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
         except asyncio.CancelledError:
             pass
-        hist = bot.chat_state[chat_id]["history"]
+        hist = lumen_chat_state.chat_state[chat_id]["history"]
         roles = [entry["role"] for entry in hist]
         assert roles.count("user") == 1, hist
         assert roles.count("assistant") == 1, hist
-        assert bot.chat_state[chat_id].get("interrupted") is not True, hist
+        assert lumen_chat_state.chat_state[chat_id].get("interrupted") is not True, hist
     finally:
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stream_leak_commit_is_not_written_to_history_twice():
@@ -2662,7 +2664,7 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
         ["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."]
     )
     original_client = bot.client
-    original_quota = bot._record_quota_usage
+    original_quota = lumen_quotas._record_quota_usage
     quota_calls = []
 
     def _flaky_quota(*args, **kwargs):
@@ -2671,19 +2673,19 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
             raise RuntimeError("probe: quota store exploded")
 
     bot.client = fake_client
-    bot._record_quota_usage = _flaky_quota
+    lumen_quotas._record_quota_usage = _flaky_quota
     try:
         asyncio.run(bot._try_gemini_streaming(
             chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
-        roles = [entry["role"] for entry in bot.chat_state[chat_id]["history"]]
+        roles = [entry["role"] for entry in lumen_chat_state.chat_state[chat_id]["history"]]
         assert roles.count("user") == 1, roles
         assert roles.count("assistant") == 1, roles
         # Списание квоты не должно потеряться из-за того, что ход уже записан.
         assert len(quota_calls) == 2, quota_calls
     finally:
-        bot._record_quota_usage = original_quota
+        lumen_quotas._record_quota_usage = original_quota
         bot.client = original_client
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch):
@@ -2694,7 +2696,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
     incoming = _FakeIncomingMessage(chat_id)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     original_bot = bot.bot
-    original_quota = bot._record_quota_usage
+    original_quota = lumen_quotas._record_quota_usage
     quota_calls = []
 
     class _NoContinuationBot:
@@ -2707,7 +2709,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
             raise RuntimeError("probe: quota store exploded")
 
     bot.bot = _NoContinuationBot()
-    bot._record_quota_usage = _flaky_quota
+    lumen_quotas._record_quota_usage = _flaky_quota
 
     async def big_pieces():
         yield "а" * 3000
@@ -2717,7 +2719,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         answer, _ = asyncio.run(bot._run_streaming_reply(
             chat_id, "Расскажи длинно", incoming, provider="munito",
             model_id="probe-send-fail", piece_agen=big_pieces()))
-        state = bot.chat_state[chat_id]
+        state = lumen_chat_state.chat_state[chat_id]
         assert answer and len(answer) == 6000
         assert not state.get("stream_interrupted"), state.get("stream_interrupted")
         assert not state.get("interrupted"), state.get("interrupted")
@@ -2732,6 +2734,6 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         roles = [entry["role"] for entry in state["history"]]
         assert roles.count("user") == 1 and roles.count("assistant") == 1, roles
     finally:
-        bot._record_quota_usage = original_quota
+        lumen_quotas._record_quota_usage = original_quota
         bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)

@@ -117,6 +117,8 @@ from lumen import limits as lumen_limits
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +130,7 @@ def _bot_global_state_guard():
     ID would enter quarantine after three tests and start filtering routes.
 
     Dozens of tests in test_bot_*.py manually saved/restored
-    bot.chat_state/bot.GLOBAL_QUOTA/bot.client/bot.bot in try/finally — workable, but
+    lumen_chat_state.chat_state/lumen_quotas.GLOBAL_QUOTA/bot.client/bot.bot in try/finally — workable, but
     repetitive boilerplate and a potential source of subtle leakage between tests
     as the suite grows (a forgotten finally silently \"poisons\" subsequent tests).
     This is an ADDITIONAL safety net, not a replacement — existing tests with their
@@ -142,8 +144,8 @@ def _bot_global_state_guard():
     import lumen.chat_state as _chat_state_module
     import lumen.commands as _commands_module
     import lumen.typing_pace as _pace_module
-    chat_state_snapshot = copy.deepcopy(_bot_module.chat_state)
-    quota_snapshot = copy.deepcopy(_bot_module.GLOBAL_QUOTA)
+    chat_state_snapshot = copy.deepcopy(lumen_chat_state.chat_state)
+    quota_snapshot = copy.deepcopy(lumen_quotas.GLOBAL_QUOTA)
     migration_pending_snapshot = set(_chat_state_module._legacy_migration_pending_ids)
     deleting_snapshot = set(_chat_state_module._deleting_chat_ids)
     recreated_snapshot = set(_chat_state_module._recreated_chat_ids)
@@ -247,10 +249,10 @@ def _bot_global_state_guard():
     _tiktok_module._DSP_TRACK_CACHE.update(dsp_track_snapshot)
     _commands_module._reserve_translate_memo.clear()
     _commands_module._reserve_translate_memo.update(reserve_translate_snapshot)
-    _bot_module.chat_state.clear()
-    _bot_module.chat_state.update(chat_state_snapshot)
-    _bot_module.GLOBAL_QUOTA.clear()
-    _bot_module.GLOBAL_QUOTA.update(quota_snapshot)
+    lumen_chat_state.chat_state.clear()
+    lumen_chat_state.chat_state.update(chat_state_snapshot)
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update(quota_snapshot)
     _chat_state_module._legacy_migration_pending_ids.clear()
     _chat_state_module._legacy_migration_pending_ids.update(migration_pending_snapshot)
     _chat_state_module._deleting_chat_ids.clear()
@@ -423,7 +425,7 @@ def rate_guard_setup(monkeypatch):
     def _setup():
         monkeypatch.setattr(lumen_limits, "user_rate_limits", {})
         monkeypatch.setattr(lumen_limits, "RATE_LIMIT_MAX_REQUESTS", 2)
-        monkeypatch.setattr(bot, "get_state", lambda chat_id: {})
+        monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: {})
         monkeypatch.setattr(lumen_rich, "is_guest_message", lambda message: False)
         monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
         monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
@@ -465,7 +467,7 @@ def _settled_quota_day():
     keys = ("quota_day", "stats", "user_daily")
     # stats/user_daily мутируют на месте: сохранённая ссылка вернула бы тот же изменённый
     # словарь, и изоляция держалась бы только на _bot_global_state_guard (круг 9, критик F).
-    saved = {key: copy.deepcopy(bot.GLOBAL_QUOTA[key]) if key in bot.GLOBAL_QUOTA else missing
+    saved = {key: copy.deepcopy(lumen_quotas.GLOBAL_QUOTA[key]) if key in lumen_quotas.GLOBAL_QUOTA else missing
              for key in keys}
     import lumen.chat_state as lcs
     # getattr: фикстур не обязан падать на всей подборе из-за переименованного поля
@@ -475,16 +477,16 @@ def _settled_quota_day():
     # Урегулирование дня помечает квоту грязной: без восстановления эти два поля уезжали
     # вверх на каждый тест.
     saved_flush = (lcs._quota_dirty, lcs._quota_generation)
-    if bot.GLOBAL_QUOTA.get("quota_day") is None:
-        bot._reset_quota_if_new_day(force=True)
+    if lumen_quotas.GLOBAL_QUOTA.get("quota_day") is None:
+        lumen_quotas._reset_quota_if_new_day(force=True)
     try:
         yield
     finally:
         for key, value in saved.items():
             if value is missing:
-                bot.GLOBAL_QUOTA.pop(key, None)
+                lumen_quotas.GLOBAL_QUOTA.pop(key, None)
             else:
-                bot.GLOBAL_QUOTA[key] = value
+                lumen_quotas.GLOBAL_QUOTA[key] = value
         # Пропущенное поле обратно не создаём: None в _quota_rollover_due_mono выключает
         # троттл ролловера для всех последующих тестов (круг 9, критик F).
         for name, value in zip(("_last_quota_check_monotonic", "_quota_rollover_due_mono"),

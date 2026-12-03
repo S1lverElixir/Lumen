@@ -20,6 +20,7 @@ from lumen import agent as lumen_agent
 from tests.bot_test_helpers import _FakeStatus
 from lumen import config as lumen_config
 from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
 
 
 def _run_core(message, monkeypatch, *, captured=None):
@@ -84,7 +85,7 @@ def test_fresh_question_searches_with_model_queries_not_user_words(rate_guard_se
     assert seen["fetch"] == []
     assert "главный тренер сборной Беларуси 2026" in captured["prompt"]
     assert "https://example.org/a" in captured["prompt"]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_broken_search_loop_falls_back_to_plain_fetch(rate_guard_setup, monkeypatch):
@@ -110,7 +111,7 @@ def test_broken_search_loop_falls_back_to_plain_fetch(rate_guard_setup, monkeypa
     assert seen["fetch"] == ["какая сейчас ключевая ставка"]
     assert "https://example.org/r" in captured["prompt"]
     assert "Search queries already executed" not in captured["prompt"]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_empty_search_loop_still_runs_the_plain_fetch(rate_guard_setup, monkeypatch):
@@ -133,7 +134,7 @@ def test_empty_search_loop_still_runs_the_plain_fetch(rate_guard_setup, monkeypa
 
     assert seen["fetch"] == ["сколько стоит билет Минск Москва"]
     assert "https://example.org/t" in captured["prompt"]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_kill_switch_returns_to_single_fetch(rate_guard_setup, monkeypatch):
@@ -160,7 +161,7 @@ def test_kill_switch_returns_to_single_fetch(rate_guard_setup, monkeypatch):
 
     assert seen["loop"] == 0
     assert seen["fetch"] == 1
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_search_disabled_switch_skips_the_loop_too(rate_guard_setup, monkeypatch):
@@ -180,7 +181,7 @@ def test_search_disabled_switch_skips_the_loop_too(rate_guard_setup, monkeypatch
     _run_core(message, monkeypatch)
 
     assert seen["loop"] == 0
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -195,7 +196,7 @@ def test_effort_of_the_message_reaches_the_route(rate_guard_setup, monkeypatch, 
     captured = {}
     _run_core(message, monkeypatch, captured=captured)
     assert captured["kwargs"]["effort"] == expected
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_effort_auto_off_passes_none_and_disables_the_loop(rate_guard_setup, monkeypatch):
@@ -220,7 +221,7 @@ def test_effort_auto_off_passes_none_and_disables_the_loop(rate_guard_setup, mon
     # the loop was not called: EFFORT_AUTO=0 must return the previous flat schema.
     assert captured["kwargs"]["effort"] is None
     assert seen["loop"] == 0
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_gemini_only_route_does_not_run_munito_loop(rate_guard_setup, monkeypatch):
@@ -240,7 +241,7 @@ def test_gemini_only_route_does_not_run_munito_loop(rate_guard_setup, monkeypatc
     _run_core(message, monkeypatch, captured=captured)
     assert seen["loop"] == 0
     assert all(provider == "gemini" for provider, _ in captured["route"])
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkeypatch):
@@ -286,7 +287,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
     assert "Fable 5.2 release date" in prompts[1]
     assert "https://example.org/r" in prompts[1]
     assert "[[SEARCH]]" not in prompts[1]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, monkeypatch):
     # Trace regression: two "searched · found N" lines in one bubble (review 12.11.2026).
@@ -322,7 +323,7 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
     assert {"query": "тренер сборной Беларуси"} in fake_status.phase_kwargs
     assert fake_status.done == [("progress_search_done", {"count": 3})], "закрытый этап должен быть один"
     assert fake_status.sources == ["src0.by", "src1.by", "src2.by"]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup, monkeypatch):
@@ -355,7 +356,7 @@ def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup
     assert "https://example.org/coach" in captured["prompt"], captured["prompt"][:200]
     assert fake_status.done == [("progress_search_done", {"count": 1})], fake_status.done
     assert fake_status.sources == ["example.org"], fake_status.sources
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monkeypatch):
@@ -388,7 +389,7 @@ def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monk
 
     assert fake_status.done == [("progress_link_done", {})], fake_status.done
     assert fake_status.sources == ["old-news.org", "forum.by"], fake_status.sources
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup, monkeypatch):
@@ -421,7 +422,7 @@ def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup
 
     assert fake_status.done == [("progress_search_done", {"count": 3})], fake_status.done
     assert fake_status.sources == ["a.com", "b.com", "c.com"], fake_status.sources
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypatch):
@@ -455,7 +456,7 @@ def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypat
 
     assert fake_status.done == [("progress_search_done", {"count": 6})], fake_status.done
     assert fake_status.sources == [f"h{i}.com" for i in range(5)], fake_status.sources
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_search_loop_failure_closes_the_step_once(rate_guard_setup, monkeypatch):
@@ -496,7 +497,7 @@ def test_search_loop_failure_closes_the_step_once(rate_guard_setup, monkeypatch)
     assert fake_status.started == ("progress_searching", False)
     assert {"query": message.text} in fake_status.phase_kwargs
     assert fake_status.done == [("progress_search_done", {"count": 2})], fake_status.done
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_group_chat_gets_the_agent_status_bubble(rate_guard_setup, monkeypatch):
@@ -528,7 +529,7 @@ def test_group_chat_gets_the_agent_status_bubble(rate_guard_setup, monkeypatch):
     assert fake_status.started == ("progress_searching", False)
     assert {"query": "тренер сборной"} in fake_status.phase_kwargs
     assert captured["kwargs"]["status"] is fake_status
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_guest_does_not_get_the_bubble(rate_guard_setup, monkeypatch):
@@ -550,7 +551,7 @@ def test_guest_does_not_get_the_bubble(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     _run_core(message, monkeypatch)
     assert started == []
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_outbound_search_daily_budget_stops_everything(monkeypatch):
@@ -629,7 +630,7 @@ def test_loop_metrics_reach_the_devtrace(rate_guard_setup, monkeypatch, tmp_path
     assert flags["agent_steps"] == 1
     assert flags["agent_planning_ms"] == 700
     assert flags["effort"] in ("medium", "high")
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_setup, monkeypatch):
     # Regression 12.11.2026: the first pass already brought sources, yet the model still
@@ -671,7 +672,7 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
     assert fake_status.done.count(("progress_search_done", {"count": 1})) == 1, fake_status.done
     assert ("progress_search_empty", {}) not in fake_status.done, fake_status.done
     assert "[[SEARCH]]" not in prompts[1]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monkeypatch):
@@ -727,7 +728,7 @@ def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monk
     asyncio.run(bot._handle_message_core(message))
 
     assert passes["n"] == 1, "обработчик обязан дойти до ответа, а не упасть на статусе"
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setup, monkeypatch):
@@ -755,7 +756,7 @@ def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setu
     # One fetch is mandatory (the old branch); a second is possible on a post-hook retry
     # freshness: the loop has nothing to do with it; zero planning calls matter.
     assert seen["fetch"] >= 1, "прежний один поиск остаётся и честно вернёт пустоту"
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch):
@@ -792,7 +793,7 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
         assert traces and "stopped" in traces[0]
     finally:
         bot._end_stream_stop_scope(message.chat.id)
-        bot.chat_state.pop(123, None)
+        lumen_chat_state.chat_state.pop(123, None)
         bot._STREAM_STOPS.pop(message.chat.id, None)
 
 
@@ -819,4 +820,4 @@ def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):
         _run_core(message, monkeypatch, captured={})
         assert seen.get("deadline") is not None
     finally:
-        bot.chat_state.pop(123, None)
+        lumen_chat_state.chat_state.pop(123, None)

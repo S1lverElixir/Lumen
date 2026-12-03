@@ -67,6 +67,8 @@ from lumen import routes as lumen_routes
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 log = logging.getLogger("bot")
 
@@ -163,7 +165,7 @@ async def _tick_waiting_dots(placeholder: Message, *, started: float | None = No
     try:
         await bot._dots_sleep(bot._DOTS_START_AFTER_SEC)
         chat = getattr(placeholder, "chat", None)
-        lang = bot._chat_lang(getattr(chat, "id", None))
+        lang = lumen_chat_state._chat_lang(getattr(chat, "id", None))
         # The first frame (∴) is already in the sent placeholder: start with
         # the second one, otherwise 0.5 s later the indicator "freezes" on the same symbol.
         frame_idx = 1
@@ -413,7 +415,7 @@ async def _run_streaming_reply(
     success -> (text, None); failure before display -> (None, placeholder for the next model);
     failure after display -> (displayed text plus marker, None)."""
     import bot
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     # The stop flag lives on the chat: /stop sets it, and the loop reads it on every chunk.
     bot._begin_stream_stop_scope(
         chat_id, getattr(getattr(message, "from_user", None), "id", None), stream=True)
@@ -582,7 +584,7 @@ async def _run_streaming_reply(
                 resume()
         # A model attempt occurred (the request already went to the chunk generator);
         # an empty result is counted only for an early cutoff before display — a partial response was shown.
-        bot._record_stats_event("model_attempts")
+        lumen_quotas._record_stats_event("model_attempts")
 
         # Keep Stop as a separate small bubble above the input field. An inline button
         # under the growing answer moves off-screen, even when reply_markup is preserved.
@@ -768,7 +770,7 @@ async def _run_streaming_reply(
                 )
                 turn_committed = True
                 await _remember_turn(state, history_text, user_text, final_answer, history_meta)
-                bot._record_quota_usage(provider, model_id)
+                lumen_quotas._record_quota_usage(provider, model_id)
                 return final_answer, None
 
             visible_text = full_text[:leak_scan.safe_length(len(full_text))]
@@ -826,7 +828,7 @@ async def _run_streaming_reply(
                     final_answer = _history_safe_answer(full_text.strip())
                     turn_committed = True
                     await _remember_turn(state, history_text, user_text, final_answer, history_meta)
-                    bot._record_quota_usage(provider, model_id)
+                    lumen_quotas._record_quota_usage(provider, model_id)
                     return final_answer, None
                 if not edits_dead:
                     # Finalization requires an edit: the boundary was frozen, but the text
@@ -1053,7 +1055,7 @@ async def _run_streaming_reply(
         state["interrupted"] = True
         state["stopped_by_user"] = True
         bot._consume_stream_stop(chat_id)
-        bot.mark_state_dirty(chat_id)
+        lumen_chat_state.mark_state_dirty(chat_id)
         if sent_messages:
             with contextlib.suppress(Exception):
                 # Stop can arrive before a sentence boundary, so the incremental
@@ -1078,7 +1080,7 @@ async def _run_streaming_reply(
         # Not a model failure: cooldown, quarantine, and model_failures have nothing to do with it.
         # But the provider call already cost the provider money: record the spend; the limit
         # for the person — no (the real answer will charge it; audit 16.11.2026).
-        bot._record_quota_usage(provider, model_id)
+        lumen_quotas._record_quota_usage(provider, model_id)
         raise
     except Exception as exc:
         if _is_empty_like(full_text):
@@ -1094,7 +1096,7 @@ async def _run_streaming_reply(
                     if _daily:
                         bot._mark_quota_exhausted(provider, model_id)
                     else:
-                        bot._mark_rate_limited(provider, model_id)
+                        lumen_quotas._mark_rate_limited(provider, model_id)
                 else:
                     # 503/404 and other "unavailable" errors get a cooldown on the same terms
                     # (production 05.10.2026: without it, five 3.x models repeated for
@@ -1105,7 +1107,7 @@ async def _run_streaming_reply(
                 pass
             # Do NOT remove the placeholder — return it for reuse (see the docstring).
             log.warning('[stream] Stream %s/%s failed before showing any content, falling back to a regular call (error=%s, status=%s)', provider, model_id, type(exc).__name__, _error_status(exc, ""))
-            bot._record_stats_event("model_failures")
+            lumen_quotas._record_stats_event("model_failures")
             keep_placeholder_live = True
             return None, (sent_messages[-1] if sent_messages else None)
         log.warning('[stream] Stream %s/%s failed after partially showing the response, finishing as-is (error=%s, status=%s)', provider, model_id, type(exc).__name__, _error_status(exc, ""))
@@ -1151,7 +1153,7 @@ async def _run_streaming_reply(
             # cleared the shared flag and 'continue' stopped working (audit 27.10.2026).
             state["interrupted"] = True
             state["stream_interrupted"] = True
-            bot.mark_state_dirty(chat_id)
+            lumen_chat_state.mark_state_dirty(chat_id)
     except asyncio.CancelledError:
         # Круг 28 (панель F + критики F1/F2): жёсткая отмена задачи на graceful
         # shutdown (bot._drain_inflight_tasks) миновала ветку Exception, и ход
@@ -1177,7 +1179,7 @@ async def _run_streaming_reply(
                                                   replied_to=lumen_memory.assistant_replied_to(history_meta))
             except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
                 pass
-        bot.mark_state_dirty(chat_id)
+        lumen_chat_state.mark_state_dirty(chat_id)
         raise
     finally:
         if not keep_placeholder_live:
@@ -1237,7 +1239,7 @@ async def _run_streaming_reply(
     # Флаг уже стоит в обеих ранних ветках, проверка та же, что в ветке отмены.
     if not turn_committed:
         await _remember_turn(state, history_text, user_text, final_answer, history_meta)
-    bot._record_quota_usage(provider, model_id)
+    lumen_quotas._record_quota_usage(provider, model_id)
     # Judge smoothness over the typing window, not the whole answer: the first chunk might
     # arrive at second 15, yielding frames=4 — not jumps, but a short tail after
     # of a long wait (prod 11.11.2026: frames=4 max_step=848 sec=20.4 was read
@@ -1255,7 +1257,7 @@ async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, 
     conf = GEMINI_MODELS.get(model_id, {})
     if not conf.get("stream", True):
         return None, None
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     contents = await bot._build_gemini_turn_contents(chat_id, user_text, history_meta=history_meta)
     call_contents, gconfig = bot._build_gemini_call_config(
         model_id, contents, memory_summary=state.get("memory_summary") or "", effort=effort,

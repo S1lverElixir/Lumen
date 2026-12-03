@@ -18,6 +18,7 @@ from tests.bot_test_helpers import _FakeCandidate, _FakeGeminiResponse
 from lumen import config as lumen_config
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
+from lumen import quotas as lumen_quotas
 
 
 def _lines(caplog, needle):
@@ -119,7 +120,7 @@ def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
             asyncio.run(bot._run_route(999777, "привет", route, message=None, allow_stream=False))
     finally:
         bot.ask_munito_text = original
-        bot.chat_state.pop(999777, None)
+        lumen_chat_state.chat_state.pop(999777, None)
     lines = _lines(caplog, "failed completely")
     assert len(lines) == 1
     assert "MunitoAPIError" in lines[0]
@@ -193,7 +194,7 @@ def _patch_startup(monkeypatch, tg_impl):
     monkeypatch.setattr(bot, "telegram_api_call", tg_impl)
     monkeypatch.setattr(bot, "_cleanup_rate_limit_dict", MagicMock())
     monkeypatch.setattr(bot, "_evict_orphan_chat_locks", MagicMock())
-    monkeypatch.setattr(bot, "_reset_quota_if_new_day", MagicMock())
+    monkeypatch.setattr(lumen_quotas, "_reset_quota_if_new_day", MagicMock())
     monkeypatch.setattr(bot, "BOT_USERNAME", bot.BOT_USERNAME)
 
 

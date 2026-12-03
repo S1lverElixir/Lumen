@@ -28,19 +28,21 @@ from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 
 @pytest.fixture(autouse=True)
 def _isolate_global_state():
     """Each test in this file leaves quotas, chats, and flags as they were; otherwise, the
     next file in the suite sees a reduced quota and dirty queues (adversarial pass)."""
-    saved_quota = copy.deepcopy(bot.GLOBAL_QUOTA)
-    saved_chats = dict(bot.chat_state)
+    saved_quota = copy.deepcopy(lumen_quotas.GLOBAL_QUOTA)
+    saved_chats = dict(lumen_chat_state.chat_state)
     yield
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update(saved_quota)
-    bot.chat_state.clear()
-    bot.chat_state.update(saved_chats)
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update(saved_quota)
+    lumen_chat_state.chat_state.clear()
+    lumen_chat_state.chat_state.update(saved_chats)
     lcs._state_load_failed = False
     lcs._quota_load_failed = False
     lcs._dirty_chat_ids.clear()
@@ -71,7 +73,7 @@ def _reset_state_flags():
 def test_chat_completion_chain_keeps_memory_in_system_message():
     # Memory must survive EVERY attempt: rewriting system happened on every model.
     chat_id = 998301
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     state["memory_summary"] = "MEMFACT-7731: любит чай"
     payloads = []
 
@@ -88,7 +90,7 @@ def test_chat_completion_chain_keeps_memory_in_system_message():
             request_fn=fake_request, provider="munito", chat_id=chat_id,
         ))
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
     assert answer == "ok" and len(payloads) == 2
     for payload in payloads:
         system = payload["messages"][0]["content"]
@@ -137,18 +139,18 @@ def test_chat_completion_chain_does_not_cool_down_on_400():
 
     model = "probe/bad-request"
     provider = "munito"
-    bot.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
     try:
         with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(lumen_routes._chat_completion_chain(
                 [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
                 [model], model, request_fn=boom_400, provider=provider,
             ))
-        entry = bot.GLOBAL_QUOTA.get(provider, {}).get(model) or {}
+        entry = lumen_quotas.GLOBAL_QUOTA.get(provider, {}).get(model) or {}
         assert entry.get("cooldown_until") is None, (
             "детерминированный 400 не должен ставить глобальную остывку")
     finally:
-        bot.GLOBAL_QUOTA.get(provider, {}).pop(model, None)
+        lumen_quotas.GLOBAL_QUOTA.get(provider, {}).pop(model, None)
 
 
 # ── F-039: a flush does not delete deleted histories of frozen chats ──
@@ -265,17 +267,17 @@ def test_retry_after_is_bounded(raw, expected):
 
 def test_image_rate_limit_cooldown_is_bounded():
     provider = "probe-image"
-    bot.GLOBAL_QUOTA.setdefault(lq.IMAGE_QUOTA_PROVIDER, {}).pop(provider, None)
+    lumen_quotas.GLOBAL_QUOTA.setdefault(lq.IMAGE_QUOTA_PROVIDER, {}).pop(provider, None)
     try:
         lq._note_image_rate_limited(provider, retry_after_sec=float("inf"))
-        entry = bot._quota_entry(lq.IMAGE_QUOTA_PROVIDER, provider)
+        entry = lumen_quotas._quota_entry(lq.IMAGE_QUOTA_PROVIDER, provider)
         until = entry["cooldown_until"]
         assert until is not None and until < float("inf")
         # The lower bound is a normal provider pause; the upper bound is one day.
         assert until >= time.time() + bot.IMAGE_PROVIDER_COOLDOWN_SEC - 1
         assert until <= time.time() + 86400 + 60
     finally:
-        bot.GLOBAL_QUOTA.get(lq.IMAGE_QUOTA_PROVIDER, {}).pop(provider, None)
+        lumen_quotas.GLOBAL_QUOTA.get(lq.IMAGE_QUOTA_PROVIDER, {}).pop(provider, None)
 
 
 # ── F-086: valid non-dict JSON is a load failure, not success ──
@@ -306,27 +308,27 @@ def test_quota_recovery_sums_live_counters_and_merges_all_providers(monkeypatch)
         },
         "banned_users": {"888": 1}, "quota_day": today,
     })
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({"gemini": {}, "image": {}, "user_daily": {}, "quota_day": today})
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({"gemini": {}, "image": {}, "user_daily": {}, "quota_day": today})
     lcs._quota_load_failed = True
     bot._ban_user(998331)
     bot._record_user_daily(998332)
     bot._record_user_daily(998332)
-    bot._record_quota_usage("gemini", "m1")
-    bot.GLOBAL_QUOTA["image"]["cf"] = {
+    lumen_quotas._record_quota_usage("gemini", "m1")
+    lumen_quotas.GLOBAL_QUOTA["image"]["cf"] = {
         "used": 7, "neurons": 700.0, "exhausted_at": None, "cooldown_until": None,
     }
     lq._quota_retry_last_ts = -1e9
     monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote)
     ok = lq.recover_global_quota()
     assert ok is True
-    assert bot._is_banned(998331) is True, "бан, поставленный во время сбоя, не теряется"
-    assert bot._is_banned(888) is True, "удалённый бан остаётся"
-    assert bot._user_daily_peek(998332)["total"] == 3, "удалённая единица + две локальные"
-    assert bot.GLOBAL_QUOTA["user_daily"]["777"]["total"] == 4
-    assert bot.GLOBAL_QUOTA["gemini"]["m1"]["used"] == 2, "расход сбоя суммируется"
-    assert bot.GLOBAL_QUOTA["image"]["cf"]["used"] == 10
-    assert bot.GLOBAL_QUOTA["image"]["cf"]["neurons"] == 1000.0
+    assert lumen_chat_state._is_banned(998331) is True, "бан, поставленный во время сбоя, не теряется"
+    assert lumen_chat_state._is_banned(888) is True, "удалённый бан остаётся"
+    assert lumen_quotas._user_daily_peek(998332)["total"] == 3, "удалённая единица + две локальные"
+    assert lumen_quotas.GLOBAL_QUOTA["user_daily"]["777"]["total"] == 4
+    assert lumen_quotas.GLOBAL_QUOTA["gemini"]["m1"]["used"] == 2, "расход сбоя суммируется"
+    assert lumen_quotas.GLOBAL_QUOTA["image"]["cf"]["used"] == 10
+    assert lumen_quotas.GLOBAL_QUOTA["image"]["cf"]["neurons"] == 1000.0
 
 
 def test_quota_recovery_keeps_ban_across_midnight(monkeypatch):
@@ -334,13 +336,13 @@ def test_quota_recovery_keeps_ban_across_midnight(monkeypatch):
     remote = json.dumps({
         "gemini": {}, "user_daily": {}, "banned_users": {}, "quota_day": "2000-01-01",
     })
-    bot.GLOBAL_QUOTA.update({"quota_day": "2026-11-17"})
+    lumen_quotas.GLOBAL_QUOTA.update({"quota_day": "2026-11-17"})
     lcs._quota_load_failed = True
     bot._ban_user(998333)
     lq._quota_retry_last_ts = -1e9
     monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote)
     assert lq.recover_global_quota() is True
-    assert bot._is_banned(998333) is True
+    assert lumen_chat_state._is_banned(998333) is True
 
 
 # ── F-181: a gateway response without result is a read failure, not "no key" ──
@@ -368,7 +370,7 @@ def _tts_incoming(chat_id):
 
 def _spy_daily_reserve(monkeypatch, calls):
     orig_reserve = bot._reserve_user_daily
-    orig_refund = bot._refund_user_daily
+    orig_refund = lumen_quotas._refund_user_daily
 
     def reserve(*args, **kwargs):
         calls.append(("res", kwargs.get("total"), kwargs.get("tts")))
@@ -379,21 +381,21 @@ def _spy_daily_reserve(monkeypatch, calls):
         return orig_refund(*args, **kwargs)
 
     monkeypatch.setattr(bot, "_reserve_user_daily", reserve)
-    monkeypatch.setattr(bot, "_refund_user_daily", refund)
+    monkeypatch.setattr(lumen_quotas, "_refund_user_daily", refund)
 
 
 def test_inline_tts_cancel_during_synthesis_refunds_slots(monkeypatch):
     incoming = _tts_incoming(998341)
-    uid = bot._user_key_for_message(incoming)
-    bot.GLOBAL_QUOTA["user_daily"] = {}
-    bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    uid = lumen_quotas._user_key_for_message(incoming)
+    lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
     started = asyncio.Event()
     calls = []
     spent = {}
     _spy_daily_reserve(monkeypatch, calls)
 
     async def hang(chunk):
-        spent.update(bot._user_daily_peek(uid) or {})
+        spent.update(lumen_quotas._user_daily_peek(uid) or {})
         started.set()
         await asyncio.Event().wait()
 
@@ -403,7 +405,7 @@ def test_inline_tts_cancel_during_synthesis_refunds_slots(monkeypatch):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0 and entry["tts"] == 0
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", hang)
@@ -415,9 +417,9 @@ def test_inline_tts_cancel_during_synthesis_refunds_slots(monkeypatch):
 
 def test_inline_tts_cancel_during_status_refunds_slots(monkeypatch):
     incoming = _tts_incoming(998342)
-    uid = bot._user_key_for_message(incoming)
-    bot.GLOBAL_QUOTA["user_daily"] = {}
-    bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    uid = lumen_quotas._user_key_for_message(incoming)
+    lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
     started = asyncio.Event()
     calls = []
     _spy_daily_reserve(monkeypatch, calls)
@@ -432,7 +434,7 @@ def test_inline_tts_cancel_during_status_refunds_slots(monkeypatch):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0 and entry["tts"] == 0
 
     monkeypatch.setattr(lumen_status.StatusMessage, "start_action", hang_status)
@@ -477,7 +479,7 @@ def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(mo
     with pytest.raises(lumen_tiktok.TikTokUserFacingError):
         asyncio.run(bot._try_send_tiktok_slideshow(None, media_data, incoming, None, "author", {}))
     assert sends == [], "аудио не должно уходить ни как видео, ни как фото"
-    bot.chat_state.pop(998351, None)
+    lumen_chat_state.chat_state.pop(998351, None)
 
 
 # ── F-050: cancellation in the music-step finally block is not swallowed ──
@@ -524,7 +526,7 @@ def test_music_cancellation_in_finally_propagates(monkeypatch):
         return False
 
     assert asyncio.run(scenario()) is True, "отмена снаружи обязана пройти дальше finally"
-    bot.chat_state.pop(998361, None)
+    lumen_chat_state.chat_state.pop(998361, None)
 
 
 # ── F-034: a legitimate short answer of 'None' is not a placeholder ──
@@ -618,10 +620,10 @@ def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
     local = {"image": {"cf": {"used": 1, "cooldown_until": None}}}
     lcs._quota_load_failed = False
     monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
-    with patch.dict(bot.GLOBAL_QUOTA, local, clear=True):
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
         assert lq.load_global_quota() is False
         assert lcs._quota_load_failed is True
-        assert bot.GLOBAL_QUOTA == local
+        assert lumen_quotas.GLOBAL_QUOTA == local
 
 
 # ── F-033 (adversarial pass): 503 and invalid model still cool down ──
@@ -649,9 +651,9 @@ def test_unavailable_and_invalid_model_still_cool_down(status, text):
                 [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
                 [model], model, request_fn=boom, provider="munito",
             ))
-        assert bot.GLOBAL_QUOTA["munito"][model]["cooldown_until"] > time.time()
+        assert lumen_quotas.GLOBAL_QUOTA["munito"][model]["cooldown_until"] > time.time()
     finally:
-        bot.GLOBAL_QUOTA.get("munito", {}).pop(model, None)
+        lumen_quotas.GLOBAL_QUOTA.get("munito", {}).pop(model, None)
 
 
 # F-032 (adversarial pass): the normal route still removes a slow head.
@@ -677,9 +679,9 @@ def test_heavy_route_still_demotes_slow_grounded_head():
 
 def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
     incoming = _tts_incoming(998352)
-    uid = bot._user_key_for_message(incoming)
-    bot.GLOBAL_QUOTA["user_daily"] = {}
-    bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    uid = lumen_quotas._user_key_for_message(incoming)
+    lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
     started = asyncio.Event()
 
     async def synth(text):
@@ -697,7 +699,7 @@ def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        entry = bot._user_daily_peek(uid)
+        entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0 and entry["tts"] == 0
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
@@ -749,7 +751,7 @@ def test_run_route_budget_exhausted_before_first_attempt_raises_budget_error(mon
             998381, "hi", [("munito", "probe/budget")], incoming,
             deadline=_time.monotonic() - 1.0,
         ))
-    bot.chat_state.pop(998381, None)
+    lumen_chat_state.chat_state.pop(998381, None)
 
 
 # ── F-039/F-181 (pass #2): a frozen chat is not evicted, and the key is not orphaned ──
@@ -793,8 +795,8 @@ def test_quota_recovery_does_not_double_count_absent_remote_keys(monkeypatch):
         "gemini": {}, "user_daily": {}, "banned_users": {},
         "stats": {"answers_sent": 500}, "quota_day": today,
     })
-    bot.GLOBAL_QUOTA.clear()
-    bot.GLOBAL_QUOTA.update({
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({
         "image": {"cf": {"used": 7, "neurons": 700.0, "exhausted_at": None, "cooldown_until": None}},
         "stats": {"answers_sent": 3},
         "quota_day": today,
@@ -803,9 +805,9 @@ def test_quota_recovery_does_not_double_count_absent_remote_keys(monkeypatch):
     lq._quota_retry_last_ts = -1e9
     monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote)
     assert lq.recover_global_quota() is True
-    assert bot.GLOBAL_QUOTA["image"]["cf"]["used"] == 7, "локальная копия сложилась сама с собой"
-    assert bot.GLOBAL_QUOTA["image"]["cf"]["neurons"] == 700.0
-    assert bot.GLOBAL_QUOTA["stats"]["answers_sent"] == 503
+    assert lumen_quotas.GLOBAL_QUOTA["image"]["cf"]["used"] == 7, "локальная копия сложилась сама с собой"
+    assert lumen_quotas.GLOBAL_QUOTA["image"]["cf"]["neurons"] == 700.0
+    assert lumen_quotas.GLOBAL_QUOTA["stats"]["answers_sent"] == 503
 
 
 def test_quota_load_rejects_infinity_in_user_stats_and_bans(monkeypatch):
@@ -818,10 +820,10 @@ def test_quota_load_rejects_infinity_in_user_stats_and_bans(monkeypatch):
     local = {"stats": {"model_attempts": 5}, "banned_users": {"2": 7}}
     lcs._quota_load_failed = False
     monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
-    with patch.dict(bot.GLOBAL_QUOTA, local, clear=True):
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
         assert lq.load_global_quota() is False
         assert lcs._quota_load_failed is True
-        assert bot.GLOBAL_QUOTA == local
+        assert lumen_quotas.GLOBAL_QUOTA == local
 
 
 # ── F-033 (pass #2): a request error on 400 does not cool down ──
@@ -837,7 +839,7 @@ def test_request_specific_400_does_not_cool_the_model():
             [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
             [model], model, request_fn=boom, provider="munito",
         ))
-    entry = bot.GLOBAL_QUOTA.get("munito", {}).get(model) or {}
+    entry = lumen_quotas.GLOBAL_QUOTA.get("munito", {}).get(model) or {}
     assert entry.get("cooldown_until") is None
 
 
@@ -885,7 +887,7 @@ def test_file_and_output_errors_do_not_cool_the_model(text):
             [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
             [model], model, request_fn=boom, provider="munito",
         ))
-    entry = bot.GLOBAL_QUOTA.get("munito", {}).get(model) or {}
+    entry = lumen_quotas.GLOBAL_QUOTA.get("munito", {}).get(model) or {}
     assert entry.get("cooldown_until") is None
 
 
@@ -905,7 +907,7 @@ def test_quota_load_drops_infinite_last_write_ts(monkeypatch):
     })
     monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
     lq.load_global_quota()
-    ts = bot.GLOBAL_QUOTA.get("last_storage_write_ts")
+    ts = lumen_quotas.GLOBAL_QUOTA.get("last_storage_write_ts")
     assert ts is None or math.isfinite(float(ts))
 
 
@@ -1098,7 +1100,7 @@ def test_logs_preparation_runs_off_event_loop(monkeypatch):
         return None
 
     monkeypatch.setattr(lumen_commands, "_build_logs_attachment", fake_build)
-    monkeypatch.setattr(bot, "_is_owner", lambda uid: True)
+    monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     message = SimpleNamespace(
         chat=SimpleNamespace(id=1, type=ChatType.PRIVATE),
@@ -1115,7 +1117,7 @@ def test_logs_preparation_runs_off_event_loop(monkeypatch):
 def test_stop_command_and_callback_ignore_banned_user(monkeypatch):
     from lumen import commands as lumen_commands
     calls = []
-    monkeypatch.setattr(bot, "_is_banned", lambda uid: True)
+    monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: True)
     monkeypatch.setattr(bot, "_request_stream_stop", lambda cid, sender: calls.append((cid, sender)))
     monkeypatch.setattr(bot, "STOP_COMMAND_ENABLED", True)
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
@@ -1137,9 +1139,9 @@ def test_lang_callback_is_rate_limited(monkeypatch):
     from lumen import commands as lumen_commands
     answers = []
     writes = []
-    monkeypatch.setattr(bot, "_is_banned", lambda uid: False)
+    monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: False)
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
-    monkeypatch.setattr(bot, "mark_state_dirty", lambda *a, **k: writes.append(1))
+    monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda *a, **k: writes.append(1))
     query = SimpleNamespace(
         data="lang:en",
         from_user=SimpleNamespace(id=77),
@@ -1230,12 +1232,12 @@ def test_first_quota_day_reset_is_not_throttled_on_fresh_runner(monkeypatch):
     original = lq._last_quota_check_monotonic
     try:
         lq._last_quota_check_monotonic = 0.0
-        bot.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
-        bot.GLOBAL_QUOTA.setdefault("gemini", {})["m1"] = {
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
+        lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})["m1"] = {
             "used": 50, "exhausted_at": 1.0, "cooldown_until": None}
         monkeypatch.setattr(lq.time, "monotonic", lambda: 5.0)
         lq._reset_quota_if_new_day()
-        assert bot.GLOBAL_QUOTA["gemini"]["m1"]["used"] == 0
+        assert lumen_quotas.GLOBAL_QUOTA["gemini"]["m1"]["used"] == 0
     finally:
         lq._last_quota_check_monotonic = original
 
@@ -1263,8 +1265,8 @@ def test_lru_eviction_keeps_spent_and_bonus_entries(monkeypatch):
         "444": {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
         "555": {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
     }
-    bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
-    bot.GLOBAL_QUOTA[lq.USER_DAILY_KEY] = bucket
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA[lq.USER_DAILY_KEY] = bucket
     lq._user_daily_entry(999)
     assert "111" in bucket and "222" in bucket, "расход и bonus не вытесняются"
     assert not {"333", "444", "555"} & set(bucket)
@@ -1516,7 +1518,7 @@ def test_channel_post_is_banned_by_sender_chat(monkeypatch):
         called.append(message)
 
     monkeypatch.setattr(bot, "_handle_message_core", core)
-    monkeypatch.setattr(bot, "_is_banned", lambda uid: uid == 777)
+    monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: uid == 777)
     message = SimpleNamespace(
         chat=SimpleNamespace(id=1, type="supergroup"),
         from_user=None, sender_chat=SimpleNamespace(id=777),
@@ -1542,7 +1544,7 @@ def test_dsp_cache_is_capped(monkeypatch):
 
 def test_corrupt_neurons_fall_back_to_used(monkeypatch):
     import lumen.quotas as lq
-    bot.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {"cf": {"used": 2, "neurons": "bad"}}
+    lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {"cf": {"used": 2, "neurons": "bad"}}
     total = lq._image_neurons_total()
     assert total == 2 * lq.IMAGE_UNIT_NEURONS
     lq._note_image_success("cf", units=1.0)  # must not crash on broken neurons

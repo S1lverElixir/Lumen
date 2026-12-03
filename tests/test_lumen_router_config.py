@@ -29,6 +29,7 @@ from lumen import router_config as lumen_router_config
 from datetime import date
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
+from lumen import quotas as lumen_quotas
 
 
 
@@ -597,19 +598,17 @@ def test_registry_and_default_chain_have_no_silent_aliases():
 def test_munito_route_skips_models_marked_exhausted(monkeypatch):
     # A 429 mark is attached to provider "munito"; without the filter, every message
     # would pay for an attempt on a model whose quota ran out yesterday.
-    import bot
     _munito_mode(monkeypatch)
     monkeypatch.setattr(lumen_router_config, "_MUNITO_ORDER", ["probe/exhausted", "probe/alive"])
-    bot.GLOBAL_QUOTA.setdefault("munito", {})["probe/exhausted"] = {"used": 0, "exhausted_at": 123.0}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})["probe/exhausted"] = {"used": 0, "exhausted_at": 123.0}
     assert [m for _, m in lumen_router_config._munito_route()] == ["probe/alive"]
 
 
 def test_gemini_route_skips_exhausted_and_cooling_models():
     # A short cooldown for a minute-level 429 (cooldown_until) counts the same as a daily
     # label: otherwise the route spends an attempt on a model that will refuse again.
-    import bot
-    bot.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-dead"] = {"used": 0, "exhausted_at": 123.0}
-    bot.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-cooling"] = {"used": 0, "cooldown_until": float("inf")}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-dead"] = {"used": 0, "exhausted_at": 123.0}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-cooling"] = {"used": 0, "cooldown_until": float("inf")}
     route = lumen_router_config._gemini_route(["gemini-probe-dead", "gemini-probe-cooling", "gemini-3.8-flash"])
     assert [m for _, m in route] == ["gemini-3.8-flash"]
 
@@ -617,12 +616,11 @@ def test_gemini_route_skips_exhausted_and_cooling_models():
 def test_route_never_becomes_empty_when_every_model_is_exhausted(monkeypatch):
     # An empty route means an immediate refusal instead of a clear limit message, so
     # one candidate per provider remains, and this is also the ceiling for extra spending.
-    import bot
     _munito_mode(monkeypatch)
     for mid in lumen_router_config._MUNITO_ORDER:
-        bot.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
+        lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
     for mid in lumen_router_config.GEMINI_HEAVY_CHAIN:
-        bot.GLOBAL_QUOTA.setdefault("gemini", {})[mid] = {"used": 0, "exhausted_at": 123.0}
+        lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})[mid] = {"used": 0, "exhausted_at": 123.0}
     route = _route_for()
     assert route == [("munito", lumen_router_config._MUNITO_ORDER[0]),
                      ("gemini", lumen_router_config.GEMINI_HEAVY_CHAIN[0])]
@@ -632,10 +630,9 @@ def test_skip_exhausted_returns_single_first_allowed_variant():
     # If all are dead, use one first option, not the whole chain; otherwise every
     # message
     # paid with an HTTP call for every model in the chain when quota was exhausted.
-    import bot
     dead = ["probe/dead1", "probe/dead2", "probe/dead3"]
     for mid in dead:
-        bot.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
+        lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
     assert lumen_router_config._skip_exhausted("munito", dead) == ["probe/dead1"]
     assert lumen_router_config._skip_exhausted("munito", []) == []
 
@@ -643,11 +640,10 @@ def test_skip_exhausted_returns_single_first_allowed_variant():
 def test_successful_usage_clears_exhausted_mark(monkeypatch):
     # A successful response clears the marker; otherwise, after a daily reset or repair
     # provider, the model would be removed from routing forever.
-    import bot
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
-    bot.GLOBAL_QUOTA.setdefault("munito", {})[head] = {"used": 3, "exhausted_at": 123.0}
-    bot._record_quota_usage("munito", head)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[head] = {"used": 3, "exhausted_at": 123.0}
+    lumen_quotas._record_quota_usage("munito", head)
     assert lumen_router_config._munito_route()[0] == ("munito", head)
 
 
@@ -668,13 +664,12 @@ def test_freshness_year_window_tracks_current_year():
 
 def test_quota_exhausted_logs_broken_state_loudly(monkeypatch, caplog):
     # A2-10 audit: corrupt quota state previously caused a silent fail-open.
-    import bot
 
     class _BrokenQuota(dict):
         def get(self, *args, **kwargs):
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(bot, "GLOBAL_QUOTA", _BrokenQuota())
+    monkeypatch.setattr(lumen_quotas, "GLOBAL_QUOTA", _BrokenQuota())
     with caplog.at_level("WARNING", logger="bot"):
         assert lumen_router_config._is_quota_exhausted("munito", "m") is False
     assert "Quota state unreadable" in caplog.text
@@ -1042,32 +1037,31 @@ def test_munito_route_yields_to_gemini_when_daily_ceiling_is_reached(monkeypatch
 
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key-for-test")
     monkeypatch.setattr(lumen_router_config, "_MUNITO_DISABLED", False)
-    saved = dict(bot.GLOBAL_QUOTA.get("munito") or {})
+    saved = dict(lumen_quotas.GLOBAL_QUOTA.get("munito") or {})
     try:
-        bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
-        bot.GLOBAL_QUOTA["munito"] = {
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["munito"] = {
             model: {"used": int(bot.MUNITO_DAILY_LIMIT)} for model in lumen_router_config._MUNITO_ORDER
         }
         assert lumen_router_config._munito_route() == []
-        bot.GLOBAL_QUOTA["munito"] = {model: {"used": 0} for model in lumen_router_config._MUNITO_ORDER}
+        lumen_quotas.GLOBAL_QUOTA["munito"] = {model: {"used": 0} for model in lumen_router_config._MUNITO_ORDER}
         assert lumen_router_config._munito_route()
     finally:
-        bot.GLOBAL_QUOTA["munito"] = saved
+        lumen_quotas.GLOBAL_QUOTA["munito"] = saved
 
 
 def test_munito_ceiling_reads_zero_on_a_new_quota_day(monkeypatch):
     # Third audit pass 16.11.2026: the daily-reset throttle did not let the router see
     # a new day, and for the first minute after PT midnight it read the previous day's 250.
-    import bot
 
-    real = dict(bot.GLOBAL_QUOTA)
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
     try:
-        bot.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
-        bot.GLOBAL_QUOTA["munito"] = {m: {"used": 10 ** 6} for m in lumen_router_config._MUNITO_ORDER}
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
+        lumen_quotas.GLOBAL_QUOTA["munito"] = {m: {"used": 10 ** 6} for m in lumen_router_config._MUNITO_ORDER}
         assert lumen_router_config._munito_requests_today() == 0
     finally:
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real)
 
 
 def test_build_route_classifies_pdf_and_sticker(monkeypatch):

@@ -17,6 +17,8 @@ from tests.bot_test_helpers import (
 )
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
 
 
 def _fake_webhook_secret() -> str:
@@ -325,18 +327,18 @@ def test_export_state_returns_detached_snapshot():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     chat_id = 999980
-    state = bot.get_state(chat_id)
+    state = lumen_chat_state.get_state(chat_id)
     state["history"].append({"role": "user", "content": "hi"})
-    bot.GLOBAL_QUOTA.setdefault("munito", {})["snaptest"] = {"used": 1}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})["snaptest"] = {"used": 1}
     try:
         result = asyncio.run(bot.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
-        bot.GLOBAL_QUOTA["munito"]["snaptest"]["used"] = 999
+        lumen_quotas.GLOBAL_QUOTA["munito"]["snaptest"]["used"] = 999
         state["history"].append({"role": "user", "content": "after"})
         assert result["global_quota"]["munito"]["snaptest"]["used"] == 1
         assert all(m["content"] != "after" for m in result["chats"][str(chat_id)]["history"])
     finally:
-        bot.GLOBAL_QUOTA.get("munito", {}).pop("snaptest", None)
-        bot.chat_state.pop(chat_id, None)
+        lumen_quotas.GLOBAL_QUOTA.get("munito", {}).pop("snaptest", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_config.ADMIN_PANEL_KEY = original
 
 
@@ -357,7 +359,7 @@ def test_export_state_returns_chats_and_quota_with_valid_key():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     chat_id = 999411
-    bot.chat_state[chat_id] = {
+    lumen_chat_state.chat_state[chat_id] = {
         "history": [{"role": "user", "content": "hi"}],
         "quota": {}, "recent_media_ids": {}, "last_activity": 0.0,
     }
@@ -372,7 +374,7 @@ def test_export_state_returns_chats_and_quota_with_valid_key():
         assert result["chat_count"] == len(result["chats"])
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 @pytest.mark.parametrize(
@@ -384,7 +386,7 @@ def test_export_state_refuses_known_incomplete_state(attribute, monkeypatch):
 
     chat_id = 999812
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {chat_id: {"history": []}})
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {chat_id: {"history": []}})
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         missing_id = chat_id + 1 if name == "_index_extra_ids" else chat_id
         monkeypatch.setattr(lcs, name, {missing_id} if name == attribute else set(), raising=False)
@@ -400,7 +402,7 @@ def test_export_state_refuses_unresolved_chat_replacement(monkeypatch):
 
     chat_id = 999812
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {chat_id: {"history": []}})
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {chat_id: {"history": []}})
     for name in (
         "_chat_snapshot_unloaded", "_legacy_migration_pending_ids",
         "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids",
@@ -430,7 +432,7 @@ def test_export_state_refuses_structurally_invalid_snapshot(monkeypatch, snapsho
 
     chat_id = 999813
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {chat_id: {"history": []}})
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {chat_id: {"history": []}})
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids"):
         monkeypatch.setattr(lcs, name, set())
     monkeypatch.setattr(lumen_admin, "_serialize_chat_state", lambda state: snapshot)
@@ -445,7 +447,7 @@ def test_export_state_refuses_empty_snapshot(monkeypatch):
     import lumen.chat_state as lcs
 
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {})
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {})
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         monkeypatch.setattr(lcs, name, set(), raising=False)
 
@@ -476,8 +478,8 @@ def test_export_state_refuses_malformed_nested_quota(monkeypatch):
 
     chat_id = 999815
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {chat_id: {"history": []}})
-    monkeypatch.setattr(bot, "GLOBAL_QUOTA", {"munito": []})
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {chat_id: {"history": []}})
+    monkeypatch.setattr(lumen_quotas, "GLOBAL_QUOTA", {"munito": []})
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         monkeypatch.setattr(lcs, name, set(), raising=False)
 
@@ -496,8 +498,8 @@ def test_export_state_refuses_unrepresentable_quota_number(monkeypatch, quota):
 
     chat_id = 999816
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {chat_id: {"history": []}})
-    monkeypatch.setattr(bot, "GLOBAL_QUOTA", quota)
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {chat_id: {"history": []}})
+    monkeypatch.setattr(lumen_quotas, "GLOBAL_QUOTA", quota)
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         monkeypatch.setattr(lcs, name, set(), raising=False)
 
@@ -513,7 +515,7 @@ def test_export_state_serialization_failure_is_retryable_and_private(monkeypatch
 
     chat_id = 999814
     monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", "real-admin-key")
-    monkeypatch.setattr(bot, "chat_state", {chat_id: {"history": []}})
+    monkeypatch.setattr(lumen_chat_state, "chat_state", {chat_id: {"history": []}})
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids"):
         monkeypatch.setattr(lcs, name, set())
 
@@ -961,7 +963,7 @@ def _patch_startup(monkeypatch, tg_impl, loader=None):
     monkeypatch.setattr(bot, "telegram_api_call", tg_impl)
     monkeypatch.setattr(bot, "_cleanup_rate_limit_dict", Mock())
     monkeypatch.setattr(bot, "_evict_orphan_chat_locks", Mock())
-    monkeypatch.setattr(bot, "_reset_quota_if_new_day", Mock())
+    monkeypatch.setattr(lumen_quotas, "_reset_quota_if_new_day", Mock())
     # getMe in try_setup rewrites globals; this is a snapshot for rollback.
     monkeypatch.setattr(bot, "BOT_USERNAME", bot.BOT_USERNAME)
 

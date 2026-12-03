@@ -14,6 +14,7 @@ from datetime import date
 from typing import Any
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
+from lumen import quotas as lumen_quotas
 
 # Логгер bot, а не __name__: предупреждения ловят те же тесты и фильтры логов.
 log = logging.getLogger("bot")
@@ -140,8 +141,7 @@ TEXT_MODEL_ORDER = _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION  # алиас для об
 def _is_quota_exhausted(provider: str, model_id: str) -> bool:
     """Метка _mark_quota_exhausted после 429: роутер пропускает такие без траты попытки (аудит 26.09.2026). Сброс — смена суток или успешный ответ. Короткая остывка минутного 429 тоже пропускается (враждебное ревью 27.09.2026)."""
     try:
-        import bot
-        sub = bot.GLOBAL_QUOTA.get(provider) or {}
+        sub = lumen_quotas.GLOBAL_QUOTA.get(provider) or {}
         entry = sub.get(model_id) or {}
         if entry.get("exhausted_at"):
             return True
@@ -312,10 +312,10 @@ def _munito_requests_today() -> int:
     # Сброс суток троттлится 60 с, поэтому первых сообщений после полуночи PT он
     # не дожидается: сверяем день сами, иначе маршрут видел вчерашние 250
     # (третий проход аудита 16.11.2026).
-    bot._reset_quota_if_new_day()
-    if (bot.GLOBAL_QUOTA.get("quota_day") or "") != bot._current_quota_day():
+    lumen_quotas._reset_quota_if_new_day()
+    if (lumen_quotas.GLOBAL_QUOTA.get("quota_day") or "") != bot._current_quota_day():
         return 0
-    sub = bot.GLOBAL_QUOTA.get("munito") or {}
+    sub = lumen_quotas.GLOBAL_QUOTA.get("munito") or {}
     total = 0
     for entry in sub.values():
         if isinstance(entry, dict):

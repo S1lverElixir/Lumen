@@ -1215,7 +1215,6 @@ from lumen.chat_state import (
     GLOBAL_QUOTA,
     _QUOTA_CHECK_THROTTLE_SEC,
     _maybe_alert_gemini_exhausted,
-    _reset_quota_if_new_day,
     _mark_rate_limited,
     load_global_quota,
     save_global_quota,
@@ -2063,7 +2062,7 @@ async def _handle_message(message: Message) -> None:
     # (sender_chat without from_user) is also an author: otherwise a ban is bypassed through a channel
     # (review 17.11.2026).
     _author = message.from_user if message.from_user is not None else getattr(message, "sender_chat", None)
-    if _author is not None and getattr(_author, "id", None) is not None and _is_banned(_author.id):
+    if _author is not None and getattr(_author, "id", None) is not None and lumen_chat_state._is_banned(_author.id):
         return
 
     if message.media_group_id:
@@ -2124,6 +2123,7 @@ from lumen.message_core import (
     _process_raw_update,
 )
 from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
 
 # setWebhook: attempts with exponential backoff starting from a base (audit D4, 30.09.2026).
 SETWEBHOOK_MAX_ATTEMPTS = 5
@@ -2445,7 +2445,7 @@ async def _webhook_startup() -> None:
             await _register_bot_profile()
             # Quota counters — on every hourly tick, not just once a day: without
             # messages, the lazy check in _quota_entry does not fire and /stats lies.
-            _reset_quota_if_new_day()
+            lumen_quotas._reset_quota_if_new_day()
             today = _current_quota_day()
             if today != _last_daily_check_date:
                 _last_daily_check_date = today
