@@ -1314,7 +1314,7 @@ def test_weather_sequence_respects_the_deadline(monkeypatch):
 
 
 def test_draw_budget_treats_zero_as_exhausted():
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     assert mc._draw_budget_seconds(0.0) == 1.0
     assert mc._draw_budget_seconds(None) == bot.DRAW_TOTAL_BUDGET_SEC
 
@@ -1417,7 +1417,7 @@ def test_search_body_falls_back_for_test_doubles():
 
 
 def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     begun = []
     monkeypatch.setattr(bot, "_begin_stream_stop_scope", lambda cid, uid: begun.append(cid))
     monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
@@ -1629,7 +1629,7 @@ def test_bare_url_tail_stays_outside_the_link():
 def test_identity_questions_do_not_trigger_web_search():
     # Prod 17.11.2026: “Who are you?” after any reply was treated as a continuation of the topic,
     # and the bot burned Tavily on a question about itself. The reason to search is the topic, not "who".
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
     prev = "Кто сейчас канцлер Германии?"
     for q in ("Кто ты?", "кто ты и какое сегодня число?", "как тебя зовут",
               "что ты умеешь", "Who are you?", "what can you do",
@@ -1711,7 +1711,7 @@ def test_group_wake_word_matrix():
 
 def test_greetings_do_not_trigger_web_search():
     # Production 18.11.2026: "lumen hi" in a group went to Tavily (it found "lumen" in Wiktionary).
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
     for q in ("привет", "Люмен, привет", "спасибо!", "hello"):
         assert core._wants_web_search(q, previous="нет") is False, q
     assert core._wants_web_search("Кто сейчас канцлер Германии?", previous="привет") is True
@@ -1751,7 +1751,7 @@ def test_group_message_without_mention_enters_lock_as_background(monkeypatch):
 
 
 def test_background_lock_timeout_never_answers_busy(monkeypatch):
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     replies = []
 
     async def fake_tg(chat, text, *args, **kwargs):
@@ -1770,7 +1770,7 @@ def test_background_lock_timeout_never_answers_busy(monkeypatch):
 
 
 def test_background_wait_skips_the_people_waiter_cap(monkeypatch):
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     ran = []
 
     class _Lock:
@@ -1797,7 +1797,7 @@ def test_background_wait_skips_the_people_waiter_cap(monkeypatch):
 
 
 def test_passive_album_is_background(monkeypatch):
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     group = SimpleNamespace(chat=SimpleNamespace(id=1, type="supergroup"), text=None, caption="")
 
     monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)

@@ -18,7 +18,7 @@ Run:
 """
 import pytest
 
-from lumen.lumen_message_core import _wants_web_search
+from lumen.message_core import _wants_web_search
 
 # Wording in languages users actually see: the table must
 # work not only for ru/en (an external audit on 28.10.2026 caught exactly this).

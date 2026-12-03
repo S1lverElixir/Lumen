@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import bot
 from lumen import chat_state as lumen_chat_state
 from lumen import images as lumen_images
-from lumen import lumen_message_core as lumen_message_core
+from lumen import message_core as lumen_message_core
 from lumen import lumen_message_parse as lumen_message_parse
 from lumen import lumen_quotas as lumen_quotas
 from lumen import lumen_rich as lumen_rich
@@ -398,7 +398,7 @@ def test_guest_rejections_answer_through_guest_query(monkeypatch):
     # sendMessage-ом в закрытый гостевой диалог, Telegram отвечал 403, и гость
     # оставался в тишине - ровно тот класс «бот молчит», против которого написан
     # комментарий рядом с этим местом.
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
     from types import SimpleNamespace
 
     calls: list[tuple] = []
@@ -457,7 +457,7 @@ def test_guest_refusal_leaves_no_chat_state_record(monkeypatch):
     # Круг 30 (панель X + критики): заголовок inline-ответа брался через _t, и
     # гостевой отказ создавал запись чата вместо того, чтобы остаться без следа.
     import lumen.chat_state as cs
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
 
     async def fake_api(method, payload=None, **kwargs):
         return {"ok": True}

@@ -13,7 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-import lumen.lumen_message_core as M
+import lumen.message_core as M
 
 SHOULD_SEARCH = [
     "когда вышла Fable 5.2",
