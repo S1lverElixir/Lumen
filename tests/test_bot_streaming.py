@@ -8,7 +8,7 @@ import asyncio
 import bot
 from lumen import router_config as lumen_router_config
 from lumen import search as lumen_search
-from lumen import lumen_streaming as lumen_streaming
+from lumen import streaming as lumen_streaming
 import pytest
 import time
 from tests.bot_test_helpers import (
@@ -680,7 +680,7 @@ def test_streaming_first_chunk_limit_capped_by_route_deadline(monkeypatch):
     # What this protects: waiting for the first chunk stays within the route budget.
     # Regression: the model limit (measured at up to 75s) ignored the deadline, and the stream
     # held the lock beyond the budget (audit 27.10.2026).
-    from lumen import lumen_streaming as lumen_streaming
+    from lumen import streaming as lumen_streaming
     seen = {}
 
     async def fake_feedback(piece_agen, placeholder, *, first_chunk_limit, first_task=None, status=None, wait_started=None, reply_markup=None):
@@ -817,7 +817,7 @@ def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
 
     monkeypatch.setattr(bot, "_dots_sleep", fake_sleep)
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    from lumen import lumen_streaming as lumen_streaming
+    from lumen import streaming as lumen_streaming
     markup = lumen_streaming._stop_button_markup(999300)
     placeholder = _FakeSentMessage()
 
@@ -1929,7 +1929,7 @@ def test_stream_extension_never_exceeds_the_message_budget():
     # timeout, remainder) at every stage. Without the clamp, a 40 s search plus a 55 s
     #     stream
     # held the chat lock longer than the stated message cap.
-    from lumen.lumen_streaming import _stream_deadline
+    from lumen.streaming import _stream_deadline
 
     now = time.monotonic()
     token = bot._MSG_DEADLINE.set(now + 3.0)
@@ -1996,7 +1996,7 @@ def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
 
 
 def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
-    from lumen import lumen_streaming as lumen_streaming
+    from lumen import streaming as lumen_streaming
 
     monkeypatch.setattr(
         lumen_streaming, "_split_text_chunks",
@@ -2200,7 +2200,7 @@ def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
     # Audit 16.11.2026: the button adds two edits per response, so by default
     # is disabled until a live smoke test; when enabled, it carries a localized caption and callback
     # to a specific chat.
-    from lumen import lumen_streaming as lumen_streaming
+    from lumen import streaming as lumen_streaming
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", False)
     assert lumen_streaming._stop_button_markup(1) is None
@@ -2524,7 +2524,7 @@ def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
 def test_private_stop_keyboard_uses_prelock_stop_command(monkeypatch):
     # /stop is handled by the command handler before the chat lock, so the button
     # actually interrupts the current stream rather than waiting for it to finish.
-    from lumen import lumen_streaming as lumen_streaming
+    from lumen import streaming as lumen_streaming
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     keyboard = lumen_streaming._stop_reply_keyboard(999408)

@@ -2017,7 +2017,7 @@ _dots_sleep = asyncio.sleep
 
 # Streaming lives in lumen_streaming.py (P2): here, only name re-exports,
 # so `bot.X` in tests and `_run_route` do not change.
-from lumen.lumen_streaming import (
+from lumen.streaming import (
     _tick_waiting_dots,
     _pieces_with_waiting_feedback,
     _munito_stream_pieces,
