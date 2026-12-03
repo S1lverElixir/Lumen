@@ -360,7 +360,7 @@ def pyflakes_state(sandbox: Path) -> tuple[bool, str]:
     modules = sorted(p.name for p in sandbox.glob("lumen_*.py"))
     tests = sorted(f"tests/{p.name}" for p in (sandbox / "tests").glob("*.py"))
     proc = run_cmd(
-        [sys.executable, "-m", "pyflakes", "bot.py", "system_prompt.py", *modules, *tests],
+        [sys.executable, "-m", "pyflakes", "bot.py", "lumen/system_prompt.py", *modules, *tests],
         cwd=sandbox,
         timeout=300,
         env=agent_env(sandbox),

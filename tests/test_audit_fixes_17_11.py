@@ -1667,7 +1667,7 @@ def test_group_memory_prompts_bind_facts_and_lines_to_authors():
     # Структурный инвариант группы: фон и адресат различимы в тексте, а память чата обязана
     # подписывать владельца факта (02.12.2026, скриншоты из группы).
     from lumen import lumen_chat_state as lumen_chat_state
-    import system_prompt
+    from lumen import system_prompt as system_prompt
     summary_rules = lumen_chat_state._SUMMARY_SYSTEM
     assert "@username" in summary_rules
     assert "never merge two people into one line" in summary_rules

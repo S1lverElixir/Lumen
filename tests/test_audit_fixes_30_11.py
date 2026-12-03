@@ -1289,7 +1289,7 @@ def test_every_secret_env_var_is_registered_for_redaction():
     reader = re.compile(r"""(?:os\.getenv|os\.environ\.get|os\.environ\[)\s*\(?\s*['\"]([A-Z][A-Z0-9_]+)['\"]""")
     secret_like = re.compile(r"(_KEY|_TOKEN|_SECRET|_DSN|_SEED|PASSWORD)$")
     read = set()
-    for path in [root / "bot.py", root / "system_prompt.py", *sorted(root.glob("lumen_*.py"))]:
+    for path in [root / "bot.py", root / "lumen/system_prompt.py", *sorted(root.glob("lumen_*.py"))]:
         read |= set(reader.findall(path.read_text(encoding="utf-8")))
     unregistered = {name for name in read if secret_like.search(name)} - set(bot._SECRET_NAMES)
     assert not unregistered, "не маскируются: " + ", ".join(sorted(unregistered))

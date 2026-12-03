@@ -10,7 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from lumen.lumen_lang import DEFAULT_LANG, t as _lang_t
-from system_prompt import SYSTEM_PROMPT
+from lumen.system_prompt import SYSTEM_PROMPT
 
 # OpenAI-compatible providers return a placeholder instead of an answer: choices is non-empty,
 # text. Prod 17.09.2026 fixed only empty choices — the literal "Empty response"
