@@ -21,7 +21,7 @@ from typing import Any, TypedDict
 
 from aiogram.enums import ChatType
 from lumen.lang import DEFAULT_LANG, normalize_lang, t as _lang_t
-from lumen.lumen_memory import (
+from lumen.memory import (
     MAX_MEMORY_MESSAGES,
     MEMORY_KEEP_MESSAGES,
     MAX_MEMORY_PENDING,
