@@ -140,7 +140,7 @@ def test_gemini_tts_synthesis_has_timeout_and_does_not_use_threads():
     # Regression (audit 26.09.2026): a synchronous call inside asyncio.to_thread without
     # the timeout — a hung Google call held the chat lock indefinitely and lost the stream.
     import asyncio as _asyncio
-    from lumen_tts import _gemini_tts_bytes as synth
+    from lumen.lumen_tts import _gemini_tts_bytes as synth
 
     calls = []
 
@@ -173,7 +173,7 @@ def test_gemini_tts_synthesis_has_timeout_and_does_not_use_threads():
 
 def test_gemini_tts_primary_typeerror_is_logged_when_fallback_succeeds(caplog):
     import logging
-    from lumen_tts import _gemini_tts_bytes as synth
+    from lumen.lumen_tts import _gemini_tts_bytes as synth
 
     primary = TypeError("PRIMARY CANARY")
 
@@ -199,7 +199,7 @@ def test_gemini_tts_primary_typeerror_is_logged_when_fallback_succeeds(caplog):
 
 
 def test_gemini_tts_primary_typeerror_becomes_fallback_failure_cause():
-    from lumen_tts import _gemini_tts_bytes as synth
+    from lumen.lumen_tts import _gemini_tts_bytes as synth
 
     primary = TypeError("PRIMARY CAUSE CANARY")
     fallback = RuntimeError("FALLBACK CANARY")
@@ -227,7 +227,7 @@ def test_gemini_tts_primary_typeerror_becomes_fallback_failure_cause():
 def test_gemini_tts_passes_http_timeout_to_sdk():
     # Second line of defense: the timeout is set in http_options even if the outer wait_for does not fire.
     import asyncio as _asyncio
-    from lumen_tts import _gemini_tts_bytes as synth
+    from lumen.lumen_tts import _gemini_tts_bytes as synth
 
     seen = {}
 
@@ -365,7 +365,7 @@ def test_inline_tts_refuses_beyond_parts_cap_without_sending():
 
 def test_pcm_to_wav_rejects_non_wav_riff():
     # Audit A6-11: the RIFF prefix was trusted blindly; WEBP/AVI also have it.
-    import lumen_tts
+    from lumen import lumen_tts as lumen_tts
     out = lumen_tts.pcm_to_wav(b"RIFF....WEBP....")
     assert out.startswith(b"RIFF") and out[8:12] == b"WAVE"
     assert lumen_tts.pcm_to_wav(b"RIFFxxxxWAVE....") == b"RIFFxxxxWAVE...."
