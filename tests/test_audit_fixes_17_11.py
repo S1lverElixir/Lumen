@@ -1830,7 +1830,7 @@ def test_guard_leak_probe_producer():
     bot._chat_lock_waiters[999471] = 1
     bot._chat_lock_background_waiters[999471] = 1
     bot._chat_locks[999471] = asyncio.Lock()
-    import lumen_admin
+    from lumen import lumen_admin as lumen_admin
     lumen_admin._seen_update_ids.append(777001)
     lumen_admin._seen_update_id_set.add(777001)
     import aiohttp
@@ -1849,7 +1849,7 @@ def test_guard_restores_leaked_module_and_loop_state():
     assert 999471 not in bot._chat_lock_waiters
     assert 999471 not in bot._chat_lock_background_waiters
     assert 999471 not in bot._chat_locks
-    import lumen_admin
+    from lumen import lumen_admin as lumen_admin
     assert 777001 not in lumen_admin._seen_update_id_set
     assert 777001 not in list(lumen_admin._seen_update_ids)
     leaked = _LEAK_PROBE.pop("session")

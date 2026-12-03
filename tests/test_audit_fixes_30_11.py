@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import bot
-import lumen_admin
+from lumen import lumen_admin as lumen_admin
 import lumen_chat_state as lcs
 import lumen_quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
