@@ -480,7 +480,7 @@ def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(mo
 
 
 def test_music_cancellation_in_finally_propagates(monkeypatch):
-    import lumen.lumen_tiktok_flow as ltf
+    import lumen.tiktok_flow as ltf
 
     holder = {}
 
