@@ -31,7 +31,7 @@ def test_multilingual_questions_cover_every_supported_language():
     # the language silently drops out of the check, while the owner considers it verified.
     import json
 
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
 
     data = json.loads((REPO / "eval" / "persona_questions_multilingual.json").read_text(encoding="utf-8"))
     ids = sorted(q["id"] for q in data["questions"])

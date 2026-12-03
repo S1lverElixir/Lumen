@@ -589,7 +589,7 @@ def test_search_query_placeholder_exists_in_every_language():
     # The new status key substitutes {query}: a pack without the placeholder would show
     # "Searching the internet" without a request, and the table completeness test
     # will not catch it.
-    from lumen.lumen_lang import SUPPORTED_LANGS, t
+    from lumen.lang import SUPPORTED_LANGS, t
 
     for lang in SUPPORTED_LANGS:
         rendered = t(lang, "progress_search_query", query="курс рубля")
