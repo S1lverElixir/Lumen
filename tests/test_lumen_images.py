@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from typing import Any
 
-from lumen import lumen_images as lumen_images
+from lumen import images as lumen_images
 import pytest
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 120
