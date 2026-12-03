@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlparse
 
 import aiohttp
+from lumen import log_context as lumen_log_context
 
 log = logging.getLogger("bot")
 
@@ -57,8 +58,7 @@ def read_page_user_limit() -> int:
 
 
 def _user_key() -> str:
-    import bot
-    return str(bot._LOG_USER.get() or bot._LOG_CHAT.get() or "")
+    return str(lumen_log_context._LOG_USER.get() or lumen_log_context._LOG_CHAT.get() or "")
 
 
 def _user_reads_left() -> bool:
