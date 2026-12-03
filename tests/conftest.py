@@ -166,7 +166,7 @@ def _bot_global_state_guard():
     # Круг 10 (критик F2): эти поля живут вне chat_state и молча пережимали следующий тест —
     # поколение замены блокировало повторную замену, семафор уезжал на закрытый цикл,
     # а резерв картинок переносил списание между тестами.
-    import lumen_quotas as _quotas_module
+    import lumen.lumen_quotas as _quotas_module
     replacement_gen_snapshot = dict(_chat_state_module._replacement_generations)
     journal_deletion_snapshot = set(_chat_state_module._journal_deletion_ids)
     last_storage_write_snapshot = _chat_state_module._LAST_STORAGE_WRITE_TS
@@ -458,7 +458,7 @@ def _settled_quota_day():
     Без этого счётчики /stats и записи user_daily, попавшие в GLOBAL_QUOTA при
     quota_day=None, молча обнулялись первым же ролловером, и часть тестов зависела от
     порядка запуска файлов (review 30.11.2026, V2)."""
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
     missing = object()
     keys = ("quota_day", "stats", "user_daily")
     # stats/user_daily мутируют на месте: сохранённая ссылка вернула бы тот же изменённый

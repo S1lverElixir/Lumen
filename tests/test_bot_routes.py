@@ -2354,7 +2354,7 @@ def test_text_reservation_without_running_task_skips_paid_work(rate_guard_setup,
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
     monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.lumen_message_core.web_search_is_enabled", lambda: False)
-    monkeypatch.setattr("lumen_quotas._bind_user_daily_reservation", lambda *args: False)
+    monkeypatch.setattr("lumen.lumen_quotas._bind_user_daily_reservation", lambda *args: False)
     model = AsyncMock()
     monkeypatch.setattr(bot, "_run_route", model)
     bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
