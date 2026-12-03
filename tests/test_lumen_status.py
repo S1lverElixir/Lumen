@@ -15,6 +15,7 @@ import pytest
 from lumen.status import StatusMessage, discard_status_start
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 from lumen import limits as lumen_limits
+from lumen import transport_calls as lumen_transport
 
 
 async def _passthrough(method, *args, **kwargs):
@@ -42,7 +43,7 @@ def _fixed_clock(monkeypatch):
     return clock
 
 def test_status_message_renders_done_lines_and_timer(monkeypatch):
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999900)
 
     clock = _fixed_clock(monkeypatch)
@@ -84,7 +85,7 @@ def test_status_message_renders_done_lines_and_timer(monkeypatch):
 
 def test_simple_thought_activity_is_italic_not_quote(monkeypatch):
     # Plain waiting without search/media is a light italic line, not a quote.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999902)
 
     clock = _fixed_clock(monkeypatch)
@@ -105,7 +106,7 @@ def test_simple_thought_activity_is_italic_not_quote(monkeypatch):
 def test_media_stage_becomes_done_and_thinking_timer(monkeypatch):
     # Photos/videos were downloaded before the model call: the stage closes with a checkmark,
     # while the status ticks “Thinking… N s,” like Claude (review 28.10.2026).
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999903)
 
     clock = _fixed_clock(monkeypatch)
@@ -140,7 +141,7 @@ def test_initial_status_never_calls_audio_or_documents_a_video():
 def test_action_status_keeps_animation_and_live_seconds(monkeypatch):
     # TikTok/drawing/TTS: one animated line with seconds,
     # changing the phrase does not roll back the counter (review 28.10.2026).
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999904)
 
     async def scenario():
@@ -194,7 +195,7 @@ def test_start_unknown_send_leaves_no_status(monkeypatch):
 def test_status_delete_is_idempotent_across_route_and_handler_cleanup(monkeypatch):
     # Both the route and external handler clean the status on error/cancellation. The second
     # the call must not delete the message again and must not crash the task.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999905)
     deleted = []
 
@@ -218,7 +219,7 @@ def test_status_delete_is_idempotent_across_route_and_handler_cleanup(monkeypatc
 def test_discard_status_start_waits_for_inflight_send(monkeypatch):
     # Cancellation after sending but before Message is returned loses message_id and leaves
     # the bubble forever. Cleanup must wait for the bounded _tg_call.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999906)
     deleted = []
 
@@ -273,7 +274,7 @@ def test_status_start_cancellation_deletes_already_sent_message(monkeypatch):
             await release.wait()
             return sent
 
-        monkeypatch.setattr(bot, "_tg_call", blocked_send)
+        monkeypatch.setattr(lumen_transport, "_tg_call", blocked_send)
         monkeypatch.setattr(bot, "_delete_message_quietly", count_delete)
         task = asyncio.create_task(StatusMessage.start(incoming, "en", "progress_searching"))
         await started.wait()
@@ -295,7 +296,7 @@ def test_status_start_cancellation_deletes_already_sent_message(monkeypatch):
 def test_status_delete_can_retry_after_cancellation(monkeypatch):
     # The completion flag is set before await, making repeated deletion impossible if cleanup
     # canceled between stopping the ticker and deleting the message.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999907)
     deleted = []
     attempts = 0
@@ -327,7 +328,7 @@ def test_status_delete_can_retry_after_cancellation(monkeypatch):
 
 
 def test_status_delete_retries_after_telegram_failure(monkeypatch):
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999909)
     attempts = 0
 
@@ -354,7 +355,7 @@ def test_status_delete_retries_after_telegram_failure(monkeypatch):
 def test_retry_phase_is_not_a_completed_step(monkeypatch):
     # Prod 28.10.2026: the "trying again" fallback reached the final block as
     # completed step and reset the "Thinking for N s" timer.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999901)
 
     async def scenario():
@@ -397,7 +398,7 @@ def test_progress_strings_plural_and_zero_across_languages():
 
 def test_live_thinking_line_no_number_at_zero_singular_at_one(monkeypatch):
     # The same regression at the live-status level: ticker frames at 0 and 1 s.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999906)
     clock = _fixed_clock(monkeypatch)
 
@@ -420,7 +421,7 @@ def test_live_thinking_line_no_number_at_zero_singular_at_one(monkeypatch):
 def test_subsecond_answer_shows_no_thought_line(monkeypatch):
     # Claude does not write "Thought for 0 seconds". Review 11.11.2026: the activity line
     # under 1 second should disappear entirely, not print zero.
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999905)
     _fixed_clock(monkeypatch)
 
@@ -468,7 +469,7 @@ def test_status_resume_restarts_stopped_ticker():
 
 
 def test_status_clear_reply_markup_removes_keyboard(monkeypatch):
-    monkeypatch.setattr(bot, "_tg_call", _passthrough)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999908)
 
     async def scenario():
@@ -577,6 +578,6 @@ def test_status_send_disables_link_previews(monkeypatch):
         captured.update(kwargs)
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", capture)
+    monkeypatch.setattr(lumen_transport, "_tg_call", capture)
     asyncio.run(lumen_status._send_status_message(incoming, "https://example.com"))
     assert captured["link_preview_options"] == LinkPreviewOptions(is_disabled=True)

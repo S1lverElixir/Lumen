@@ -25,6 +25,7 @@ import aiohttp
 from lumen.router_config import GEMINI_MODELS, _looks_like_freshness_query
 from lumen import search_terms as lumen_search_terms
 from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -1753,7 +1754,7 @@ async def _search_session():
     session = None
     if getattr(bot, "bot", None) is not None:
         try:
-            session = await bot._get_http_session()
+            session = await lumen_transport._get_http_session()
         except Exception as exc:
             log.warning("[web-search] Shared HTTP session unavailable, using a one-off session: %s", exc.__class__.__name__)
     if session is None:

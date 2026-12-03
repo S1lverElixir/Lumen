@@ -26,6 +26,7 @@ import pytest
 from tests.bot_test_helpers import _FakeIncomingMessage
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
 
 
 @pytest.fixture(autouse=True)
@@ -699,7 +700,7 @@ def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
         assert entry is not None and entry["total"] == 0 and entry["tts"] == 0
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
-    monkeypatch.setattr(bot, "_tg_call", hang_send)
+    monkeypatch.setattr(lumen_transport, "_tg_call", hang_send)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock()))
     monkeypatch.setattr(bot, "_delete_message_quietly", AsyncMock())
     monkeypatch.setattr(lumen_status.StatusMessage, "start_action", AsyncMock(return_value=None))
@@ -1097,7 +1098,7 @@ def test_logs_preparation_runs_off_event_loop(monkeypatch):
 
     monkeypatch.setattr(lumen_commands, "_build_logs_attachment", fake_build)
     monkeypatch.setattr(bot, "_is_owner", lambda uid: True)
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     message = SimpleNamespace(
         chat=SimpleNamespace(id=1, type=ChatType.PRIVATE),
         from_user=SimpleNamespace(id=5),
@@ -1425,7 +1426,7 @@ def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
     monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
     monkeypatch.setattr(bot, "_t_no_create", lambda cid, key: key)
     monkeypatch.setattr(bot, "_answer_sender", lambda message: AsyncMock())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     bot._chat_lock_waiters[555] = bot._MAX_CHAT_LOCK_WAITERS
     message = SimpleNamespace(chat=SimpleNamespace(id=555), from_user=SimpleNamespace(id=1))
     try:
@@ -1763,7 +1764,7 @@ def test_background_lock_timeout_never_answers_busy(monkeypatch):
         raise asyncio.TimeoutError()
 
     monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg)
     monkeypatch.setattr(bot, "acquire_chat_lock", no_lock)
     monkeypatch.setattr(bot, "_chat_lock_background_waiters", {})
     message = SimpleNamespace(chat=SimpleNamespace(id=559), from_user=SimpleNamespace(id=1))

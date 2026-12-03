@@ -6,6 +6,7 @@ import time as _time
 
 from lumen import read_page as lumen_read_page
 from lumen import log_context as lumen_log_context
+from lumen import transport_calls as lumen_transport
 
 
 def test_extract_text_drops_scripts_and_keeps_content():
@@ -148,7 +149,7 @@ def test_read_page_fetches_through_the_relay_with_the_secret(monkeypatch):
     async def fake_session():
         return _Session()
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_session)
     token = lumen_log_context._LOG_USER.set("user=1")
     try:
         text = asyncio.run(lumen_read_page.read_page("https://example.com/a"))
@@ -186,7 +187,7 @@ def test_read_page_returns_none_on_a_relay_error(monkeypatch):
     async def fake_session():
         return _Session()
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_session)
     try:
         assert asyncio.run(lumen_read_page.read_page("https://example.com/a")) is None
     finally:
@@ -341,7 +342,7 @@ def _install_read_page_session(monkeypatch, get):
         await asyncio.sleep(0)
         return _Session()
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_session)
 
 
 def test_read_page_reserves_personal_share_before_parallel_network_calls(monkeypatch):
@@ -497,7 +498,7 @@ def _relay_status_response(monkeypatch, status, host="relay-one.example"):
     async def fake_session():
         return _Session()
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_session)
     return asyncio
 
 

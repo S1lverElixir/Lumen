@@ -23,6 +23,7 @@ from tests.bot_test_helpers import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -351,9 +352,9 @@ def test_munito_stream_pieces_parses_sse_chunks():
     async def fake_get_http_session():
         return fake_session
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_key = lumen_config.MUNITO_API_KEY
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
@@ -364,7 +365,7 @@ def test_munito_stream_pieces_parses_sse_chunks():
         pieces = asyncio.run(collect())
         assert pieces == ["Привет", ", мир"]
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         lumen_config.MUNITO_API_KEY = original_key
 
 
@@ -375,9 +376,9 @@ def test_munito_stream_pieces_raises_on_http_error_status():
     async def fake_get_http_session():
         return fake_session
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_key = lumen_config.MUNITO_API_KEY
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
@@ -386,7 +387,7 @@ def test_munito_stream_pieces_raises_on_http_error_status():
         with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(collect())
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         lumen_config.MUNITO_API_KEY = original_key
 
 
@@ -418,9 +419,9 @@ def test_munito_stream_pieces_caps_http_error_body_read():
     async def fake_get_http_session():
         return _Session()
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_key = lumen_config.MUNITO_API_KEY
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
@@ -431,7 +432,7 @@ def test_munito_stream_pieces_caps_http_error_body_read():
         assert seen == [65536]
         assert len(str(exc.value)) < 400
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         lumen_config.MUNITO_API_KEY = original_key
 
 
@@ -454,9 +455,9 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
     async def fake_get_http_session():
         return fake_session
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_key = lumen_config.MUNITO_API_KEY
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         collected = []
@@ -471,7 +472,7 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
         assert collected == ["Начало"]
         assert exc_info.value.status_code == 502
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         lumen_config.MUNITO_API_KEY = original_key
 
 
@@ -482,7 +483,7 @@ def test_munito_stream_pieces_without_key_fails_fast(monkeypatch):
         raise AssertionError("no session without an API key")
 
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
-    monkeypatch.setattr(bot, "_get_http_session", must_not_be_called)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", must_not_be_called)
 
     async def collect():
         async for _ in bot._munito_stream_pieces("m", []):
@@ -513,7 +514,7 @@ def test_munito_stream_pieces_sends_reasoning_effort(monkeypatch):
         return [piece async for piece in gen]
 
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_get_http_session", _fake_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_session)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
     assert asyncio.run(collect(bot._munito_stream_pieces("m", [{"role": "user", "content": "hi"}]))) == ["ok"]
     assert captured["json"]["reasoning_effort"] == "low"
@@ -795,7 +796,7 @@ def test_streaming_unknown_placeholder_send_abands_quietly(monkeypatch):
     async def unknown_tg_call(method, *args, **kwargs):
         return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
     try:
         answer, placeholder = asyncio.run(bot._run_streaming_reply(
@@ -1443,14 +1444,14 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
     fake_client.aio.models.generate_content_stream = fake_stream
     incoming = _FakeIncomingMessage(chat_id)
     edit_ts = []
-    orig_tg_call = bot._tg_call
+    orig_tg_call = lumen_transport._tg_call
 
     async def rec_tg_call(method, *args, **kwargs):
         if getattr(method, "__name__", "") == "edit_text":
             edit_ts.append(time.monotonic())
         return await orig_tg_call(method, *args, **kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", rec_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", rec_tg_call)
     original_client = bot.client
     bot.client = fake_client
     try:
@@ -1521,7 +1522,7 @@ def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
         edit_calls.append(kwargs)
         return msg
 
-    monkeypatch.setattr(bot, "_tg_call", capture_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", capture_tg_call)
     assert asyncio.run(bot._edit_message_quietly(msg, "https://developer.mozilla.org/ru/")) is True
     assert edit_calls[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
     bot.chat_state.pop(999117, None)
@@ -1649,7 +1650,7 @@ def test_rich_send_unknown_preserves_sentinel(monkeypatch):
         calls.append(kwargs)
         return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(999408)
     res = asyncio.run(bot._try_send_rich(incoming, "<b>жирный</b>", is_first_chunk=True))
     assert res is bot._TG_UNKNOWN
@@ -1665,7 +1666,7 @@ def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
         calls.append(kwargs)
         return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(999409)
     asyncio.run(bot._safe_reply(incoming, "**жирный** текст"))
     assert len(calls) == 1
@@ -1682,7 +1683,7 @@ def test_rich_edit_unknown_preserves_sentinel(monkeypatch):
         calls.append(kwargs)
         return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     msg = _FakeRichMessage()
     res = asyncio.run(bot._try_edit_rich(msg, "<b>жирный</b>"))
     assert res is bot._TG_UNKNOWN
@@ -1700,7 +1701,7 @@ def test_edit_message_quietly_unknown_rich_delivery_skips_legacy(monkeypatch):
         calls.append(kwargs)
         return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     msg = _FakeRichMessage()
     assert asyncio.run(bot._edit_message_quietly(msg, "**жирный**")) is True
     assert len(calls) == 1
@@ -1757,7 +1758,7 @@ def test_not_modified_edit_is_success_without_plain_retry(monkeypatch, rich):
     from aiogram.exceptions import TelegramBadRequest
     from aiogram.types import Chat, Message
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", rich)
-    monkeypatch.setattr(bot, "_tg_call", lambda method, *a, **kw: method(*a, **kw))
+    monkeypatch.setattr(lumen_transport, "_tg_call", lambda method, *a, **kw: method(*a, **kw))
     calls = []
 
     class Editor:
@@ -1853,7 +1854,7 @@ def test_streaming_falls_back_to_reply_when_edits_die(monkeypatch):
         sent_fallback["text"] = text
 
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_message=send_message))
-    monkeypatch.setattr(bot, "_tg_call", _failing_edits_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", _failing_edits_tg_call)
     monkeypatch.setattr(bot, "_safe_reply", _recorder_fallback)
     try:
         answer, _ = asyncio.run(bot._run_streaming_reply(
@@ -2289,7 +2290,7 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
         raise AttributeError("unknown outcome has no delete")
 
     monkeypatch.setattr(type(bot._TG_UNKNOWN), "delete", property(delete_property), raising=False)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
 

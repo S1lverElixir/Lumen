@@ -90,6 +90,7 @@ from lumen import memory as lumen_memory
 from lumen import limits as lumen_limits
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -992,7 +993,7 @@ async def _refuse_no_create(message: Message, chat_id: int, key: str) -> None:
     if bot.is_guest_message(message):
         await bot._answer_guest_text(message, text)
     else:
-        await bot._tg_call(bot._answer_sender(message), text)
+        await lumen_transport._tg_call(bot._answer_sender(message), text)
 
 
 async def _reject_rate_limited_message(message: Message) -> bool:
@@ -1602,7 +1603,7 @@ async def _handle_message_core(
                    await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
               return
          if mentioned:
-              await bot._tg_call(message.reply, bot._t(message.chat.id, "status_listening"))
+              await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "status_listening"))
          return
 
     media_mime = media_tuple[1] if media_tuple else None
@@ -2164,13 +2165,13 @@ async def _handle_message_core(
                 # write the marker there too, together with the collapsed activity block.
                 html_text, plain_text = status.compose_answer(ans)
                 if html_text is not None:
-                    edited = await bot._tg_call(
+                    edited = await lumen_transport._tg_call(
                         status.message.edit_text, html_text,
                         parse_mode=ParseMode.HTML, call_timeout=15.0,
                         link_preview_options=NO_LINK_PREVIEW,
                     )
                     if edited is None:
-                        await bot._tg_call(status.message.edit_text, plain_text, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW)
+                        await lumen_transport._tg_call(status.message.edit_text, plain_text, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW)
                 else:
                     await bot._edit_message_quietly(status.message, ans)
         # The answer hit the provider's output cap: without a truncation marker, the cutoff came

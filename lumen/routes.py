@@ -39,6 +39,8 @@ from lumen.rich import NO_LINK_PREVIEW
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
+from lumen import router_config as lumen_router_config
+from lumen import transport_calls as lumen_transport
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
@@ -91,7 +93,7 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
     headers = {"Authorization": f"Bearer {lumen_config.MUNITO_API_KEY}"}
     if json_body is not None:
         headers["Content-Type"] = "application/json"
-    session = await bot._get_http_session()
+    session = await lumen_transport._get_http_session()
     url = f"{lumen_config.MUNITO_BASE_URL}/{path.lstrip('/')}"
     try:
         async with session.request(
@@ -264,7 +266,7 @@ async def _chat_completion_chain(
             if _is_empty_like(answer):
                 # An empty response is a reason to try the next model (prod 17.09.2026: a user
                 # saw "Empty response" twice).
-                bot._record_model_outcome(provider, model_trial, bad=True)
+                lumen_router_config._record_model_outcome(provider, model_trial, bad=True)
                 raise RuntimeError(f"Model {model_trial} returned an empty response")
 
             answer = _polish_answer(answer, source=f"{provider}_chat_completion:{model_trial}")
@@ -272,7 +274,7 @@ async def _chat_completion_chain(
             # success resets the quarantine counter. Retrying mixed tokens for
             # by the user is an echo, not model word salad, and does not count.
             mush = _detect_garbled_mix(answer) and not _is_garbled_echo(answer, user_text)
-            bot._record_model_outcome(provider, model_trial, bad=mush)
+            lumen_router_config._record_model_outcome(provider, model_trial, bad=mush)
             if out is not None:
                 first = choices[0] if choices and isinstance(choices[0], dict) else {}
                 out["model"] = model_trial
@@ -456,11 +458,11 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             ans = await bot._extract_gemini_answer_text(
                 resp, model_id=model, call_contents=call_contents, gconfig=gconfig, deadline=deadline)
             if _is_empty_like(_strip_provider_artifacts(ans)):
-                bot._record_model_outcome("gemini", model, bad=True)
+                lumen_router_config._record_model_outcome("gemini", model, bad=True)
                 raise RuntimeError(f"Model {model} returned an empty response")
             # The same honesty as the other probes: success resets the counter.
             # A ping without mixed tokens has nowhere for an echo to come from; this check is for consistency.
-            bot._record_model_outcome("gemini", model,
+            lumen_router_config._record_model_outcome("gemini", model,
                                       bad=_detect_garbled_mix(ans) and not _is_garbled_echo(ans, _SELFTEST_PING_TEXT))
             _gpt, _gct, _gtt = _usage_from_gemini_response(resp)
             _log_llm_usage(chat_id=chat_id, provider="gemini", model_id=model,
@@ -494,7 +496,7 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     if isinstance(lang, str) and len(lang) == 2:
         form.add_field("language", lang)
     try:
-        session = await bot._get_http_session()
+        session = await lumen_transport._get_http_session()
         async with session.post(
             f"{lumen_config.GROQ_BASE_URL}/audio/transcriptions",
             headers={"Authorization": f"Bearer {lumen_config.GROQ_API_KEY}"},
@@ -749,7 +751,7 @@ async def ask_gemini(
             ans = _strip_provider_artifacts(ans)
             if _is_empty_like(ans):
                 # Empty response — try the next model (prod 17.09.2026: a user saw the literal “Empty response”).
-                bot._record_model_outcome("gemini", curr_model_id, bad=True)
+                lumen_router_config._record_model_outcome("gemini", curr_model_id, bad=True)
                 raise RuntimeError(f"Model {curr_model_id} returned an empty response")
             break
         except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
@@ -817,7 +819,7 @@ async def ask_gemini(
     _record_model_latency(_model_speed_key("gemini", curr_model_id), total_sec=time.monotonic() - attempt_start)
 
     ans = _polish_answer(ans, source=f"ask_gemini:{curr_model_id}")
-    bot._record_model_outcome("gemini", curr_model_id,
+    lumen_router_config._record_model_outcome("gemini", curr_model_id,
                               bad=_detect_garbled_mix(ans) and not _is_garbled_echo(ans, user_text))
     ans = _raise_if_search_requested(ans, "gemini", curr_model_id)
 
@@ -1100,7 +1102,7 @@ async def _run_route(
             else:
                 edit = getattr(reusable_placeholder, "edit_reply_markup", None)
                 if edit is not None:
-                    await bot._tg_call(
+                    await lumen_transport._tg_call(
                         edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
                         call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     )
@@ -1131,14 +1133,14 @@ async def _run_route(
                     else:
                         html_text, plain_text = None, ans
                     if html_text is not None:
-                        edited = await bot._tg_call(
+                        edited = await lumen_transport._tg_call(
                             reusable_placeholder.edit_text, html_text,
                             parse_mode=ParseMode.HTML, call_timeout=15.0,
                             link_preview_options=NO_LINK_PREVIEW,
                         )
                         reused = edited is not None
                         if not reused:
-                            edited = await bot._tg_call(
+                            edited = await lumen_transport._tg_call(
                                 reusable_placeholder.edit_text, plain_text,
                                 parse_mode=None, call_timeout=15.0,
                                 link_preview_options=NO_LINK_PREVIEW,

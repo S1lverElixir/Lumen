@@ -57,6 +57,7 @@ from lumen.tts import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -73,7 +74,7 @@ async def cmd_start(message: Message) -> None:
     if message.chat.type != ChatType.PRIVATE:
         # In groups the context is transparently visible: the chat background (up to 100 messages) goes to providers along with the question.
         text += "\n\n" + bot._t(message.chat.id, "group_history_notice")
-    await bot._tg_call(
+    await lumen_transport._tg_call(
         message.reply,
         text,
         parse_mode=ParseMode.HTML,
@@ -930,7 +931,7 @@ async def inline_draw(
 
     try:
         from lumen.status import StatusMessage
-        session = await bot._get_http_session()
+        session = await lumen_transport._get_http_session()
         # Do not apply the message ceiling (90 s) to an image: it would be counted only after
         # queue and preparation, and the last provider would be called on the remainder in
         # a second, or a timeout would park Cloudflare in cooldown for everyone (review
@@ -1171,7 +1172,7 @@ async def inline_draw(
                     ),
                 ]])
             _draw_send_inflight = True
-            sent = await bot._tg_call(
+            sent = await lumen_transport._tg_call(
                 bot.bot.send_photo,
                 chat_id=cid,
                 photo=BufferedInputFile(image_bytes, filename=image_filename(image_bytes) or "generated.jpg"),
@@ -1188,7 +1189,7 @@ async def inline_draw(
                 _send_doc = getattr(bot.bot, "send_document", None)
                 if _send_doc is not None:
                     _draw_send_inflight = True
-                    sent = await bot._tg_call(
+                    sent = await lumen_transport._tg_call(
                         _send_doc,
                         chat_id=cid,
                         document=BufferedInputFile(
@@ -1216,7 +1217,7 @@ async def inline_draw(
             # R4-03/R3-06: _TG_UNKNOWN means Telegram may have accepted the photo, but we hold
             # no message object. Committing state as if it were a success overwrote the previous
             # anchor with None and left draw_versions empty (review 30.11.2026).
-            _draw_unknown = bot._tg_outcome_unknown(sent)
+            _draw_unknown = lumen_transport._tg_outcome_unknown(sent)
             _drawn_source = None if _draw_unknown else bot._msg_media_source(sent)
             # Write labels regardless of whether the helper recognized the photo: the button is already
             # is attached to the new message, and without an anchor each subsequent photo would remove
@@ -1285,7 +1286,7 @@ async def inline_draw(
                     # Stats are already written, and a raise here used to land in the outer
                     # handler: an error notice appeared under a photo the user could already
                     # see (review 30.11.2026).
-                    await bot._tg_call(
+                    await lumen_transport._tg_call(
                         _markup_editor,
                         chat_id=cid, message_id=_prev_drawn,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -1488,7 +1489,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     ]])
     _as_document = bool(isinstance(target, dict) and target.get("as_document"))
     _method = getattr(bot.bot, "send_document", None) if _as_document else bot.bot.send_photo
-    sent = await bot._tg_call(
+    sent = await lumen_transport._tg_call(
         _method,
         chat_id=cid,
         **({"document": target["file_id"]} if _as_document else {"photo": target["file_id"]}),
@@ -1525,7 +1526,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     bot.mark_state_dirty(cid)
     _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
     if _prev_drawn and _markup_editor is not None:
-        await bot._tg_call(
+        await lumen_transport._tg_call(
             _markup_editor,
             chat_id=cid, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -1554,7 +1555,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
     chat = question_msg.chat
 
     async def _cb_reply(text: str, **kwargs: Any) -> Any:
-        return await bot._tg_call(
+        return await lumen_transport._tg_call(
             bot.bot.send_message, chat_id=chat.id, text=text,
             reply_to_message_id=getattr(question_msg, "message_id", None),
             **kwargs,
@@ -2032,9 +2033,9 @@ async def inline_tts(message: Message, text: str) -> None:
             # Флаг ставится вплотную к await: сборка аргументов - не сетевой вызов, и её
             # отказ не должен оставлять чанк заряженным (review 30.11.2026, V2).
             _tts_send_inflight = True
-            sent = await bot._tg_call(bot.bot.send_voice, **voice_kwargs)
+            sent = await lumen_transport._tg_call(bot.bot.send_voice, **voice_kwargs)
             _tts_send_inflight = False
-            if bot._tg_outcome_unknown(sent):
+            if lumen_transport._tg_outcome_unknown(sent):
                 # R4-03: Telegram мог принять файл, но объекта сообщения у нас нет. Чанк
                 # остаётся заряженным, остаток не досылается: рваная озвучка без единого
                 # слова оказалась хуже честного предупреждения (review 30.11.2026).
@@ -2153,7 +2154,7 @@ async def cmd_reset(message: Message) -> None:
         return
     requester_id = message.from_user.id if message.from_user else None
     if not await bot._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id):
-        await bot._tg_call(
+        await lumen_transport._tg_call(
             message.reply,
             bot._t(message.chat.id, "reset_deny")
         )
@@ -2184,7 +2185,7 @@ async def cmd_reset(message: Message) -> None:
     _prev_drawn = state.get("last_drawn_message_id")
     _markup_editor = getattr(bot.bot, "edit_message_reply_markup", None)
     if _prev_drawn and _markup_editor is not None:
-        await bot._tg_call(
+        await lumen_transport._tg_call(
             _markup_editor,
             chat_id=message.chat.id, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -2196,7 +2197,7 @@ async def cmd_reset(message: Message) -> None:
     ):
         state.pop(_draw_key, None)
     bot.mark_state_dirty(message.chat.id)
-    await bot._tg_call(
+    await lumen_transport._tg_call(
         message.reply,
         bot._t(message.chat.id, "reset_done")
     )
@@ -2221,7 +2222,7 @@ async def cmd_lang(message: Message) -> None:
                 callback_data=f"lang:{code}",
             ))
         rows.append(row)
-    await bot._tg_call(
+    await lumen_transport._tg_call(
         message.reply,
         bot._t(message.chat.id, "lang_title", current=LANG_NAMES[lang]),
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -2267,7 +2268,7 @@ async def handle_lang_callback(query: CallbackQuery) -> None:
     with contextlib.suppress(Exception):
         await query.answer()
     with contextlib.suppress(Exception):
-        await bot._tg_call(
+        await lumen_transport._tg_call(
             question_msg.edit_text,
             _lang_t(code, "lang_done"),
             parse_mode=None, call_timeout=15.0,
@@ -2315,12 +2316,12 @@ async def cmd_logs(message: Message) -> None:
     is_owner = bot._is_owner(message.from_user.id if message.from_user else None)
 
     if not is_owner:
-         await bot._tg_call(message.reply, bot._t(message.chat.id, "logs_deny"))
+         await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_deny"))
          return
 
     if message.chat.type != ChatType.PRIVATE:
         # EVERYONE in the chat sees the command result; do not send log files containing model IDs to groups.
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "logs_group_only"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_group_only"))
         return
 
     # Flush the _LOG_LISTENER handlers (root has only a QueueHandler with a no-op flush).
@@ -2337,13 +2338,13 @@ async def cmd_logs(message: Message) -> None:
         # and this entire volume previously stalled the event loop (review 17.11.2026).
         temp_log_path = await asyncio.to_thread(_build_logs_attachment)
         if temp_log_path is None:
-            await bot._tg_call(message.reply, bot._t(message.chat.id, "logs_empty"))
+            await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_empty"))
             return
-        await bot._tg_call(message.reply_document, FSInputFile(temp_log_path, filename="logs.txt"))
+        await lumen_transport._tg_call(message.reply_document, FSInputFile(temp_log_path, filename="logs.txt"))
     except Exception as exc:
         safe = _safe_provider_exception(exc)
         log.error("Error extracting or sending logs:", exc_info=(RuntimeError, safe, exc.__traceback__))
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "logs_send_error", error=exc))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "logs_send_error", error=exc))
     finally:
         if temp_log_path:
             try:
@@ -2356,12 +2357,12 @@ async def cmd_stats(message: Message) -> None:
     import bot
     is_owner = bot._is_owner(message.from_user.id if message.from_user else None)
     if not is_owner:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
         return
 
     if message.chat.type != ChatType.PRIVATE:
     # Do not expose model IDs in groups — the same check as in /logs.
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "stats_group_only"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_group_only"))
         return
 
     # Counters use Google dates (the reset in _reset_quota_if_new_day is checked before rendering: the background tick may not have run in time, while used accumulated across restarts).
@@ -2498,7 +2499,7 @@ async def cmd_stats(message: Message) -> None:
         if lt > gt:
             cut = cut[:lt]
         text = cut.rstrip() + "…"
-    await bot._tg_call(message.reply, text, parse_mode=ParseMode.HTML)
+    await lumen_transport._tg_call(message.reply, text, parse_mode=ParseMode.HTML)
 
 
 _SELFTEST_LAST_RUN_MONOTONIC = 0.0
@@ -2517,10 +2518,10 @@ once per minute. Successful probes are counted against quota."""
     import bot
     global _SELFTEST_LAST_RUN_MONOTONIC
     if not bot._is_owner(message.from_user.id if message.from_user else None):
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "selftest_group_only"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "selftest_group_only"))
         return
     now = time.monotonic()
     # Zero means "never", not a time: monotonic() in a fresh process also
@@ -2528,7 +2529,7 @@ once per minute. Successful probes are counted against quota."""
     if _SELFTEST_LAST_RUN_MONOTONIC > 0:
         wait = SELFTEST_COOLDOWN_SEC - (now - _SELFTEST_LAST_RUN_MONOTONIC)
         if wait > 0:
-            await bot._tg_call(message.reply, bot._t(message.chat.id, "selftest_cooldown", sec=int(wait) + 1))
+            await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "selftest_cooldown", sec=int(wait) + 1))
             return
     # Set the marker before probing: a repeated call during a long check must also wait.
     _SELFTEST_LAST_RUN_MONOTONIC = now
@@ -2564,7 +2565,7 @@ once per minute. Successful probes are counted against quota."""
            if lumen_read_page.proxy_origin() else "")
     )
     try:
-        session = await bot._get_http_session()
+        session = await lumen_transport._get_http_session()
         token = lumen_config.BOT_TOKEN or ""
         proxy_url = bot.TELEGRAM_API_BASE_URL + "/bot" + (token[:6] if token else "x") + "/getMe"
         proxy_headers = {"X-Lumen-Proxy-Secret": bot.LUMEN_PROXY_SECRET} if bot.LUMEN_PROXY_SECRET else None
@@ -2594,7 +2595,7 @@ once per minute. Successful probes are counted against quota."""
     text = bot._t(message.chat.id, "selftest_header") + "\n" + "\n".join(rows)
     if not want_gemini:
         text += "\n" + bot._t(message.chat.id, "selftest_gemini_skipped")
-    await bot._tg_call(message.reply, text)
+    await lumen_transport._tg_call(message.reply, text)
     log.info("[selftest] chat=%s gemini_arg=%s %s", message.chat.id, want_gemini, " ".join(summary))
 
 
@@ -2616,53 +2617,53 @@ async def cmd_ban(message: Message) -> None:
     """Owner-only lock (owner only, private chat only)."""
     import bot
     if not bot._is_owner(message.from_user.id if message.from_user else None):
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
         return
     target = _ban_target_id(message)
     if target is None:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_usage"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_usage"))
         return
     if bot._is_owner(target):
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_owner_refuse"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_owner_refuse"))
         return
     bot._ban_user(target)
-    await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_done", user_id=target))
+    await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_done", user_id=target))
     log.info("[ban] Owner banned user %s", target)
 
 async def cmd_unban(message: Message) -> None:
     """Release the owner lock (owner only, private chat only)."""
     import bot
     if not bot._is_owner(message.from_user.id if message.from_user else None):
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
         return
     target = _ban_target_id(message)
     if target is None:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_usage"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_usage"))
         return
     if bot._unban_user(target):
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "unban_done", user_id=target))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "unban_done", user_id=target))
         log.info("[ban] Owner unbanned user %s", target)
     else:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "unban_missing", user_id=target))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "unban_missing", user_id=target))
 
 async def cmd_banlist(message: Message) -> None:
     """List of blocked users (owner only, private chat only)."""
     import bot
     if not bot._is_owner(message.from_user.id if message.from_user else None):
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "stats_deny"))
         return
     if message.chat.type != ChatType.PRIVATE:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "ban_group_only"))
         return
     ids = bot._banned_list()
     if not ids:
-        await bot._tg_call(message.reply, bot._t(message.chat.id, "banlist_empty"))
+        await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "banlist_empty"))
         return
     text = bot._t(message.chat.id, "banlist_header") + "\n" + "\n".join(f"• {uid}" for uid in ids)
     # The list is maintained manually, but must not hit Telegram's limit: split by
@@ -2673,7 +2674,7 @@ async def cmd_banlist(message: Message) -> None:
         if nl > lumen_limits.TG_MAX_LEN // 2:
             cut = cut[:nl]
         text = cut.rstrip() + "…"
-    await bot._tg_call(message.reply, text)
+    await lumen_transport._tg_call(message.reply, text)
 
 
 _BUILD_VERSION_CACHED: str | None = None
@@ -2801,7 +2802,7 @@ async def _send_pick_question(message: Message, scenario: str, original_text: st
         [InlineKeyboardButton(text=option, callback_data=f"pick:{token}:{idx}")]
         for idx, option in enumerate(options)
     ])
-    await bot._tg_call(
+    await lumen_transport._tg_call(
         message.reply,
         question + bot._t(message.chat.id, "pick_suffix"),
         reply_markup=keyboard,
@@ -2879,7 +2880,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
             with contextlib.suppress(Exception):
                 await query.answer()
             with contextlib.suppress(Exception):
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     query.message.edit_text,
                     _rq + bot._t(rec.get("chat_id"), "pick_suffix"),
                     parse_mode=None, call_timeout=15.0,
@@ -2913,7 +2914,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
     from_user = query.from_user
 
     async def _pick_reply(text: str, **kwargs: Any) -> Any:
-        return await bot._tg_call(
+        return await lumen_transport._tg_call(
             bot.bot.send_message, chat_id=chat.id, text=text,
             reply_to_message_id=getattr(question_msg, "message_id", None),
             **kwargs,
@@ -2937,7 +2938,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
             return None
         with contextlib.suppress(Exception):
             # Remove the keyboard with empty markup, or the buttons will remain stuck (a repeated tap will still hit pop).
-            await bot._tg_call(
+            await lumen_transport._tg_call(
                 question_msg.edit_text,
                 f"{_q}\n\n{_lang_t(rec_lang, 'pick_choice', choice=choice)}",
                 parse_mode=None, call_timeout=15.0,

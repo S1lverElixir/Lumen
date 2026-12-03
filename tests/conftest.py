@@ -115,6 +115,7 @@ finally:
 bot.STOP_BUTTON_ENABLED = False
 from lumen import limits as lumen_limits
 from lumen import router_config as lumen_router_config
+from lumen import transport_calls as lumen_transport
 
 
 @pytest.fixture(autouse=True)
@@ -384,7 +385,7 @@ def _instant_typing_pace():
     lumen_typing_pace.py): several await bot._typing_sleep(...) calls between message
     edits make it look like live typing. Tests do not need real waits, which would
     noticeably slow the entire suite for no benefit: bot._typing_sleep exists as a
-    patch point (the same pattern as bot._get_http_session/bot._openrouter_stream_pieces
+    patch point (the same pattern as lumen_transport._get_http_session/bot._openrouter_stream_pieces
     and others elsewhere). Here it is unconditionally patched to a no-op for EVERY
     test, not just those that explicitly test streaming.
     """
@@ -425,7 +426,7 @@ def rate_guard_setup(monkeypatch):
         monkeypatch.setattr(bot, "is_guest_message", lambda message: False)
         monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
         monkeypatch.setattr(bot, "_safe_reply", AsyncMock())
-        monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+        monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
         monkeypatch.setattr(bot, "inline_draw", AsyncMock())
         monkeypatch.setattr(bot, "inline_tts", AsyncMock())
         return SimpleNamespace(

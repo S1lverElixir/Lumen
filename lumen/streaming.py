@@ -64,6 +64,8 @@ from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import routes as lumen_routes
+from lumen import router_config as lumen_router_config
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -172,7 +174,7 @@ async def _tick_waiting_dots(placeholder: Message, *, started: float | None = No
             # before the first letter, the indicator must remain alive (item 2).
             if _pace_take_edit_slot(getattr(chat, "id", None)):
                 with contextlib.suppress(Exception):
-                    await bot._tg_call(
+                    await lumen_transport._tg_call(
                         placeholder.edit_text, glyph + " " + _lang_t(lang, "progress_thinking", sec=elapsed),
                         parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                         **markup_kwargs,
@@ -359,14 +361,13 @@ async def _remember_turn(
 
 async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline: float | None = None, effort: str | None = None):
     """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured 05.11.2026: first token 0.24s at the chain head)."""
-    import bot
     if not lumen_config.MUNITO_API_KEY:
         raise lumen_routes.MunitoAPIError("MUNITO_API_KEY is not set")
     headers = {
         "Authorization": f"Bearer {lumen_config.MUNITO_API_KEY}",
         "Content-Type": "application/json",
     }
-    session = await bot._get_http_session()
+    session = await lumen_transport._get_http_session()
     from lumen.router_config import _munito_payload_extras
     async for piece in _sse_pieces(
         session, f"{lumen_config.MUNITO_BASE_URL}/chat/completions", headers,
@@ -521,7 +522,7 @@ async def _run_streaming_reply(
             parse_mode, payload = None, slice_md
         else:
             parse_mode, payload = ParseMode.HTML, html_out
-        edit_ok = await bot._tg_call(
+        edit_ok = await lumen_transport._tg_call(
             _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
             payload, parse_mode=parse_mode, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
         )
@@ -561,11 +562,11 @@ async def _run_streaming_reply(
             # The status bubble is already in the chat: reuse it, do not send a second one.
             placeholder = status.message
         else:
-            placeholder = await bot._tg_call(
+            placeholder = await lumen_transport._tg_call(
                 bot._answer_sender(message), _spinner_glyph(0) + " " + bot._t(message.chat.id, "progress_thinking", sec=0),
                 parse_mode=None, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
             )
-        if bot._tg_outcome_unknown(placeholder):
+        if lumen_transport._tg_outcome_unknown(placeholder):
             # Review I21 (26.11.2026): the bubble continues to live as a Message; it is edited
             # and delete it. With an unknown outcome this is AttributeError on the sentinel, so
             # here it collapses to None (as before R4-03): a repeated bubble
@@ -591,7 +592,7 @@ async def _run_streaming_reply(
                 return None
             private = getattr(message.chat, "type", None) == ChatType.PRIVATE
             markup = _stop_reply_keyboard(message.chat.id) if private else _stop_markup
-            return await bot._tg_call(
+            return await lumen_transport._tg_call(
                 bot._answer_sender(message), bot._t(message.chat.id, "stop_button"), parse_mode=None,
                 reply_markup=markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 retries=0, link_preview_options=NO_LINK_PREVIEW,
@@ -607,30 +608,30 @@ async def _run_streaming_reply(
             except asyncio.CancelledError:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     new_control = await send_task
-                if new_control is not None and not bot._tg_outcome_unknown(new_control):
+                if new_control is not None and not lumen_transport._tg_outcome_unknown(new_control):
                     old_control, _stop_control = _stop_control, new_control
                     if old_control is not None:
                         with contextlib.suppress(Exception):
-                            await bot._tg_call(old_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+                            await lumen_transport._tg_call(old_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
                 raise
-            if new_control is None or bot._tg_outcome_unknown(new_control):
+            if new_control is None or lumen_transport._tg_outcome_unknown(new_control):
                 return
             old_control, _stop_control = _stop_control, new_control
             if old_control is not None:
                 with contextlib.suppress(Exception):
-                    await bot._tg_call(old_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+                    await lumen_transport._tg_call(old_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
 
         send_task = asyncio.create_task(_send_stop_control())
         try:
             _stop_control = await asyncio.shield(send_task)
-            if bot._tg_outcome_unknown(_stop_control):
+            if lumen_transport._tg_outcome_unknown(_stop_control):
                 _stop_control = None
         except asyncio.CancelledError:
             # Cancellation must not lose the message_id already accepted by Telegram
             # of the control bubble: wait for the result, then finally deletes it.
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 _stop_control = await send_task
-                if bot._tg_outcome_unknown(_stop_control):
+                if lumen_transport._tg_outcome_unknown(_stop_control):
                     _stop_control = None
             raise
 
@@ -760,7 +761,7 @@ async def _run_streaming_reply(
                     with contextlib.suppress(Exception):
                         await aclose()
                 final_answer = _IDENTITY_LEAK_FALLBACK if leak_kind == "identity" else _INJECTED_PAYLOAD_ECHO_FALLBACK
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     final_answer, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                 )
@@ -802,12 +803,12 @@ async def _run_streaming_reply(
                 open_md = tail_chunks[-1][:FIRST_PAINT_MIN_CHARS] if tail_chunks else ""
                 open_html = _stream_reveal_html(open_md, lumen_limits.TG_MAX_LEN) if open_md else "…"
                 # bot.bot — an aiogram Bot instance (the name bot is taken by the module).
-                new_msg = await bot._tg_call(
+                new_msg = await lumen_transport._tg_call(
                     bot.bot.send_message, chat_id=message.chat.id, text=open_html,
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-                if bot._tg_outcome_unknown(new_msg):
+                if lumen_transport._tg_outcome_unknown(new_msg):
                     # Review I21 round 2 (26.11.2026): the continuation bubble is edited
                     # as Message; unknown outcome = "not created", then follow the None path.
                     new_msg = None
@@ -816,7 +817,7 @@ async def _run_streaming_reply(
                     note = bot._t(message.chat.id, "stream_note_send_fail")
                     with contextlib.suppress(Exception):
                         # The mark is more important than the chunk's tail (see _append_note_fit).
-                        await bot._tg_call(
+                        await lumen_transport._tg_call(
                             _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
                             _append_note_fit(chunk_text, note, lumen_limits.TG_MAX_LEN),
                             parse_mode=ParseMode.HTML, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
@@ -829,7 +830,7 @@ async def _run_streaming_reply(
                 if not edits_dead:
                     # Finalization requires an edit: the boundary was frozen, but the text
                     # must catch up with it immediately (force takes the slot).
-                    edit_ok = await bot._tg_call(
+                    edit_ok = await lumen_transport._tg_call(
                         _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
                         _final_chunk_html(chunk_text, idx),
                         parse_mode=ParseMode.HTML, call_timeout=15.0,
@@ -903,7 +904,7 @@ async def _run_streaming_reply(
             # the tail. Send the missing messages (audit 28.10.2026).
             while len(final_chunks) > len(sent_messages):
                 idx = len(sent_messages) - 1
-                edit_ok = await bot._tg_call(
+                edit_ok = await lumen_transport._tg_call(
                     _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
                     _final_chunk_html(final_chunks[idx], idx),
                     parse_mode=ParseMode.HTML, call_timeout=15.0,
@@ -920,13 +921,13 @@ async def _run_streaming_reply(
                 if edits_dead:
                     break
                 next_chunk = final_chunks[idx + 1]
-                new_msg = await bot._tg_call(
+                new_msg = await lumen_transport._tg_call(
                     bot.bot.send_message, chat_id=message.chat.id,
                     text=_md_to_html(next_chunk),
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-                if bot._tg_outcome_unknown(new_msg):
+                if lumen_transport._tg_outcome_unknown(new_msg):
                     # The continuation may already be delivered. Stop without the definite-failure
                     # fallback, which would send the complete answer a second time (review 27.11.2026).
                     delivery_unknown = True
@@ -1007,7 +1008,7 @@ async def _run_streaming_reply(
                     link_preview_options=NO_LINK_PREVIEW, **_markup_kwargs(sent_messages[-1]),
                 )
             else:
-                edited = await bot._tg_call(
+                edited = await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])), html_text,
                     parse_mode=ParseMode.HTML, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
@@ -1016,7 +1017,7 @@ async def _run_streaming_reply(
                     # One HTML retry after a pause: a one-off 429 must not cost
                     # markup to the entire response (prod 17.11.2026: ** remained raw).
                     await asyncio.sleep(0.7)
-                    edited = await bot._tg_call(
+                    edited = await lumen_transport._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])), html_text,
                         parse_mode=ParseMode.HTML, call_timeout=15.0,
                         link_preview_options=NO_LINK_PREVIEW,
@@ -1024,7 +1025,7 @@ async def _run_streaming_reply(
                 if edited is None:
                     # The last line of defense is plain text without markdown syntax.
                     from lumen.rich import _strip_markdown
-                    await bot._tg_call(
+                    await lumen_transport._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                         _strip_markdown(plain_text), parse_mode=None, call_timeout=15.0,
                         link_preview_options=NO_LINK_PREVIEW,
@@ -1064,7 +1065,7 @@ async def _run_streaming_reply(
                     stop_covered_len = _polished_prefix_len(raw_stopped, min(covered_len, len(raw_stopped)), source=stop_source)
                 tail_text = full_text[stop_covered_len:] if frozen or covered_len else full_text
                 note = bot._t(message.chat.id, "stream_note_stopped")
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
                     parse_mode=ParseMode.HTML, call_timeout=15.0,
@@ -1112,7 +1113,7 @@ async def _run_streaming_reply(
             log.warning('[identity-leak] Leak caught by the fallback guard (provider=%s, model=%s, accumulated_len=%d)', provider, model_id, len(full_text))
             full_text = _IDENTITY_LEAK_FALLBACK
             with contextlib.suppress(Exception):
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _IDENTITY_LEAK_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
@@ -1121,7 +1122,7 @@ async def _run_streaming_reply(
             log.warning('[injection-echo] Injected-instruction echo caught by the fallback guard (provider=%s, model=%s, accumulated_len=%d)', provider, model_id, len(full_text))
             full_text = _INJECTED_PAYLOAD_ECHO_FALLBACK
             with contextlib.suppress(Exception):
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
@@ -1138,7 +1139,7 @@ async def _run_streaming_reply(
                 # displayed).
                 tail_text = full_text[covered_len:] if frozen or covered_len else full_text
                 note = bot._t(message.chat.id, "stream_note_interrupted")
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
                     parse_mode=ParseMode.HTML, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
@@ -1210,23 +1211,23 @@ async def _run_streaming_reply(
         if (message is not None and getattr(message.chat, "type", None) == ChatType.PRIVATE
                 and bot.STOP_BUTTON_ENABLED):
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                remove = await bot._tg_call(
+                remove = await lumen_transport._tg_call(
                     bot._answer_sender(message), "\u200b", parse_mode=None,
                     reply_markup=ReplyKeyboardRemove(), call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     retries=1,
                 )
-                if remove is not None and not bot._tg_outcome_unknown(remove):
-                    await bot._tg_call(remove.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+                if remove is not None and not lumen_transport._tg_outcome_unknown(remove):
+                    await lumen_transport._tg_call(remove.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
         # The Control bubble is not reused: remove it on both success and early
         # fallback so the button does not remain next to the future answer.
         if _stop_control is not None:
             with contextlib.suppress(Exception):
-                await bot._tg_call(_stop_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+                await lumen_transport._tg_call(_stop_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
 
     # Empty full_text never reaches here — there is no "Empty response" branch.
     # The scrub has already been applied before the final edit (see above).
     final_answer = full_text
-    bot._record_model_outcome(provider, model_id,
+    lumen_router_config._record_model_outcome(provider, model_id,
                               bad=_detect_garbled_mix(full_text.strip()) and not _is_garbled_echo(full_text.strip(), user_text))
     final_answer = _history_safe_answer(final_answer)
     # Круг 32 (r32T1/r32T3): ветки identity-leak и send-fail записывают ход сами и только

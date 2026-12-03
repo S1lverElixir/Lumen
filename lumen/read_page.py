@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 from lumen import log_context as lumen_log_context
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -398,7 +399,7 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
         return None
     succeeded = False
     try:
-        session = await bot._get_http_session()
+        session = await lumen_transport._get_http_session()
         async with session.get(
             origin + "/read",
             params={"url": url},

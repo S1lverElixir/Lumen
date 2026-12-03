@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import bot
+from lumen import transport_calls as lumen_transport
 
 
 def _photo_message(mid=10):
@@ -45,7 +46,7 @@ def revert_env(monkeypatch):
             return _photo_message(500 + len(sent))
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(
         send_photo=AsyncMock(), edit_message_reply_markup=AsyncMock(),
     ))
@@ -91,14 +92,14 @@ def test_revert_state_survives_cancellation_during_keyboard_strip(revert_env, mo
     message, sent = revert_env
     state = _versions_state(3)
 
-    real_tg = bot._tg_call
+    real_tg = lumen_transport._tg_call
 
     async def cancelling_tg_call(method, *args, **kwargs):
         if "photo" in kwargs:
             return await real_tg(method, *args, **kwargs)
         raise _aio.CancelledError
 
-    monkeypatch.setattr(bot, "_tg_call", cancelling_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", cancelling_tg_call)
     try:
         asyncio.run(bot.revert_draw_version(message, state))
         raised = False
@@ -127,7 +128,7 @@ def test_revert_unknown_delivery_does_not_commit_state(revert_env, monkeypatch):
             return bot._TG_UNKNOWN
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
     assert state["draw_versions"] == before_v
     assert list(state.get("draw_redo") or []) == before_r
@@ -167,7 +168,7 @@ def test_failed_resend_keeps_the_version_lists(revert_env, monkeypatch):
         sent.append(kwargs)
         return None
 
-    monkeypatch.setattr(bot, "_tg_call", failing_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     state = _versions_state(3)
     before = [v["file_id"] for v in state["draw_versions"]]
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
@@ -197,7 +198,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
             sent.append(kwargs)
             return bot._TG_UNKNOWN
 
-        monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+        monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     else:
         import json
 
@@ -255,7 +256,7 @@ def test_generation_records_versions_and_caps_at_five(monkeypatch):
             return _photo_message(600 + len(bot.get_state(chat_id).get("draw_versions", [])))
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     incoming = SimpleNamespace(
         chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE),
         from_user=SimpleNamespace(id=uid), message_id=1, text="кот",
@@ -303,7 +304,7 @@ def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
             raise asyncio.CancelledError()  # cancellation while removing the old keyboard
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_refund_user_daily", lambda _uid, **kw: refunds.append(kw))
     monkeypatch.setattr(bot, "_save_media_to_history", lambda *a, **k: None)
     monkeypatch.setattr(bot, "mark_state_dirty", lambda cid: dirty.append(cid))
@@ -342,7 +343,7 @@ def test_reset_forgets_versions(monkeypatch):
     )
     monkeypatch.setattr(bot, "bot", SimpleNamespace(edit_message_reply_markup=AsyncMock()))
     monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     try:
         asyncio.run(bot.cmd_reset(incoming))
         assert "draw_versions" not in bot.chat_state[chat_id]
@@ -450,7 +451,7 @@ def test_failed_redo_send_keeps_the_lists(revert_env, monkeypatch):
 
     state = _versions_state(3)
     assert asyncio.run(bot.revert_draw_version(message, state)) is True
-    monkeypatch.setattr(bot, "_tg_call", failing_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     before_versions = [v["file_id"] for v in state["draw_versions"]]
     before_redo = [v["file_id"] for v in state["draw_redo"]]
     assert asyncio.run(bot.revert_draw_version(message, state, redo=True)) is False

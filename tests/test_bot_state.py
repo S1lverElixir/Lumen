@@ -29,6 +29,7 @@ from tests.bot_test_helpers import (
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport
 
 
 def test_split_text_chunks_short_text_returns_single_chunk():
@@ -2677,7 +2678,7 @@ def test_process_media_group_buffers_refused_when_chat_has_too_many_waiters(monk
     refused = AsyncMock()
     monkeypatch.setattr(bot, "acquire_chat_lock", acquired)
     monkeypatch.setattr(bot, "_answer_sender", lambda message: None)
-    monkeypatch.setattr(bot, "_tg_call", refused)
+    monkeypatch.setattr(lumen_transport, "_tg_call", refused)
     monkeypatch.setattr(bot, "_handle_message_core", AsyncMock())
     bot._mg_buffers["mgcap"] = [msg]
     bot._chat_lock_waiters[chat_id] = bot._MAX_CHAT_LOCK_WAITERS
@@ -3804,7 +3805,7 @@ def test_sticker_without_text_keeps_old_listening_behavior(rate_guard_setup, mon
         return SimpleNamespace()
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "message_mentions_bot", lambda message: True)
     asyncio.run(bot._handle_message_core(message))
     # The default chat language is English; compare it with the key verbatim.
@@ -4747,7 +4748,7 @@ def test_reject_rate_limited_message_does_not_create_chat_state(monkeypatch):
         replies.append(args[0] if args else None)
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     msg = SimpleNamespace(
         chat=SimpleNamespace(id=chat_id),
         from_user=SimpleNamespace(id=user_id),
@@ -5073,7 +5074,7 @@ def test_passive_group_message_does_not_consume_quota(rate_guard_setup, monkeypa
     asyncio.run(bot._handle_message_core(message))
     record.assert_awaited_once()
     assert lumen_limits.user_rate_limits == {}
-    bot._tg_call.assert_not_awaited()
+    lumen_transport._tg_call.assert_not_awaited()
 
 
 def test_group_wake_word_activates_like_a_mention(rate_guard_setup, monkeypatch):
@@ -6853,7 +6854,7 @@ def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
         await fn(*args, **kwargs)
         return object()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     with caplog.at_level(logging.INFO, logger="bot"):
         slow = _FakeIncomingMessage(999803)
         assert asyncio.run(core._reject_rate_limited_message(slow)) is True

@@ -12,6 +12,7 @@ from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
+from lumen import transport_calls as lumen_transport
 _sys.modules.setdefault("bot", _sys.modules[__name__])
 del _sys
 
@@ -2201,7 +2202,7 @@ async def _profile_pending_payloads() -> list[tuple[str, dict[str, str]]]:
         getter_name, attr = read
         read_kwargs = {"language_code": kwargs["language_code"]} if "language_code" in kwargs else {}
         try:
-            got = await _tg_call(method, **read_kwargs, call_timeout=10.0, retries=0)
+            got = await lumen_transport._tg_call(method, **read_kwargs, call_timeout=10.0, retries=0)
             current = getattr(got, attr, None)
         except Exception as exc:
             log.info("[webhook] %s read skipped (%s): %s", getter_name, kwargs.get("language_code", DEFAULT_LANG), type(exc).__name__)
@@ -2230,8 +2231,8 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             # retries=0: retrying on flood control only worsens the penalty.
             # R4-03 (audit 26.11.2026): an unknown result is not success — the profile write
             # is idempotent and will be rescheduled on the next startup; false-ok would suppress retries.
-            _profile_res = await _tg_call(getattr(bot, method_name), **kwargs, call_timeout=15.0, retries=0)
-            ok = _profile_res is not None and not _tg_outcome_unknown(_profile_res)
+            _profile_res = await lumen_transport._tg_call(getattr(bot, method_name), **kwargs, call_timeout=15.0, retries=0)
+            ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:
             # str(exc) здесь — единственный путь, где текст узла мог бы попасть в лог
             # в обход _tg_log_text: _tg_call не бросает, а возвращает None/_TG_UNKNOWN,

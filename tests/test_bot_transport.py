@@ -20,6 +20,7 @@ from tests.bot_test_helpers import (
     _run_proxy_middleware,
 )
 from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
 
 
 def test_circuit_breaker_starts_closed():
@@ -400,10 +401,10 @@ def test_tg_call_does_not_retry_send_after_timeout(monkeypatch):
         # R4-03 (audit 26.11.2026): a timeout must not look like definite non-delivery.
         # The falsy _TG_UNKNOWN sentinel stops draw/TTS refunds and TikTok duplicate sends
         # when Telegram may already have accepted the media.
-        res = asyncio.run(bot._tg_call(flaky_send, retries=1))
-        assert bot._tg_outcome_unknown(res) and not res
-        res = asyncio.run(bot._tg_call(slow_aiogram, retries=1))
-        assert bot._tg_outcome_unknown(res) and not res
+        res = asyncio.run(lumen_transport._tg_call(flaky_send, retries=1))
+        assert lumen_transport._tg_outcome_unknown(res) and not res
+        res = asyncio.run(lumen_transport._tg_call(slow_aiogram, retries=1))
+        assert lumen_transport._tg_outcome_unknown(res) and not res
     finally:
         _restore_breaker_state(saved)
     assert len(calls) == 1
@@ -425,7 +426,7 @@ def test_tg_call_cancellation_preserves_unknown_method_outcome():
 
         saved = _save_breaker_state()
         try:
-            task = asyncio.create_task(bot._tg_call(send_voice))
+            task = asyncio.create_task(lumen_transport._tg_call(send_voice))
             await started.wait()
             task.cancel()
             with pytest.raises(asyncio.CancelledError) as caught:
@@ -450,10 +451,10 @@ def test_tg_call_reset_after_send_is_unknown_without_retry():
 
     saved = _save_breaker_state()
     try:
-        res = asyncio.run(bot._tg_call(dropping_send, retries=2))
+        res = asyncio.run(lumen_transport._tg_call(dropping_send, retries=2))
     finally:
         _restore_breaker_state(saved)
-    assert bot._tg_outcome_unknown(res)
+    assert lumen_transport._tg_outcome_unknown(res)
     assert len(calls) == 1
 
 
@@ -479,8 +480,8 @@ def test_tg_call_post_response_decode_failure_is_unknown_without_retry(monkeypat
     monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
-    res = asyncio.run(bot._tg_call(garbage, retries=2))
-    assert bot._tg_outcome_unknown(res)
+    res = asyncio.run(lumen_transport._tg_call(garbage, retries=2))
+    assert lumen_transport._tg_outcome_unknown(res)
     assert len(calls) == 1
     assert slept == []
 
@@ -495,7 +496,7 @@ def test_tg_call_connect_failure_stays_definite_none():
 
     saved = _save_breaker_state()
     try:
-        assert asyncio.run(bot._tg_call(no_connect, retries=0)) is None
+        assert asyncio.run(lumen_transport._tg_call(no_connect, retries=0)) is None
     finally:
         _restore_breaker_state(saved)
 
@@ -562,7 +563,7 @@ def test_tg_call_waits_retry_after_before_retry(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
     saved = _save_breaker_state()
     try:
-        assert asyncio.run(bot._tg_call(flaky, retries=1)) == "ok"
+        assert asyncio.run(lumen_transport._tg_call(flaky, retries=1)) == "ok"
     finally:
         _restore_breaker_state(saved)
     assert len(calls) == 2
@@ -590,7 +591,7 @@ def test_tg_call_does_not_retry_client_errors(monkeypatch, exc_cls):
         bot._tg_proxy_breaker.note_failure()
         bot._tg_proxy_breaker.note_failure()
         assert bot._tg_proxy_breaker.consecutive_failures == 2
-        assert asyncio.run(bot._tg_call(always_bad, retries=2)) is None
+        assert asyncio.run(lumen_transport._tg_call(always_bad, retries=2)) is None
         assert bot._tg_proxy_breaker.consecutive_failures == 0
     finally:
         _restore_breaker_state(saved)
@@ -615,7 +616,7 @@ def test_tg_call_still_retries_transient_errors(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
     saved = _save_breaker_state()
     try:
-        assert asyncio.run(bot._tg_call(flaky, retries=1)) == "ok"
+        assert asyncio.run(lumen_transport._tg_call(flaky, retries=1)) == "ok"
     finally:
         _restore_breaker_state(saved)
     assert len(calls) == 2

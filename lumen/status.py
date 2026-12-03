@@ -13,6 +13,7 @@ from lumen.lang import t as _lang_t
 from lumen.rich import NO_LINK_PREVIEW
 from lumen.typing_pace import take_edit_slot
 from lumen import limits as lumen_limits
+from lumen import transport_calls as lumen_transport
 
 # Claude indicator: three dots in a triangle, rotating around the center.
 # Single glyphs instead of ASCII art do not spread apart on a proportional
@@ -51,7 +52,7 @@ sec < 1: a quick answer without reasoning gets no activity line
 async def _send_status_message(reply_to: Message, text: str) -> Message | None:
     """Send status so cancellation does not lose a message already accepted by Telegram."""
     import bot
-    send_task = asyncio.create_task(bot._tg_call(
+    send_task = asyncio.create_task(lumen_transport._tg_call(
         bot._answer_sender(reply_to), text, parse_mode=None,
         link_preview_options=NO_LINK_PREVIEW,
         call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
@@ -127,8 +128,7 @@ class StatusMessage:
         status = cls(message=reply_to, lang=lang)
         status._set_phrase(key, timed=timed, **kwargs)
         sent = await _send_status_message(reply_to, status._render(0))
-        import bot
-        if sent is None or bot._tg_outcome_unknown(sent):
+        if sent is None or lumen_transport._tg_outcome_unknown(sent):
             # Review I21 round 2 (26.11.2026): the same invariant as in start_action —
             # status.message must be a real Message; a sentinel would break the ticker,
             # and the stream would take it as a placeholder and get lost entirely.
@@ -157,13 +157,12 @@ class StatusMessage:
 
     async def set_phase(self, key: str, *, timed: bool = False, **kwargs: object) -> None:
         """Changes the current phrase and edits it immediately without waiting for the next tick. kwargs substitute into the stage line: Claude's live step names what the model is doing now, not just the kind of work (\"Searching the web for the ruble exchange rate\")."""
-        import bot
         self._set_phrase(key, timed=timed, **kwargs)
         # An immediate edit must count toward the shared chat budget (force).
         take_edit_slot(self._chat_id(), force=True)
         async with self._edit_lock:
             with contextlib.suppress(Exception):
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     self.message.edit_text, self._render(0), parse_mode=None, call_timeout=15.0,
                     **self._reply_markup_kwargs(),
                 )
@@ -175,8 +174,7 @@ class StatusMessage:
         status._literal = text
         status._literal_timed = True
         sent = await _send_status_message(reply_to, status._render(0))
-        import bot
-        if sent is None or bot._tg_outcome_unknown(sent):
+        if sent is None or lumen_transport._tg_outcome_unknown(sent):
             # Review I21 (26.11.2026): status.message must be a real Message —
             # the tick, and edits call edit_text directly. Unknown outcome = no status.
             return None
@@ -186,7 +184,6 @@ class StatusMessage:
 
     async def set_action(self, text: str, *, timed: bool = True) -> None:
         """Change the action phrase without stopping the animation."""
-        import bot
         self._literal = text
         self._literal_timed = timed
         take_edit_slot(self._chat_id(), force=True)
@@ -194,7 +191,7 @@ class StatusMessage:
         # restore the old phrase after this edit (F-070, pass #5).
         async with self._edit_lock:
             with contextlib.suppress(Exception):
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     self.message.edit_text, self._render(0), parse_mode=None, call_timeout=15.0,
                     **self._reply_markup_kwargs(),
                 )
@@ -336,7 +333,7 @@ class StatusMessage:
                 if take_edit_slot(self._chat_id()):
                     async with self._edit_lock:
                         with contextlib.suppress(Exception):
-                            await bot._tg_call(
+                            await lumen_transport._tg_call(
                                 self.message.edit_text, self._render(frame_idx),
                                 parse_mode=None, call_timeout=15.0,
                                 **self._reply_markup_kwargs(),
@@ -359,14 +356,13 @@ class StatusMessage:
 
     async def clear_reply_markup(self) -> None:
         """Removes the stop button from an abandoned bubble after a search fallback."""
-        import bot
         async with self._edit_lock:
             self.reply_markup = None
             self.message.reply_markup = None
             edit = getattr(self.message, "edit_reply_markup", None)
             if edit is not None:
                 with contextlib.suppress(Exception):
-                    await bot._tg_call(
+                    await lumen_transport._tg_call(
                         edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
                         call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     )

@@ -17,6 +17,7 @@ import pytest
 from tests.bot_test_helpers import _FakeCandidate, _FakeGeminiResponse
 from lumen import config as lumen_config
 from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport
 
 
 def _lines(caplog, needle):
@@ -52,7 +53,7 @@ def _groq_session(body, status):
 
 def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
     # Круг 22: тело ошибки Groq — текст узла; раньше в лог шёл его срез [:200].
-    monkeypatch.setattr(bot, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     with caplog.at_level(logging.WARNING, logger="bot"):
         assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
@@ -69,7 +70,7 @@ def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
     async def raising_session():
         raise RuntimeError("connect failed, headers: Bearer OTHERSECRET-55 USER-AUDIO-TEXT-44")
 
-    monkeypatch.setattr(bot, "_get_http_session", raising_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", raising_session)
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-groq-key-123")
     with caplog.at_level(logging.WARNING, logger="bot"):
         assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None

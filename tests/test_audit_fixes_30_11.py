@@ -22,6 +22,7 @@ import lumen.quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
+from lumen import transport_calls as lumen_transport
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -653,7 +654,7 @@ def _draw_case(monkeypatch, uid, chat_id, message_id, photo_bot, tg_call=None):
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, message_id)
     monkeypatch.setattr(bot, "bot", photo_bot)
     if tg_call is not None:
-        monkeypatch.setattr(bot, "_tg_call", tg_call)
+        monkeypatch.setattr(lumen_transport, "_tg_call", tg_call)
     return incoming, saved_day
 
 
@@ -818,11 +819,11 @@ def test_tg_call_timeouts_and_disconnects_trip_the_breaker(monkeypatch):
     async def timeout_send(**kwargs):
         raise asyncio.TimeoutError("silent proxy")
 
-    res = asyncio.run(bot._tg_call(timeout_send, retries=0))
-    assert bot._tg_outcome_unknown(res)
+    res = asyncio.run(lumen_transport._tg_call(timeout_send, retries=0))
+    assert lumen_transport._tg_outcome_unknown(res)
     assert breaker.consecutive_failures == 1
     assert not breaker.is_down(bot.time.monotonic())
-    asyncio.run(bot._tg_call(timeout_send, retries=0))
+    asyncio.run(lumen_transport._tg_call(timeout_send, retries=0))
     assert breaker.is_down(bot.time.monotonic()), "автомат не открылся по таймаутам"
     assert len(notified) == 1
 
@@ -832,8 +833,8 @@ def test_tg_call_timeouts_and_disconnects_trip_the_breaker(monkeypatch):
     async def reset_send(**kwargs):
         raise TelegramNetworkError(method=SimpleNamespace(), message="Connection reset by peer")
 
-    asyncio.run(bot._tg_call(reset_send, retries=0))
-    asyncio.run(bot._tg_call(reset_send, retries=0))
+    asyncio.run(lumen_transport._tg_call(reset_send, retries=0))
+    asyncio.run(lumen_transport._tg_call(reset_send, retries=0))
     assert breaker.is_down(bot.time.monotonic()), "автомат не открылся по разрывам"
 
 
@@ -985,8 +986,8 @@ def test_proxy_failure_handler_stays_total(monkeypatch):
         async def garbage_send(**_kwargs):
             raise ValueError("failed to decode proxy json")
 
-        res = asyncio.run(bot._tg_call(garbage_send, retries=0))
-        assert bot._tg_outcome_unknown(res), mode
+        res = asyncio.run(lumen_transport._tg_call(garbage_send, retries=0))
+        assert lumen_transport._tg_outcome_unknown(res), mode
         assert breaker.is_down(bot.time.monotonic()), f"пауза не выставлена при mode={mode}"
         assert len(notified) == (0 if mode == "notify" else 1), mode
 
@@ -999,7 +1000,7 @@ def test_proxy_failure_handler_keeps_cancellation(monkeypatch):
         raise ValueError("failed to decode proxy json")
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(bot._tg_call(garbage_send, retries=0))
+        asyncio.run(lumen_transport._tg_call(garbage_send, retries=0))
     assert breaker.is_down(bot.time.monotonic())
 
 
@@ -1414,7 +1415,7 @@ def _r8_revert_env(monkeypatch, cid=999520):
     async def fake_reply(message, text, **kwargs):
         replies.append(text)
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_safe_reply", fake_reply)
     monkeypatch.setattr(bot, "_save_media_to_history", lambda *a, **k: None)
     monkeypatch.setattr(bot, "mark_state_dirty", lambda cid_: None)
@@ -1481,7 +1482,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
         calls.append(kwargs)
         return None
 
-    monkeypatch.setattr(bot, "_tg_call", failing_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     state = fresh_state()
     replies.clear()
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
@@ -1492,7 +1493,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
         calls.append(kwargs)
         return bot._TG_UNKNOWN
 
-    monkeypatch.setattr(bot, "_tg_call", unknown_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     state = fresh_state()
     replies.clear()
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
@@ -1541,7 +1542,7 @@ def test_tg_call_connect_timeout_is_a_definite_failure(monkeypatch):
 
     # Сокет не открылся: запрос не ушёл, значит доставка не "возможна", а точно отсутствует.
     # unknown запрещал повтор и возврат квоты за неотправленный файл (review 30.11.2026, панель 4).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 1
     assert reasons == ["вызове (таймаут соединения)"]
 
@@ -1557,7 +1558,7 @@ def test_tg_call_read_timeout_stays_unknown(monkeypatch):
         exc.original = aiohttp.ServerTimeoutError()
         raise exc
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=0)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is bot._TG_UNKNOWN
     assert reasons == ["вызове (таймаут сессии aiogram)"]
 
 
@@ -1572,7 +1573,7 @@ def test_tg_call_torn_response_body_is_not_retried(monkeypatch):
         raise aiohttp.ClientPayloadError("Response payload is not completed: <TransferEncodingError: 400>")
 
     # Обрыв тела после отправки: повтор создал бы дубль медиа, а None вернул бы оплаченный слот.
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -1593,7 +1594,7 @@ def test_tg_call_status_inside_network_error_text_does_not_reset_the_breaker(mon
 
     # Статус из repr сетевого слоя считался клиентской ошибкой: счётчик прокси сбрасывался,
     # и узел, портящий тела, никогда не переключался (review 30.11.2026, панель 4).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert breaker.success == 0
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
@@ -1612,7 +1613,7 @@ def test_tg_call_counts_one_failure_per_disconnect(monkeypatch):
 
     # Ветка разрыва и финальный fallback звали обработчик на один вызов: порог 3 срабатывал
     # на двух сбоях, а /stats удваивал счётчик (review 30.11.2026, панель 4).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=0)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is bot._TG_UNKNOWN
     assert reasons == ["вызове (разрыв после отправки)"]
 
 
@@ -1627,7 +1628,7 @@ def test_tg_call_cancelled_inside_proxy_failure_keeps_the_unknown_marks(monkeypa
         raise asyncio.TimeoutError
 
     with pytest.raises(asyncio.CancelledError) as info:
-        asyncio.run(bot._tg_call(timing_out, chat_id=1, retries=0))
+        asyncio.run(lumen_transport._tg_call(timing_out, chat_id=1, retries=0))
     # Отмена внутри обработчика выходила немаркированной, и озвучка возвращала слот за кадр,
     # который мог уже уйти в чат (review 30.11.2026, панель 4).
     assert getattr(info.value, "_lumen_tg_unknown", False) is True
@@ -2091,7 +2092,7 @@ def test_relay_flattened_torn_response_is_still_an_unknown_outcome(monkeypatch):
         raise flat
 
     # Повтор создал бы дубль медиа, а None вернул бы оплаченный слот (круг 9).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
     assert breaker.success == 0
@@ -2111,13 +2112,13 @@ def test_relay_flattened_disconnect_timeout_and_connect_keep_their_kinds(monkeyp
     async def raise_disc(**kwargs):
         raise flat_disc
 
-    assert asyncio.run(bot._tg_call(raise_disc, chat_id=1, retries=1)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(raise_disc, chat_id=1, retries=1)) is bot._TG_UNKNOWN
     assert reasons[-1] == "вызове (разрыв после отправки)"
 
     async def raise_conn(**kwargs):
         raise flat_conn
 
-    assert asyncio.run(bot._tg_call(raise_conn, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(raise_conn, chat_id=1, retries=1)) is None
     assert reasons[-1] == "вызове (таймаут соединения)"
 
     calls = []
@@ -2128,7 +2129,7 @@ def test_relay_flattened_disconnect_timeout_and_connect_keep_their_kinds(monkeyp
 
     # Сокет не открылся: запрос не ушёл, повтор разрешён и исход точно отсутствует.
     # У этого двойка __str__ падает: классификация не имеет права бросать из except-блока.
-    assert asyncio.run(bot._tg_call(raise_cannot, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(raise_cannot, chat_id=1, retries=1)) is None
     assert len(calls) == 2
 
 
@@ -2274,7 +2275,7 @@ def test_relay_flattened_reset_by_peer_stays_an_unknown_outcome(monkeypatch):
         attempts.append(kwargs)
         raise flat
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (разрыв после отправки)"]
     assert breaker.success == 0
@@ -2299,7 +2300,7 @@ def test_relay_flattened_proxy_connect_failure_is_counted_and_definite(monkeypat
 
     # Сокет с прокси не открылся: запрос не ушёл — точно None с повтором, а не unknown,
     # и сбой узла засчитан один раз (круг 10).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 2
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -2462,7 +2463,7 @@ def test_upload_aborted_body_is_a_definite_non_delivery(monkeypatch):
 
     # Тело не ушло целиком: Telegram не мог принять мутацию, а «unknown» запрещал и повтор,
     # и возврат слота — платный рисунок пропадал без единой попытки (круг 11, панель transport).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     # Круг 12 (панель C): сбой узла засчитывается (иначе всегда-абортящий relay никогда не
     # ротируется), а повтор бесполезен — тело не ушло, ответ не пришёл бы быстрее.
     assert len(attempts) == 1
@@ -2495,7 +2496,7 @@ def test_real_aborted_upload_shape_is_a_counted_definite_failure(monkeypatch):
         )
         raise exc
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 1
     assert reasons == ["вызове (тело запроса не отправлено)"]
     # Разрыв ПОСЛЕ записи тела остаётся unknown: дубль медиа дороже потерянного слота.
@@ -2524,7 +2525,7 @@ def test_relay_redirect_is_an_unknown_outcome_and_never_retried(monkeypatch):
         attempts.append(kwargs)
         raise redirect
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (помеченный неизвестный исход)"]
     # Контракт между слоями: middleware обязан ставить ту же метку, иначе классификатор слеп.
@@ -2944,7 +2945,7 @@ def test_tg_call_relay_nested_decode_error_is_unknown(monkeypatch):
         exc.original = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
         raise exc
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -2959,7 +2960,7 @@ def test_tg_call_relay_nested_incomplete_read_is_unknown(monkeypatch):
         exc.original = asyncio.IncompleteReadError(b"", 10)
         raise exc
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -2974,7 +2975,7 @@ def test_tg_call_wrapper_text_still_wins_over_nested_incomplete_read(monkeypatch
 
     # Проверка вложенного типа идёт ДО подмены wrapper'а: прежняя форма не должна деградировать
     # в definite None (круг 14, критик E1).
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
 
@@ -2993,7 +2994,7 @@ def test_tg_call_localized_network_error_is_counted_as_unknown(monkeypatch):
         exc.original = aiohttp.ClientOSError(10054, "Удаленный хост принудительно разорвал связь")
         raise exc
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (сетевой сбой без текстовых признаков)"]
 
@@ -3053,7 +3054,7 @@ def test_tg_call_relay_http_error_status_still_retries_next_host(monkeypatch):
         raise exc
 
     # Релей отказал сам: до Telegram запрос не дошёл, поэтому повтор на следующем хосте разрешён.
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 2
 
 
@@ -3438,7 +3439,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
         )
         tg = Bot("123456:AUDIT", session=session)
         try:
-            return await bot._tg_call(
+            return await lumen_transport._tg_call(
                 tg.send_message, chat_id=1, text="x", retries=1, call_timeout=6.0,
             )
         finally:
@@ -3452,7 +3453,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
 def test_tg_call_node_replies_non_http_is_unknown_not_duplicate(monkeypatch):
     # Узел принял POST и ответил не-HTTP: definite None здесь = повтор-дубль и возврат слота.
     st, br, res = _r16_wire(monkeypatch, b"not-a-status-line\r\n\r\n", rst=False)
-    assert bot._tg_outcome_unknown(res) is True
+    assert lumen_transport._tg_outcome_unknown(res) is True
     assert st["posts"] == 1
     assert br.consecutive_failures == 1
 
@@ -3522,7 +3523,7 @@ def test_tg_call_survives_str_raising_base_exception(monkeypatch):
         calls.append(kwargs)
         raise BadStr()
 
-    assert asyncio.run(bot._tg_call(method, chat_id=1, retries=1)) is None
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(calls) == 2
 
 
@@ -3550,7 +3551,7 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
 
     with caplog.at_level(logging.WARNING, logger="bot"):
         res = asyncio.run(tc._tg_call(method, chat_id=1, retries=1))
-    assert bot._tg_outcome_unknown(res) is True
+    assert lumen_transport._tg_outcome_unknown(res) is True
     assert "[telegram] call failed" in caplog.text
     # Первopричину в лог не печатаем намеренно (в .original aiogram может держать токен):
     # строка обязана содержать хотя бы имя класса wrapper'а, по которому узел опознаётся.
@@ -3583,8 +3584,8 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
         err.original = aiohttp.ClientPayloadError("Invalid chunk length b'message is not modified'")
         raise err
 
-    res = asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
-    assert bot._tg_outcome_unknown(res) is True
+    res = asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+    assert lumen_transport._tg_outcome_unknown(res) is True
     assert br.consecutive_failures == 1
     assert len(seen) == 1
     assert "[telegram] call failed" in caplog.text
@@ -3621,10 +3622,10 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
         async def method(**kwargs):
             raise ClientDecodeError("Failed to decode", original=None, data=body)
 
-        return await bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
+        return await lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
 
     res = asyncio.run(one(b'{"error 403 Forbidden": true}'))
-    assert bot._tg_outcome_unknown(res) is True
+    assert lumen_transport._tg_outcome_unknown(res) is True
     assert br.consecutive_failures == 1
 
 
@@ -3641,7 +3642,7 @@ def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
     reply = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: "
              + str(len(page)).encode() + b"\r\n\r\n" + page)
     st, br, res = _r16_wire(monkeypatch, reply, rst=False)
-    assert bot._tg_outcome_unknown(res) is True
+    assert lumen_transport._tg_outcome_unknown(res) is True
     assert st["posts"] == 1
     assert br.consecutive_failures == 1
 
@@ -3655,7 +3656,7 @@ def test_tg_call_wire_deserialize_error_body_is_unknown_single_post(monkeypatch)
     reply = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
              + str(len(page)).encode() + b"\r\n\r\n" + page)
     st, br, res = _r16_wire(monkeypatch, reply, rst=False)
-    assert bot._tg_outcome_unknown(res) is True
+    assert lumen_transport._tg_outcome_unknown(res) is True
     assert st["posts"] == 1
     assert br.consecutive_failures == 1
 
@@ -3706,11 +3707,11 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
         async def method(**kwargs):
             raise ClientDecodeError("Failed to decode object", original=None, data=body)
 
-        return await bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
+        return await lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0)
 
     with caplog.at_level(logging.WARNING, logger="bot"):
         res = asyncio.run(one())
-    assert bot._tg_outcome_unknown(res) is True
+    assert lumen_transport._tg_outcome_unknown(res) is True
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "[telegram] call failed" in logged
     assert fragment not in logged
@@ -3818,7 +3819,7 @@ def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog
         )
 
     with caplog.at_level(logging.WARNING, logger="bot"):
-        asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+        asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "[telegram] call failed" in logged
     assert fake not in logged
@@ -3840,7 +3841,7 @@ def test_tg_call_network_error_keeps_its_own_message(monkeypatch, caplog):
         raise TelegramNetworkError(method="sendPhoto", message="Connection timeout to host relay")
 
     with caplog.at_level(logging.WARNING, logger="bot"):
-        asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+        asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "[telegram] call failed" in logged
     assert "TelegramNetworkError: HTTP Client says - Connection timeout to host relay" in logged
@@ -3863,8 +3864,8 @@ def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
         posts.append(kwargs)
         raise TelegramServerError(method="editMessageText", message="oops, message is not modified")
 
-    res = asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=1, call_timeout=5.0))
-    assert bot._tg_outcome_unknown(res) is False
+    res = asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=1, call_timeout=5.0))
+    assert lumen_transport._tg_outcome_unknown(res) is False
     assert br.consecutive_failures == 4
     assert len(posts) == 2
 
@@ -3882,7 +3883,7 @@ def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
     async def method(**kwargs):
         raise TelegramBadRequest(method="editMessageText", message="message is not modified")
 
-    res = asyncio.run(bot._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
+    res = asyncio.run(lumen_transport._tg_call(method, chat_id=1, text="x", retries=0, call_timeout=5.0))
     assert res is None
     assert br.consecutive_failures == 0
 
