@@ -35,7 +35,7 @@ from lumen_router_config import (
 )
 from lumen_search import _SearchRequested, search_marker_requested, strip_search_marker
 from lumen_security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
-from lumen_rich import NO_LINK_PREVIEW
+from lumen.lumen_rich import NO_LINK_PREVIEW
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
