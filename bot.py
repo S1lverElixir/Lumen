@@ -1445,7 +1445,7 @@ def _json_prune_defaults(val: Any) -> Any:
     return val
 
 # Transport calls live in lumen_transport_calls.py (P2).
-from lumen_transport_calls import (
+from lumen.lumen_transport_calls import (
     _get_telegram_session,
     _rotate_telegram_proxy,
     _get_http_session,

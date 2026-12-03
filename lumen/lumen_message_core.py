@@ -2316,7 +2316,7 @@ def _exc_for_log(exc: BaseException) -> str:
     гасит транспортный _tg_log_text — единственная точка репо, знающая, чей str() собран
     из байт сети (круг 23, панель W-B + критики Y1/Y2: своя копия списка классов расходилась
     бы с транспортом). Собственные RuntimeError остаются с текстом: их message пишем мы."""
-    import lumen_transport_calls as ltc
+    import lumen.lumen_transport_calls as ltc
 
     name = type(exc).__name__
     try:

@@ -2209,7 +2209,7 @@ def test_resolve_tiktok_short_refuses_non_public_start_url():
 def test_http_session_connector_uses_public_only_resolver():
     # The shared-session connector filters every resolution: protection covers all
     # external requests (TikTok, Pollinations, TTS, OpenRouter/Groq).
-    import lumen_transport_calls
+    from lumen import lumen_transport_calls as lumen_transport_calls
 
     async def _check():
         session = await lumen_transport_calls._get_http_session()

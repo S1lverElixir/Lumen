@@ -328,7 +328,7 @@ def test_get_http_session_reuses_cached_and_rebuilds_closed(monkeypatch):
     # Shared connection pool (TikTok slideshow, TTS, Whisper): the session is created once
     # and recreated only after close. A session per call would burn through container
     # sockets. Other tests replace _get_http_session entirely, so caching needs this test.
-    from lumen_transport_calls import _get_http_session
+    from lumen.lumen_transport_calls import _get_http_session
     monkeypatch.setattr(bot, "_http_session", None)
 
     async def _run():
@@ -355,7 +355,7 @@ def test_get_http_session_connector_ipv4_limit_and_public_resolver(monkeypatch):
     import aiohttp
     import socket
     from lumen.lumen_tiktok import _PublicOnlyResolver
-    import lumen_transport_calls
+    from lumen import lumen_transport_calls as lumen_transport_calls
     monkeypatch.setattr(bot, "_http_session", None)
     captured = {}
     real_connector = aiohttp.TCPConnector
