@@ -829,7 +829,7 @@ def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
     assert calls[0] == bot._DOTS_START_AFTER_SEC
     assert calls[1:] == [bot._DOTS_TICK_SEC] * 3
     assert len(placeholder.edits) == 3
-    import lumen_status
+    from lumen import lumen_status as lumen_status
     assert all(text[0] in lumen_status._TRIO_FRAMES and "Thinking" in text
                for text, _ in placeholder.edits)
     # The placeholder already shows frame 0 (triangle): the ticker must start at the second,
@@ -1129,7 +1129,7 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
     # Review I26: neither overflow nor a table at the boundary should get a header again —
     # otherwise Telegram rejects the entire final frame.
     from lumen.lumen_formatting import _md_to_html, _tg_len
-    from lumen_status import StatusMessage
+    from lumen.lumen_status import StatusMessage
 
     chat_id = 999319
     if kind == "table":
@@ -1168,7 +1168,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
     # Review I26 round 3: the markdown/HTML candidate fits, but the rich table with a header does not.
     from lumen.lumen_formatting import _tg_len
     from lumen.lumen_rich import _rich_html_with_limit
-    from lumen_status import StatusMessage
+    from lumen.lumen_status import StatusMessage
 
     chat_id = 777
     answer = "| x | y |\n| --- | --- |\n" + "\n".join("| x | y |" for _ in range(139))
