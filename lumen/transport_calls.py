@@ -34,6 +34,7 @@ from lumen.telegram_transport import (
     proxy_auth_middlewares,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -314,8 +315,8 @@ def _tg_log_text(exc: BaseException | None) -> str:
         detail = ""
     # Круг 25 (F7): у исключения без аргументов двоеточие повисало в конце строки лога.
     text = f"{name}: {detail}" if detail else name
-    if bot.BOT_TOKEN:
-        text = text.replace(bot.BOT_TOKEN, "<TOKEN>")
+    if lumen_config.BOT_TOKEN:
+        text = text.replace(lumen_config.BOT_TOKEN, "<TOKEN>")
     return text[:300]
 
 
@@ -637,7 +638,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
     import bot
     if bot._tg_proxy_breaker.is_down(bot.time.monotonic()):
         raise RuntimeError(f"Telegram API {method}: proxy is currently marked unavailable (see previous [telegram] warnings), skipping the network call.")
-    url = f"{bot.TELEGRAM_API_BASE_URL}/bot{bot.BOT_TOKEN}/{method}"
+    url = f"{bot.TELEGRAM_API_BASE_URL}/bot{lumen_config.BOT_TOKEN}/{method}"
     session = await bot._get_telegram_session()
     pruned = bot._json_prune_defaults(payload)
     timeout = aiohttp.ClientTimeout(total=request_timeout or lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
@@ -652,8 +653,8 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
             # Тот же hostile __str__/__repr__: краснение токена и RuntimeError-обёртка
             # важнее текста (круг 11).
             exc_str = type(exc).__name__
-        if bot.BOT_TOKEN:
-            exc_str = exc_str.replace(bot.BOT_TOKEN, "<TOKEN>")
+        if lumen_config.BOT_TOKEN:
+            exc_str = exc_str.replace(lumen_config.BOT_TOKEN, "<TOKEN>")
         if _tg_proxy_garbage(exc):
             # See _handle_proxy_failure: the breaker opens on the configured consecutive-failure
             # count (_TelegramProxyCircuitBreaker), not on the first failure.

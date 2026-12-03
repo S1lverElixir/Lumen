@@ -19,6 +19,7 @@ from aiogram.exceptions import (
 from tests.bot_test_helpers import (
     _run_proxy_middleware,
 )
+from lumen import config as lumen_config
 
 
 def test_circuit_breaker_starts_closed():
@@ -530,7 +531,7 @@ def test_handle_proxy_failure_does_not_reenter_on_failing_notify(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(bot, "_handle_proxy_failure", counting_handler)
     monkeypatch.setattr(bot, "_rotate_telegram_proxy", fake_rotate)
-    monkeypatch.setattr(bot, "OWNER_ID", 999001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 999001)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_message=always_garbage))
     saved = _save_breaker_state()
     breaker = bot._tg_proxy_breaker
@@ -697,7 +698,7 @@ def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
     import logging
     from aiohttp import web
 
-    frag = bot.BOT_TOKEN.replace(":", "%3A").replace("-", "%2D")
+    frag = lumen_config.BOT_TOKEN.replace(":", "%3A").replace("-", "%2D")
     node_body = {
         "ok": False,
         "error_code": 400,

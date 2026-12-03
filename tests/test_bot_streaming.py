@@ -21,6 +21,7 @@ from tests.bot_test_helpers import (
     _FakeSessionForSSE,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -350,9 +351,9 @@ def test_munito_stream_pieces_parses_sse_chunks():
         return fake_session
 
     original_get_session = bot._get_http_session
-    original_key = bot.MUNITO_API_KEY
+    original_key = lumen_config.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-" + "key"
+    lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
             pieces = []
@@ -363,7 +364,7 @@ def test_munito_stream_pieces_parses_sse_chunks():
         assert pieces == ["Привет", ", мир"]
     finally:
         bot._get_http_session = original_get_session
-        bot.MUNITO_API_KEY = original_key
+        lumen_config.MUNITO_API_KEY = original_key
 
 
 def test_munito_stream_pieces_raises_on_http_error_status():
@@ -374,9 +375,9 @@ def test_munito_stream_pieces_raises_on_http_error_status():
         return fake_session
 
     original_get_session = bot._get_http_session
-    original_key = bot.MUNITO_API_KEY
+    original_key = lumen_config.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-" + "key"
+    lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
             async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
@@ -385,7 +386,7 @@ def test_munito_stream_pieces_raises_on_http_error_status():
             asyncio.run(collect())
     finally:
         bot._get_http_session = original_get_session
-        bot.MUNITO_API_KEY = original_key
+        lumen_config.MUNITO_API_KEY = original_key
 
 
 def test_munito_stream_pieces_caps_http_error_body_read():
@@ -417,9 +418,9 @@ def test_munito_stream_pieces_caps_http_error_body_read():
         return _Session()
 
     original_get_session = bot._get_http_session
-    original_key = bot.MUNITO_API_KEY
+    original_key = lumen_config.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-" + "key"
+    lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
             async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
@@ -430,7 +431,7 @@ def test_munito_stream_pieces_caps_http_error_body_read():
         assert len(str(exc.value)) < 400
     finally:
         bot._get_http_session = original_get_session
-        bot.MUNITO_API_KEY = original_key
+        lumen_config.MUNITO_API_KEY = original_key
 
 
 def test_munito_stream_pieces_raises_on_midstream_error_chunk():
@@ -453,9 +454,9 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
         return fake_session
 
     original_get_session = bot._get_http_session
-    original_key = bot.MUNITO_API_KEY
+    original_key = lumen_config.MUNITO_API_KEY
     bot._get_http_session = fake_get_http_session
-    bot.MUNITO_API_KEY = "fake-" + "key"
+    lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         collected = []
 
@@ -470,7 +471,7 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
         assert exc_info.value.status_code == 502
     finally:
         bot._get_http_session = original_get_session
-        bot.MUNITO_API_KEY = original_key
+        lumen_config.MUNITO_API_KEY = original_key
 
 
 def test_munito_stream_pieces_without_key_fails_fast(monkeypatch):
@@ -479,7 +480,7 @@ def test_munito_stream_pieces_without_key_fails_fast(monkeypatch):
     async def must_not_be_called():
         raise AssertionError("no session without an API key")
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     monkeypatch.setattr(bot, "_get_http_session", must_not_be_called)
 
     async def collect():
@@ -510,7 +511,7 @@ def test_munito_stream_pieces_sends_reasoning_effort(monkeypatch):
     async def collect(gen):
         return [piece async for piece in gen]
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_get_http_session", _fake_session)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
     assert asyncio.run(collect(bot._munito_stream_pieces("m", [{"role": "user", "content": "hi"}]))) == ["ok"]

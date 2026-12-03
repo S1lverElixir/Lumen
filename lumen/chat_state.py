@@ -90,6 +90,7 @@ from lumen.quotas import (
     save_global_quota,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 __all__ = [
     "GLOBAL_QUOTA",
@@ -2227,8 +2228,7 @@ def _evict_orphan_chat_locks() -> int:
 
 def _is_owner(user_id: int | None) -> bool:
     """Owner via OWNER_ID; never show model names to anyone (see the author router)."""
-    import bot
-    return bot.OWNER_ID is not None and user_id is not None and user_id == bot.OWNER_ID
+    return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
 
 # ── Owner moderation lock (/ban): the same persistent file/key as quota. ──
 BANNED_KEY = "banned_users"
@@ -2282,10 +2282,10 @@ def _banned_list() -> list[int]:
 async def _notify_owner(text: str) -> None:
     """Direct message to the owner about rare important events; throttled by the caller and never raises."""
     import bot
-    if bot.OWNER_ID is None or bot.bot is None:
+    if lumen_config.OWNER_ID is None or bot.bot is None:
         return
     with contextlib.suppress(Exception):
-        await bot._tg_call(bot.bot.send_message, chat_id=bot.OWNER_ID, text=text, call_timeout=10.0)
+        await bot._tg_call(bot.bot.send_message, chat_id=lumen_config.OWNER_ID, text=text, call_timeout=10.0)
 
 async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | None) -> bool:
     """Shared chat settings: DMs always, owner everywhere, groups only creator/admin."""

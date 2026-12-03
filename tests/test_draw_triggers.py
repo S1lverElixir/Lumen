@@ -21,6 +21,7 @@ from lumen.message_parse import (
     _match_draw_intent,
     _match_trigger_with_fillers,
 )
+from lumen import config as lumen_config
 
 DRAW_INTENTS = [
     # A wrapper before the verb does not change the meaning of the request.
@@ -280,7 +281,7 @@ def _ctx_env(monkeypatch, rate_guard_setup, text, answer):
         {"role": "user", "sender": "SilverElixir", "content": "кот рыжий сидит на луне"},
         {"role": "assistant", "content": "интересный образ"},
     ]}
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
     message._ctx_calls = calls

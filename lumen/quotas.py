@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from lumen.state_storage import _has_finite_json_numbers, _is_json_integer
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -107,7 +108,7 @@ async def _maybe_alert_gemini_exhausted() -> None:
     if now - _last_gemini_exhausted_alert_monotonic < bot.GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC:
         return
     _last_gemini_exhausted_alert_monotonic = now
-    await bot._notify_owner(bot._t(bot.OWNER_ID, "owner_quota_notice"))
+    await bot._notify_owner(bot._t(lumen_config.OWNER_ID, "owner_quota_notice"))
 
 # -1e9, not 0: on a fresh runner monotonic() < 60, and the first daily reset
 # was skipped, and yesterday's used/exhausted survived until the next minute (review 17.11.2026).

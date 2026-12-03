@@ -15,6 +15,7 @@ from lumen.media import (
     _mime_suffix,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -45,7 +46,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
                 # An up-front large size: no download, with an honest refusal above.
                 raise _MediaTooLargeError(declared_size, lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
             session = await bot._get_telegram_session()
-            url = f"{bot.TELEGRAM_API_BASE_URL}/file/bot{bot.BOT_TOKEN}/{file_path}"
+            url = f"{bot.TELEGRAM_API_BASE_URL}/file/bot{lumen_config.BOT_TOKEN}/{file_path}"
             async with bot._media_download_slot():
                 async with session.get(url, timeout=timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT) as resp:
                     resp.raise_for_status()
@@ -76,12 +77,11 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
 async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     """Telegram response body with a cap: Content-Length lies or is absent —
     perform the same check while streaming (see the TikWM download cap)."""
-    import bot
     # Identify which file did not fit; otherwise, for an album of 10 files there is
     # no way to explain the refusal
     # localize. A Telegram link contains the token in its path, so only with
     # the replaced token (the same trick as in the error texts above).
-    safe_url = url.replace(bot.BOT_TOKEN, "<TOKEN>") if bot.BOT_TOKEN else url
+    safe_url = url.replace(lumen_config.BOT_TOKEN, "<TOKEN>") if lumen_config.BOT_TOKEN else url
     content_length = resp.headers.get("Content-Length")
     if content_length is not None:
         try:

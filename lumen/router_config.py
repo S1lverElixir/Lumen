@@ -12,6 +12,7 @@ import re
 import time
 from datetime import date
 from typing import Any
+from lumen import config as lumen_config
 
 # Логгер bot, а не __name__: предупреждения ловят те же тесты и фильтры логов.
 log = logging.getLogger("bot")
@@ -297,8 +298,7 @@ _MUNITO_DISABLED = (os.getenv("MUNITO_ENABLED", "") or "").strip().lower() in ("
 def _munito_active() -> bool:
     """Ключ плюс невыключенный флаг: без ключа путь в Munito бессмысленен и маршруту не виден."""
     try:
-        import bot
-        return bool(not _MUNITO_DISABLED and bot.MUNITO_API_KEY)
+        return bool(not _MUNITO_DISABLED and lumen_config.MUNITO_API_KEY)
     except Exception:
         return False
 
