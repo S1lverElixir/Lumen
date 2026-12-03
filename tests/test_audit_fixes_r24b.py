@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import aiohttp
 import bot
-import lumen_media_flow
+from lumen import lumen_media_flow as lumen_media_flow
 import lumen_transport_calls as ltc
 import pytest
 import yarl

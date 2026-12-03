@@ -1472,7 +1472,7 @@ from lumen_rich import (
     _delete_message_quietly,
     _edit_message_quietly,
 )
-from lumen_media_flow import (
+from lumen.lumen_media_flow import (
     _MediaTooLargeError,
     _download_telegram_file_bytes,
     _save_media_to_history,
