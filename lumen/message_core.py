@@ -89,6 +89,7 @@ from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
 from lumen import limits as lumen_limits
 from lumen import log_context as lumen_log_context
+from lumen import errors as lumen_errors
 
 log = logging.getLogger("bot")
 
@@ -1542,7 +1543,7 @@ async def _handle_message_core(
         # The network/proxy did not return the file: the exception escaped the handler,
         # the user was left without an answer (audit 27.10.2026).
         log.warning("[media] Attachment download failed, replying with a fallback: %s", _exc_for_log(exc))
-        await bot._safe_reply(message, bot._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+        await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
         return
 
     if media_too_big_mb and media_tuple is None:
@@ -1598,7 +1599,7 @@ async def _handle_message_core(
               if media_too_big_mb:
                    await bot._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
               else:
-                   await bot._safe_reply(message, bot._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+                   await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
               return
          if mentioned:
               await bot._tg_call(message.reply, bot._t(message.chat.id, "status_listening"))
@@ -1682,14 +1683,14 @@ async def _handle_message_core(
                 bot._record_stats_event("daily_limit_denials")
                 await bot._safe_reply(
                     message,
-                    bot._model_error_text("fallback", bot._chat_lang(message.chat.id)),
+                    lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
                 )
             else:
                 await _refuse_daily_total(message, uid, bot._user_daily_peek(uid), force=True)
             return
         if not _bind_user_daily_reservation(uid, daily_reservation):
             _release_user_daily_reservation(uid, daily_reservation)
-            await bot._safe_reply(message, bot._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+            await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
             return
         # Direct or nested core calls do not pass through handle_message's reset.
         answer_count_token = bot._ANSWER_COUNTED.set(False)
@@ -2063,7 +2064,7 @@ async def _handle_message_core(
                 web_search_failed = True
             if not ans.strip() and not reply_already_sent:
                 # The second text pass yielded nothing: no empty message is sent to the chat.
-                ans = bot._model_error_text("fallback", bot._chat_lang(message.chat.id))
+                ans = lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id))
         if needs_freshness and not search_requested and not snippets_injected and not answered_grounded and not reply_already_sent and not no_search_note:
             # Search before routing found nothing, and the model answered without live
             # search: try again and one retry with snippets; if that fails —
@@ -2228,7 +2229,7 @@ async def _handle_message_core(
             error=_err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )
-        if isinstance(exc, (bot.GeminiAllModelsExhaustedError, bot.RouteBudgetExceededError, bot.UserFacingInputError)):
+        if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, bot.RouteBudgetExceededError, bot.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
             log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
@@ -2244,7 +2245,7 @@ async def _handle_message_core(
             except BaseException:
                 log.warning("Chat AI processing failed: %s", type(exc).__name__)
         head_model = route[0][1] if route else bot.DEFAULT_GEMINI_MODEL
-        if isinstance(exc, bot.GeminiAllModelsExhaustedError):
+        if isinstance(exc, lumen_errors.GeminiAllModelsExhaustedError):
             await bot._maybe_alert_gemini_exhausted()
         if status is not None:
             # The status bubble must not remain hanging with "Thinking..." after an error.

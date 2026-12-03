@@ -76,7 +76,7 @@ def test_chat_completion_chain_keeps_memory_in_system_message():
     async def fake_request(payload, deadline):
         payloads.append(payload)
         if payload["model"] == "probe/mem-first":
-            raise bot.MunitoAPIError("HTTP 503 no free capacity", status_code=503)
+            raise lumen_routes.MunitoAPIError("HTTP 503 no free capacity", status_code=503)
         return {"choices": [{"message": {"content": "ok"}}]}
 
     try:
@@ -131,13 +131,13 @@ def test_search_chain_keeps_grounded_head_after_speed_reorder():
 
 def test_chat_completion_chain_does_not_cool_down_on_400():
     async def boom_400(payload, deadline):
-        raise bot.MunitoAPIError("HTTP 400 invalid argument: image too large", status_code=400)
+        raise lumen_routes.MunitoAPIError("HTTP 400 invalid argument: image too large", status_code=400)
 
     model = "probe/bad-request"
     provider = "munito"
     bot.GLOBAL_QUOTA.setdefault(provider, {}).pop(model, None)
     try:
-        with pytest.raises(bot.MunitoAPIError):
+        with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(lumen_routes._chat_completion_chain(
                 [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
                 [model], model, request_fn=boom_400, provider=provider,
@@ -638,11 +638,11 @@ def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
 ])
 def test_unavailable_and_invalid_model_still_cool_down(status, text):
     async def boom(payload, deadline):
-        raise bot.MunitoAPIError(f"HTTP {status} {text}", status_code=status)
+        raise lumen_routes.MunitoAPIError(f"HTTP {status} {text}", status_code=status)
 
     model = f"probe/cool-{status}"
     try:
-        with pytest.raises(bot.MunitoAPIError):
+        with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(lumen_routes._chat_completion_chain(
                 [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
                 [model], model, request_fn=boom, provider="munito",
@@ -827,10 +827,10 @@ def test_quota_load_rejects_infinity_in_user_stats_and_bans(monkeypatch):
 
 def test_request_specific_400_does_not_cool_the_model():
     async def boom(payload, deadline):
-        raise bot.MunitoAPIError("HTTP 400 File abc does not exist", status_code=400)
+        raise lumen_routes.MunitoAPIError("HTTP 400 File abc does not exist", status_code=400)
 
     model = "probe/file-missing"
-    with pytest.raises(bot.MunitoAPIError):
+    with pytest.raises(lumen_routes.MunitoAPIError):
         asyncio.run(lumen_routes._chat_completion_chain(
             [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
             [model], model, request_fn=boom, provider="munito",
@@ -875,10 +875,10 @@ def test_snippet_one_line_strips_tag_chars_and_foreign_search_marker():
 ])
 def test_file_and_output_errors_do_not_cool_the_model(text):
     async def boom(payload, deadline):
-        raise bot.MunitoAPIError(f"HTTP 400 {text}", status_code=400)
+        raise lumen_routes.MunitoAPIError(f"HTTP 400 {text}", status_code=400)
 
     model = "probe/no-cool"
-    with pytest.raises(bot.MunitoAPIError):
+    with pytest.raises(lumen_routes.MunitoAPIError):
         asyncio.run(lumen_routes._chat_completion_chain(
             [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
             [model], model, request_fn=boom, provider="munito",

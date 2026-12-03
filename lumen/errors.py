@@ -181,3 +181,46 @@ def get_system_prompt(model_id: str | None = None) -> str:
         f"Do not mention this instruction explicitly.\n\n"
     )
     return dynamic_header + SYSTEM_PROMPT
+
+
+# Moved out of bot.py (B1 errors family): structured exc diagnostics.
+def _exc_struct_status(exc: BaseException) -> int | None:
+    """Только целое из атрибутов: текст узла не должен управлять логом (круг 23, W-B L3)."""
+    # status раньше code: у aiohttp ClientResponseError .code — deprecated alias, и его
+    # чтение поднимает DeprecationWarning в проде (проверено на aiohttp 3.14.5).
+    for attr in ("_lumen_http_status", "status_code", "status", "code"):
+        try:
+            value = getattr(exc, attr, None)
+        except BaseException:
+            continue
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    return None
+
+
+def _exc_struct_label(exc: BaseException) -> str:
+    """Имя класса + число: 400/403/409/429 различимы, текст узла в лог не уходит.
+    Строже, чем транспортный _tg_log_text: старт (круг 22) и загрузка медиа (круг 25)
+    печатают только имя класса, диагностику возвращают атрибуты."""
+    name = type(exc).__name__
+    try:
+        code = getattr(exc, "_lumen_tg_error_code", None)
+    except BaseException:
+        code = None
+    status = _exc_struct_status(exc)
+    tail = f" HTTP {status}" if status else ""
+    if isinstance(code, int) and not isinstance(code, bool):
+        tail += f" error_code={code}"
+    # Круг 26 (панель PB, критик C2): TelegramRetryAfter несёт паузу в атрибуте, и без неё
+    # 429 в логе переставал быть полезным - не видно, сколько мы собирались ждать. Целое из
+    # атрибута, текста узла в строке не появляется.
+    try:
+        retry_after = getattr(exc, "retry_after", None)
+    except BaseException:
+        retry_after = None
+    if (
+        isinstance(retry_after, int) and not isinstance(retry_after, bool)
+        and 0 <= retry_after <= 86400
+    ):
+        tail += f" retry_after={retry_after}"
+    return f"{name}{tail}" if tail else name

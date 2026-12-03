@@ -38,6 +38,7 @@ from lumen.security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
 from lumen.rich import NO_LINK_PREVIEW
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
@@ -1197,7 +1198,7 @@ async def _run_route(
             # который написал провайдер, и такое число уезжало в лог как факт. Здесь только
             # структурные поля, и getattr не должен уронить обработку фолбэка.
             try:
-                _exc_status = bot._exc_struct_status(exc)
+                _exc_status = lumen_errors._exc_struct_status(exc)
             except BaseException:
                 _exc_status = None
             log.warning('[router] Provider %s failed completely (%s%s), trying the next one on the route, if any.', provider, exc.__class__.__name__, f" HTTP {_exc_status}" if _exc_status else "")

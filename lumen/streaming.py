@@ -62,6 +62,8 @@ from lumen.status import _spinner_glyph
 from lumen.rich import NO_LINK_PREVIEW, _rich_html_with_limit
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
+from lumen import routes as lumen_routes
 
 log = logging.getLogger("bot")
 
@@ -359,7 +361,7 @@ async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline
     """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured 05.11.2026: first token 0.24s at the chain head)."""
     import bot
     if not lumen_config.MUNITO_API_KEY:
-        raise bot.MunitoAPIError("MUNITO_API_KEY is not set")
+        raise lumen_routes.MunitoAPIError("MUNITO_API_KEY is not set")
     headers = {
         "Authorization": f"Bearer {lumen_config.MUNITO_API_KEY}",
         "Content-Type": "application/json",
@@ -369,7 +371,7 @@ async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline
     async for piece in _sse_pieces(
         session, f"{lumen_config.MUNITO_BASE_URL}/chat/completions", headers,
         {"model": model_id, "messages": messages, "stream": True, **_munito_payload_extras(effort, model_id)},
-        err_cls=bot.MunitoAPIError, provider_label="Munito", deadline=deadline,
+        err_cls=lumen_routes.MunitoAPIError, provider_label="Munito", deadline=deadline,
     ):
         yield piece
 
@@ -1082,8 +1084,8 @@ async def _run_streaming_reply(
             # until morning, a one-minute spike — a short cooldown (otherwise one 429
             # locked the model until midnight — hostile review 27.09.2026).
             try:
-                _txt = bot._error_text(exc).strip() or exc.__class__.__name__
-                if bot._classify_model_error(bot._error_status(exc, _txt), _txt) == "rate_limit":
+                _txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
+                if bot._classify_model_error(lumen_errors._error_status(exc, _txt), _txt) == "rate_limit":
                     # Only Gemini recognizes a daily quota: Munito has windowed limits
                     # (200 requests in 30 seconds); there is no reason to keep it at 429 until morning.
                     _daily = provider == "gemini" and bot._is_gemini_daily_quota(_txt)

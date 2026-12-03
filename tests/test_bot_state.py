@@ -27,6 +27,8 @@ from tests.bot_test_helpers import (
     _run_core_capturing_prompt,
 )
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
+from lumen import routes as lumen_routes
 
 
 def test_split_text_chunks_short_text_returns_single_chunk():
@@ -3627,7 +3629,7 @@ def test_attachment_download_failure_replies_with_fallback(rate_guard_setup, mon
     asyncio.run(bot._handle_message_core(message))
     bot._safe_reply.assert_awaited_once()
     reply_text = bot._safe_reply.await_args[0][1]
-    assert reply_text == bot._model_error_text("fallback", bot._chat_lang(message.chat.id))
+    assert reply_text == lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id))
 
 
 def test_oversized_attachment_with_caption_refuses_instead_of_answering(rate_guard_setup, monkeypatch):
@@ -4128,7 +4130,7 @@ def test_trim_history_summarizes_old_keeps_recent(monkeypatch):
 def test_trim_history_falls_back_to_pending_on_failure(monkeypatch):
     # If the summarizer fails, the memory window stays intact; old entries await another summary.
     async def failing_request(*args, **kwargs):
-        raise bot.MunitoAPIError("overloaded", status_code=503)
+        raise lumen_routes.MunitoAPIError("overloaded", status_code=503)
 
     monkeypatch.setattr(bot, "_munito_request", failing_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
@@ -4831,7 +4833,7 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
     incoming.from_user = SimpleNamespace(id=chat_id, username="tester", language_code="ru")
 
     async def failing_run_route(*args, **kwargs):
-        raise bot.GeminiAllModelsExhaustedError(["CANARY"])
+        raise lumen_errors.GeminiAllModelsExhaustedError(["CANARY"])
 
     original_run_route = bot._run_route
     original_owner = lumen_config.OWNER_ID

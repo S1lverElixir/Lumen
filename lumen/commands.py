@@ -56,6 +56,7 @@ from lumen.tts import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
 
 log = logging.getLogger("bot")
 
@@ -142,17 +143,16 @@ def _is_network_error(exc: Exception) -> bool:
 
 
 def _is_rate_limit_outcome(exc: Exception, txt: str) -> bool:
-    import bot
     seen: set[int] = set()
     current: BaseException | None = exc
     found = False
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        current_txt = bot._error_text(current).strip() or current.__class__.__name__
+        current_txt = lumen_errors._error_text(current).strip() or current.__class__.__name__
         status = _provider_error_status(current, current_txt)
         if status is not None and status != 429:
             return False
-        if status == 429 or isinstance(current, (bot.GeminiAllModelsExhaustedError, ImageRateLimitedError)):
+        if status == 429 or isinstance(current, (lumen_errors.GeminiAllModelsExhaustedError, ImageRateLimitedError)):
             found = True
         else:
             low = current_txt.lower()
@@ -205,14 +205,13 @@ def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
 
 
 def _expected_provider_outcome(exc: Exception, txt: str) -> bool:
-    import bot
     # A wrapper is expected only when every exception in its explicit chain is
     # expected; otherwise a real bug can hide behind a friendly outer message.
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        current_txt = bot._error_text(current).strip() or current.__class__.__name__
+        current_txt = lumen_errors._error_text(current).strip() or current.__class__.__name__
         if not _expected_single_provider_outcome(current, current_txt):
             return False
         if current.__cause__ is not None:
@@ -227,7 +226,6 @@ def _expected_provider_outcome(exc: Exception, txt: str) -> bool:
 def _is_expected_provider_timeout(exc: Exception) -> bool:
     if not isinstance(exc, asyncio.TimeoutError):
         return False
-    import bot
     cause = exc.__cause__
     if cause is None and not exc.__suppress_context__:
         cause = exc.__context__
@@ -238,7 +236,7 @@ def _is_expected_provider_timeout(exc: Exception) -> bool:
         if next_cause is None and not cause.__suppress_context__:
             next_cause = cause.__context__
         cause = next_cause
-    return cause is None or _expected_provider_outcome(cause, bot._error_text(cause))
+    return cause is None or _expected_provider_outcome(cause, lumen_errors._error_text(cause))
 
 
 # One semaphore per event loop, as with bot._media_semaphore. Tests run many short
@@ -870,7 +868,7 @@ async def inline_draw(
             bot._record_stats_event("daily_limit_denials")
             await bot._safe_reply(
                 message,
-                bot._model_error_text("fallback", bot._chat_lang(cid)),
+                lumen_errors._model_error_text("fallback", bot._chat_lang(cid)),
             )
             return False
         log.info("[draw] Refused: user daily limit reached (chat=%s, uid=%s).", cid, uid)
@@ -1080,7 +1078,7 @@ async def inline_draw(
                 generated = True
                 break
             except ImageRateLimitedError as exc:
-                if not _expected_provider_outcome(exc, bot._error_text(exc)):
+                if not _expected_provider_outcome(exc, lumen_errors._error_text(exc)):
                     _remember_unexpected(exc)
                 # The pause is specific to that provider — the next one may still work
                 # (previously a 429 from one service stopped the entire chain of five models).
@@ -1089,14 +1087,14 @@ async def inline_draw(
                 last_error = exc
                 log.warning("[draw] Provider %s rate limited (%s) — trying next.", provider, type(exc).__name__)
             except ImageBudgetExhaustedError as exc:
-                if not _expected_provider_outcome(exc, bot._error_text(exc)):
+                if not _expected_provider_outcome(exc, lumen_errors._error_text(exc)):
                     _remember_unexpected(exc)
                 bot._note_image_budget_exhausted(provider)
                 budget_out = True
                 last_error = exc
                 log.warning("[draw] Provider %s daily budget exhausted (%s) — trying next.", provider, type(exc).__name__)
             except ImageModerationError as exc:
-                if not _expected_provider_outcome(exc, bot._error_text(exc)):
+                if not _expected_provider_outcome(exc, lumen_errors._error_text(exc)):
                     _remember_unexpected(exc)
                 # A content refusal is not a "network problem": no fallback to sana
                 # would repeat exactly the content flagged by Cloudflare
@@ -1113,7 +1111,7 @@ async def inline_draw(
             except Exception as exc:
                 last_error = exc
                 elapsed = time.monotonic() - attempt_started
-                txt = bot._error_text(exc).lower()
+                txt = lumen_errors._error_text(exc).lower()
                 # A hanging host also means “do not touch for a minute”: without a pause, every
                 # next person would pay the full IMAGE_ATTEMPT_TIMEOUT_SEC
                 # (production 09.11.2026).
@@ -1302,7 +1300,7 @@ async def inline_draw(
             if budget_exceeded:
                 raise RuntimeError("image generation total time budget exceeded") from last_error
             if last_error is not None and not _is_expected_provider_timeout(last_error):
-                last_error_txt = bot._error_text(last_error).strip() or last_error.__class__.__name__
+                last_error_txt = lumen_errors._error_text(last_error).strip() or last_error.__class__.__name__
                 if not _expected_provider_outcome(last_error, last_error_txt):
                     raise last_error
             if last_error is not None and (
@@ -1337,10 +1335,10 @@ async def inline_draw(
         # shared daily budget in eight minutes (review 10.11.2026).
         _draw_kept = sent_ok or _draw_send_inflight
         bot._refund_user_daily(uid, reservation=_draw_reservation, total=0 if _draw_kept else 1, draw=0 if (generated or moderation_blocked) else 1)
-        txt = bot._error_text(exc).strip()
+        txt = lumen_errors._error_text(exc).strip()
         low = txt.lower()
         terminal_error = last_error if last_error is not None and exc.__cause__ is last_error else exc
-        terminal_txt = bot._error_text(terminal_error).strip() or terminal_error.__class__.__name__
+        terminal_txt = lumen_errors._error_text(terminal_error).strip() or terminal_error.__class__.__name__
         expected = (
             _is_expected_provider_timeout(terminal_error)
             or _expected_provider_outcome(terminal_error, terminal_txt)
@@ -1663,7 +1661,7 @@ async def cmd_draw(message: Message) -> None:
                 return
             except Exception as exc:
                 # Круг 25 (B): под этим except лежит загрузка вложения, то есть текст узла.
-                log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", bot._exc_struct_label(exc))
+                log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", lumen_errors._exc_struct_label(exc))
         if reference:
             # An edit is always one: 'change ... 2 variants' does not turn into two edits.
             await bot.inline_draw_variants(message, prompt, variants=1, reference=reference)
@@ -1684,14 +1682,14 @@ async def cmd_draw(message: Message) -> None:
 async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
     import bot
     def _is_rate_limit(e: Exception) -> bool:
-        err_txt = bot._error_text(e).strip() or e.__class__.__name__
+        err_txt = lumen_errors._error_text(e).strip() or e.__class__.__name__
         return _is_rate_limit_outcome(e, err_txt)
 
     # TTS is recorded under provider "gemini"; models appear in /stats alongside the others.
     # Distinguish a daily quota from a minute-level burst just like the text route:
     # otherwise one 429 would remove the TTS model from the quota until midnight.
     def _is_daily_quota(e: Exception) -> bool:
-        err_txt = bot._error_text(e).strip() or e.__class__.__name__
+        err_txt = lumen_errors._error_text(e).strip() or e.__class__.__name__
         return bot._is_gemini_daily_quota(err_txt)
 
     return await _lumen_gemini_tts_bytes(
@@ -1701,7 +1699,7 @@ async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
         on_model_success=lambda mname: bot._record_quota_usage("gemini", mname),
         is_daily_quota_error=_is_daily_quota,
         on_model_rate_limited=lambda mname: bot._mark_rate_limited("gemini", mname),
-        is_expected_error=lambda exc: _is_expected_provider_timeout(exc) or _expected_provider_outcome(exc, bot._error_text(exc)),
+        is_expected_error=lambda exc: _is_expected_provider_timeout(exc) or _expected_provider_outcome(exc, lumen_errors._error_text(exc)),
         request_timeout_sec=bot.TTS_SYNTH_TIMEOUT_SEC,
     )
 
@@ -1903,7 +1901,7 @@ async def inline_tts(message: Message, text: str) -> None:
             bot._record_stats_event("daily_limit_denials")
             await bot._safe_reply(
                 message,
-                bot._model_error_text("fallback", bot._chat_lang(message.chat.id)),
+                lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
             )
             return
         _tts_entry = bot._user_daily_peek(uid)
@@ -1931,7 +1929,7 @@ async def inline_tts(message: Message, text: str) -> None:
         bot._record_stats_event("daily_limit_denials")
         await bot._safe_reply(
             message,
-            bot._model_error_text("fallback", bot._chat_lang(message.chat.id)),
+            lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
         )
         return
     from lumen.status import StatusMessage
@@ -1987,7 +1985,7 @@ async def inline_tts(message: Message, text: str) -> None:
         if refund:
             bot._refund_user_daily(uid, reservation=_tts_reservation, total=refund, tts=refund)
         # Raw error text contains model IDs; show the classified text instead.
-        txt = bot._error_text(exc).strip() or exc.__class__.__name__
+        txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
         kind = "rate_limit" if _is_rate_limit_outcome(exc, txt) else "other"
         expected = _is_expected_provider_timeout(exc) or _expected_provider_outcome(exc, txt)
         if not _unexpected_logged(exc):

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import bot
 import pytest
 from lumen.router_config import GEMINI_TTS_MODELS as _TTS_MODELS
+from lumen import errors as lumen_errors
 TTS_HEAD, TTS_FALLBACK = _TTS_MODELS[0], _TTS_MODELS[1]
 from tests.bot_test_helpers import (
     _FakeIncomingMessage,
@@ -574,7 +575,7 @@ def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
     monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fail_synth)
     asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
-    assert replies == [bot._model_error_text("fallback", bot._chat_lang(incoming.chat.id))]
+    assert replies == [lumen_errors._model_error_text("fallback", bot._chat_lang(incoming.chat.id))]
     assert bot._user_daily_peek(777012) is None
 
 

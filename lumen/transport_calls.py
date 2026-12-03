@@ -35,6 +35,7 @@ from lumen.telegram_transport import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
 
 log = logging.getLogger("bot")
 
@@ -293,14 +294,13 @@ def _tg_log_text(exc: BaseException | None) -> str:
         # собственной ошибки соединения, а не из тела узла; TelegramEntityTooLarge, вопреки
         # наследованию, приходит из check_response с description узла.
         return name
-    import bot
     # Круг 25 (панель P1, критики): структурный HTTP-статус есть у классов, чей str() целиком
     # принадлежит узлу или провайдеру — aiohttp ClientResponseError (Reason + URL с bearer-
     # токеном файла), MunitoAPIError (тело ответа провайдера), genai APIError (f'{code}
     # {status}. {details}'). Для таких имена + число достаточно, текст в лог не идёт. Приоритет
-    # полей берётся из bot._exc_struct_status: status_code раньше code, иначе под aiohttp
+    # полей берётся из lumen_errors._exc_struct_status: status_code раньше code, иначе под aiohttp
     # 3.14.5 читается deprecated alias и в проде встаёт DeprecationWarning.
-    struct_status = bot._exc_struct_status(exc)
+    struct_status = lumen_errors._exc_struct_status(exc)
     if name == "APIError" and (type(exc).__module__ or "").startswith("google.genai"):
         # Круг 23 (панель W-B, критики Y1/Y2): строковый code genai отдаёт вместо статуса,
         # когда статус falsy, поэтому без числа остаётся только имя класса.

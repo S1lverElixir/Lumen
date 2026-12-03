@@ -15,6 +15,7 @@ from lumen import rich as lumen_rich
 import lumen.transport_calls as ltc
 import pytest
 from tests.test_lumen_images import _FakeResp, _FakeSession
+from lumen import errors as lumen_errors
 
 
 def _lines(caplog, needle):
@@ -107,7 +108,7 @@ def test_exc_struct_label_uses_structured_numbers():
     exc = RuntimeError("Telegram API setWebhook failed: HTTP 409 (описание узла скрыто)")
     exc._lumen_http_status = 409
     exc._lumen_tg_error_code = 409
-    assert bot._exc_struct_label(exc) == "RuntimeError HTTP 409 error_code=409"
+    assert lumen_errors._exc_struct_label(exc) == "RuntimeError HTTP 409 error_code=409"
 
 
 def test_exc_struct_label_ignores_text_and_forged_attrs():
@@ -119,7 +120,7 @@ def test_exc_struct_label_ignores_text_and_forged_attrs():
         def code(self):
             return "200, 409"
 
-    assert bot._exc_struct_label(Loud()) == "Loud"
+    assert lumen_errors._exc_struct_label(Loud()) == "Loud"
 
 
 def test_telegram_api_call_error_carries_status_attributes(monkeypatch):
@@ -150,7 +151,7 @@ def test_telegram_api_call_error_carries_status_attributes(monkeypatch):
     exc = caught.value
     assert exc._lumen_http_status == 400
     assert exc._lumen_tg_error_code == 409
-    assert bot._exc_struct_label(exc) == "RuntimeError HTTP 400 error_code=409"
+    assert lumen_errors._exc_struct_label(exc) == "RuntimeError HTTP 400 error_code=409"
 
 
 def test_guest_failure_log_keeps_numbers_without_node_text(monkeypatch, caplog):

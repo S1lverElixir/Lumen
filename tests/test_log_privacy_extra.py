@@ -16,6 +16,7 @@ from lumen import router_config as lumen_router_config
 import pytest
 from tests.bot_test_helpers import _FakeCandidate, _FakeGeminiResponse
 from lumen import config as lumen_config
+from lumen import routes as lumen_routes
 
 
 def _lines(caplog, needle):
@@ -107,13 +108,13 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
     # Круг 22: exc целиком — текст провайдера; остаются имя класса и HTTP-код из атрибута.
     async def failing_munito_text(*args, **kwargs):
-        raise bot.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
+        raise lumen_routes.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
 
     original = bot.ask_munito_text
     bot.ask_munito_text = failing_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
-        with pytest.raises(bot.MunitoAPIError):
+        with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(bot._run_route(999777, "привет", route, message=None, allow_stream=False))
     finally:
         bot.ask_munito_text = original
@@ -152,7 +153,7 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
     bot.client = fake_client
 
     async def failing_munito_request(path, method="GET", *, json_body=None, deadline=None):
-        raise bot.MunitoAPIError("MUNITO-BODY-99", status_code=502)
+        raise lumen_routes.MunitoAPIError("MUNITO-BODY-99", status_code=502)
 
     monkeypatch.setattr(bot, "_munito_request", failing_munito_request)
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)

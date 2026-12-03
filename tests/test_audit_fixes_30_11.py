@@ -21,6 +21,7 @@ import lumen.chat_state as lcs
 import lumen.quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -2221,12 +2222,12 @@ def test_gemini_tts_no_audio_outcome_is_expected_not_an_error_log():
             on_model_exhausted=lambda m: None,
             on_model_success=lambda m: None,
         ))
-    txt = bot._error_text(info.value).strip() or info.value.__class__.__name__
+    txt = lumen_errors._error_text(info.value).strip() or info.value.__class__.__name__
     # Провайдер отдал 200 без звука — исчерпаемый исход: warning с именем модели уже есть,
     # а Sentry-ERROR плодит отдельное событие на каждую озвучку (круг 10).
     assert lc._expected_provider_outcome(info.value, txt) is True
     plain = RuntimeError(str(info.value))
-    assert lc._expected_provider_outcome(plain, bot._error_text(plain).strip()) is False
+    assert lc._expected_provider_outcome(plain, lumen_errors._error_text(plain).strip()) is False
 
 
 def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
@@ -2254,7 +2255,7 @@ def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
     audio, name, duration = asyncio.run(lc._synthesize_tts_voice("текст"))
     assert name == "speech.mp3" and audio.startswith(b"ID3") and duration == 0
     err = TtsContainerUnusableError("Не удалось получить голосовой контейнер.")
-    assert lc._expected_provider_outcome(err, bot._error_text(err).strip()) is True
+    assert lc._expected_provider_outcome(err, lumen_errors._error_text(err).strip()) is True
 
 
 def test_relay_flattened_reset_by_peer_stays_an_unknown_outcome(monkeypatch):
