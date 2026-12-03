@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
-from lumen_state_storage import _has_finite_json_numbers, _is_json_integer
+from lumen.lumen_state_storage import _has_finite_json_numbers, _is_json_integer
 
 log = logging.getLogger("bot")
 

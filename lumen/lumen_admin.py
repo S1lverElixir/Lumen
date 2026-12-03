@@ -20,7 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from lumen import lumen_images as lumen_images
-from lumen_state_storage import (
+from lumen.lumen_state_storage import (
     CHAT_STATE_SCHEMA_VERSION,
     _is_json_integer,
     _serialize_chat_state,

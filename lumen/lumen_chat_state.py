@@ -28,7 +28,7 @@ from lumen.lumen_memory import (
     entry_plain_text,
     summary_batch,
 )
-from lumen_state_storage import (
+from lumen.lumen_state_storage import (
     CHAT_REPLACEMENT_SCHEMA_VERSION,
     CHAT_STATE_SCHEMA_VERSION,
     ChatJournalEntry,
