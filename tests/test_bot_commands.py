@@ -3062,7 +3062,7 @@ def test_repeat_variant_redraws_last_prompt(rate_guard_setup, monkeypatch):
     ("5 вариантов не поддерживаем", 1),
 ])
 def test_detect_image_variants(text, expected):
-    from lumen_message_parse import _detect_image_variants
+    from lumen.lumen_message_parse import _detect_image_variants
     assert _detect_image_variants(text) == expected
 
 
@@ -3074,7 +3074,7 @@ def test_detect_image_variants(text, expected):
 ])
 def test_split_image_variants_removes_phrase(text, expected):
     # The quantity phrase must not reach the model in a repeat ("another version") either.
-    from lumen_message_parse import _split_image_variants
+    from lumen.lumen_message_parse import _split_image_variants
     assert _split_image_variants(text) == expected
 
 
@@ -3099,7 +3099,7 @@ def test_weak_verb_with_variants_is_generation_not_edit(rate_guard_setup, monkey
     ("нарисуй кота", False),
 ])
 def test_wants_style_reference(text, expected):
-    from lumen_message_parse import _wants_style_reference
+    from lumen.lumen_message_parse import _wants_style_reference
     assert _wants_style_reference(text) is expected
 
 
@@ -4967,7 +4967,7 @@ def test_repeat_trigger_with_new_subject_draws_the_subject(rate_guard_setup, mon
 def test_longest_trigger_prefix_wins():
     # “draw” is listed before “draw, please”: the first match cut
     # "draw me a cat" down to "a cat" (review 10.11.2026).
-    from lumen_message_parse import DRAW_TRIGGER_PREFIXES, _match_trigger_prefix
+    from lumen.lumen_message_parse import DRAW_TRIGGER_PREFIXES, _match_trigger_prefix
     assert _match_trigger_prefix("нарисуй-ка кота", DRAW_TRIGGER_PREFIXES) == "нарисуй-ка"
 
 
@@ -6178,7 +6178,7 @@ def test_bare_read_trigger_does_not_swallow_explain_requests():
     # External audit 16.11.2026: "read the instructions and explain what to do"
     # was voiced instead of the answer. Bare "read/recite" remains TTS only
     # without a recap verb.
-    from lumen_message_parse import _tts_trigger_is_speech
+    from lumen.lumen_message_parse import _tts_trigger_is_speech
     assert _tts_trigger_is_speech("прочти", " инструкцию и объясни, что делать") is False
     assert _tts_trigger_is_speech("прочтите", " текст и перескажите кратко") is False
     assert _tts_trigger_is_speech("зачитай", " этот абзац") is True

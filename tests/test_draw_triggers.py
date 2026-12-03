@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 import bot
-from lumen_message_parse import (
+from lumen.lumen_message_parse import (
     DRAW_TRIGGER_PREFIXES,
     EDIT_TRIGGER_PREFIXES,
     REPEAT_TRIGGER_PREFIXES,
@@ -450,7 +450,7 @@ def test_core_variants_count_survives_anaphora(rate_guard_setup, monkeypatch):
 def test_weak_english_draw_prefix_needs_a_visual_object():
     # External audit 16.11.2026: “draw a table of the results” went to
     # triggered image generation and burned a personal slot. Russian triggers are not restricted.
-    from lumen_message_parse import _draw_trigger_is_visual
+    from lumen.lumen_message_parse import _draw_trigger_is_visual
     assert _draw_trigger_is_visual("draw a", " table of the results") is False
     assert _draw_trigger_is_visual("can you draw", " a table of the results") is False
     assert _draw_trigger_is_visual("please draw", " a comparison of both") is False
