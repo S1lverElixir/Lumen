@@ -1750,9 +1750,9 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
 async def _search_session():
     """The bot's shared session with warmed DNS/TLS; a one-off session is only for use outside
     the bot (tests, CLI). A new ClientSession for every search cost a full network round trip."""
-    import bot
+    from lumen.app_context import APP
     session = None
-    if getattr(bot, "bot", None) is not None:
+    if APP.bot is not None:
         try:
             session = await lumen_transport._get_http_session()
         except Exception as exc:

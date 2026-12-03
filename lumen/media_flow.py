@@ -48,7 +48,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             if isinstance(declared_size, int) and declared_size > lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES:
                 # An up-front large size: no download, with an honest refusal above.
                 raise _MediaTooLargeError(declared_size, lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
-            session = await bot._get_telegram_session()
+            session = await lumen_transport_calls._get_telegram_session()
             url = f"{lumen_transport_calls.TELEGRAM_API_BASE_URL}/file/bot{lumen_config.BOT_TOKEN}/{file_path}"
             async with bot._media_download_slot():
                 async with session.get(url, timeout=timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT) as resp:
@@ -247,11 +247,10 @@ async def _resolve_edit_reference(
 async def _download_message_attachment(source: Any) -> tuple[bytes, str, str] | None:
     """Attachment bytes go straight into memory: a temporary disk file (writing and reading
 back up to 20 MB) was an unnecessary round trip for every attachment."""
-    import bot
     file_id, mime, filename = _media_file_id_and_mime(source)
     if not file_id:
         return None
-    data, real_mime = await bot._download_telegram_file_bytes(file_id)
+    data, real_mime = await _download_telegram_file_bytes(file_id)
     final_mime = _sanitize_mime_type(filename or "", mime)
     if final_mime == "application/octet-stream" or not final_mime:
         final_mime = _sanitize_mime_type(None, real_mime)
@@ -260,11 +259,10 @@ back up to 20 MB) was an unnecessary round trip for every attachment."""
     return data, final_mime, filename or f"attachment{_mime_suffix(mime, filename)}"
 
 async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
-    import bot
     if not file_id:
         return None
     try:
-        data, real_mime = await bot._download_telegram_file_bytes(file_id)
+        data, real_mime = await _download_telegram_file_bytes(file_id)
         final_mime = _sanitize_mime_type(None, mime)
         if final_mime == "application/octet-stream":
             final_mime = _sanitize_mime_type(None, real_mime)

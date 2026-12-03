@@ -14,6 +14,7 @@ import pytest
 from google.genai import errors as genai_errors
 
 import bot
+from lumen.app_context import APP
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen import quotas as lumen_quotas
@@ -101,7 +102,7 @@ def test_register_bot_profile_logs_class_not_exception_text(monkeypatch, caplog)
     monkeypatch.setattr(lumen_transport, "_tg_call", dying_call)
     monkeypatch.setattr(bot, "_profile_sleep", lambda *_a, **_k: asyncio.sleep(0))
     monkeypatch.setattr(
-        bot, "bot",
+        APP, "bot",
         SimpleNamespace(**{m: AsyncMock() for m, _ in bot._profile_payloads()}),
     )
     bot._profile_queue.clear()

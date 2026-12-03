@@ -27,13 +27,13 @@ from lumen.app_context import APP
 
 
 def test_circuit_breaker_starts_closed():
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
     assert breaker.is_down(time.monotonic()) is False
 
 
 @pytest.mark.parametrize(("failures", "tripped"), [(2, False), (3, True)])
 def test_circuit_breaker_trip_threshold(failures, tripped):
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
     result = False
     for _ in range(failures):
         result = breaker.note_failure()
@@ -44,7 +44,7 @@ def test_circuit_breaker_trip_threshold(failures, tripped):
 
 
 def test_circuit_breaker_success_resets_consecutive_failures():
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
     breaker.note_failure()
     breaker.note_failure()
     breaker.note_success()
@@ -56,7 +56,7 @@ def test_circuit_breaker_success_resets_consecutive_failures():
 def test_circuit_breaker_garbage_event_count_never_resets():
     # Unlike consecutive_failures, the cumulative counter for /stats keeps growing
     # over the entire process lifetime and must not reset on success.
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
     breaker.note_failure()
     breaker.note_success()
     breaker.note_failure()
@@ -64,7 +64,7 @@ def test_circuit_breaker_garbage_event_count_never_resets():
 
 
 def test_circuit_breaker_status_text_reflects_state():
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
     assert "в норме" in breaker.status_text()
     breaker.note_failure()
     breaker.note_failure()
@@ -145,7 +145,7 @@ def test_rotate_telegram_proxy_noop_with_single_candidate():
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://only-one.example.com"]
     lumen_transport_calls._telegram_proxy_idx = 0
     try:
-        switched = asyncio.run(bot._rotate_telegram_proxy())
+        switched = asyncio.run(lumen_transport_calls._rotate_telegram_proxy())
         assert switched is False
     finally:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
@@ -168,7 +168,7 @@ def test_rotate_telegram_proxy_advances_and_reports_lap(start_idx, expected_idx,
     lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://primary.example.com" if start_idx == 0 else "https://fallback.example.com"
     APP.bot = None  # without a real aiogram Bot; we are checking only URL switching
     try:
-        switched = asyncio.run(bot._rotate_telegram_proxy())
+        switched = asyncio.run(lumen_transport_calls._rotate_telegram_proxy())
         assert switched is expected_switched
         assert lumen_transport_calls._telegram_proxy_idx == expected_idx
         assert lumen_transport_calls.TELEGRAM_API_BASE_URL == expected_url
@@ -192,7 +192,7 @@ def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
     APP.bot = None
     try:
         async def _two_rotations():
-            return await asyncio.gather(bot._rotate_telegram_proxy(), bot._rotate_telegram_proxy())
+            return await asyncio.gather(lumen_transport_calls._rotate_telegram_proxy(), lumen_transport_calls._rotate_telegram_proxy())
 
         switched = asyncio.run(_two_rotations())
         assert switched == [True, True]
@@ -434,8 +434,8 @@ def test_tg_call_cancellation_preserves_unknown_method_outcome():
             task.cancel()
             with pytest.raises(asyncio.CancelledError) as caught:
                 await task
-            assert bot._tg_cancelled_unknown(caught.value, send_voice)
-            assert not bot._tg_cancelled_unknown(caught.value, other_method)
+            assert lumen_transport_calls._tg_cancelled_unknown(caught.value, send_voice)
+            assert not lumen_transport_calls._tg_cancelled_unknown(caught.value, other_method)
         finally:
             _restore_breaker_state(saved)
 
@@ -480,7 +480,7 @@ def test_tg_call_post_response_decode_failure_is_unknown_without_retry(monkeypat
         slept.append(sec)
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", lumen_telegram_transport._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     res = asyncio.run(lumen_transport._tg_call(garbage, retries=2))
@@ -512,7 +512,7 @@ def test_handle_proxy_failure_does_not_reenter_on_failing_notify(monkeypatch):
     from types import SimpleNamespace
 
     entries = []
-    real_handler = bot._handle_proxy_failure
+    real_handler = lumen_transport_calls._handle_proxy_failure
 
     class _Brake(Exception):
         pass
@@ -533,8 +533,8 @@ def test_handle_proxy_failure_does_not_reenter_on_failing_notify(monkeypatch):
         return None
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(bot, "_handle_proxy_failure", counting_handler)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", fake_rotate)
+    monkeypatch.setattr(lumen_transport_calls, "_handle_proxy_failure", counting_handler)
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", fake_rotate)
     monkeypatch.setattr(lumen_config, "OWNER_ID", 999001)
     monkeypatch.setattr(APP, "bot", SimpleNamespace(send_message=always_garbage))
     saved = _save_breaker_state()
@@ -542,7 +542,7 @@ def test_handle_proxy_failure_does_not_reenter_on_failing_notify(monkeypatch):
     breaker.consecutive_failures = breaker.trip_threshold - 1
     breaker.down_until = 0.0
     try:
-        asyncio.run(bot._handle_proxy_failure("probe"))
+        asyncio.run(lumen_transport_calls._handle_proxy_failure("probe"))
         # One external call plus one nested call from the notification; the branch is closed beyond that.
         assert len(entries) == 2
     finally:
@@ -644,11 +644,11 @@ def test_telegram_api_call_network_error_keeps_cause(monkeypatch):
     async def fake_session():
         return _Sess()
 
-    monkeypatch.setattr(bot, "_get_telegram_session", fake_session)
+    monkeypatch.setattr(lumen_transport_calls, "_get_telegram_session", fake_session)
     saved = _save_breaker_state()
     try:
         with pytest.raises(RuntimeError) as exc_info:
-            asyncio.run(bot.telegram_api_call("sendMessage", {"chat_id": 1}))
+            asyncio.run(lumen_transport_calls.telegram_api_call("sendMessage", {"chat_id": 1}))
     finally:
         _restore_breaker_state(saved)
     assert exc_info.value.__cause__ is original
@@ -680,11 +680,11 @@ def test_telegram_api_call_ok_false_hides_node_text(monkeypatch):
     async def fake_session():
         return _Sess()
 
-    monkeypatch.setattr(bot, "_get_telegram_session", fake_session)
+    monkeypatch.setattr(lumen_transport_calls, "_get_telegram_session", fake_session)
     saved = _save_breaker_state()
     try:
         with pytest.raises(RuntimeError) as exc_info:
-            asyncio.run(bot.telegram_api_call("sendMessage", {"chat_id": 1}))
+            asyncio.run(lumen_transport_calls.telegram_api_call("sendMessage", {"chat_id": 1}))
     finally:
         _restore_breaker_state(saved)
     msg = str(exc_info.value)
@@ -733,7 +733,7 @@ def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
         bot.log.addHandler(cap)
         try:
             with pytest.raises(RuntimeError) as exc_info:
-                await bot.telegram_api_call("setWebhook", {"url": "https://example/hook"})
+                await lumen_transport_calls.telegram_api_call("setWebhook", {"url": "https://example/hook"})
             # Ровно то же обращение, что в bot.py try_setup (набор attempt/N failed):
             bot.log.warning("[webhook] setWebhook attempt 1/3 failed: %s", exc_info.value)
         finally:

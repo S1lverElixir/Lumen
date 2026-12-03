@@ -9,6 +9,7 @@ from lumen import config as lumen_config
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import message_core as lumen_message_core
+from lumen import admin as lumen_admin
 
 
 def _enable_trace(monkeypatch, tmp_path):
@@ -59,10 +60,10 @@ def test_devtrace_endpoint_rejects_missing_or_wrong_key(monkeypatch):
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
-        result = asyncio.run(bot.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
+        result = asyncio.run(lumen_admin.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
         assert result.status_code == 401
         # A missing header is also a 401, not just an incorrect one (review 17.11.2026).
-        missing = asyncio.run(bot.devtrace(_FakeAdminRequest(headers={})))
+        missing = asyncio.run(lumen_admin.devtrace(_FakeAdminRequest(headers={})))
         assert missing.status_code == 401
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
@@ -75,7 +76,7 @@ def test_devtrace_endpoint_returns_entries(monkeypatch, tmp_path):
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         assert lumen_devtrace.record_failure(9, user_text="q", error="boom") is True
-        result = asyncio.run(bot.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        result = asyncio.run(lumen_admin.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
         assert result["count"] == 1
         assert result["entries"][0]["kind"] == "failure"
         assert result["enabled"] is True
@@ -87,7 +88,7 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
     # Group background appears in the trace; otherwise there is nothing to analyze context effects against.
     from aiogram.enums import ChatType
     _enable_trace(monkeypatch, tmp_path)
-    monkeypatch.setattr(bot, "_should_only_record_passively", lambda *a, **k: True)
+    monkeypatch.setattr(lumen_message_core, "_should_only_record_passively", lambda *a, **k: True)
     monkeypatch.setattr(lumen_rich, "is_guest_message", lambda m: False)
     monkeypatch.setattr(bot, "message_mentions_bot", lambda m: False)
     msg = SimpleNamespace(

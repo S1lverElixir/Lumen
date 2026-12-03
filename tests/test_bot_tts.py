@@ -22,6 +22,7 @@ from lumen import commands as lumen_commands
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen.app_context import APP
+from lumen import telegram_transport as lumen_telegram_transport
 
 
 def test_inline_tts_records_quota_usage_on_success():
@@ -501,7 +502,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *a, **kw: refunds.append((a, kw)))
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
-    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", lumen_telegram_transport._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     voice_bot = _DecodeFailingVoiceBot()
@@ -531,7 +532,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
     incoming.from_user = SimpleNamespace(id=777013)
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 1)
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
-    bot._record_user_daily(777013, tts=True)
+    lumen_chat_state._record_user_daily(777013, tts=True)
 
     async def fail_generate(*args, **kwargs):
         raise AssertionError("synthesis must not run for an exhausted user")
@@ -550,7 +551,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
         asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         assert len(replies) == 1 and "Daily voicing limit" in replies[0]
         # A refusal is not counted: the counter does not increase.
-        assert bot._user_daily_entry(777013)["tts"] == 1
+        assert lumen_chat_state._user_daily_entry(777013)["tts"] == 1
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777013", None)
         lumen_chat_state.chat_state.pop(999988, None)
@@ -677,7 +678,7 @@ def test_inline_tts_refuses_when_chunks_would_exceed_limit(monkeypatch):
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 5)
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     for _ in range(4):
-        bot._record_user_daily(777016, tts=True)
+        lumen_chat_state._record_user_daily(777016, tts=True)
 
     async def fail_synth(chunk_text):
         raise AssertionError("synthesis must not run when chunks exceed the limit")
@@ -692,7 +693,7 @@ def test_inline_tts_refuses_when_chunks_would_exceed_limit(monkeypatch):
     try:
         asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert len(replies) == 1
-        assert bot._user_daily_entry(777016)["tts"] == 4
+        assert lumen_chat_state._user_daily_entry(777016)["tts"] == 4
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777016", None)
         lumen_chat_state.chat_state.pop(999811, None)

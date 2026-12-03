@@ -184,6 +184,7 @@ def _log_webhook_denied(reason: str) -> None:
 
 @app.post("/webhook")
 async def webhook_handler(request: Request) -> Any:
+    from lumen import message_core as lumen_message_core
     from lumen.app_context import APP
     import bot
     import json as _json
@@ -241,7 +242,7 @@ async def webhook_handler(request: Request) -> Any:
         if isinstance(body, dict) and _is_duplicate_update(body.get("update_id")):
             log.info("[webhook] Duplicate update_id %s ignored", body.get("update_id"))
             return {"ok": True}
-        bot._track_inflight_task(asyncio.create_task(bot._process_raw_update(body)))
+        bot._track_inflight_task(asyncio.create_task(lumen_message_core._process_raw_update(body)))
     except Exception as exc:
         log.warning("[webhook] Failed to process incoming update: %s", exc, exc_info=True)
         # A malformed body is not success: let Telegram retry rather than count a drop

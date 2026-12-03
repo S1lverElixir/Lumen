@@ -9,7 +9,6 @@ Run:
 """
 import asyncio
 
-import bot
 from lumen import status as lumen_status
 import pytest
 from lumen.status import StatusMessage, discard_status_start
@@ -19,6 +18,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import lang as lumen_lang
+from lumen import transport_calls as lumen_transport_calls
 
 
 async def _passthrough(method, *args, **kwargs):
@@ -172,7 +172,7 @@ def test_start_action_unknown_send_leaves_no_status(monkeypatch):
     incoming = _FakeIncomingMessage(999907)
 
     async def unknown_send(reply_to, text, **kwargs):
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_status, "_send_status_message", unknown_send)
     status = asyncio.run(StatusMessage.start_action(incoming, "en", "Processing the TikTok link"))
@@ -187,7 +187,7 @@ def test_start_unknown_send_leaves_no_status(monkeypatch):
     incoming = _FakeIncomingMessage(999908)
 
     async def unknown_send(reply_to, text, **kwargs):
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_status, "_send_status_message", unknown_send)
     status = asyncio.run(StatusMessage.start(incoming, "en", "progress_searching"))

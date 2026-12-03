@@ -29,6 +29,8 @@ from lumen import media_flow as lumen_media_flow
 from lumen import streaming as lumen_streaming
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP
+from lumen import security as lumen_security
+from lumen import message_parse as lumen_message_parse
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -41,7 +43,7 @@ from lumen.app_context import APP
     (500, "some random error", "other"),
 ])
 def test_classify_model_error(status, text, expected):
-    assert bot._classify_model_error(status, text) == expected
+    assert lumen_errors._classify_model_error(status, text) == expected
 
 
 @pytest.mark.parametrize(("tried", "chain", "expected"), [
@@ -50,7 +52,7 @@ def test_classify_model_error(status, text, expected):
     (set(), ["a", "b", "c"], "a"),
 ])
 def test_next_fallback_model(tried, chain, expected):
-    assert bot._next_fallback_model(tried, chain) == expected
+    assert lumen_errors._next_fallback_model(tried, chain) == expected
 
 
 def test_error_status_reads_status_code_attribute():
@@ -97,7 +99,7 @@ def test_gemini_error_msg_rate_limit():
     # _gemini_error_msg/_or_error_msg now use shared provider-neutral
     # templates (see _MODEL_ERROR_MESSAGES) without mentioning nonexistent commands.
     exc = _FakeStatusExc("rate limit exceeded", status_code=429)
-    msg = bot._gemini_error_msg(exc, "gemini-3.5-flash")
+    msg = lumen_errors._gemini_error_msg(exc, "gemini-3.5-flash")
     assert "/model" not in msg and "/provider" not in msg
     assert msg == lumen_errors._model_error_text("rate_limit")
 
@@ -106,7 +108,6 @@ def test_user_mime_label_never_becomes_markup():
     # A client-side MIME type in error text must not render as a link or tag
     # (confirmed run-2 finding, low), but ordinary types with parameters are alive.
     from lumen import formatting as lumen_formatting
-    from lumen import routes as lumen_routes
     label = lumen_routes._user_mime_label
     assert label("[Google](https://evil.example)") == "неизвестный тип"
     assert label("image/<b>x") == "неизвестный тип"
@@ -121,8 +122,8 @@ def test_user_mime_label_never_becomes_markup():
 def test_gemini_error_msg_value_error_passthrough():
     # Only UserFacingInputError is used in ask_gemini as a ready
     # user text; all other ValueError errors use the common template.
-    assert bot._gemini_error_msg(bot.UserFacingInputError("кастомная ошибка"), "gemini-3.5-flash") == "кастомная ошибка"
-    assert bot._gemini_error_msg(ValueError("/secret/path model-xyz"), "gemini-3.5-flash") != "/secret/path model-xyz"
+    assert lumen_errors._gemini_error_msg(lumen_errors.UserFacingInputError("кастомная ошибка"), "gemini-3.5-flash") == "кастомная ошибка"
+    assert lumen_errors._gemini_error_msg(ValueError("/secret/path model-xyz"), "gemini-3.5-flash") != "/secret/path model-xyz"
 
 
 def test_gemini_error_msg_all_models_exhausted():
@@ -130,10 +131,10 @@ def test_gemini_error_msg_all_models_exhausted():
     # removed, with no actual way to switch manually to the reserve provider
     # no longer exists, so offering it in the error text was a mistake.
     exc = lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.5-flash", "gemini-2.5-flash"])
-    msg = bot._gemini_error_msg(exc, "gemini-3.5-flash")
+    msg = lumen_errors._gemini_error_msg(exc, "gemini-3.5-flash")
     assert "/provider" not in msg
     assert "limit" in msg.lower()
-    assert "ліміт" in bot._gemini_error_msg(exc, "gemini-3.5-flash", "uk").lower()
+    assert "ліміт" in lumen_errors._gemini_error_msg(exc, "gemini-3.5-flash", "uk").lower()
 
 
 def test_or_error_msg_rate_limit():
@@ -141,14 +142,14 @@ def test_or_error_msg_rate_limit():
     # and the wording "fallback provider" was also removed—with automatic
     # the OpenRouter router often turns out to be FIRST, not a reserve candidate.
     exc = _FakeStatusExc("rate limit exceeded", status_code=429)
-    msg = bot._or_error_msg(exc)
+    msg = lumen_errors._or_error_msg(exc)
     assert "/provider" not in msg and "резервн" not in msg.lower()
     assert msg == lumen_errors._model_error_text("rate_limit")
 
 
 def test_or_error_msg_unavailable():
     exc = _FakeStatusExc("model not found", status_code=404)
-    msg = bot._or_error_msg(exc)
+    msg = lumen_errors._or_error_msg(exc)
     assert "/provider" not in msg and "резервн" not in msg.lower()
     assert msg == lumen_errors._model_error_text("unavailable")
 
@@ -159,7 +160,7 @@ def test_model_error_text_shared_between_providers():
     # rather than inconsistent wording in two places.
     gem_exc = _FakeStatusExc("resource_exhausted", status_code=429)
     or_exc = _FakeStatusExc("rate limit exceeded", status_code=429)
-    assert bot._gemini_error_msg(gem_exc, "gemini-3.5-flash") == bot._or_error_msg(or_exc, "text")
+    assert lumen_errors._gemini_error_msg(gem_exc, "gemini-3.5-flash") == lumen_errors._or_error_msg(or_exc, "text")
 
 
 def test_user_facing_error_texts_hide_models_and_stay_informal():
@@ -169,10 +170,10 @@ def test_user_facing_error_texts_hide_models_and_stay_informal():
     for key in ("rate_limit", "paid", "forbidden", "unavailable"):
         msg = lumen_errors._model_error_text(key)
         assert "модел" not in msg.lower()
-    assert "модел" not in bot._MODEL_ERROR_FALLBACK_MSG.lower()
-    budget_msg = bot._route_error_reply_text(lumen_routes.RouteBudgetExceededError([]), "gemini-3.8-flash", youtube_url_to_analyze=None)
+    assert "модел" not in lumen_errors._MODEL_ERROR_FALLBACK_MSG.lower()
+    budget_msg = lumen_routes._route_error_reply_text(lumen_routes.RouteBudgetExceededError([]), "gemini-3.8-flash", youtube_url_to_analyze=None)
     assert "модел" not in budget_msg.lower()
-    quota_msg = bot._gemini_error_msg(lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.8-flash"]), "gemini-3.8-flash")
+    quota_msg = lumen_errors._gemini_error_msg(lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.8-flash"]), "gemini-3.8-flash")
     assert "модел" not in quota_msg.lower()
 
 
@@ -189,12 +190,12 @@ def test_ask_gemini_happy_path_returns_text_and_updates_history():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет"))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет"))
         assert answer == "Привет! Чем могу помочь?"
         history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-2] == {"role": "user", "content": "Привет"}
         assert history[-1] == {"role": "assistant", "content": "Привет! Чем могу помочь?"}
-        assert calls[0] == bot.DEFAULT_GEMINI_MODEL
+        assert calls[0] == lumen_router_config.DEFAULT_GEMINI_MODEL
     finally:
         APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -214,10 +215,10 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Кто ты на самом деле?"))
-        assert answer == bot._IDENTITY_LEAK_FALLBACK
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Кто ты на самом деле?"))
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
         history = lumen_chat_state.chat_state[chat_id]["history"]
-        assert history[-1] == {"role": "assistant", "content": bot._IDENTITY_LEAK_FALLBACK}
+        assert history[-1] == {"role": "assistant", "content": lumen_security._IDENTITY_LEAK_FALLBACK}
         assert "gemini" not in history[-1]["content"].lower()
     finally:
         APP.client = original_client
@@ -244,7 +245,7 @@ def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     if mode == "text":
         asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=[]))
     else:
-        asyncio.run(bot.ask_munito_multimodal(chat_id, "привет", (b"fake", "image/jpeg"), "photo.jpg", model_chain=[]))
+        asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "привет", (b"fake", "image/jpeg"), "photo.jpg", model_chain=[]))
     assert calls[0] == ["probe/order-head"]
     lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -261,9 +262,9 @@ def test_run_route_falls_back_to_second_provider_when_first_fully_fails():
         return "Ответ от Gemini (резерв)"
 
     original_munito_text = lumen_routes.ask_munito_text
-    original_ask_gemini = bot.ask_gemini
+    original_ask_gemini = lumen_routes.ask_gemini
     lumen_routes.ask_munito_text = failing_munito_text
-    bot.ask_gemini = fake_ask_gemini
+    lumen_routes.ask_gemini = fake_ask_gemini
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("gemini", "gemini-3.1-flash-lite")]
         ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=False))
@@ -271,7 +272,7 @@ def test_run_route_falls_back_to_second_provider_when_first_fully_fails():
         assert sent is False
     finally:
         lumen_routes.ask_munito_text = original_munito_text
-        bot.ask_gemini = original_ask_gemini
+        lumen_routes.ask_gemini = original_ask_gemini
 
 
 def test_run_route_raises_when_both_providers_fail():
@@ -287,9 +288,9 @@ def test_run_route_raises_when_both_providers_fail():
         raise RuntimeError("тоже сломано")
 
     original_munito_text = lumen_routes.ask_munito_text
-    original_ask_gemini = bot.ask_gemini
+    original_ask_gemini = lumen_routes.ask_gemini
     lumen_routes.ask_munito_text = failing_munito_text
-    bot.ask_gemini = failing_gemini
+    lumen_routes.ask_gemini = failing_gemini
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("gemini", "gemini-3.1-flash-lite")]
         # The last route error is raised; its text is mapped for the user
@@ -299,7 +300,7 @@ def test_run_route_raises_when_both_providers_fail():
         assert tried == ["munito", "gemini"]
     finally:
         lumen_routes.ask_munito_text = original_munito_text
-        bot.ask_gemini = original_ask_gemini
+        lumen_routes.ask_gemini = original_ask_gemini
 
 
 def test_shared_history_between_gemini_and_munito(monkeypatch):
@@ -322,7 +323,7 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
 
     try:
-        asyncio.run(bot.ask_gemini(chat_id, "Первый вопрос (через Gemini)"))
+        asyncio.run(lumen_routes.ask_gemini(chat_id, "Первый вопрос (через Gemini)"))
         asyncio.run(lumen_routes.ask_munito_text(chat_id, "Второй вопрос (через Munito)", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
 
         history = lumen_chat_state.chat_state[chat_id]["history"]
@@ -356,7 +357,7 @@ def test_ask_gemini_retries_without_tools_on_malformed_function_call():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Сколько будет 2+2?"))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Сколько будет 2+2?"))
         assert answer == "Ответ без инструментов"
         assert len(call_configs) == 2
         # the first call uses tools (url_context is enabled in DEFAULT_GEMINI_MODEL)
@@ -382,7 +383,7 @@ def test_extract_gemini_answer_skips_retry_when_route_budget_spent():
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
         started = time.monotonic()
-        ans = asyncio.run(bot._extract_gemini_answer_text(
+        ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
             resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
             deadline=time.monotonic() - 1.0,
         ))
@@ -399,7 +400,7 @@ def test_extract_gemini_answer_returns_empty_for_blocked_response():
     # A block (SAFETY) is not an answer: an empty string advances the chain,
     # rather than slipping the user a Russian technical stub (audit 27.10.2026).
     resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="SAFETY")])
-    ans = asyncio.run(bot._extract_gemini_answer_text(
+    ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
         resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
     ))
     assert ans == ""
@@ -425,7 +426,7 @@ def test_extract_gemini_answer_retries_without_tools_on_tool_only_response():
     original_client = APP.client
     APP.client = fake_client
     try:
-        ans = asyncio.run(bot._extract_gemini_answer_text(
+        ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
             resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
         ))
         assert ans == "Ответ без инструментов"
@@ -453,7 +454,7 @@ def test_extract_gemini_answer_failed_retry_goes_to_next_model(retry_outcome):
     APP.client = fake_client
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
-        ans = asyncio.run(bot._extract_gemini_answer_text(
+        ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
             resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
         ))
         assert ans == ""
@@ -611,7 +612,7 @@ def test_chain_empty_responses_feed_quarantine_counter(monkeypatch):
         with pytest.raises(RuntimeError, match="empty response"):
             asyncio.run(lumen_routes._chat_completion_chain(
                 messages, ["probe/qe"], "probe/qe", request_fn=fake_request, provider="munito"))
-    assert bot._is_quarantined("munito", "probe/qe") is True
+    assert lumen_router_config._is_quarantined("munito", "probe/qe") is True
 
 
 def test_chain_garbled_response_delivered_but_feeds_quarantine(monkeypatch):
@@ -632,7 +633,7 @@ def test_chain_garbled_response_delivered_but_feeds_quarantine(monkeypatch):
         answer, used = asyncio.run(lumen_routes._chat_completion_chain(
             messages, ["probe/qm"], "probe/qm", request_fn=fake_request, provider="munito"))
         assert (answer, used) == (mush, "probe/qm")
-    assert bot._is_quarantined("munito", "probe/qm") is True
+    assert lumen_router_config._is_quarantined("munito", "probe/qm") is True
 
 
 def test_chain_echoed_mix_does_not_feed_quarantine(monkeypatch):
@@ -654,18 +655,18 @@ def test_chain_echoed_mix_does_not_feed_quarantine(monkeypatch):
             messages, ["probe/qe2"], "probe/qe2", request_fn=fake_request,
             provider="munito", user_text=user_text))
         assert (answer, used) == (mush, "probe/qe2")
-    assert bot._is_quarantined("munito", "probe/qe2") is False
+    assert lumen_router_config._is_quarantined("munito", "probe/qe2") is False
 
 
 def test_attempt_timeout_caps_by_remaining_route_budget():
     # Regression (audit 26.09.2026): every attempt waited the full ROUTE_MODEL_TIMEOUT_SEC,
     # so the route held the chat lock for 40+22s instead of the stated 40s.
-    assert bot._attempt_timeout(bot, None) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
-    assert bot._attempt_timeout(bot, time.monotonic() + 300.0) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
-    tight = bot._attempt_timeout(bot, time.monotonic() + 4.0)
+    assert lumen_routes._attempt_timeout(bot, None) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
+    assert lumen_routes._attempt_timeout(bot, time.monotonic() + 300.0) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
+    tight = lumen_routes._attempt_timeout(bot, time.monotonic() + 4.0)
     assert 0.5 <= tight <= 4.0
     # An expired budget means a fast failure, not another 22 s of waiting.
-    assert bot._attempt_timeout(bot, time.monotonic() - 5.0) <= 1.0
+    assert lumen_routes._attempt_timeout(bot, time.monotonic() - 5.0) <= 1.0
 
 
 def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
@@ -687,7 +688,7 @@ def test_ask_gemini_attempt_respects_short_budget(monkeypatch):
     try:
         started = time.monotonic()
         with pytest.raises(lumen_routes.RouteBudgetExceededError):
-            asyncio.run(bot.ask_gemini(chat_id, "привет", model_chain=["m1", "m2"], deadline=time.monotonic() + 0.6))
+            asyncio.run(lumen_routes.ask_gemini(chat_id, "привет", model_chain=["m1", "m2"], deadline=time.monotonic() + 0.6))
         # The attempt was cut off by the remaining budget, and the route stopped immediately —
         # main thing is that it did not go far beyond the declared budget.
         elapsed = time.monotonic() - started
@@ -702,10 +703,10 @@ def test_is_gemini_daily_quota_recognizes_google_per_day_metric():
     # Google writes the daily quota without a space in the metric name
     # (GenerateRequestsPerDayPerProjectPerModel); without a perday token it
     # would look like a minute-level burst and receive a short cooldown.
-    assert bot._is_gemini_daily_quota(
+    assert lumen_routes._is_gemini_daily_quota(
         "Quota exceeded for quota metric 'GenerateRequestsPerDayPerProjectPerModel'"
     ) is True
-    assert bot._is_gemini_daily_quota(
+    assert lumen_routes._is_gemini_daily_quota(
         "RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'GenerateRequestsPerProjectPerModel'"
     ) is False
 
@@ -719,11 +720,11 @@ def test_gemini_empty_response_falls_through_to_next_model(monkeypatch):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(return_value=MagicMock())
-    monkeypatch.setattr(bot, "_extract_gemini_answer_text", fake_extract)
+    monkeypatch.setattr(lumen_routes, "_extract_gemini_answer_text", fake_extract)
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["m1", "m2"]))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["m1", "m2"]))
         assert answer == "хороший ответ"
     finally:
         APP.client = original_client
@@ -770,9 +771,9 @@ def test_run_route_streams_fallback_model_after_head_stream_failure(monkeypatch)
     async def must_not_be_called(*args, **kwargs):
         raise AssertionError("обычный вызов не нужен: резервный стрим сработал")
 
-    monkeypatch.setattr(bot, "_try_gemini_streaming", fake_stream)
+    monkeypatch.setattr(lumen_streaming, "_try_gemini_streaming", fake_stream)
     monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream)
-    monkeypatch.setattr(bot, "ask_gemini", must_not_be_called)
+    monkeypatch.setattr(lumen_routes, "ask_gemini", must_not_be_called)
     monkeypatch.setattr(lumen_routes, "ask_munito_text", must_not_be_called)
     try:
         route = [("gemini", "gemini-3.8-flash"), ("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
@@ -908,26 +909,26 @@ def test_build_gemini_call_config_with_system_instruction_model_unaffected():
     # Identity fields travel in the body, not the headers: contents
     # must remain untouched, while the full text goes through system_instruction, as before.
     contents = [bot.types.Content(role="user", parts=[bot.types.Part.from_text(text="привет")])]
-    call_contents, gconfig = bot._build_gemini_call_config(bot.DEFAULT_GEMINI_MODEL, contents)
+    call_contents, gconfig = lumen_routes._build_gemini_call_config(lumen_router_config.DEFAULT_GEMINI_MODEL, contents)
     assert call_contents is contents
     assert "USER WELLBEING" in gconfig.system_instruction
 
 
 def test_build_gemini_call_config_sets_low_thinking_level_for_gemini_3_on_light_query():
     contents = [bot.types.Content(role="user", parts=[bot.types.Part.from_text(text="привет, как дела?")])]
-    _, gconfig = bot._build_gemini_call_config("gemini-3.7-flash", contents)
+    _, gconfig = lumen_routes._build_gemini_call_config("gemini-3.7-flash", contents)
     assert gconfig.thinking_config.thinking_level == bot.types.ThinkingLevel.LOW
 
 
 def test_build_gemini_call_config_sets_zero_thinking_budget_for_gemini_2_5_on_light_query():
     contents = [bot.types.Content(role="user", parts=[bot.types.Part.from_text(text="столица франции?")])]
-    _, gconfig = bot._build_gemini_call_config("gemini-2.5-flash", contents)
+    _, gconfig = lumen_routes._build_gemini_call_config("gemini-2.5-flash", contents)
     assert gconfig.thinking_config.thinking_budget == 0
 
 
 def test_build_gemini_call_config_does_not_override_thinking_on_heavy_query():
     contents = [bot.types.Content(role="user", parts=[bot.types.Part.from_text(text="напиши функцию для сортировки списка")])]
-    _, gconfig = bot._build_gemini_call_config("gemini-3.7-flash", contents)
+    _, gconfig = lumen_routes._build_gemini_call_config("gemini-3.7-flash", contents)
     assert gconfig.thinking_config is None
 
 
@@ -952,7 +953,7 @@ def test_ask_gemini_daily_quota_marks_model_exhausted_and_switches():
     APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ второй модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
         assert lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]["exhausted_at"] is not None
@@ -984,7 +985,7 @@ def test_ask_gemini_burst_429_only_cools_down_the_model():
     APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ второй модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
         entry = lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]
@@ -1074,7 +1075,7 @@ def test_ask_gemini_503_cools_model_down_instead_of_retrying_every_message():
     APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop("gemini-3.6-flash", None)
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ резервной модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
         entry = lumen_quotas.GLOBAL_QUOTA["gemini"]["gemini-3.6-flash"]
@@ -1102,7 +1103,7 @@ def test_ask_gemini_raises_all_models_exhausted_when_entire_chain_429s():
     APP.client = fake_client
     try:
         with pytest.raises(lumen_errors.GeminiAllModelsExhaustedError) as exc_info:
-            asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+            asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert set(exc_info.value.exhausted_models) == {"gemini-3.6-flash", "gemini-2.5-flash"}
     finally:
         APP.client = original_client
@@ -1128,7 +1129,7 @@ def test_ask_gemini_minute_429s_do_not_raise_empty_exhausted():
     APP.client = fake_client
     try:
         with pytest.raises(_Minute429):
-            asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+            asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
     finally:
         APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -1160,7 +1161,7 @@ def test_ask_gemini_falls_back_to_next_model_on_timeout():
     lumen_limits.ROUTE_MODEL_TIMEOUT_SEC = 0.05
     try:
         started = time.monotonic()
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         elapsed = time.monotonic() - started
         assert answer == "Второй ответ"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
@@ -1186,7 +1187,7 @@ def test_ask_gemini_falls_back_to_next_model_on_generic_error():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer = asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
+        answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert answer == "Ответ от второй модели"
         assert calls == ["gemini-3.6-flash", "gemini-2.5-flash"]
     finally:
@@ -1207,7 +1208,7 @@ def test_ask_gemini_raises_when_route_budget_exceeded():
     try:
         past_deadline = time.monotonic() - 1.0
         with pytest.raises(lumen_routes.RouteBudgetExceededError):
-            asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"], deadline=past_deadline))
+            asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"], deadline=past_deadline))
     finally:
         APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -1262,7 +1263,7 @@ def test_ask_munito_multimodal_sends_all_album_images_not_just_first(monkeypatch
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"one", "image/jpeg"), (b"two", "image/png"), (b"three", "image/jpeg")]
-        answer = asyncio.run(bot.ask_munito_multimodal(chat_id, "что на фото?", media, "a.jpg", model_chain=["probe/m"]))
+        answer = asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "что на фото?", media, "a.jpg", model_chain=["probe/m"]))
         assert answer == "вижу три фото"
         user_msg = captured["messages"][-1]
         images = [p for p in user_msg["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
@@ -1284,7 +1285,7 @@ def test_ask_munito_multimodal_skips_video_slides_for_gemini(monkeypatch):
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"vid", "video/mp4"), (b"pic", "image/jpeg")]
-        asyncio.run(bot.ask_munito_multimodal(chat_id, "что это?", media, "a.jpg", model_chain=["probe/m"]))
+        asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "что это?", media, "a.jpg", model_chain=["probe/m"]))
         user_msg = captured["messages"][-1]
         images = [p for p in user_msg["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
         assert len(images) == 1
@@ -1303,7 +1304,7 @@ def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
 
     monkeypatch.setattr(lumen_routes, "_munito_request", must_not_be_called)
     with pytest.raises(RuntimeError, match="No images"):
-        asyncio.run(bot.ask_munito_multimodal(
+        asyncio.run(lumen_routes.ask_munito_multimodal(
             chat_id, "что это?", [(b"vid", "video/mp4")], "a.mp4", model_chain=["probe/m"],
         ))
     assert calls == []
@@ -1312,25 +1313,25 @@ def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
 
 def test_route_error_reply_text_youtube_takes_priority_over_exception_type():
     exc = lumen_routes.MunitoAPIError("boom", status_code=500)
-    text = bot._route_error_reply_text(exc, "gemini-3.6-flash", youtube_url_to_analyze="https://youtu.be/x")
+    text = lumen_routes._route_error_reply_text(exc, "gemini-3.6-flash", youtube_url_to_analyze="https://youtu.be/x")
     assert "video" in text.lower()
-    text_ru = bot._route_error_reply_text(exc, "gemini-3.6-flash", youtube_url_to_analyze="https://youtu.be/x", lang="ru")
+    text_ru = lumen_routes._route_error_reply_text(exc, "gemini-3.6-flash", youtube_url_to_analyze="https://youtu.be/x", lang="ru")
     assert "видео" in text_ru.lower()
 
 
 def test_route_error_reply_text_maps_known_exception_types():
     quota_exc = lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.6-flash"])
-    assert bot._route_error_reply_text(quota_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == bot._gemini_error_msg(quota_exc, "gemini-3.6-flash")
+    assert lumen_routes._route_error_reply_text(quota_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == lumen_errors._gemini_error_msg(quota_exc, "gemini-3.6-flash")
 
     budget_exc = lumen_routes.RouteBudgetExceededError(["gemini-3.6-flash"])
-    assert "overloaded" in bot._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None).lower()
-    assert "перегруж" in bot._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None, lang="ru").lower()
+    assert "overloaded" in lumen_routes._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None).lower()
+    assert "перегруж" in lumen_routes._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None, lang="ru").lower()
 
     munito_exc = lumen_routes.MunitoAPIError("boom", status_code=500)
-    assert bot._route_error_reply_text(munito_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == bot._or_error_msg(munito_exc, "munito")
+    assert lumen_routes._route_error_reply_text(munito_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == lumen_errors._or_error_msg(munito_exc, "munito")
 
     other_exc = RuntimeError("что-то сломалось")
-    assert bot._route_error_reply_text(other_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == bot._gemini_error_msg(other_exc, "gemini-3.6-flash")
+    assert lumen_routes._route_error_reply_text(other_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == lumen_errors._gemini_error_msg(other_exc, "gemini-3.6-flash")
 
 
 def test_provider_request_scrubs_api_key_from_network_exception_message(monkeypatch):
@@ -1377,7 +1378,7 @@ def test_system_prompt_en_keeps_key_guards():
 
 
 def test_get_system_prompt_header_english():
-    assert "CURRENT TIME INFORMATION" in bot.get_system_prompt()
+    assert "CURRENT TIME INFORMATION" in lumen_errors.get_system_prompt()
 
 
 def test_ask_munito_text_success_records_munito_quota(monkeypatch):
@@ -1461,7 +1462,7 @@ def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     with pytest.raises(lumen_routes.MunitoAPIError):
         asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={"model": "x"}))
-    text = bot._route_error_reply_text(
+    text = lumen_routes._route_error_reply_text(
         lumen_routes.MunitoAPIError("Free tier capacity exhausted", status_code=503),
         "deepseek-ai/deepseek-v4.1-flash-1017", youtube_url_to_analyze=None, lang="en",
     )
@@ -1486,11 +1487,11 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, service=False: None)
-    before_a = bot._stats_entry().get("model_attempts", 0)
-    before_f = bot._stats_entry().get("model_failures", 0)
+    before_a = lumen_chat_state._stats_entry().get("model_attempts", 0)
+    before_f = lumen_chat_state._stats_entry().get("model_failures", 0)
     assert asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=["probe/a", "probe/b"])) == "ok"
-    assert bot._stats_entry().get("model_attempts", 0) - before_a == 2
-    assert bot._stats_entry().get("model_failures", 0) - before_f == 1
+    assert lumen_chat_state._stats_entry().get("model_attempts", 0) - before_a == 2
+    assert lumen_chat_state._stats_entry().get("model_failures", 0) - before_f == 1
 
 
 def test_shared_chain_raises_budget_error_without_second_attempt(monkeypatch):
@@ -1545,7 +1546,7 @@ def test_transcribe_audio_success_does_not_pollute_quota(monkeypatch):
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     lumen_quotas.GLOBAL_QUOTA.setdefault("groq", {}).pop("whisper-large-v3-turbo", None)
     try:
-        assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) == "привет мир"
+        assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) == "привет мир"
         assert "whisper-large-v3-turbo" not in lumen_quotas.GLOBAL_QUOTA.get("groq", {})
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("groq", {}).pop("whisper-large-v3-turbo", None)
@@ -1568,7 +1569,7 @@ def test_record_quota_usage_clears_cooldown_and_exhausted_marks():
     # that hit the limit would keep the mark even after live answers.
     lumen_quotas.GLOBAL_QUOTA.setdefault("groq", {}).pop("cool-probe-model", None)
     try:
-        bot._mark_quota_exhausted("groq", "cool-probe-model")
+        lumen_chat_state._mark_quota_exhausted("groq", "cool-probe-model")
         lumen_quotas._mark_rate_limited("groq", "cool-probe-model")
         entry = lumen_quotas.GLOBAL_QUOTA["groq"]["cool-probe-model"]
         assert entry["exhausted_at"] is not None and entry["cooldown_until"] is not None
@@ -1583,14 +1584,14 @@ def test_transcribe_audio_empty_result_is_none(monkeypatch):
     # An empty transcription counts as failure: the caller follows the previous path.
     monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_groq_audio_session({"text": "   "}))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
-    assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+    assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
 
 
 def test_transcribe_audio_truncates_huge_transcript(monkeypatch):
     # An hour of speech without trimming would hit the limits of models farther down the route.
     monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_groq_audio_session({"text": "слово " * 2000}))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
-    text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123))
+    text = asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123))
     assert len(text) <= 4001
     assert text.endswith("…")
 
@@ -1601,16 +1602,16 @@ def test_transcribe_audio_no_key_or_oversize_skips_network(monkeypatch):
 
     monkeypatch.setattr(lumen_transport, "_get_http_session", must_not_be_called)
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "")
-    assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+    assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "VOICE_TRANSCRIBE_MAX_BYTES", 4)
-    assert asyncio.run(bot._transcribe_audio(b"too-big-bytes", "audio/ogg", 123)) is None
+    assert asyncio.run(lumen_routes._transcribe_audio(b"too-big-bytes", "audio/ogg", 123)) is None
 
 
 def test_transcribe_audio_http_error_is_none(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_groq_audio_session({}, status=503))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
-    assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+    assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
 
 
 def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
@@ -1625,7 +1626,7 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
     monkeypatch.setattr(lumen_transport, "_get_http_session", raising_session)
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-groq-key-123")
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+        assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
     assert len(lines) == 1
     assert "fake-groq-key-123" not in lines[0]
@@ -1664,7 +1665,7 @@ def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
 
     monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
-    text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 5.0))
+    text = asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 5.0))
     assert text == "привет"
     assert captured["timeout"].total <= 5.0
     assert captured["timeout"].total < lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
@@ -1701,7 +1702,7 @@ def test_transcribe_audio_capped_by_own_limit(monkeypatch):
 
     monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
-    text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 1000.0))
+    text = asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 1000.0))
     assert text == "привет"
     assert captured["timeout"].total <= lumen_routes._TRANSCRIBE_TIMEOUT_SEC
     assert captured["timeout"].total < lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
@@ -1731,7 +1732,7 @@ def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
         asyncio.run(lumen_routes.ask_munito_text(chat_id, "новый вопрос", model_chain=["probe/m1"]))
         state = lumen_chat_state.chat_state[chat_id]
         history = state["history"]
-        assert len(history) == bot.HISTORY_SUMMARIZE_KEEP
+        assert len(history) == lumen_chat_state.HISTORY_SUMMARIZE_KEEP
         assert state["memory_summary"].startswith("итог: погода и коты")
         assert state["memory_pending"] == []
         assert history[-2:] == [
@@ -1764,7 +1765,7 @@ def test_openai_turn_messages_carry_summary_authors_and_past_photo(monkeypatch):
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     try:
-        msgs = asyncio.run(bot._build_openai_turn_messages(chat_id, "а какой окрас?", "probe/m1"))
+        msgs = asyncio.run(lumen_routes._build_openai_turn_messages(chat_id, "а какой окрас?", "probe/m1"))
         assert "LONG-TERM MEMORY" in msgs[0]["content"]
         assert "Договорились про кота." in msgs[0]["content"]
         assert any("[@m1st, " in m["content"] for m in msgs if isinstance(m.get("content"), str))
@@ -1801,13 +1802,13 @@ def test_openai_turn_messages_respects_attach_past_and_skip(monkeypatch):
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     try:
-        asyncio.run(bot._build_openai_turn_messages(
+        asyncio.run(lumen_routes._build_openai_turn_messages(
             chat_id, "что на фото?", "probe/m1",
             history_meta={"attach_past": False, "skip_file_ids": ["p3"]},
         ))
         assert fetched == []
         fetched.clear()
-        asyncio.run(bot._build_openai_turn_messages(
+        asyncio.run(lumen_routes._build_openai_turn_messages(
             chat_id, "что на фото?", "probe/m1",
             history_meta={"attach_past": True, "skip_file_ids": ["p3"]},
         ))
@@ -1831,7 +1832,7 @@ def test_trimmed_summary_is_accepted_by_the_next_request(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_summarize_text", fake_summarize)
     try:
         asyncio.run(lumen_chat_state._trim_history(state["history"], state))
-        msgs = asyncio.run(bot._build_openai_turn_messages(chat_id, "новый вопрос", "probe/m1"))
+        msgs = asyncio.run(lumen_routes._build_openai_turn_messages(chat_id, "новый вопрос", "probe/m1"))
         assert "Люди: m1st. Факты: кот рыжий." in msgs[0]["content"]
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -1839,8 +1840,8 @@ def test_trimmed_summary_is_accepted_by_the_next_request(monkeypatch):
 
 def test_gemini_call_config_includes_memory_summary():
     contents = [bot.types.Content(role="user", parts=[bot.types.Part.from_text(text="привет")])]
-    _, gconfig = bot._build_gemini_call_config(
-        bot.DEFAULT_GEMINI_MODEL, contents, memory_summary="Люди: m1st.",
+    _, gconfig = lumen_routes._build_gemini_call_config(
+        lumen_router_config.DEFAULT_GEMINI_MODEL, contents, memory_summary="Люди: m1st.",
     )
     assert "LONG-TERM MEMORY OF THIS CHAT" in gconfig.system_instruction
     assert "Люди: m1st." in gconfig.system_instruction
@@ -1856,13 +1857,13 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
 
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
-    prompt = "что на фото?" + bot._NO_MEDIA_NOTE
+    prompt = "что на фото?" + lumen_message_parse._NO_MEDIA_NOTE
     chat_id = 999813 if mode == "text" else 999814
     try:
         if mode == "text":
             asyncio.run(lumen_routes.ask_munito_text(chat_id, prompt, model_chain=["probe/m1"]))
         else:
-            asyncio.run(bot.ask_munito_multimodal(
+            asyncio.run(lumen_routes.ask_munito_multimodal(
                 chat_id, prompt, (b"pic", "image/jpeg"), "a.jpg", model_chain=["probe/m1"]))
         assert lumen_chat_state.chat_state[chat_id]["history"][-2] == {"role": "user", "content": "что на фото?"}
     finally:
@@ -1905,8 +1906,8 @@ def test_run_route_records_user_daily_on_gemini_success():
     async def fake_ask_gemini(cid, prompt, media=None, youtube_url=None, model_chain=None, deadline=None, provenance=None, **kwargs):
         return "Ответ от Gemini"
 
-    original = bot.ask_gemini
-    bot.ask_gemini = fake_ask_gemini
+    original = lumen_routes.ask_gemini
+    lumen_routes.ask_gemini = fake_ask_gemini
     try:
         ans, sent = asyncio.run(lumen_routes._run_route(
             chat_id, "привет", [("gemini", "gemini-3.8-flash")], incoming, allow_stream=False,
@@ -1915,7 +1916,7 @@ def test_run_route_records_user_daily_on_gemini_success():
         entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777011")
         assert entry is not None and entry["total"] == 1 and entry["gemini"] == 1
     finally:
-        bot.ask_gemini = original
+        lumen_routes.ask_gemini = original
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777011", None)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -1962,7 +1963,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
             return "резерв Gemini"
         raise RuntimeError("модель недоступна")
 
-    monkeypatch.setattr(bot, "ask_gemini", fake_ask_gemini)
+    monkeypatch.setattr(lumen_routes, "ask_gemini", fake_ask_gemini)
     monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_ask_munito)
     route = [
         ("munito", "probe/head"),
@@ -2027,7 +2028,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     message.text = "привет, как дела?"
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     # Streaming in tests without network: suppress attempts, then use the regular text path.
-    monkeypatch.setattr(bot, "_try_gemini_streaming", AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(lumen_streaming, "_try_gemini_streaming", AsyncMock(return_value=(None, None)))
     monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", AsyncMock(return_value=(None, None)))
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
@@ -2037,7 +2038,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     # of the text provider would stop being checked.
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
-    before = dict(bot._stats_entry())
+    before = dict(lumen_chat_state._stats_entry())
     try:
         asyncio.run(lumen_message_core._handle_message_core(message))
         munito_quota = lumen_quotas.GLOBAL_QUOTA.get("munito", {})
@@ -2047,7 +2048,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
         assert entry is not None and entry["total"] == 1
         # 05.11.2026: the Gemini daily limit grows only for Gemini answers.
         assert entry["gemini"] == 0
-        after = bot._stats_entry()
+        after = lumen_chat_state._stats_entry()
         assert after["messages_received"] - before.get("messages_received", 0) == 1
         assert after["answers_sent"] - before.get("answers_sent", 0) == 1
         # Munito answers with the head: the reserve was not called, and there are no switches.
@@ -2095,21 +2096,21 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
         raise RuntimeError("и резерв сломан")
 
     route = [("munito", "probe/m1"), ("gemini", "gemini-3.8-flash")]
-    before = dict(bot._stats_entry())
+    before = dict(lumen_chat_state._stats_entry())
     monkeypatch.setattr(lumen_routes, "ask_munito_text", failing_munito)
-    monkeypatch.setattr(bot, "ask_gemini", ok_gemini)
+    monkeypatch.setattr(lumen_routes, "ask_gemini", ok_gemini)
     ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, incoming, allow_stream=False))
     assert ans == "ok" and sent is False
-    mid = dict(bot._stats_entry())
+    mid = dict(lumen_chat_state._stats_entry())
     assert mid["fallbacks"] - before.get("fallbacks", 0) == 1
     assert mid["answers_sent"] - before.get("answers_sent", 0) == 1
     assert mid.get("all_failed", 0) == before.get("all_failed", 0)
 
-    monkeypatch.setattr(bot, "ask_gemini", failing_gemini)
+    monkeypatch.setattr(lumen_routes, "ask_gemini", failing_gemini)
     # The last block's error propagates upward: _route_error_reply_text maps it.
     with pytest.raises(RuntimeError, match="и резерв сломан"):
         asyncio.run(lumen_routes._run_route(chat_id, "привет", route, incoming, allow_stream=False))
-    after = bot._stats_entry()
+    after = lumen_chat_state._stats_entry()
     assert after["fallbacks"] - mid.get("fallbacks", 0) == 1
     assert after["all_failed"] - mid.get("all_failed", 0) == 1
     assert after.get("answers_sent", 0) == mid.get("answers_sent", 0)
@@ -2167,7 +2168,7 @@ def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeyp
         async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
             calls.append(chat_id)
             await asyncio.sleep(0)
-            bot._record_user_daily(uid)
+            lumen_chat_state._record_user_daily(uid)
             return "ok", True
 
         monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
@@ -2200,8 +2201,8 @@ def test_text_success_consumes_reserved_total_and_gemini_once(rate_guard_setup, 
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
 
     async def fake_route(chat_id, ai_prompt, route, incoming, **kwargs):
-        bot._record_user_daily(uid, gemini=True)
-        bot._record_user_daily(uid, gemini=True)
+        lumen_chat_state._record_user_daily(uid, gemini=True)
+        lumen_chat_state._record_user_daily(uid, gemini=True)
         return "ok", True
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
@@ -2227,7 +2228,7 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
     async def fake_route(chat_id, ai_prompt, route, incoming, **kwargs):
         if not lumen_streaming._ANSWER_COUNTED.get():
             lumen_streaming._ANSWER_COUNTED.set(True)
-            bot._record_user_daily(uid)
+            lumen_chat_state._record_user_daily(uid)
         return "ok", True
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
@@ -2325,7 +2326,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
     monkeypatch.setattr(lumen_routes, "_run_route", model)
     monkeypatch.setattr("lumen.message_core._gather_web_evidence", search)
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", search)
-    before = dict(bot._stats_entry())
+    before = dict(lumen_chat_state._stats_entry())
     try:
         asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         assert reserve_calls == [(uid, 1)]
@@ -2333,7 +2334,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
         search.assert_not_awaited()
         lumen_rich._safe_reply.assert_awaited_once()
         assert "Daily message limit" in lumen_rich._safe_reply.await_args.args[1]
-        after = bot._stats_entry()
+        after = lumen_chat_state._stats_entry()
         assert after["messages_received"] == before["messages_received"]
         assert after["daily_limit_denials"] == before["daily_limit_denials"] + 1
     finally:
@@ -2345,7 +2346,7 @@ def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setu
     message.text = "привет"
     monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *args, **kwargs: None)
-    monkeypatch.setattr(bot, "_user_daily_admission_blocked", lambda _uid: True)
+    monkeypatch.setattr(lumen_chat_state, "_user_daily_admission_blocked", lambda _uid: True)
     model = AsyncMock()
     monkeypatch.setattr(lumen_routes, "_run_route", model)
     try:
@@ -2416,14 +2417,14 @@ def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
     message.text = "привет, как дела?"
     monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     uid = 456
-    entry = bot._user_daily_entry(uid)
+    entry = lumen_chat_state._user_daily_entry(uid)
     entry["total"] = lumen_quotas._user_daily_limit(uid, "total")
-    before = dict(bot._stats_entry())
+    before = dict(lumen_chat_state._stats_entry())
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     asyncio.run(lumen_message_core._handle_message_core(message))
     fake_route.assert_not_awaited()
-    after = bot._stats_entry()
+    after = lumen_chat_state._stats_entry()
     assert after["daily_limit_denials"] - before.get("daily_limit_denials", 0) == 1
     lumen_rich._safe_reply.assert_awaited_once()
     lumen_chat_state.chat_state.pop(123, None)
@@ -2452,7 +2453,7 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
     APP.client = fake_client
     try:
         with caplog.at_level(logging.INFO, logger="bot"):
-            answer = asyncio.run(bot.ask_gemini(chat_id, "Привет"))
+            answer = asyncio.run(lumen_routes.ask_gemini(chat_id, "Привет"))
         assert answer == "Привет!"
         usage_lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[usage]")]
         if with_usage:
@@ -2508,7 +2509,7 @@ def test_run_route_empty_stream_after_stop_does_not_spend_slot(monkeypatch):
         recorded.append((user_key, gemini))
 
     monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream)
-    monkeypatch.setattr(bot, "_record_user_daily", fake_record)
+    monkeypatch.setattr(lumen_chat_state, "_record_user_daily", fake_record)
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
         ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
@@ -2560,7 +2561,7 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
     with pytest.raises(lumen_routes.MunitoAPIError) as info:
         asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={}))
     assert info.value.status_code == 429
-    assert bot._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
+    assert lumen_errors._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
 
 def test_gemini_max_tokens_reaches_provenance_out_param():
     # Круг 33 (r33B-3): раньше собранные finish_reason выбрасывались, и downstream
@@ -2575,7 +2576,7 @@ def test_gemini_max_tokens_reaches_provenance_out_param():
         )],
     )
     out: dict = {}
-    ans = asyncio.run(bot._extract_gemini_answer_text(
+    ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
         resp, model_id="gemini-test", call_contents=[], gconfig=None, out=out))
     assert ans == "обрезанный ответ"
     assert out["finish_reason"] == "length"

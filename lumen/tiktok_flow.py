@@ -88,10 +88,10 @@ log = logging.getLogger("bot")
 
 
 def _write_and_tag_mp3_sync(path: str, music_bytes: bytes, title: str, artist: str, cover: bytes | None) -> None:
-    import bot
+    from lumen import tiktok as lumen_tiktok
     with open(path, "wb") as f:
         f.write(music_bytes)
-    bot._write_mp3_tags(path, title, artist, cover)
+    lumen_tiktok._write_mp3_tags(path, title, artist, cover)
 
 
 def _read_file_sync(path: str) -> bytes:
@@ -282,7 +282,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    if os.path.exists(tmp_mp3_path) and os.path.getsize(tmp_mp3_path) > 0:
                         tagged_music_bytes = await asyncio.to_thread(_read_file_sync, tmp_mp3_path)
                         # Set duration explicitly: without it, Telegram shows 0:00 (the same issue as with video).
-                        music_duration = await bot._probe_audio_duration(tmp_mp3_path)
+                        music_duration = await lumen_tiktok._probe_audio_duration(tmp_mp3_path)
          except Exception as tag_err:
               log.warning("[tiktok] failed to write embedded tags to MP3 (error=%s)", type(tag_err).__name__)
 
@@ -349,9 +349,8 @@ async def handle_tiktok_sound(message: Message, status: Message | None) -> None:
     with the bot's current infrastructure. Tell the user immediately rather than attempting a
     network request guaranteed to lead nowhere."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     if lumen_rich.is_guest_message(message):
-         await bot._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_sound_recognized"))
+         await lumen_rich._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_sound_recognized"))
          return
     raise TikTokUserFacingError(
         lumen_chat_state._t(message.chat.id, "tiktok_sound_no_separate")
@@ -384,11 +383,12 @@ def _normalize_tikwm_media_data(value: object) -> dict[str, Any] | None:
 
 async def _fetch_tikwm_media_data_with_proxy_fallback(session: aiohttp.ClientSession, resolved_url: str, headers: dict) -> dict | None:
     """Tries TikWM proxy candidates in turn (see _tikwm_proxy_candidates): the primary address, then fallbacks from TIKWM_API_BASE_URL_FALLBACKS, until the first success. Without TIKWM_API_BASE_URL (unset), the only \"candidate\" is an empty string, preserving the previous behavior (direct requests to both TikWM mirrors inside _fetch_tikwm_media_data, unchanged)."""
+    from lumen import tiktok as lumen_tiktok
     import bot
     result = None
     for candidate in bot._tikwm_proxy_candidates():
         try:
-            result = await bot._fetch_tikwm_media_data(session, resolved_url, headers, proxy_base_url=candidate)
+            result = await lumen_tiktok._fetch_tikwm_media_data(session, resolved_url, headers, proxy_base_url=candidate)
         except Exception as exc:
             # Exception messages and tracebacks can contain signed media URLs.
             level = logging.WARNING if isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError, OSError)) else logging.ERROR
@@ -493,8 +493,9 @@ async def _try_send_tiktok_slideshow(
          probe_results: dict[int, tuple[int, int, int, bytes | None]] = {}
          if video_indices:
               async def _probe_bounded(item_bytes: bytes) -> tuple[int, int, int, bytes | None]:
+                   from lumen import tiktok as lumen_tiktok
                    async with bot._tiktok_probe_semaphore:
-                        return await bot._probe_and_thumbnail_from_bytes(item_bytes)
+                        return await lumen_tiktok._probe_and_thumbnail_from_bytes(item_bytes)
               probed = await asyncio.gather(*(_probe_bounded(downloaded[i]) for i in video_indices))
               probe_results = dict(zip(video_indices, probed))
          media_items: list[Any] = []
@@ -666,8 +667,8 @@ async def _send_tiktok_single_video(
                         # TikTok container itself (otherwise the "file" shows 0:00).
                         # Shared ffprobe/ffmpeg cap: single videos respect it too (audit 28.10.2026).
                         async with bot._tiktok_probe_semaphore:
-                             duration, width, height = await bot._probe_video_dimensions(raw_path)
-                             thumb_bytes = await bot._generate_video_thumbnail(raw_path, duration)
+                             duration, width, height = await lumen_tiktok._probe_video_dimensions(raw_path)
+                             thumb_bytes = await lumen_tiktok._generate_video_thumbnail(raw_path, duration)
               except Exception as probe_exc:
                    log.warning("[tiktok] Video metadata probe failed, sending without (error=%s)", type(probe_exc).__name__)
 
@@ -717,18 +718,18 @@ async def _send_tiktok_single_video(
     raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_no_media"))
 
 async def handle_tiktok(message: Message, url: str) -> None:
+    from lumen import tiktok as lumen_tiktok
     from lumen import chat_state as lumen_chat_state
-    import bot
     if lumen_rich.is_guest_message(message):
          # Do not send a file to a guest (answerGuestQuery is text-only): invite them to a private chat instead of using a stub.
-         await bot._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_guest_dm_hint"))
+         await lumen_rich._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_guest_dm_hint"))
          return
     status = await StatusMessage.start_action(
         message, lumen_chat_state._chat_lang(message.chat.id), lumen_chat_state._t(message.chat.id, "tiktok_processing"),
     )
     try:
          session = await lumen_transport._get_http_session()
-         resolved_url = await bot._resolve_tiktok_short(session, url)
+         resolved_url = await lumen_tiktok._resolve_tiktok_short(session, url)
          if "?" in resolved_url:
               resolved_url = resolved_url.split("?")[0]
 

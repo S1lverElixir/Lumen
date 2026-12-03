@@ -499,7 +499,7 @@ message."""
     import bot
     if main_msg.chat is None or main_msg.chat.type == ChatType.PRIVATE:
         return False
-    return bot._should_only_record_passively(
+    return _should_only_record_passively(
         main_msg, main_msg.text or main_msg.caption or "",
         is_private=False,
         is_guest=lumen_rich.is_guest_message(main_msg),
@@ -658,9 +658,8 @@ async def _record_passive_group_context(
     """Group background without a mention: a shared-log reply and media, with no response."""
     from lumen import chat_state as lumen_chat_state
     from lumen import media_flow as lumen_media_flow
-    import bot
     sender = message.from_user
-    display = bot._note_sender(
+    display = lumen_chat_state._note_sender(
         state,
         sender.id if sender is not None else None,
         getattr(sender, "username", None) if sender is not None else None,
@@ -717,7 +716,7 @@ def _reply_target_block(message: Message, state: dict[str, Any]) -> str:
     if r_username and bot_username and str(r_username).lower() == bot_username:
         return f"[Отвечаешь именно на это сообщение (реплай) — твой прошлый ответ: {text}]\n"
     if ruser is not None:
-        display = bot._note_sender(
+        display = lumen_chat_state._note_sender(
             state, getattr(ruser, "id", None),
             getattr(ruser, "username", None), getattr(ruser, "first_name", None),
         )
@@ -774,7 +773,7 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
     The question itself is the last line, so nothing but the request sits at the end of the block."""
     import bot
     sender = message.from_user
-    display = _flatten_untrusted(bot._note_sender(
+    display = _flatten_untrusted(lumen_chat_state._note_sender(
         state,
         sender.id if sender is not None else None,
         getattr(sender, "username", None) if sender is not None else None,
@@ -854,7 +853,6 @@ _NICK_HINT_MIN_LEN = 3
 
 def _nick_hints(state: dict[str, Any], clean_prompt: str) -> str:
     """Links nicknames in a question to their authors (“pancake” is @user (Name))."""
-    import bot
     try:
         words = re.findall(r"[\w@]+", clean_prompt or "", re.UNICODE)
     except Exception:
@@ -866,7 +864,7 @@ def _nick_hints(state: dict[str, Any], clean_prompt: str) -> str:
         if len(surface) < _NICK_HINT_MIN_LEN or surface.lower() in seen:
             continue
         seen.add(surface.lower())
-        resolved = _flatten_untrusted(bot._resolve_nick(state, surface) or "", 80)
+        resolved = _flatten_untrusted(lumen_chat_state._resolve_nick(state, surface) or "", 80)
         surface = _flatten_untrusted(surface, 40)
         if resolved and resolved not in hints:
             hints.append(f"[Подсказка: «{surface}» — это {resolved}.]")
@@ -958,10 +956,9 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
 
 async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | None, *, force: bool = False) -> bool:
     """Rejection due to the shared daily limit; True means the message was already handled with a rejection."""
-    import bot
-    if not force and not bot._user_daily_total_exhausted(uid, entry):
+    if not force and not lumen_chat_state._user_daily_total_exhausted(uid, entry):
         return False
-    hours, mins = bot._user_daily_reset_in()
+    hours, mins = lumen_chat_state._user_daily_reset_in()
     # Daily /stats counter: a limit refusal means there will be no model response.
     lumen_quotas._record_stats_event("daily_limit_denials")
     # The refusal must be visible in logs: prod 11.11.2026, a chat received a refusal due to
@@ -970,7 +967,7 @@ async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | N
     # and no text.
     log.info("[quota] daily message limit reached (used=%s, limit=%s, reset in %dh%dm) — refused before the model",
              (entry or {}).get("total", 0), lumen_quotas._user_daily_limit(uid, "total", entry), hours, mins)
-    await lumen_rich._safe_reply(message, bot._t_no_create(
+    await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(
         message.chat.id, "user_daily_total",
         used=(entry or {}).get("total", 0), limit=lumen_quotas._user_daily_limit(uid, "total", entry),
         hours=hours, mins=mins,
@@ -980,13 +977,12 @@ async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | N
 
 async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | None) -> bool:
     """Refusal due to Gemini's daily quota; True means the message has already been refused."""
-    import bot
-    if not bot._user_daily_gemini_exhausted(uid, entry):
+    if not lumen_chat_state._user_daily_gemini_exhausted(uid, entry):
         return False
     lumen_quotas._record_stats_event("daily_limit_denials")
     log.info("[quota] daily heavy-model limit reached (used=%s, limit=%s) — refused before the model",
              (entry or {}).get("gemini", 0), lumen_quotas._user_daily_limit(uid, "gemini", entry))
-    await lumen_rich._safe_reply(message, bot._t_no_create(
+    await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(
         message.chat.id, "user_daily_gemini",
         used=(entry or {}).get("gemini", 0), limit=lumen_quotas._user_daily_limit(uid, "gemini", entry),
     ))
@@ -995,17 +991,15 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
 
 async def _refuse_no_create(message: Message, chat_id: int, key: str) -> None:
     """Отказ без создания записи чата: гостю - через answerGuestQuery, остальным - обычным sendMessage."""
-    import bot
-    text = bot._t_no_create(chat_id, key)
+    text = lumen_chat_state._t_no_create(chat_id, key)
     if lumen_rich.is_guest_message(message):
-        await bot._answer_guest_text(message, text)
+        await lumen_rich._answer_guest_text(message, text)
     else:
         await lumen_transport._tg_call(lumen_rich._answer_sender(message), text)
 
 
 async def _reject_rate_limited_message(message: Message) -> bool:
-    import bot
-    if not lumen_limits._check_and_register_rate_limit(bot._rate_limit_key_for_message(message)):
+    if not lumen_limits._check_and_register_rate_limit(_rate_limit_key_for_message(message)):
         return False
     # Response without creating a chat: ordinary _t through _chat_lang would create a record even
     # the rejected message. The language of an existing chat is picked up the same way.
@@ -1165,6 +1159,8 @@ async def _handle_message_core(
     message: Message, extra_media: list[tuple[bytes, str]] | None = None, *,
     skip_rate_limit: bool = False, extra_media_sources: list[Any] | None = None,
 ) -> None:
+    from lumen import tiktok_flow as lumen_tiktok_flow
+    from lumen import router_config as lumen_router_config
     from lumen import streaming as lumen_streaming
     from lumen import routes as lumen_routes
     from lumen import commands as lumen_commands
@@ -1190,7 +1186,7 @@ async def _handle_message_core(
     # Start for measuring response latency next.
     _trace_start = time.monotonic()
 
-    if bot._should_only_record_passively(message, t, is_private=is_private, is_guest=is_guest, mentioned=mentioned):
+    if _should_only_record_passively(message, t, is_private=is_private, is_guest=is_guest, mentioned=mentioned):
         # Passive background is the only place where state is needed BEFORE the limit.
         await _record_passive_group_context(message, lumen_chat_state.get_state(message.chat.id), t)
         lumen_devtrace.record_passive(message.chat.id, t, is_private=is_private, mentioned=mentioned)
@@ -1232,7 +1228,7 @@ async def _handle_message_core(
         if is_tiktok(url):
             # Count only what reached processing: background and earlier refusals do not count.
             lumen_quotas._record_stats_event("messages_received")
-            await bot.handle_tiktok(message, url)
+            await lumen_tiktok_flow.handle_tiktok(message, url)
             return
         # The model reads YouTube/a site itself (file_uri/url_context); the server does not download external content.
         # If it did not open — say so honestly.
@@ -1310,7 +1306,7 @@ async def _handle_message_core(
         # Both retries require a fresh OWN generation: without the TTL window, "another option
         # “translate the letter” in a chat where someone drew a week ago burned an image
         # instead of text (review 10.11.2026).
-        _repeat_ok = _has_draw_ctx and bot._fresh_generation_ref(state, uid_early)
+        _repeat_ok = _has_draw_ctx and lumen_media_flow._fresh_generation_ref(state, uid_early)
         if _repeat_subject and _repeat_ok:
             _repeat_count, _repeat_prompt = _split_image_variants(_repeat_rest)
             await lumen_commands.inline_draw_variants(
@@ -1445,7 +1441,7 @@ async def _handle_message_core(
                 if _anaphora_refs:
                     await lumen_commands.inline_draw(message, clean_prompt, reference=_anaphora_refs)
                     return
-            prompt_content = await bot.resolve_draw_request(
+            prompt_content = await lumen_commands.resolve_draw_request(
                 message, _prompt_text, state, _ctx_deadline,
             )
             _from_resolver = bool(prompt_content)
@@ -1509,7 +1505,7 @@ async def _handle_message_core(
     # "imagine a city on the moon". Resolved by one short contextual question;
     # NONE — and the message goes to the text model, as before.
     if not is_continuation and not _explicit_media and _has_visual_signal(lower_prompt):
-        _resolved = await bot.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
+        _resolved = await lumen_commands.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
         if _resolved:
             # Here too, the number of options is human-facing: the model could have written
             # “A ginger cat, 3 variants” (review 10.11.2026).
@@ -1529,7 +1525,7 @@ async def _handle_message_core(
     if bot.PICK_BUTTONS_ENABLED and not is_continuation and not getattr(message, "_pick_resolved", False):
         pick_scenario = match_pick_request(lower_prompt)
         if pick_scenario:
-            await bot._send_pick_question(message, pick_scenario, clean_prompt)
+            await lumen_commands._send_pick_question(message, pick_scenario, clean_prompt)
             return
 
     # Show “Typing…” immediately, BEFORE downloading the attachment and transcription:
@@ -1573,7 +1569,7 @@ async def _handle_message_core(
     route_deadline: float | None = None
     if media_tuple and media_tuple[1].startswith("audio/"):
         route_deadline = lumen_streaming._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
-        transcript = await bot._transcribe_audio(media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline)
+        transcript = await lumen_routes._transcribe_audio(media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline)
         if transcript:
             clean_prompt = (clean_prompt + "\n" + transcript).strip() if clean_prompt else transcript
             media_tuple = None
@@ -1673,7 +1669,7 @@ async def _handle_message_core(
     if not wants_tiktok and await _refuse_daily_total(message, uid, _late_entry):
         return
     user_gemini_limited = False
-    if bot._user_daily_gemini_exhausted(uid, _late_entry):
+    if lumen_chat_state._user_daily_gemini_exhausted(uid, _late_entry):
         # Reserve after the Gemini limit because Munito does not consume Google quota.
         # Gemma, which had its own large quota, also lived here (audit 27.10.2026) but was
         # removed on 05.11.2026. Drop the entire gemini entry and check whether any route
@@ -1693,7 +1689,7 @@ async def _handle_message_core(
 
         daily_reservation = lumen_quotas._reserve_user_daily(uid, total=1)
         if daily_reservation is None:
-            if bot._user_daily_admission_blocked(uid):
+            if lumen_chat_state._user_daily_admission_blocked(uid):
                 lumen_quotas._record_stats_event("daily_limit_denials")
                 await lumen_rich._safe_reply(
                     message,
@@ -1753,7 +1749,7 @@ async def _handle_message_core(
             )
 
         # Author and reply in the prompt: the model knows who is asking and what is being answered.
-        ai_prompt = bot._tagged_prompt(state, message, clean_prompt)
+        ai_prompt = _tagged_prompt(state, message, clean_prompt)
         # Reference material (date, web results, pages, service notes) is collected separately and
         # placed BEFORE the request by _prompt_with_reference: appended after the question, it used to
         # become the last thing the model read, and the answer drifted to that topic (02.12.2026).
@@ -1922,7 +1918,7 @@ async def _handle_message_core(
             history_text = clean_prompt if (message.caption or "").strip() else ""
         _sender = message.from_user
         history_meta = {
-            "sender": _flatten_untrusted(bot._note_sender(
+            "sender": _flatten_untrusted(lumen_chat_state._note_sender(
                 state,
                 _sender.id if _sender is not None else None,
                 getattr(_sender, "username", None) if _sender is not None else None,
@@ -2243,7 +2239,7 @@ async def _handle_message_core(
             error=_err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )
-        if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, lumen_routes.RouteBudgetExceededError, bot.UserFacingInputError)):
+        if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, lumen_routes.RouteBudgetExceededError, lumen_errors.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
             log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
@@ -2258,9 +2254,9 @@ async def _handle_message_core(
                 )
             except BaseException:
                 log.warning("Chat AI processing failed: %s", type(exc).__name__)
-        head_model = route[0][1] if route else bot.DEFAULT_GEMINI_MODEL
+        head_model = route[0][1] if route else lumen_router_config.DEFAULT_GEMINI_MODEL
         if isinstance(exc, lumen_errors.GeminiAllModelsExhaustedError):
-            await bot._maybe_alert_gemini_exhausted()
+            await lumen_chat_state._maybe_alert_gemini_exhausted()
         if status is not None:
             # The status bubble must not remain hanging with "Thinking..." after an error.
             # Deleting the bubble is cosmetic: the message is deleted, the network is down, permissions
@@ -2270,7 +2266,7 @@ async def _handle_message_core(
                 await status.delete()
             status = None
         try:
-            notice = bot._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=lumen_chat_state._chat_lang(message.chat.id))
+            notice = lumen_routes._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=lumen_chat_state._chat_lang(message.chat.id))
         except BaseException:
             # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
             # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).

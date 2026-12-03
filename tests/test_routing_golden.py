@@ -1,3 +1,4 @@
+from lumen import commands as lumen_commands
 """B0.2 golden: registration order of the Dispatcher handlers.
 
 feed_update is called exactly once in production (lumen/message_core.py) and never in tests, so a
@@ -60,4 +61,4 @@ def test_command_resolution_is_first_match():
             resolved = handler.callback
             break
     asyncio.run(real.session.close())
-    assert resolved is bot.cmd_start
+    assert resolved is lumen_commands.cmd_start

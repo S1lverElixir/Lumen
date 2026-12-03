@@ -6,7 +6,6 @@ import warnings
 from types import SimpleNamespace
 
 import aiohttp
-import bot
 from lumen import media_flow as lumen_media_flow
 import lumen.transport_calls as ltc
 import pytest
@@ -93,7 +92,7 @@ def test_fetch_media_log_drops_node_text(monkeypatch, caplog):
     async def boom(file_id):
         raise TelegramBadRequest(method="getFile", message="Bad Request: ЧУЖОЙ-ТЕКСТ-77")
 
-    monkeypatch.setattr(bot, "_download_telegram_file_bytes", boom)
+    monkeypatch.setattr(lumen_media_flow, "_download_telegram_file_bytes", boom)
     caplog.set_level(logging.WARNING, logger="bot")
     assert asyncio.run(lumen_media_flow._fetch_media("fid", "image/png")) is None
 
