@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import bot
 from lumen import chat_state as lumen_chat_state
-from lumen import lumen_rich as lumen_rich
+from lumen import rich as lumen_rich
 from lumen import lumen_router_config as lumen_router_config
 import pytest
 from tests.bot_test_helpers import _FakeCandidate, _FakeGeminiResponse

@@ -59,7 +59,7 @@ from lumen.lumen_typing_pace import (
     take_edit_slot as _pace_take_edit_slot,
 )
 from lumen.lumen_status import _spinner_glyph
-from lumen.lumen_rich import NO_LINK_PREVIEW, _rich_html_with_limit
+from lumen.rich import NO_LINK_PREVIEW, _rich_html_with_limit
 
 log = logging.getLogger("bot")
 
@@ -1019,7 +1019,7 @@ async def _run_streaming_reply(
                     )
                 if edited is None:
                     # The last line of defense is plain text without markdown syntax.
-                    from lumen.lumen_rich import _strip_markdown
+                    from lumen.rich import _strip_markdown
                     await bot._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                         _strip_markdown(plain_text), parse_mode=None, call_timeout=15.0,

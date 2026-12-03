@@ -11,7 +11,7 @@ from lumen import images as lumen_images
 from lumen import message_core as lumen_message_core
 from lumen import message_parse as lumen_message_parse
 from lumen import quotas as lumen_quotas
-from lumen import lumen_rich as lumen_rich
+from lumen import rich as lumen_rich
 import lumen.lumen_transport_calls as ltc
 import pytest
 from tests.test_lumen_images import _FakeResp, _FakeSession
