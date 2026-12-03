@@ -9,9 +9,9 @@
     },
     "edit": {
       "*": "allow",
-      "system_prompt.py": "ask",
-      "lumen_security.py": "ask",
-      "lumen_router_config.py": "ask",
+      "lumen/system_prompt.py": "ask",
+      "lumen/security.py": "ask",
+      "lumen/router_config.py": "ask",
       "Dockerfile": "ask",
       ".github/workflows/*": "ask"
     },
