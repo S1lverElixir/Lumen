@@ -96,9 +96,9 @@ _search_calls = 0
 
 def _roll_search_day() -> None:
     """Counter-day rollover: the same quota-day used for models and quarantine."""
-    import bot
+    from lumen import state_storage as lumen_state_storage
     global _search_day, _search_calls
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     if today != _search_day:
         _search_day, _search_calls = today, 0
 
@@ -156,9 +156,9 @@ def _search_api_limit() -> int:
 
 
 def _roll_search_api_day() -> None:
-    import bot
+    from lumen import state_storage as lumen_state_storage
     global _search_api_day, _search_api_calls
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     if today != _search_api_day:
         _search_api_day, _search_api_calls = today, 0
 
@@ -199,9 +199,9 @@ _search_api_user_calls: dict[int, int] = {}
 
 
 def _roll_search_api_user_day() -> None:
-    import bot
+    from lumen import state_storage as lumen_state_storage
     global _search_api_user_day, _search_api_user_calls
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     if today != _search_api_user_day:
         _search_api_user_day, _search_api_user_calls = today, {}
 

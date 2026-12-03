@@ -1,8 +1,8 @@
 """lumen.state_storage.py handles persistence: the Upstash Redis REST API client,
 backend selection (Upstash/file), and serializing one chat into a JSON snapshot.
 
-Write orchestration ("serialize + write + catch") lives in bot.py: tests patch
-`bot._storage_write_text` by name, so moving it here would break the patch.
+Write orchestration ("serialize + write + catch") lives in lumen/chat_state.py: tests patch
+`lumen.chat_state._storage_write_text` by name, so moving it here would break the patch.
 The backend config is passed as a parameter rather than read from module state;
 otherwise tests that swap credentials on the fly would stop working.
 """

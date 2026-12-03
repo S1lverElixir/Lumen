@@ -30,6 +30,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import state_storage as lumen_state_storage
 
 
 @pytest.fixture(autouse=True)
@@ -169,8 +170,8 @@ def test_flush_skips_deletes_of_frozen_and_failed_state():
 
     try:
         with patch("bot._delete_chat_storage", side_effect=fake_delete), \
-             patch("bot._save_chat_index_payload"), patch("bot._save_quota_payload"):
-            asyncio.run(bot._flush_dirty_state_once())
+             patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert frozen_chat not in deleted, "снимок не прочитан — удалённую копию не трогаем"
         assert frozen_chat in lcs._pending_chat_deletions, "id остаётся в очереди до загрузки"
         assert ok_chat in deleted, "обычное удаление не должно блокироваться"
@@ -180,8 +181,8 @@ def test_flush_skips_deletes_of_frozen_and_failed_state():
         lcs._chat_snapshot_unloaded.clear()
         lcs._state_load_failed = True
         with patch("bot._delete_chat_storage", side_effect=fake_delete), \
-             patch("bot._save_chat_index_payload"), patch("bot._save_quota_payload"):
-            asyncio.run(bot._flush_dirty_state_once())
+             patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert deleted == [], "при сбое загрузки никакие удаления не выполняются"
         assert {ok_chat, frozen_chat} <= lcs._pending_chat_deletions
     finally:
@@ -225,8 +226,8 @@ def test_flush_quota_recovery_runs_off_event_loop():
 
     try:
         with patch("bot.recover_global_quota", side_effect=fake_recover), \
-             patch("bot._save_chat_index_payload"), patch("bot._save_quota_payload"):
-            asyncio.run(bot._flush_dirty_state_once())
+             patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert seen, "восстановление квоты должно вызываться"
         assert seen[0] is not main_thread, "синхронный urllib не должен идти в петле"
     finally:
@@ -286,7 +287,7 @@ def test_image_rate_limit_cooldown_is_bounded():
 @pytest.mark.parametrize("raw", ["null", "[]", "\"text\""])
 def test_quota_load_treats_non_dict_payload_as_failure(raw, monkeypatch):
     lcs._quota_load_failed = False
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: raw)
     try:
         lq.load_global_quota()
         assert lcs._quota_load_failed is True, "не-словарь нельзя считать прочитанной квотой"
@@ -298,7 +299,7 @@ def test_quota_load_treats_non_dict_payload_as_failure(raw, monkeypatch):
 
 
 def test_quota_recovery_sums_live_counters_and_merges_all_providers(monkeypatch):
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     remote = json.dumps({
         "gemini": {"m1": {"used": 1, "exhausted_at": None, "cooldown_until": None}},
         "image": {"cf": {"used": 3, "neurons": 300.0, "exhausted_at": None, "cooldown_until": None}},
@@ -319,7 +320,7 @@ def test_quota_recovery_sums_live_counters_and_merges_all_providers(monkeypatch)
         "used": 7, "neurons": 700.0, "exhausted_at": None, "cooldown_until": None,
     }
     lq._quota_retry_last_ts = -1e9
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: remote)
     ok = lq.recover_global_quota()
     assert ok is True
     assert lumen_chat_state._is_banned(998331) is True, "бан, поставленный во время сбоя, не теряется"
@@ -340,7 +341,7 @@ def test_quota_recovery_keeps_ban_across_midnight(monkeypatch):
     lcs._quota_load_failed = True
     bot._ban_user(998333)
     lq._quota_retry_last_ts = -1e9
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: remote)
     assert lq.recover_global_quota() is True
     assert lumen_chat_state._is_banned(998333) is True
 
@@ -388,7 +389,7 @@ def test_inline_tts_cancel_during_synthesis_refunds_slots(monkeypatch):
     incoming = _tts_incoming(998341)
     uid = lumen_quotas._user_key_for_message(incoming)
     lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     started = asyncio.Event()
     calls = []
     spent = {}
@@ -419,7 +420,7 @@ def test_inline_tts_cancel_during_status_refunds_slots(monkeypatch):
     incoming = _tts_incoming(998342)
     uid = lumen_quotas._user_key_for_message(incoming)
     lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     started = asyncio.Event()
     calls = []
     _spy_daily_reserve(monkeypatch, calls)
@@ -594,8 +595,8 @@ def test_flush_retries_index_after_load_failure_without_dirty_flag():
         saved.append((payload, generation))
         return True
 
-    with patch.object(lcs, "_fetch_index_ids", side_effect=fake_fetch),          patch.object(lcs, "_apply_recovered_ids", side_effect=fake_apply),          patch.object(bot, "_save_chat_index_payload", side_effect=fake_save):
-        asyncio.run(bot._flush_dirty_state_once())
+    with patch.object(lcs, "_fetch_index_ids", side_effect=fake_fetch),          patch.object(lcs, "_apply_recovered_ids", side_effect=fake_apply),          patch.object(lumen_chat_state, "_save_chat_index_payload", side_effect=fake_save):
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
     # R7-16: the full retry contract, not "something was called": exactly one fetch
     # with fresh pending, the same IDs applied to the same pending, the index written
     # once with the current generation (otherwise the snapshot becomes orphaned after restart).
@@ -615,11 +616,11 @@ def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
     raw = json.dumps({
         "image": {"cf": {"used": 1, "neurons": 104.2, "exhausted_at": None,
                           "cooldown_until": float("inf")}},
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
     })
     local = {"image": {"cf": {"used": 1, "cooldown_until": None}}}
     lcs._quota_load_failed = False
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: raw)
     with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
         assert lq.load_global_quota() is False
         assert lcs._quota_load_failed is True
@@ -681,7 +682,7 @@ def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
     incoming = _tts_incoming(998352)
     uid = lumen_quotas._user_key_for_message(incoming)
     lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     started = asyncio.Event()
 
     async def synth(text):
@@ -790,7 +791,7 @@ def test_shutdown_flush_skips_all_deletes_on_load_failure():
 
 
 def test_quota_recovery_does_not_double_count_absent_remote_keys(monkeypatch):
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     remote = json.dumps({
         "gemini": {}, "user_daily": {}, "banned_users": {},
         "stats": {"answers_sent": 500}, "quota_day": today,
@@ -803,7 +804,7 @@ def test_quota_recovery_does_not_double_count_absent_remote_keys(monkeypatch):
     })
     lcs._quota_load_failed = True
     lq._quota_retry_last_ts = -1e9
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: remote)
     assert lq.recover_global_quota() is True
     assert lumen_quotas.GLOBAL_QUOTA["image"]["cf"]["used"] == 7, "локальная копия сложилась сама с собой"
     assert lumen_quotas.GLOBAL_QUOTA["image"]["cf"]["neurons"] == 700.0
@@ -815,11 +816,11 @@ def test_quota_load_rejects_infinity_in_user_stats_and_bans(monkeypatch):
         "user_daily": {"1": {"total": float("inf")}},
         "stats": {"answers_sent": float("inf"), "model_attempts": 5},
         "banned_users": {"2": float("inf")},
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
     })
     local = {"stats": {"model_attempts": 5}, "banned_users": {"2": 7}}
     lcs._quota_load_failed = False
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: raw)
     with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
         assert lq.load_global_quota() is False
         assert lcs._quota_load_failed is True
@@ -902,10 +903,10 @@ def test_stats_survives_infinite_last_write_ts(monkeypatch):
 
 def test_quota_load_drops_infinite_last_write_ts(monkeypatch):
     raw = json.dumps({
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
         "last_storage_write_ts": float("inf"),
     })
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: raw)
     lq.load_global_quota()
     ts = lumen_quotas.GLOBAL_QUOTA.get("last_storage_write_ts")
     assert ts is None or math.isfinite(float(ts))
@@ -1265,7 +1266,7 @@ def test_lru_eviction_keeps_spent_and_bonus_entries(monkeypatch):
         "444": {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
         "555": {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
     }
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     lumen_quotas.GLOBAL_QUOTA[lq.USER_DAILY_KEY] = bucket
     lq._user_daily_entry(999)
     assert "111" in bucket and "222" in bucket, "расход и bonus не вытесняются"
@@ -1461,7 +1462,7 @@ def test_index_fetch_does_not_mutate_shared_sets():
     lcs._index_extra_ids.clear()
     lcs._chat_snapshot_unloaded.clear()
     lcs._index_retry_last_ts = 0.0
-    with patch("bot._storage_read_text", return_value="[111, 222]"):
+    with patch("lumen.chat_state._storage_read_text", return_value="[111, 222]"):
         ids = lcs._fetch_index_ids()
     assert ids == {111, 222}
     assert not lcs._index_extra_ids and not lcs._chat_snapshot_unloaded

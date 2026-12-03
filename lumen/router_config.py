@@ -196,8 +196,8 @@ def _quarantine_threshold() -> int:
 
 def _quarantine_entry(provider: str, model_id: str) -> dict[str, Any]:
     """Сегодняшняя запись счётчика: смена суток квоты обнуляет молча."""
-    import bot
-    today = bot._current_quota_day()
+    from lumen import state_storage as lumen_state_storage
+    today = lumen_state_storage._current_quota_day()
     key = (provider, model_id)
     entry = _QUARANTINE.get(key)
     if entry is None or entry.get("day") != today:
@@ -240,10 +240,10 @@ def _record_model_outcome(provider: str, model_id: str, *, bad: bool) -> None:
         )
 
 def _is_quarantined(provider: str, model_id: str) -> bool:
+    from lumen import state_storage as lumen_state_storage
     try:
-        import bot
         entry = _QUARANTINE.get((provider, model_id))
-        if not entry or entry.get("day") != bot._current_quota_day():
+        if not entry or entry.get("day") != lumen_state_storage._current_quota_day():
             return False
         if _quarantine_window_over(entry) or int(entry.get("bad") or 0) < _quarantine_threshold():
             return False
@@ -256,9 +256,9 @@ def _is_quarantined(provider: str, model_id: str) -> bool:
 
 def _quarantine_status() -> list[tuple[str, str, int]]:
     """Кто сейчас в карантине: для /stats. Пустые и вчерашние записи не показываем."""
+    from lumen import state_storage as lumen_state_storage
     try:
-        import bot
-        today = bot._current_quota_day()
+        today = lumen_state_storage._current_quota_day()
         threshold = _quarantine_threshold()
         return sorted(
             (provider, model_id, int(entry.get("bad") or 0))
@@ -308,12 +308,12 @@ def _munito_requests_today() -> int:
     /stats. Планирующие вызовы и сорвавшиеся попытки сюда не входят, поэтому
     метр осторожный (меньше реального расхода) — это защита от шторма 429, а не
     биллинг."""
-    import bot
+    from lumen import state_storage as lumen_state_storage
     # Сброс суток троттлится 60 с, поэтому первых сообщений после полуночи PT он
     # не дожидается: сверяем день сами, иначе маршрут видел вчерашние 250
     # (третий проход аудита 16.11.2026).
     lumen_quotas._reset_quota_if_new_day()
-    if (lumen_quotas.GLOBAL_QUOTA.get("quota_day") or "") != bot._current_quota_day():
+    if (lumen_quotas.GLOBAL_QUOTA.get("quota_day") or "") != lumen_state_storage._current_quota_day():
         return 0
     sub = lumen_quotas.GLOBAL_QUOTA.get("munito") or {}
     total = 0
@@ -331,6 +331,7 @@ _MUNITO_CEILING_DAY = ""
 
 def _munito_route() -> list[tuple[str, str]]:
     """Пусто без ключа или под выключателем: маршрут тогда целиком идёт в Gemini."""
+    from lumen import state_storage as lumen_state_storage
     global _MUNITO_CEILING_DAY
     if not _munito_active():
         return []
@@ -340,8 +341,8 @@ def _munito_route() -> list[tuple[str, str]]:
         if _used >= bot.MUNITO_DAILY_LIMIT:
             # Одна строка на квотный день: иначе оператор не отличит исчерпанный
             # бюджет от выключенного провайдера (второй проход аудита 16.11.2026).
-            if _MUNITO_CEILING_DAY != bot._current_quota_day():
-                _MUNITO_CEILING_DAY = bot._current_quota_day()
+            if _MUNITO_CEILING_DAY != lumen_state_storage._current_quota_day():
+                _MUNITO_CEILING_DAY = lumen_state_storage._current_quota_day()
                 log.warning("[router] Munito daily ceiling reached (%d) — routes use the Gemini reserve", _used)
             # Суточный бюджет провайдера исчерпан: молча уходим на безусловный
             # резерв Gemini. Раньше потолок был только цифрой в /stats, и 251-й

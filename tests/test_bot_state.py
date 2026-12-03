@@ -35,6 +35,7 @@ from lumen import quotas as lumen_quotas
 from lumen import commands as lumen_commands
 from lumen import message_core as lumen_message_core
 from lumen import lang as lumen_lang
+from lumen import state_storage as lumen_state_storage
 
 
 def test_split_text_chunks_short_text_returns_single_chunk():
@@ -242,15 +243,15 @@ def test_storage_write_and_read_local_file_roundtrip(tmp_path):
     # USE_UPSTASH=False (the default in tests) means the local file must be used
     assert bot.USE_UPSTASH is False
     target = tmp_path / "state.json"
-    bot._storage_write_text("lumen:test", target, '{"a": 1}')
+    lumen_chat_state._storage_write_text("lumen:test", target, '{"a": 1}')
     assert target.exists()
-    assert bot._storage_read_text("lumen:test", target) == '{"a": 1}'
+    assert lumen_chat_state._storage_read_text("lumen:test", target) == '{"a": 1}'
 
 
 def test_storage_read_text_missing_local_file_returns_none(tmp_path):
     assert bot.USE_UPSTASH is False
     missing = tmp_path / "does_not_exist.json"
-    assert bot._storage_read_text("lumen:test", missing) is None
+    assert lumen_chat_state._storage_read_text("lumen:test", missing) is None
 
 
 def test_upstash_set_sends_correct_request_and_auth_header():
@@ -349,7 +350,7 @@ def test_save_chat_to_storage_returns_true_on_success(tmp_path):
 
 def test_save_chat_to_storage_returns_false_on_failure():
     state = {"history": [], "quota": {}, "recent_media_ids": {}}
-    with patch("bot._storage_write_text", side_effect=RuntimeError("сбой хранилища")):
+    with patch("lumen.chat_state._storage_write_text", side_effect=RuntimeError("сбой хранилища")):
         assert bot._save_chat_to_storage(999602, state) is False
 
 
@@ -366,7 +367,7 @@ def test_delete_chat_storage_returns_true_on_success(tmp_path):
 
 
 def test_delete_chat_storage_returns_false_on_failure():
-    with patch("bot._storage_delete_text", side_effect=RuntimeError("сбой хранилища")):
+    with patch("lumen.chat_state._storage_delete_text", side_effect=RuntimeError("сбой хранилища")):
         assert bot._delete_chat_storage(999604) is False
 
 
@@ -382,8 +383,8 @@ def test_flush_dirty_state_once_requeues_failed_saves():
     ok_chat, fail_chat = 999701, 999702
     lumen_chat_state.chat_state[ok_chat] = {"history": [{"role": "user", "content": "ok"}], "quota": {}, "recent_media_ids": {}}
     lumen_chat_state.chat_state[fail_chat] = {"history": [{"role": "user", "content": "fail"}], "quota": {}, "recent_media_ids": {}}
-    bot._dirty_chat_ids.clear()
-    bot._dirty_chat_ids.update({ok_chat, fail_chat})
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._dirty_chat_ids.update({ok_chat, fail_chat})
     # Flags live in lumen_chat_state (P2) — rebind them where they are read
     # _flush_dirty_state_once, otherwise the test and the code will see different
     # values.
@@ -394,26 +395,26 @@ def test_flush_dirty_state_once_requeues_failed_saves():
         return cid != fail_chat  # success for ok_chat, failure for fail_chat
 
     with patch("bot._save_chat_payload", side_effect=fake_save), \
-         patch("bot._save_chat_index_payload"), patch("bot._save_quota_payload"), \
+         patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"), \
          patch.object(lumen_chat_state, "_unindexed_chat_ids", set()):
         try:
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             # A successfully saved chat must be removed from the queue...
-            assert ok_chat not in bot._dirty_chat_ids
+            assert ok_chat not in lumen_chat_state._dirty_chat_ids
             # ...while the failed one remains for a retry on the next cycle.
-            assert fail_chat in bot._dirty_chat_ids
+            assert fail_chat in lumen_chat_state._dirty_chat_ids
         finally:
             lumen_chat_state.chat_state.pop(ok_chat, None)
             lumen_chat_state.chat_state.pop(fail_chat, None)
-            bot._dirty_chat_ids.discard(ok_chat)
-            bot._dirty_chat_ids.discard(fail_chat)
+            lumen_chat_state._dirty_chat_ids.discard(ok_chat)
+            lumen_chat_state._dirty_chat_ids.discard(fail_chat)
 
 
 def test_flush_dirty_state_once_requeues_failed_deletes():
     ok_chat, fail_chat = 999703, 999704
-    bot._pending_chat_deletions.clear()
-    bot._pending_chat_deletions.update({ok_chat, fail_chat})
-    bot._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
+    lumen_chat_state._pending_chat_deletions.update({ok_chat, fail_chat})
+    lumen_chat_state._dirty_chat_ids.clear()
     lumen_chat_state._index_dirty = False
     lumen_chat_state._quota_dirty = False
 
@@ -421,14 +422,14 @@ def test_flush_dirty_state_once_requeues_failed_deletes():
         return cid != fail_chat
 
     with patch("bot._delete_chat_storage", side_effect=fake_delete), \
-         patch("bot._save_chat_index_payload"), patch("bot._save_quota_payload"):
+         patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
         try:
-            asyncio.run(bot._flush_dirty_state_once())
-            assert ok_chat not in bot._pending_chat_deletions
-            assert fail_chat in bot._pending_chat_deletions
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
+            assert ok_chat not in lumen_chat_state._pending_chat_deletions
+            assert fail_chat in lumen_chat_state._pending_chat_deletions
         finally:
-            bot._pending_chat_deletions.discard(ok_chat)
-            bot._pending_chat_deletions.discard(fail_chat)
+            lumen_chat_state._pending_chat_deletions.discard(ok_chat)
+            lumen_chat_state._pending_chat_deletions.discard(fail_chat)
 
 
 @pytest.mark.parametrize("cancel_flush", [False, True])
@@ -454,7 +455,7 @@ def test_failed_delete_marker_remains_until_retry_is_queued(cancel_flush):
         return await real_to_thread(fn, *args, **kwargs)
 
     async def scenario():
-        flush = asyncio.create_task(bot._flush_dirty_state_once())
+        flush = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await real_to_thread(started.wait, 5), "delete worker did not start"
         assert cid in lumen_chat_state._deleting_chat_ids
         assert cid not in lumen_chat_state._pending_chat_deletions
@@ -513,16 +514,16 @@ def test_failed_delete_keeps_chat_discoverable_until_retry_succeeds():
             return True
 
         with patch("bot._delete_chat_storage", return_value=False), \
-             patch("bot._save_chat_index_payload", side_effect=save_index), \
-             patch("bot._save_quota_payload"):
-            asyncio.run(bot._flush_dirty_state_once())
+             patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index), \
+             patch("lumen.chat_state._save_quota_payload"):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert payloads[-1] == [cid]
         assert cid in lumen_chat_state._pending_chat_deletions
 
         with patch("bot._delete_chat_storage", return_value=True), \
-             patch("bot._save_chat_index_payload", side_effect=save_index), \
-             patch("bot._save_quota_payload"):
-            asyncio.run(bot._flush_dirty_state_once())
+             patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index), \
+             patch("lumen.chat_state._save_quota_payload"):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert payloads[-1] == []
         assert cid not in lumen_chat_state._pending_chat_deletions
     finally:
@@ -548,7 +549,7 @@ def test_new_chat_snapshot_precedes_index_and_failed_publication_keeps_journal(
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([])
     events = []
     index_ok = False
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def save_index(payload, *, generation=None):
         events.append("index")
@@ -561,15 +562,15 @@ def test_new_chat_snapshot_precedes_index_and_failed_publication_keeps_journal(
             events.append("chat")
         replacement_store[key] = text
 
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
-    monkeypatch.setattr(bot, "_save_chat_index_payload", save_index)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", save_index)
     state = lumen_chat_state.get_state(cid)
     state["history"] = [{"role": "user", "content": "new"}]
     lumen_chat_state.mark_state_dirty(cid)
     assert cid in lcs._recreated_chat_ids
     assert cid not in lcs._deleting_chat_ids
 
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert events == ["journal", "chat", "index"]
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == []
     snapshot = json.loads(replacement_store[chat_key])
@@ -582,7 +583,7 @@ def test_new_chat_snapshot_precedes_index_and_failed_publication_keeps_journal(
 
     events.clear()
     index_ok = True
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert events == ["chat", "index", "journal"]
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid]
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
@@ -595,19 +596,19 @@ def test_new_chat_snapshot_precedes_index_and_failed_publication_keeps_journal(
 def test_flush_dirty_state_once_keeps_dirty_index_and_quota_on_write_failure():
     # External audit: flags were reset BEFORE a confirmed write — a failed index/quota
     # silently lost before the next mutation. Now the flag lives until success.
-    bot._dirty_chat_ids.clear()
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
     lumen_chat_state._index_dirty = True
     lumen_chat_state._quota_dirty = True
     try:
-        with patch("bot._save_chat_index_payload", return_value=False), \
-             patch("bot._save_quota_payload", return_value=False):
-            asyncio.run(bot._flush_dirty_state_once())
+        with patch("lumen.chat_state._save_chat_index_payload", return_value=False), \
+             patch("lumen.chat_state._save_quota_payload", return_value=False):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             assert lumen_chat_state._index_dirty is True
             assert lumen_chat_state._quota_dirty is True
-        with patch("bot._save_chat_index_payload", return_value=True), \
-             patch("bot._save_quota_payload", return_value=True):
-            asyncio.run(bot._flush_dirty_state_once())
+        with patch("lumen.chat_state._save_chat_index_payload", return_value=True), \
+             patch("lumen.chat_state._save_quota_payload", return_value=True):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             assert lumen_chat_state._index_dirty is False
             assert lumen_chat_state._quota_dirty is False
     finally:
@@ -619,8 +620,8 @@ def test_flush_keeps_dirty_flag_when_mutated_during_write():
     # Flag race: payload built, entry pending, state mutated —
     # the flag must remain True, or the change is lost before the next mutation.
     import threading
-    bot._dirty_chat_ids.clear()
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
 
     def _run_with_blocking_save(flag_name, save_name, mutate):
         started = threading.Event()
@@ -632,7 +633,7 @@ def test_flush_keeps_dirty_flag_when_mutated_during_write():
             return True
 
         async def _scenario():
-            flush_task = asyncio.create_task(bot._flush_dirty_state_once())
+            flush_task = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
             assert await asyncio.to_thread(started.wait, 5)
             mutate()
             release.set()
@@ -640,7 +641,7 @@ def test_flush_keeps_dirty_flag_when_mutated_during_write():
 
         setattr(lumen_chat_state, flag_name, True)
         try:
-            with patch(f"bot.{save_name}", side_effect=blocking_save):
+            with patch(f"lumen.chat_state.{save_name}", side_effect=blocking_save):
                 asyncio.run(_scenario())
             assert getattr(lumen_chat_state, flag_name) is True
         finally:
@@ -649,7 +650,7 @@ def test_flush_keeps_dirty_flag_when_mutated_during_write():
 
     lumen_chat_state._quota_dirty = False
     _run_with_blocking_save("_index_dirty", "_save_chat_index_payload", lumen_chat_state.mark_state_dirty)
-    bot._dirty_chat_ids.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
     lumen_chat_state._index_dirty = False
     _run_with_blocking_save("_quota_dirty", "_save_quota_payload", lumen_chat_state.mark_quota_dirty)
 
@@ -684,7 +685,7 @@ def test_shutdown_quota_write_cannot_be_overwritten_by_queued_periodic_write():
          patch.object(lcs, "_quota_load_failed", False), \
          patch.object(lcs, "_quota_dirty", True), \
          patch.object(lcs, "_quota_generation", 10), \
-         patch("bot._storage_write_text", side_effect=save_text):
+         patch("lumen.chat_state._storage_write_text", side_effect=save_text):
         asyncio.run(scenario())
         assert stored[-1]["munito"]["model"]["used"] == 2
         assert lcs._quota_dirty is False
@@ -695,8 +696,8 @@ def test_flush_cancel_requeues_dirty_chats():
     # lost them without a write. Now the ids are returned to the queue.
     import lumen.chat_state as lcs
     cid = 999712
-    bot._dirty_chat_ids.clear()
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
     lcs._state_load_failed = False
     lumen_chat_state.get_state(cid)
     lcs._dirty_chat_ids.add(cid)
@@ -735,8 +736,8 @@ def test_load_state_falls_back_to_legacy_blob_on_corrupt_index():
             return json.dumps(legacy)
         return None
 
-    with patch("bot._storage_read_text", side_effect=fake_read):
-        was_dirty = set(bot._dirty_chat_ids)
+    with patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
+        was_dirty = set(lumen_chat_state._dirty_chat_ids)
         try:
             bot.load_state_from_disk()
             assert lumen_chat_state.chat_state[4242]["history"] == [{"role": "user", "content": "привет"}]
@@ -746,8 +747,8 @@ def test_load_state_falls_back_to_legacy_blob_on_corrupt_index():
         finally:
             lumen_chat_state.chat_state.pop(4242, None)
             lumen_chat_state._chat_snapshot_unloaded.discard(4242)
-            bot._dirty_chat_ids.clear()
-            bot._dirty_chat_ids.update(was_dirty)
+            lumen_chat_state._dirty_chat_ids.clear()
+            lumen_chat_state._dirty_chat_ids.update(was_dirty)
             lumen_chat_state._index_dirty = False
 
 
@@ -766,20 +767,20 @@ def test_load_state_does_not_rewrite_legacy_blob_when_index_read_fails():
         return None
 
     written = []
-    with patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._storage_write_text", side_effect=lambda *a, **k: written.append(a)):
-        was_dirty = set(bot._dirty_chat_ids)
+    with patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._storage_write_text", side_effect=lambda *a, **k: written.append(a)):
+        was_dirty = set(lumen_chat_state._dirty_chat_ids)
         try:
             bot.load_state_from_disk()
             assert lumen_chat_state.chat_state[5151]["history"][0]["content"] == "старое"
             assert 5151 in lumen_chat_state._chat_snapshot_unloaded
-            assert 5151 not in bot._dirty_chat_ids
+            assert 5151 not in lumen_chat_state._dirty_chat_ids
             assert lumen_chat_state._save_chat_payload(5151, "{}") is False
             assert written == []
         finally:
             lumen_chat_state.chat_state.pop(5151, None)
-            bot._dirty_chat_ids.clear()
-            bot._dirty_chat_ids.update(was_dirty)
+            lumen_chat_state._dirty_chat_ids.clear()
+            lumen_chat_state._dirty_chat_ids.update(was_dirty)
             lumen_chat_state._chat_snapshot_unloaded.discard(5151)
 
 
@@ -791,7 +792,7 @@ def test_load_state_flags_failed_when_index_corrupt_and_no_legacy():
             return "not-json{{{"
         return None
 
-    with patch("bot._storage_read_text", side_effect=fake_read):
+    with patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         orig_failed = lumen_chat_state._state_load_failed
         try:
             bot.load_state_from_disk()
@@ -819,12 +820,12 @@ def test_legacy_migration_waits_for_durable_index_before_writing_snapshots():
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         bot.load_state_from_disk()
         assert 5252 in lumen_chat_state._unindexed_chat_ids
-        with patch("bot._save_chat_index_payload", return_value=False), \
+        with patch("lumen.chat_state._save_chat_index_payload", return_value=False), \
              patch("bot._save_chat_payload") as save_chat:
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         save_chat.assert_not_called()
         assert 5252 in lumen_chat_state._dirty_chat_ids
         assert lumen_chat_state._index_dirty is True
@@ -857,7 +858,7 @@ def test_load_state_restores_only_pending_legacy_chats_after_index_publication()
          patch.object(lumen_chat_state, "_index_extra_ids", set()), \
          patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
-         patch("bot._storage_read_text", side_effect=fake_read):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         bot.load_state_from_disk()
         assert lumen_chat_state.chat_state[991001]["history"][0]["content"] == "pending"
         assert 991001 in lumen_chat_state._dirty_chat_ids
@@ -889,7 +890,7 @@ def test_pending_legacy_chat_stays_quarantined_when_legacy_cannot_be_read(legacy
          patch.object(lumen_chat_state, "_index_extra_ids", set()), \
          patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
-         patch("bot._storage_read_text", side_effect=fake_read):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         bot.load_state_from_disk()
         assert 991003 not in lumen_chat_state.chat_state
         assert 991003 in lumen_chat_state._chat_snapshot_unloaded
@@ -921,11 +922,11 @@ def test_legacy_migration_marks_index_pending_until_snapshots_are_durable():
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_index_generation", 0), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._save_chat_index_payload", side_effect=save_index), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index), \
          patch("bot._save_chat_payload", return_value=True):
         bot.load_state_from_disk()
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert index_writes == [
             {"ids": [991004], "legacy_pending": [991004]},
             [991004],
@@ -955,7 +956,7 @@ def test_migration_completion_preserves_a_newer_dirty_mutation():
         return True
 
     async def scenario():
-        flush = asyncio.create_task(bot._flush_dirty_state_once())
+        flush = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await asyncio.to_thread(completion_started.wait, 5), "completion write did not start"
         lumen_chat_state.chat_state[991008]["history"].append(
             {"role": "user", "content": "newer"}
@@ -973,8 +974,8 @@ def test_migration_completion_preserves_a_newer_dirty_mutation():
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_index_generation", 0), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._save_chat_index_payload", side_effect=save_index), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index), \
          patch("bot._save_chat_payload", return_value=True):
         bot.load_state_from_disk()
         asyncio.run(scenario())
@@ -1005,7 +1006,7 @@ def test_migration_completion_preserves_mutation_while_another_snapshot_waits():
         return True
 
     async def scenario():
-        flush = asyncio.create_task(bot._flush_dirty_state_once())
+        flush = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await asyncio.to_thread(second_started.wait, 5), "second snapshot did not start"
         lumen_chat_state.chat_state[first_id]["history"].append(
             {"role": "user", "content": "new-a"}
@@ -1023,8 +1024,8 @@ def test_migration_completion_preserves_mutation_while_another_snapshot_waits():
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_index_generation", 0), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._save_chat_index_payload", return_value=True), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._save_chat_index_payload", return_value=True), \
          patch("bot._save_chat_payload", side_effect=save_chat):
         bot.load_state_from_disk()
         asyncio.run(scenario())
@@ -1074,16 +1075,16 @@ def test_legacy_migration_completion_failure_keeps_pending_and_retries():
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_index_generation", 0), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._save_chat_index_payload", side_effect=save_index), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index), \
          patch("bot._save_chat_payload", return_value=True):
         bot.load_state_from_disk()
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert lumen_chat_state._legacy_migration_pending_ids == {991006}
         assert 991006 in lumen_chat_state._dirty_chat_ids
         assert lumen_chat_state._index_dirty is True
 
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert not lumen_chat_state._legacy_migration_pending_ids
         assert 991006 not in lumen_chat_state._dirty_chat_ids
         assert lumen_chat_state._index_dirty is False
@@ -1115,8 +1116,8 @@ def test_legacy_migration_shutdown_flush_completes_pending_index():
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_index_generation", 0), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._save_chat_index_payload", side_effect=save_index), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index), \
          patch("bot._save_chat_to_storage", return_value=True):
         bot.load_state_from_disk()
         assert lumen_chat_state._legacy_migration_pending_ids == {991007}
@@ -1145,7 +1146,7 @@ def test_pending_legacy_migration_chat_cannot_be_pruned_or_deleted():
          patch.object(lcs, "_dirty_chat_ids", set()), \
          patch.object(lcs, "_unindexed_chat_ids", set()), \
          patch.object(lcs, "_index_extra_ids", set()), \
-         patch("bot._storage_delete_text") as delete:
+         patch("lumen.chat_state._storage_delete_text") as delete:
         lcs._prune_old_chats()
         assert chat_id in lcs.chat_state
         assert chat_id not in lcs._pending_chat_deletions
@@ -1177,7 +1178,7 @@ def test_legacy_restore_failure_quarantines_only_the_bad_record(failure_mode):
         snapshots[lumen_chat_state._chat_storage_key(chat_id)] = payload
         return True
 
-    original_restore = bot._restore_single_chat
+    original_restore = lumen_chat_state._restore_single_chat
 
     def fake_restore(cid, snapshot):
         if cid == bad_id:
@@ -1197,9 +1198,9 @@ def test_legacy_restore_failure_quarantines_only_the_bad_record(failure_mode):
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_index_generation", 0), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._restore_single_chat", side_effect=fake_restore), \
-         patch("bot._save_chat_index_payload", side_effect=lambda payload, **kw: index_writes.append(json.loads(payload)) or True), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._restore_single_chat", side_effect=fake_restore), \
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=lambda payload, **kw: index_writes.append(json.loads(payload)) or True), \
          patch("bot._save_chat_payload", side_effect=save_chat):
         bot.load_state_from_disk()
         assert lumen_chat_state._state_load_failed is False
@@ -1208,7 +1209,7 @@ def test_legacy_restore_failure_quarantines_only_the_bad_record(failure_mode):
         assert bad_id in lumen_chat_state._chat_snapshot_unloaded
         assert bad_id in lumen_chat_state._legacy_migration_pending_ids
 
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert index_writes[-1] == {
             "ids": [good_id, bad_id],
             "legacy_pending": [bad_id],
@@ -1245,7 +1246,7 @@ def test_legacy_record_with_unidentifiable_id_blocks_migration():
          patch.object(lumen_chat_state, "_index_extra_ids", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch.object(lumen_chat_state, "_index_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         bot.load_state_from_disk()
         assert 991013 in lumen_chat_state.chat_state
         assert lumen_chat_state._state_load_failed is True
@@ -1281,7 +1282,7 @@ def test_invalid_legacy_id_keeps_restored_chat_frozen_after_index_recovery():
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch.object(lumen_chat_state, "_index_dirty", False), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         bot.load_state_from_disk()
         assert lumen_chat_state._state_load_failed is True
         assert lumen_chat_state._apply_recovered_ids({chat_id}) is True
@@ -1292,9 +1293,9 @@ def test_invalid_legacy_id_keeps_restored_chat_frozen_after_index_recovery():
             {"role": "user", "content": "new-message"}
         )
         lumen_chat_state.mark_state_dirty(chat_id)
-        with patch("bot._save_chat_index_payload", return_value=True), \
-             patch("bot._storage_write_text") as storage_write:
-            asyncio.run(bot._flush_dirty_state_once())
+        with patch("lumen.chat_state._save_chat_index_payload", return_value=True), \
+             patch("lumen.chat_state._storage_write_text") as storage_write:
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         storage_write.assert_not_called()
         assert chat_id in lumen_chat_state._dirty_chat_ids
 
@@ -1333,14 +1334,14 @@ def test_index_recovery_preserves_existing_legacy_quarantine_across_restart():
          patch.object(lumen_chat_state, "_index_generation", 0), \
          patch.object(lumen_chat_state, "_index_retry_last_ts", 0.0), \
          patch.object(lumen_chat_state, "_quota_dirty", False), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._save_chat_index_payload", side_effect=save_index):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index):
         bot.load_state_from_disk()
         assert lumen_chat_state._state_load_failed is True
         assert lumen_chat_state._legacy_migration_pending_ids == {chat_id}
 
         index_document = [chat_id]
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert index_writes[-1] == {
             "ids": [chat_id],
             "legacy_pending": [chat_id],
@@ -1382,10 +1383,10 @@ def test_superseded_failed_save_cannot_complete_legacy_migration():
         return True
 
     async def scenario():
-        first = asyncio.create_task(bot._flush_dirty_state_once())
+        first = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await asyncio.to_thread(first_started.wait, 5), "first save worker did not start"
         lumen_chat_state.mark_state_dirty(chat_id)
-        second = asyncio.create_task(bot._flush_dirty_state_once())
+        second = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         await second
         release_first.set()
         await first
@@ -1400,7 +1401,7 @@ def test_superseded_failed_save_cannot_complete_legacy_migration():
          patch.object(lcs, "_index_dirty", False), \
          patch.object(lcs, "_quota_dirty", False), \
          patch("bot._save_chat_payload", side_effect=delayed_save), \
-         patch("bot._save_chat_index_payload", side_effect=save_index):
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=save_index):
         asyncio.run(scenario())
         assert lcs._legacy_migration_pending_ids == {chat_id}
         assert chat_id in lcs._dirty_chat_ids
@@ -1427,7 +1428,7 @@ def test_load_state_does_not_resurrect_legacy_chat_after_migration_completed():
          patch.object(lumen_chat_state, "_index_extra_ids", set()), \
          patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
-         patch("bot._storage_read_text", side_effect=fake_read):
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         bot.load_state_from_disk()
         assert 991001 not in lumen_chat_state.chat_state
         assert 991001 not in lumen_chat_state._dirty_chat_ids
@@ -1436,7 +1437,7 @@ def test_load_state_does_not_resurrect_legacy_chat_after_migration_completed():
 
 def test_load_state_clean_on_first_start_without_index_or_legacy():
     # Guard on the return path: there was never an index, so there is no flag and flash writes freely.
-    with patch("bot._storage_read_text", return_value=None):
+    with patch("lumen.chat_state._storage_read_text", return_value=None):
         orig_failed = lumen_chat_state._state_load_failed
         try:
             bot.load_state_from_disk()
@@ -1465,8 +1466,8 @@ def test_index_recovery_merges_remote_ids_instead_of_replacing(monkeypatch):
     lcs._index_retry_last_ts = 0.0
     lumen_chat_state.chat_state[new_id] = {"history": []}
     try:
-        with patch("bot._storage_read_text", side_effect=lambda key, path: _json.dumps([remote_id])), \
-             patch("bot._storage_write_text", side_effect=fake_write):
+        with patch("lumen.chat_state._storage_read_text", side_effect=lambda key, path: _json.dumps([remote_id])), \
+             patch("lumen.chat_state._storage_write_text", side_effect=fake_write):
             assert lcs._recover_index_ids() is True
             assert lcs._state_load_failed is False
             assert remote_id in lcs._index_extra_ids
@@ -1509,7 +1510,7 @@ def test_startup_chat_reads_run_in_parallel(monkeypatch):
 
     orig_failed = lcs._state_load_failed
     try:
-        with patch("bot._storage_read_text", side_effect=fake_read), patch("bot.load_global_quota"):
+        with patch("lumen.chat_state._storage_read_text", side_effect=fake_read), patch("bot.load_global_quota"):
             bot.load_state_from_disk()
         assert active["max"] > 1
     finally:
@@ -1540,14 +1541,14 @@ def test_load_state_does_not_overwrite_chat_whose_snapshot_was_not_restored():  
         writes.append(key)
         return True
 
-    with patch("bot._storage_read_text", side_effect=fake_read), \
-         patch("bot._storage_write_text", side_effect=fake_write), \
+    with patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._storage_write_text", side_effect=fake_write), \
          patch("bot.load_global_quota"):
         orig_failed = lumen_chat_state._state_load_failed
         orig_unloaded = set(lumen_chat_state._chat_snapshot_unloaded)
         lumen_chat_state.chat_state.pop(good, None)
         lumen_chat_state.chat_state.pop(broken, None)
-        bot._dirty_chat_ids.clear()
+        lumen_chat_state._dirty_chat_ids.clear()
         try:
             bot.load_state_from_disk()
             # One unreadable chat no longer blocks the index and quota: it is protected
@@ -1556,17 +1557,17 @@ def test_load_state_does_not_overwrite_chat_whose_snapshot_was_not_restored():  
             assert broken in lumen_chat_state._chat_snapshot_unloaded
             lumen_chat_state.get_state(broken)
             lumen_chat_state.mark_state_dirty(broken)
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             assert f"lumen:chat:{broken}" not in writes
-            assert broken in bot._dirty_chat_ids
+            assert broken in lumen_chat_state._dirty_chat_ids
         finally:
             lumen_chat_state._state_load_failed = orig_failed
             lumen_chat_state._chat_snapshot_unloaded.clear()
             lumen_chat_state._chat_snapshot_unloaded.update(orig_unloaded)
             lumen_chat_state.chat_state.pop(good, None)
             lumen_chat_state.chat_state.pop(broken, None)
-            bot._dirty_chat_ids.discard(good)
-            bot._dirty_chat_ids.discard(broken)
+            lumen_chat_state._dirty_chat_ids.discard(good)
+            lumen_chat_state._dirty_chat_ids.discard(broken)
 
 
 @pytest.mark.parametrize(("env_value", "expected"), [
@@ -1598,10 +1599,10 @@ def test_load_global_quota_restores_groq_and_munito():
         "gemini": {},
         "munito": {"deepseek-ai/deepseek-v4.1-flash-1017": {"used": 6, "exhausted_at": None}},
         "groq": {"whisper-large-v3-turbo": {"used": 4, "exhausted_at": None}},
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
     })
     real = dict(lumen_quotas.GLOBAL_QUOTA)
-    with patch("bot._storage_read_text", return_value=payload):
+    with patch("lumen.chat_state._storage_read_text", return_value=payload):
         try:
             bot.load_global_quota()
             assert lumen_quotas.GLOBAL_QUOTA["groq"]["whisper-large-v3-turbo"]["used"] == 4
@@ -1627,14 +1628,14 @@ def test_malformed_quota_bucket_keeps_write_guard_and_local_state(bucket):
          patch.object(lcs, "_state_load_failed", False), \
          patch.object(lcs, "_index_dirty", False), \
          patch.object(lq, "_last_quota_check_monotonic", time.monotonic() - bot._QUOTA_CHECK_THROTTLE_SEC - 10.0), \
-         patch("bot._storage_read_text", return_value=json.dumps(loaded)):
+         patch("lumen.chat_state._storage_read_text", return_value=json.dumps(loaded)):
         bot.load_global_quota()
         assert lcs._quota_load_failed is True
         assert lumen_quotas.GLOBAL_QUOTA["gemini"] == local["gemini"]
         assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == local[lcs.BANNED_KEY]
-        with patch("bot._save_quota_payload") as save_quota, \
-             patch("bot._save_chat_index_payload") as save_index:
-            asyncio.run(bot._flush_dirty_state_once())
+        with patch("lumen.chat_state._save_quota_payload") as save_quota, \
+             patch("lumen.chat_state._save_chat_index_payload") as save_index:
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
         save_quota.assert_not_called()
         save_index.assert_not_called()
 
@@ -1645,7 +1646,7 @@ def test_empty_quota_recovery_keeps_write_guard_and_live_counters():
     import lumen.chat_state as lcs
 
     local = {
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
         "gemini": {"model": {"used": 2, "exhausted_at": None, "cooldown_until": None}},
         lq.USER_DAILY_KEY: {"42": {"total": 3, "gemini": 2, "tts": 1, "draw": 0, "bonus": 1}},
         lq.STATS_KEY: {field: 1 for field in lq._STATS_FIELDS},
@@ -1656,7 +1657,7 @@ def test_empty_quota_recovery_keeps_write_guard_and_live_counters():
          patch.object(lcs, "_quota_load_failed", True), \
          patch.object(lcs, "_quota_dirty", False), \
          patch.object(lq, "_quota_retry_last_ts", 0.0), \
-         patch("bot._storage_read_text", return_value=""):
+         patch("lumen.chat_state._storage_read_text", return_value=""):
         assert bot.recover_global_quota() is False
         assert lcs._quota_load_failed is True
         assert lumen_quotas.GLOBAL_QUOTA == expected
@@ -1666,7 +1667,7 @@ def test_quota_recovery_merges_mutations_during_worker_read(monkeypatch):
     # Live bans and usage added while the remote read is blocked must survive the merge.
     import lumen.chat_state as lcs
 
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     local = {
         "quota_day": today,
         "gemini": {"remote": {"used": 1, "exhausted_at": None, "cooldown_until": None}},
@@ -1699,7 +1700,7 @@ def test_quota_recovery_merges_mutations_during_worker_read(monkeypatch):
 
     monkeypatch.setattr(lq, "_read_global_quota", blocking_read)
     monkeypatch.setattr(lq, "_apply_loaded_quota", apply_on_caller)
-    monkeypatch.setattr(bot, "_storage_write_text", lambda key, path, text: writes.__setitem__(key, text))
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", lambda key, path, text: writes.__setitem__(key, text))
     monkeypatch.setattr(lcs, "_quota_load_failed", True)
     monkeypatch.setattr(lcs, "_quota_dirty", True)
     monkeypatch.setattr(lcs, "_quota_generation", 0)
@@ -1708,7 +1709,7 @@ def test_quota_recovery_merges_mutations_during_worker_read(monkeypatch):
     with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
         async def scenario():
             loop_thread[0] = threading.current_thread()
-            task = asyncio.create_task(bot._flush_dirty_state_once())
+            task = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
             try:
                 assert await asyncio.to_thread(started.wait, 2)
                 lumen_quotas.GLOBAL_QUOTA["gemini"]["during"] = {
@@ -1747,17 +1748,17 @@ def test_startup_load_failure_blocks_quota_overwrite():
     try:
         lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2020-01-01"
         lq._last_quota_check_monotonic = time.monotonic() - bot._QUOTA_CHECK_THROTTLE_SEC - 10.0
-        with patch("bot._storage_read_text", side_effect=RuntimeError("Upstash down")):
+        with patch("lumen.chat_state._storage_read_text", side_effect=RuntimeError("Upstash down")):
             bot.load_global_quota()
         assert lcs._quota_load_failed is True
         assert lcs._quota_dirty is True
-        bot._dirty_chat_ids.clear()
-        bot._pending_chat_deletions.clear()
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._pending_chat_deletions.clear()
         lcs._index_dirty = False
         lcs._state_load_failed = False  # this is a quota test, not an index test
-        with patch("bot._save_quota_payload") as mock_quota, \
-                patch("bot._save_chat_index_payload") as mock_index:
-            asyncio.run(bot._flush_dirty_state_once())
+        with patch("lumen.chat_state._save_quota_payload") as mock_quota, \
+                patch("lumen.chat_state._save_chat_index_payload") as mock_index:
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             mock_quota.assert_not_called()
             mock_index.assert_not_called()
         assert lcs._quota_dirty is True
@@ -1783,20 +1784,20 @@ def test_startup_load_failure_blocks_index_overwrite_but_not_new_chats(caplog):
     try:
         lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2020-01-01"
         lq._last_quota_check_monotonic = time.monotonic() - bot._QUOTA_CHECK_THROTTLE_SEC - 10.0
-        bot._dirty_chat_ids.clear()
-        bot._pending_chat_deletions.clear()
-        with patch("bot._storage_read_text", side_effect=RuntimeError("Upstash down")):
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._pending_chat_deletions.clear()
+        with patch("lumen.chat_state._storage_read_text", side_effect=RuntimeError("Upstash down")):
             bot.load_state_from_disk()
         assert lcs._state_load_failed is True
         assert new_id not in lumen_chat_state.chat_state
         lumen_chat_state.get_state(new_id)
         assert lcs._index_dirty is True
         with patch("bot._save_chat_payload", return_value=True) as mock_chat, \
-                patch("bot._save_chat_index_payload", return_value=True) as mock_index, \
-                patch("bot._save_quota_payload", return_value=True) as mock_quota, \
-                patch("bot._storage_read_text", side_effect=RuntimeError("Upstash down")), \
+                patch("lumen.chat_state._save_chat_index_payload", return_value=True) as mock_index, \
+                patch("lumen.chat_state._save_quota_payload", return_value=True) as mock_quota, \
+                patch("lumen.chat_state._storage_read_text", side_effect=RuntimeError("Upstash down")), \
                 caplog.at_level(logging.WARNING, logger="bot"):
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             mock_index.assert_not_called()
             mock_quota.assert_not_called()
         saved_ids = [c.args[0] for c in mock_chat.call_args_list]
@@ -1825,7 +1826,7 @@ def test_successful_startup_load_keeps_index_and_quota_writes():
     orig_throttle = lq._last_quota_check_monotonic
     lcs._state_load_failed = False
     try:
-        payload = json.dumps({"gemini": {}, "munito": {}, "quota_day": bot._current_quota_day()})
+        payload = json.dumps({"gemini": {}, "munito": {}, "quota_day": lumen_state_storage._current_quota_day()})
 
         def fake_read(key, path):
             if key == "lumen:global_quota":
@@ -1836,15 +1837,15 @@ def test_successful_startup_load_keeps_index_and_quota_writes():
                 return '{"history": [], "lang": "ru"}'
             return None
 
-        with patch("bot._storage_read_text", side_effect=fake_read):
+        with patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
             bot.load_state_from_disk()
         assert lcs._state_load_failed is False
         assert lumen_chat_state.chat_state[4243]["history"] == []
         lcs._index_dirty = True
         lcs._quota_dirty = True
-        with patch("bot._save_chat_index_payload", return_value=True), \
-                patch("bot._save_quota_payload", return_value=True):
-            asyncio.run(bot._flush_dirty_state_once())
+        with patch("lumen.chat_state._save_chat_index_payload", return_value=True), \
+                patch("lumen.chat_state._save_quota_payload", return_value=True):
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
             assert lcs._index_dirty is False
             assert lcs._quota_dirty is False
     finally:
@@ -2974,7 +2975,7 @@ def test_new_chat_shutdown_flush_writes_snapshot_before_index(replacement_store,
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([])
     events = []
     index_ok = False
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def save_index(payload, *, generation=None):
         events.append("index")
@@ -2987,8 +2988,8 @@ def test_new_chat_shutdown_flush_writes_snapshot_before_index(replacement_store,
             events.append("chat")
         replacement_store[key] = text
 
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
-    monkeypatch.setattr(bot, "_save_chat_index_payload", save_index)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", save_index)
     state = lumen_chat_state.get_state(cid)
     state["history"] = [{"role": "user", "content": "new"}]
     lumen_chat_state.mark_state_dirty(cid)
@@ -3026,8 +3027,8 @@ def test_chat_created_during_index_recovery_is_saved_after_recovery(replacement_
     index_payloads = []
     saved_ids = []
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([])
-    real_write = bot._storage_write_text
-    real_save_index = bot._save_chat_index_payload
+    real_write = lumen_chat_state._storage_write_text
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def blocking_fetch(*, migration_pending=None):
         fetch_started.set()
@@ -3044,7 +3045,7 @@ def test_chat_created_during_index_recovery_is_saved_after_recovery(replacement_
         real_write(key, path, text)
 
     async def scenario():
-        flush = asyncio.create_task(bot._flush_dirty_state_once())
+        flush = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await asyncio.to_thread(fetch_started.wait, 5), "index recovery did not start"
         lcs.chat_state[second_id] = {"history": [], "last_activity": 0.0}
         lcs._mark_new_chat_id(second_id)
@@ -3053,8 +3054,8 @@ def test_chat_created_during_index_recovery_is_saved_after_recovery(replacement_
 
     monkeypatch.setattr(lcs, "_state_load_failed", True)
     monkeypatch.setattr(lcs, "_fetch_index_ids", blocking_fetch)
-    monkeypatch.setattr(bot, "_save_chat_index_payload", save_index)
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", save_index)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
     lcs.chat_state[first_id] = {"history": [], "last_activity": 0.0}
     lcs._mark_new_chat_id(first_id)
     asyncio.run(scenario())
@@ -3151,8 +3152,8 @@ def test_cancelled_periodic_index_write_cannot_overwrite_shutdown_index(replacem
     worker_finished = threading.Event()
     index_writes = []
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([])
-    real_save_payload = bot._save_chat_index_payload
-    real_write = bot._storage_write_text
+    real_save_payload = lumen_chat_state._save_chat_index_payload
+    real_write = lumen_chat_state._storage_write_text
 
     def delayed_save(payload, *, generation=None):
         worker_started.set()
@@ -3168,7 +3169,7 @@ def test_cancelled_periodic_index_write_cannot_overwrite_shutdown_index(replacem
             index_writes.append(json.loads(text))
 
     async def scenario():
-        flush = asyncio.create_task(bot._flush_dirty_state_once())
+        flush = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await asyncio.to_thread(worker_started.wait, 5), "periodic index write did not start"
         lcs.chat_state[second_id] = {"history": [], "last_activity": 0.0}
         lcs._mark_new_chat_id(second_id)
@@ -3177,13 +3178,13 @@ def test_cancelled_periodic_index_write_cannot_overwrite_shutdown_index(replacem
             await flush
 
         # Bypass the delay only for shutdown; the old worker still waits for release.
-        with patch("bot._save_chat_index_payload", side_effect=real_save_payload):
+        with patch("lumen.chat_state._save_chat_index_payload", side_effect=real_save_payload):
             await asyncio.to_thread(bot._flush_state_now)
         release_worker.set()
         assert await asyncio.to_thread(worker_finished.wait, 5), "cancelled worker did not finish"
 
-    monkeypatch.setattr(bot, "_storage_write_text", record_write)
-    monkeypatch.setattr(bot, "_save_chat_index_payload", delayed_save)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", record_write)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", delayed_save)
     lcs.chat_state[first_id] = {"history": [], "last_activity": 0.0}
     lcs._mark_new_chat_id(first_id)
     asyncio.run(scenario())
@@ -3202,10 +3203,10 @@ def test_flush_state_now_writes_everything_on_shutdown(tmp_path):
     original_chats_dir = lcs._CHATS_DIR
     lcs._CHATS_DIR = tmp_path
     written = []
-    original_write = bot._storage_write_text
+    original_write = lumen_chat_state._storage_write_text
     original_save = bot._save_chat_to_storage
     original_delete = bot._delete_chat_storage
-    bot._storage_write_text = lambda key, path, text: written.append((key, text)) or True
+    lumen_chat_state._storage_write_text = lambda key, path, text: written.append((key, text)) or True
     bot._save_chat_to_storage = lambda cid, state: written.append((f"chat:{cid}", "")) or True
     bot._delete_chat_storage = lambda cid: written.append((f"delete:{cid}", "")) or True
     lcs.chat_state[chat_id] = {"history": [{"role": "user", "content": "hi"}], "last_activity": 0.0}
@@ -3221,7 +3222,7 @@ def test_flush_state_now_writes_everything_on_shutdown(tmp_path):
         assert 999999 not in lcs._pending_chat_deletions
         assert chat_id not in lcs._dirty_chat_ids
     finally:
-        bot._storage_write_text = original_write
+        lumen_chat_state._storage_write_text = original_write
         bot._save_chat_to_storage = original_save
         bot._delete_chat_storage = original_delete
         lcs._CHATS_DIR = original_chats_dir
@@ -3874,7 +3875,7 @@ def test_passive_message_below_total_limit_keeps_addressed_history(monkeypatch):
         assert state["memory_pending"] == []
         trim.assert_not_awaited()
     finally:
-        bot._dirty_chat_ids.discard(9002)
+        lumen_chat_state._dirty_chat_ids.discard(9002)
 
 
 def test_passive_overflow_queues_without_summary_or_quota(monkeypatch):
@@ -3925,9 +3926,9 @@ def test_passive_overflow_queues_without_summary_or_quota(monkeypatch):
             {"role": "user", "content": f"message {i}"}
             for i in range(lumen_chat_state.MAX_TOTAL_MEMORY_MESSAGES - bot.HISTORY_SUMMARIZE_KEEP)
         ]
-        assert 9003 in bot._dirty_chat_ids
+        assert 9003 in lumen_chat_state._dirty_chat_ids
     finally:
-        bot._dirty_chat_ids.discard(9003)
+        lumen_chat_state._dirty_chat_ids.discard(9003)
 
 
 @pytest.mark.parametrize(("pending_count", "expected_first"), [
@@ -3963,7 +3964,7 @@ def test_passive_pending_drops_oldest_only_at_cap(monkeypatch, pending_count, ex
         assert state["memory_pending"][-1]["content"] == f"kept {lumen_chat_state.MAX_TOTAL_MEMORY_MESSAGES - bot.HISTORY_SUMMARIZE_KEEP}"
         assert state["history"][-1]["content"] == "new fact"
     finally:
-        bot._dirty_chat_ids.discard(9004)
+        lumen_chat_state._dirty_chat_ids.discard(9004)
 
 
 def test_active_trim_summarizes_queued_passive_facts(monkeypatch):
@@ -4003,7 +4004,7 @@ def test_active_trim_summarizes_queued_passive_facts(monkeypatch):
         assert state["memory_pending"] == []
         assert state["history"] == history_before
     finally:
-        bot._dirty_chat_ids.discard(9005)
+        lumen_chat_state._dirty_chat_ids.discard(9005)
 
 
 def test_message_core_sends_typing_indicator(rate_guard_setup, monkeypatch):
@@ -4464,7 +4465,7 @@ def test_reset_quota_if_new_day_clears_used_and_exhausted_on_day_rollover():
         # Groq is reset along with the others (external audit: the provider was omitted from the reset/load loop).
         assert lumen_quotas.GLOBAL_QUOTA["groq"]["whisper-large-v3-turbo"]["used"] == 0
         assert lumen_quotas.GLOBAL_QUOTA["groq"]["whisper-large-v3-turbo"]["exhausted_at"] is None
-        assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == bot._current_quota_day()
+        assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == lumen_state_storage._current_quota_day()
     finally:
         lumen_quotas.GLOBAL_QUOTA["gemini"] = original_quota["gemini"]
         lumen_quotas.GLOBAL_QUOTA["munito"] = original_quota["munito"]
@@ -4479,7 +4480,7 @@ def test_reset_quota_if_new_day_is_noop_within_same_day():
     original_throttle = lq._last_quota_check_monotonic
     try:
         lumen_quotas.GLOBAL_QUOTA["gemini"]["test-model-999"] = {"used": 7, "remaining": None, "limit": None, "exhausted_at": None}
-        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         # See the comment in test_reset_quota_if_new_day_clears_used_and_exhausted_on_day_rollover
         # above explaining why a literal 0.0 is unsuitable for "definitely long ago."
         lq._last_quota_check_monotonic = time.monotonic() - bot._QUOTA_CHECK_THROTTLE_SEC - 10.0
@@ -4502,16 +4503,16 @@ def test_reset_quota_if_new_day_throttles_repeated_calls():
     # about why the reset is relative to time.monotonic() rather than literally 0.0.
     original_throttle = lq._last_quota_check_monotonic
     calls = []
-    original_fn = bot._current_quota_day
+    original_fn = lumen_state_storage._current_quota_day
     try:
         lq._last_quota_check_monotonic = time.monotonic() - bot._QUOTA_CHECK_THROTTLE_SEC - 10.0
-        bot._current_quota_day = lambda: (calls.append(1), original_fn())[1]
+        lumen_state_storage._current_quota_day = lambda: (calls.append(1), original_fn())[1]
         lumen_quotas._reset_quota_if_new_day()
         lumen_quotas._reset_quota_if_new_day()
         lumen_quotas._reset_quota_if_new_day()
         assert len(calls) == 1
     finally:
-        bot._current_quota_day = original_fn
+        lumen_state_storage._current_quota_day = original_fn
         lq._last_quota_check_monotonic = original_throttle
 
 
@@ -4530,16 +4531,16 @@ def test_last_activity_uses_wall_clock_and_survives_serialization():
         snap = bot._serialize_chat_state(state)
         assert snap["last_activity"] == state["last_activity"]
         lumen_chat_state.chat_state.pop(cid, None)
-        bot._restore_single_chat(cid, snap)
+        lumen_chat_state._restore_single_chat(cid, snap)
         assert lumen_chat_state.chat_state[cid]["last_activity"] == state["last_activity"]
         # An old snapshot without a mark is 0: that chat is not considered active.
-        bot._restore_single_chat(cid + 1, {"history": []})
+        lumen_chat_state._restore_single_chat(cid + 1, {"history": []})
         assert lumen_chat_state.chat_state[cid + 1]["last_activity"] == 0.0
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
         lumen_chat_state.chat_state.pop(cid + 1, None)
-        bot._dirty_chat_ids.discard(cid)
-        bot._dirty_chat_ids.discard(cid + 1)
+        lumen_chat_state._dirty_chat_ids.discard(cid)
+        lumen_chat_state._dirty_chat_ids.discard(cid + 1)
 
 
 def test_stats_counters_reset_on_new_day():
@@ -4581,16 +4582,16 @@ def test_quota_and_stats_counters_survive_restart_roundtrip(monkeypatch):
         lumen_quotas.GLOBAL_QUOTA["gemini"] = {"m3": {"used": 2, "exhausted_at": None, "cooldown_until": None}}
         lumen_quotas.GLOBAL_QUOTA["user_daily"] = {"42": {"total": 3, "gemini": 1, "tts": 0, "bonus": 0}}
         lumen_quotas.GLOBAL_QUOTA["stats"] = {"messages_received": 9, "answers_sent": 8, "all_failed": 1, "fallbacks": 2, "daily_limit_denials": 3}
-        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         captured = {}
-        monkeypatch.setattr(bot, "_storage_write_text", lambda key, path, text: captured.setdefault("quota", text))
+        monkeypatch.setattr(lumen_chat_state, "_storage_write_text", lambda key, path, text: captured.setdefault("quota", text))
         lcs._state_load_failed = False
         bot.save_global_quota()
         assert "m1" in captured["quota"]
         # "Restart": clear memory and load from the captured snapshot.
         lumen_quotas.GLOBAL_QUOTA.clear()
         lq._last_quota_check_monotonic = time.monotonic() - bot._QUOTA_CHECK_THROTTLE_SEC - 10.0
-        monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: captured["quota"])
+        monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: captured["quota"])
         bot.load_global_quota()
         assert lumen_quotas.GLOBAL_QUOTA["munito"]["m1"]["used"] == 5
         assert lumen_quotas.GLOBAL_QUOTA["groq"]["whisper-large-v3-turbo"]["used"] == 7
@@ -4616,7 +4617,7 @@ def test_restore_single_chat_accepts_legacy_record_without_schema_version():
     # recovery must not crash and must behave as it did before.
     cid = 999905
     try:
-        bot._restore_single_chat(cid, {"history": [{"role": "user", "content": "hi"}]})
+        lumen_chat_state._restore_single_chat(cid, {"history": [{"role": "user", "content": "hi"}]})
         assert lumen_chat_state.chat_state[cid]["history"] == [{"role": "user", "content": "hi"}]
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
@@ -4629,7 +4630,7 @@ def test_restore_single_chat_accepts_current_schema_version_record():
             "history": [{"role": "user", "content": "hi"}],
             "quota": {}, "recent_media_ids": {},
         })
-        bot._restore_single_chat(cid, snapshot)
+        lumen_chat_state._restore_single_chat(cid, snapshot)
         assert lumen_chat_state.chat_state[cid]["history"] == [{"role": "user", "content": "hi"}]
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
@@ -4653,7 +4654,7 @@ def test_restore_single_chat_rejects_malformed_current_snapshot(field, value):
     snapshot[field] = value
     try:
         with pytest.raises(ValueError):
-            bot._restore_single_chat(cid, snapshot)
+            lumen_chat_state._restore_single_chat(cid, snapshot)
         assert cid not in lumen_chat_state.chat_state
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
@@ -4667,7 +4668,7 @@ def test_restore_single_chat_rejects_invalid_schema_version(schema_version):
     snapshot["recent_media_ids"] = []
     try:
         with pytest.raises(ValueError):
-            bot._restore_single_chat(cid, snapshot)
+            lumen_chat_state._restore_single_chat(cid, snapshot)
         assert cid not in lumen_chat_state.chat_state
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
@@ -4685,7 +4686,7 @@ def test_restore_single_chat_accepts_historical_schema_one_snapshot():
         "lang": "ru",
     }
     try:
-        bot._restore_single_chat(cid, snapshot)
+        lumen_chat_state._restore_single_chat(cid, snapshot)
         restored = lumen_chat_state.chat_state[cid]
         assert restored["history"] == [
             {"role": "user", "content": "hello"},
@@ -4701,11 +4702,11 @@ def test_restore_single_chat_keeps_language_across_restart():
     # state without a lang field, although the serializer wrote it.
     cid = 999907
     try:
-        bot._restore_single_chat(cid, {"history": [], "lang": "uk"})
+        lumen_chat_state._restore_single_chat(cid, {"history": [], "lang": "uk"})
         assert lumen_chat_state.chat_state[cid]["lang"] == "uk"
-        bot._restore_single_chat(cid, {"history": [], "lang": "xx-quebrada"})
+        lumen_chat_state._restore_single_chat(cid, {"history": [], "lang": "xx-quebrada"})
         assert lumen_chat_state.chat_state[cid]["lang"] == "en"
-        bot._restore_single_chat(cid, {"history": []})
+        lumen_chat_state._restore_single_chat(cid, {"history": []})
         assert lumen_chat_state.chat_state[cid]["lang"] == "en"
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
@@ -5424,7 +5425,7 @@ def test_photo_without_caption_uses_pending_instruction(rate_guard_setup, monkey
         assert captured["meta"]["skip_file_ids"] == ["p1"]
     finally:
         lumen_chat_state.chat_state.pop(123, None)
-        bot._dirty_chat_ids.discard(123)
+        lumen_chat_state._dirty_chat_ids.discard(123)
 
 
 def test_photo_with_caption_keeps_caption_in_history(rate_guard_setup, monkeypatch):
@@ -5452,7 +5453,7 @@ def test_photo_with_caption_keeps_caption_in_history(rate_guard_setup, monkeypat
         assert captured["history_text"] == "что на этом фото?"
     finally:
         lumen_chat_state.chat_state.pop(123, None)
-        bot._dirty_chat_ids.discard(123)
+        lumen_chat_state._dirty_chat_ids.discard(123)
 
 
 def test_photo_without_caption_or_request_describes_it(rate_guard_setup, monkeypatch):
@@ -5479,7 +5480,7 @@ def test_photo_without_caption_or_request_describes_it(rate_guard_setup, monkeyp
         assert captured["history_text"] == ""
     finally:
         lumen_chat_state.chat_state.pop(123, None)
-        bot._dirty_chat_ids.discard(123)
+        lumen_chat_state._dirty_chat_ids.discard(123)
 
 
 def test_resolve_incoming_media_finds_photo_in_shared_history(monkeypatch):
@@ -5904,7 +5905,7 @@ def test_user_daily_reservation_forces_quota_day_rollover(monkeypatch):
     # A fresh text reservation must not inherit the one-minute lazy rollover delay.
     uid = 999888779
     current = {"day": "2000-01-02"}
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: current["day"])
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: current["day"])
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", time.monotonic())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", "2000-01-01")
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
@@ -5924,7 +5925,7 @@ def test_previous_day_user_daily_refund_does_not_reduce_new_reservation(monkeypa
 
     uid = 999888774
     current = {"day": "2000-01-01"}
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: current["day"])
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: current["day"])
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", current["day"])
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
@@ -5962,7 +5963,7 @@ def test_user_daily_refund_cannot_exceed_its_reservation(monkeypatch):
 def test_user_daily_capacity_rejects_new_used_bucket_without_resetting_quota(monkeypatch):
     # R2-14: evicting used entries would restore a full daily allowance to abusers.
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bucket = {
         "101": {"total": 1, "gemini": 1, "tts": 0, "draw": 0, "bonus": 0},
         "102": {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
@@ -5979,7 +5980,7 @@ def test_user_daily_capacity_rejects_new_used_bucket_without_resetting_quota(mon
 def test_user_daily_capacity_reclaims_only_unused_entries(monkeypatch):
     # Empty rejected reservations carry no usage or bonus and are safe to evict.
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bucket = {
         "101": {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
         "102": {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
@@ -5997,7 +5998,7 @@ def test_quota_recovery_cannot_merge_used_users_beyond_capacity(monkeypatch):
     import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    day = bot._current_quota_day()
+    day = lumen_state_storage._current_quota_day()
     local = {
         "quota_day": day,
         lq.USER_DAILY_KEY: {
@@ -6024,7 +6025,7 @@ def test_quota_recovery_reclaims_idle_slots_within_capacity(monkeypatch):
     import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    day = bot._current_quota_day()
+    day = lumen_state_storage._current_quota_day()
     local = {
         "quota_day": day,
         lq.USER_DAILY_KEY: {
@@ -6050,7 +6051,7 @@ def test_quota_recovery_forces_current_day_before_merge(monkeypatch):
     # R2-14 review: a throttled rollover must not discard today's outage usage.
     import lumen.chat_state as lcs
 
-    day = bot._current_quota_day()
+    day = lumen_state_storage._current_quota_day()
     zero = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
     local = {
         "quota_day": day,
@@ -6062,7 +6063,7 @@ def test_quota_recovery_forces_current_day_before_merge(monkeypatch):
         lq.USER_DAILY_KEY: {"101": dict(zero)},
         "munito": {},
     }
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: day)
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: day)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", time.monotonic())
     monkeypatch.setattr(lcs, "_quota_load_failed", True)
@@ -6080,7 +6081,7 @@ def test_quota_recovery_rejects_snapshot_above_capacity_even_when_idle(monkeypat
     import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    day = bot._current_quota_day()
+    day = lumen_state_storage._current_quota_day()
     zero = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
     local = {"quota_day": day, lq.USER_DAILY_KEY: {"101": dict(zero)}}
     remote = {
@@ -6100,7 +6101,7 @@ def test_quota_recovery_capacity_failure_preserves_remote_bans(monkeypatch):
     import lumen.chat_state as lcs
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    day = bot._current_quota_day()
+    day = lumen_state_storage._current_quota_day()
     used = {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
     local = {
         "quota_day": day,
@@ -6130,7 +6131,7 @@ def test_quota_recovery_reclaims_idle_entries_in_one_scan(monkeypatch):
             return super().items()
 
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 100)
-    day = bot._current_quota_day()
+    day = lumen_state_storage._current_quota_day()
     idle = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
     used = {**idle, "total": 1}
     remote_daily = CountingDict({str(i): dict(idle) for i in range(100)})
@@ -6301,11 +6302,11 @@ def test_user_daily_rollover_zeroes_counters_but_keeps_bonus():
 ])
 def test_load_global_quota_restores_user_daily(incoming, expected):
     # Valid counters survive a restart; a malformed snapshot keeps the write guard fully engaged.
-    full = {"gemini": {}, "munito": {}, "groq": {}, "image": {}, "quota_day": bot._current_quota_day()}
+    full = {"gemini": {}, "munito": {}, "groq": {}, "image": {}, "quota_day": lumen_state_storage._current_quota_day()}
     full.update(incoming)
     real = json.loads(json.dumps(lumen_quotas.GLOBAL_QUOTA))
     try:
-        with patch("bot._storage_read_text", return_value=json.dumps(full)):
+        with patch("lumen.chat_state._storage_read_text", return_value=json.dumps(full)):
             bot.load_global_quota()
         assert lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}) == expected
     finally:
@@ -6325,10 +6326,10 @@ def test_load_global_quota_restores_user_daily(incoming, expected):
 def test_malformed_nested_quota_keeps_write_guard_and_local_state(incoming):
     import lumen.chat_state as lcs
 
-    local = {"quota_day": bot._current_quota_day(), "gemini": {"local": {"used": 1}}, lcs.BANNED_KEY: {"7": 99}}
+    local = {"quota_day": lumen_state_storage._current_quota_day(), "gemini": {"local": {"used": 1}}, lcs.BANNED_KEY: {"7": 99}}
     with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True), \
          patch.object(lcs, "_quota_load_failed", False), \
-         patch("bot._storage_read_text", return_value=json.dumps(incoming)):
+         patch("lumen.chat_state._storage_read_text", return_value=json.dumps(incoming)):
         assert bot.load_global_quota() is False
         assert lcs._quota_load_failed is True
         assert lumen_quotas.GLOBAL_QUOTA == local
@@ -6515,7 +6516,7 @@ def test_combined_memory_keeps_background_next_to_addressed():
         assert tail[-1]["content"] == "фон 49"
         assert state["memory_pending"] == []
     finally:
-        bot._dirty_chat_ids.discard(9001)
+        lumen_chat_state._dirty_chat_ids.discard(9001)
 
 
 def test_media_download_slot_limits_global_concurrency(monkeypatch):
@@ -6560,7 +6561,7 @@ def test_passive_context_caps_single_line_not_total():
         assert len(state["history"]) == 51
         assert all(len(entry["content"]) <= 500 for entry in state["history"])
     finally:
-        bot._dirty_chat_ids.discard(9002)
+        lumen_chat_state._dirty_chat_ids.discard(9002)
 
 
 def test_sender_directory_resolves_nicknames():
@@ -6630,7 +6631,7 @@ def test_legacy_ctx_migrates_into_history_on_restore():
         "last_activity": 1.0, "lang": "ru",
     }
     try:
-        bot._restore_single_chat(cid, old_snapshot)
+        lumen_chat_state._restore_single_chat(cid, old_snapshot)
         state = lumen_chat_state.chat_state[cid]
         assert [entry["content"] for entry in state["history"]] == ["вопрос", "фоновая реплика"]
         assert state["history"][-1]["sender"] == "@m1st (M)"
@@ -6660,7 +6661,7 @@ def test_draw_context_survives_restart():
     }
     snapshot = bot._serialize_chat_state(state)
     try:
-        bot._restore_single_chat(cid, snapshot)
+        lumen_chat_state._restore_single_chat(cid, snapshot)
         restored = lumen_chat_state.chat_state[cid]
         assert restored["last_drawn_at"] == 1234.5
         assert restored["last_drawn_user"] == 4242
@@ -6688,7 +6689,7 @@ def test_draw_context_restart_quarantines_dirty_types(field, raw):
     })
     try:
         with pytest.raises(ValueError):
-            bot._restore_single_chat(cid, snapshot)
+            lumen_chat_state._restore_single_chat(cid, snapshot)
         assert cid not in lumen_chat_state.chat_state
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
@@ -6877,7 +6878,7 @@ def test_quota_failure_is_not_lifted_by_an_index_recovery():
     lcs._index_extra_ids.clear()
     lcs._index_retry_last_ts = 0.0
     try:
-        with patch("bot._storage_read_text", side_effect=lambda key, path: json.dumps([777])):
+        with patch("lumen.chat_state._storage_read_text", side_effect=lambda key, path: json.dumps([777])):
             assert lcs._recover_index_ids() is True
         assert lcs._state_load_failed is False
         assert lcs._quota_load_failed is True
@@ -6897,7 +6898,7 @@ def test_index_recovery_rejects_an_empty_index_body():
     lcs._state_load_failed = True
     lcs._index_retry_last_ts = 0.0
     try:
-        with patch("bot._storage_read_text", return_value=""):
+        with patch("lumen.chat_state._storage_read_text", return_value=""):
             assert lcs._recover_index_ids() is False
         assert lcs._state_load_failed is True
     finally:
@@ -6914,7 +6915,7 @@ def test_index_recovery_keeps_the_guard_when_the_read_returns_no_body():
     lcs._quota_load_failed = False
     lcs._index_retry_last_ts = 0.0
     try:
-        with patch("bot._storage_read_text", return_value=None):
+        with patch("lumen.chat_state._storage_read_text", return_value=None):
             assert lcs._recover_index_ids() is False
         assert lcs._state_load_failed is True
     finally:
@@ -6929,18 +6930,18 @@ def test_index_keeps_the_id_of_an_unreadable_chat(replacement_store, monkeypatch
     good, broken, new = 999731, 999732, 999733
     replacement_store[lcs.CHAT_INDEX_KEY] = json.dumps([good, broken])
     replacement_store[lcs._chat_storage_key(good)] = json.dumps({"history": []})
-    real_read = bot._storage_read_text
+    real_read = lumen_chat_state._storage_read_text
 
     def fake_read(key, path):
         if key == lcs._chat_storage_key(broken):
             raise OSError("Upstash 500 (transient)")
         return real_read(key, path)
 
-    monkeypatch.setattr(bot, "_storage_read_text", fake_read)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", fake_read)
     bot.load_state_from_disk()
     assert broken in lcs._chat_snapshot_unloaded
     lumen_chat_state.get_state(new)
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [good, broken, new]
     assert lcs._chat_storage_key(new) in replacement_store
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
@@ -6953,10 +6954,10 @@ def test_quota_none_body_keeps_the_write_guard():
     orig = lcs._quota_load_failed
     lcs._quota_load_failed = True
     try:
-        with patch("bot._storage_read_text", return_value=None):
+        with patch("lumen.chat_state._storage_read_text", return_value=None):
             bot.load_global_quota()
         assert lcs._quota_load_failed is True
-        with patch("bot._storage_write_text") as writer:
+        with patch("lumen.chat_state._storage_write_text") as writer:
             bot.save_global_quota()
         writer.assert_not_called()
     finally:
@@ -6976,7 +6977,7 @@ def test_index_recovery_freezes_only_unread_chats():
     lcs._index_retry_last_ts = 0.0
     lumen_chat_state.chat_state[111] = {"history": []}
     try:
-        with patch("bot._storage_read_text", side_effect=lambda key, path: json.dumps([111, 222])):
+        with patch("lumen.chat_state._storage_read_text", side_effect=lambda key, path: json.dumps([111, 222])):
             assert lcs._recover_index_ids() is True
         assert 111 not in lcs._chat_snapshot_unloaded
         assert 222 in lcs._chat_snapshot_unloaded
@@ -7002,7 +7003,7 @@ def test_index_outage_blocks_all_chat_writes_until_recovery():
     lcs._created_during_outage.clear()
     lcs._index_retry_last_ts = 0.0
     try:
-        with patch("bot._storage_write_text") as writer:
+        with patch("lumen.chat_state._storage_write_text") as writer:
             assert lcs._save_chat_payload(424242, "{}") is False
         writer.assert_not_called()
         # Freeze only an outage-created chat that exists in the recovered index.
@@ -7010,7 +7011,7 @@ def test_index_outage_blocks_all_chat_writes_until_recovery():
         lumen_chat_state.chat_state[424242] = {"history": []}
         lumen_chat_state.chat_state[424243] = {"history": []}
         lcs._created_during_outage.update({424242, 424243})
-        with patch("bot._storage_read_text", return_value="[424243]"):
+        with patch("lumen.chat_state._storage_read_text", return_value="[424243]"):
             assert lcs._recover_index_ids() is True
         assert 424242 not in lcs._chat_snapshot_unloaded
         assert 424243 in lcs._chat_snapshot_unloaded
@@ -7035,7 +7036,7 @@ def test_outage_created_chat_saves_after_recovery_proves_it_absent(replacement_s
     monkeypatch.setattr(lcs, "_index_retry_last_ts", 0.0)
     state = lumen_chat_state.get_state(chat_id)
     state["history"].append({"role": "user", "content": "during outage"})
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert chat_id not in lcs._chat_snapshot_unloaded
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [chat_id]
     saved = json.loads(replacement_store[lcs._chat_storage_key(chat_id)])
@@ -7064,7 +7065,7 @@ def test_outage_created_chat_keeps_existing_remote_snapshot_after_recovery(
     if shutdown:
         bot._flush_state_now()
     else:
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
 
     assert (
         json.loads(replacement_store[lcs.CHAT_INDEX_KEY]),
@@ -7088,11 +7089,11 @@ def test_index_recovery_throttles_only_after_a_real_attempt():
     lcs._state_load_failed = True
     try:
         lcs._index_retry_last_ts = 0.0
-        with patch("bot._storage_read_text", return_value="[]"):
+        with patch("lumen.chat_state._storage_read_text", return_value="[]"):
             assert lcs._recover_index_ids() is True
         lcs._state_load_failed = True
         lcs._index_retry_last_ts = time.monotonic()
-        with patch("bot._storage_read_text", return_value="[]"):
+        with patch("lumen.chat_state._storage_read_text", return_value="[]"):
             assert lcs._recover_index_ids() is False
     finally:
         lcs._state_load_failed, lcs._index_retry_last_ts = orig
@@ -7154,7 +7155,7 @@ def test_cancelled_flush_cannot_overwrite_a_newer_chat_write():
         assert await new_task is True
 
     try:
-        with patch("bot._storage_write_text", side_effect=fake_write):
+        with patch("lumen.chat_state._storage_write_text", side_effect=fake_write):
             asyncio.run(scenario())
         assert writes[-1] == "new"
     finally:
@@ -7188,9 +7189,9 @@ def replacement_store(monkeypatch):
     monkeypatch.setattr(lcs, "_quota_dirty", False)
     monkeypatch.setattr(lcs, "_note_storage_write", lambda: None)
     monkeypatch.setattr(bot, "load_global_quota", lambda: None)
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: remote.get(key))
-    monkeypatch.setattr(bot, "_storage_write_text", lambda key, path, text: remote.__setitem__(key, text))
-    monkeypatch.setattr(bot, "_storage_delete_text", lambda key, path: remote.pop(key, None))
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: remote.get(key))
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", lambda key, path, text: remote.__setitem__(key, text))
+    monkeypatch.setattr(lumen_chat_state, "_storage_delete_text", lambda key, path: remote.pop(key, None))
     return remote
 
 
@@ -7213,7 +7214,7 @@ def test_new_chat_publication_crash_recovers_without_orphans(
     class SimulatedCrash(BaseException):
         pass
 
-    real_write = bot._storage_write_text
+    real_write = lumen_chat_state._storage_write_text
 
     def crash_write(key, path, text):
         if key == chat_key and not snapshot_saved:
@@ -7227,10 +7228,10 @@ def test_new_chat_publication_crash_recovers_without_orphans(
         if shutdown:
             bot._flush_state_now()
         else:
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
 
     with monkeypatch.context() as crash:
-        crash.setattr(bot, "_storage_write_text", crash_write)
+        crash.setattr(lumen_chat_state, "_storage_write_text", crash_write)
         crash.setattr(lcs, "_publish_recreated_chats", crash_publish)
         with pytest.raises(SimulatedCrash):
             run_flush()
@@ -7373,7 +7374,7 @@ def test_replacement_survives_snapshot_then_failed_index_and_restart(
     fail_delete = True
     fail_publish = True
     fail_clear = False
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def fake_delete(key, path):
         if fail_delete:
@@ -7397,11 +7398,11 @@ def test_replacement_survives_snapshot_then_failed_index_and_restart(
         if shutdown:
             bot._flush_state_now()
         else:
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
 
-    monkeypatch.setattr(bot, "_storage_delete_text", fake_delete)
-    monkeypatch.setattr(bot, "_save_chat_index_payload", save_index)
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_storage_delete_text", fake_delete)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", save_index)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
     run_flush()
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid]
 
@@ -7463,7 +7464,7 @@ def test_replacement_publication_preserves_a_newer_dirty_mutation(
     state = lumen_chat_state.get_state(cid)
     state["history"] = [{"role": "user", "content": "replacement"}]
     lumen_chat_state.mark_state_dirty(cid)
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def save_index(payload, *, generation=None):
         saved = real_save_index(payload, generation=generation)
@@ -7476,9 +7477,9 @@ def test_replacement_publication_preserves_a_newer_dirty_mutation(
         if shutdown:
             bot._flush_state_now()
         else:
-            asyncio.run(bot._flush_dirty_state_once())
+            asyncio.run(lumen_chat_state._flush_dirty_state_once())
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", save_index)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", save_index)
     run_flush()
     assert cid not in lcs._recreated_chat_ids
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
@@ -7586,7 +7587,7 @@ def test_prune_waits_for_replacement_publication_commit(replacement_store, monke
     lcs._recreated_chat_ids.add(cid)
     lcs._deleting_chat_ids.add(cid)
     monkeypatch.setattr(lcs, "PRUNED_CHAT_TARGET", 0)
-    real_write = bot._storage_write_text
+    real_write = lumen_chat_state._storage_write_text
     prune_during_clear = []
 
     def write_storage(key, path, text):
@@ -7595,7 +7596,7 @@ def test_prune_waits_for_replacement_publication_commit(replacement_store, monke
             prune_during_clear.append(True)
             lcs._prune_old_chats()
 
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
     assert lcs._publish_recreated_chats({cid}) is True
     assert prune_during_clear == [True]
     assert cid in lcs.chat_state
@@ -7632,7 +7633,7 @@ def test_ambiguous_journal_clear_requires_index_and_snapshot_confirmation(replac
     lcs._replacement_generations[cid] = generation
     lcs._recreated_chat_ids.add(cid)
     lcs._deleting_chat_ids.add(cid)
-    real_write = bot._storage_write_text
+    real_write = lumen_chat_state._storage_write_text
     applied_then_failed = []
 
     def write_storage(key, path, text):
@@ -7642,7 +7643,7 @@ def test_ambiguous_journal_clear_requires_index_and_snapshot_confirmation(replac
                 applied_then_failed.append(True)
                 raise TimeoutError("journal clear response lost")
 
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
     assert lcs._publish_recreated_chats({cid}) is False
     assert applied_then_failed == [True]
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
@@ -7792,7 +7793,7 @@ def test_invalid_replacement_snapshot_recovery(replacement_store, snapshot_kind)
         state = lumen_chat_state.get_state(cid)
         state["history"] = [{"role": "user", "content": "new"}]
         lumen_chat_state.mark_state_dirty(cid)
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid]
         assert json.loads(replacement_store[lcs._chat_storage_key(cid)])["history"][0]["content"] == "new"
 
@@ -7815,7 +7816,7 @@ def test_replacement_journal_failure_prevents_snapshot_write(replacement_store, 
             raise RuntimeError("journal unavailable")
         replacement_store[key] = text
 
-    monkeypatch.setattr(bot, "_storage_write_text", fail_journal)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", fail_journal)
     with caplog.at_level(logging.WARNING, logger="bot"):
         assert bot._save_chat_to_storage(cid, state) is False
     assert chat_key not in writes
@@ -7839,7 +7840,7 @@ def test_successful_delete_clears_replacement_journal_and_barrier(replacement_st
     lcs._recreated_chat_ids.add(cid)
     lcs._deleting_chat_ids.add(cid)
 
-    monkeypatch.setattr(bot, "_storage_delete_text", lambda key, path: (_ for _ in ()).throw(RuntimeError("delete failed")))
+    monkeypatch.setattr(lumen_chat_state, "_storage_delete_text", lambda key, path: (_ for _ in ()).throw(RuntimeError("delete failed")))
     assert bot._delete_chat_storage(cid) is False
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {
         str(cid): {"kind": "delete"},
@@ -7847,7 +7848,7 @@ def test_successful_delete_clears_replacement_journal_and_barrier(replacement_st
     assert cid in lcs._journal_deletion_ids
     assert cid not in lcs._recreated_chat_ids
 
-    monkeypatch.setattr(bot, "_storage_delete_text", lambda key, path: replacement_store.pop(key, None))
+    monkeypatch.setattr(lumen_chat_state, "_storage_delete_text", lambda key, path: replacement_store.pop(key, None))
     assert bot._delete_chat_storage(cid) is True
     assert chat_key not in replacement_store
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
@@ -7871,7 +7872,7 @@ def test_delete_journal_clear_response_loss_survives_restart(replacement_store, 
     lcs._replacement_generations[cid] = generation
     lcs._recreated_chat_ids.add(cid)
     lcs._deleting_chat_ids.add(cid)
-    real_write = bot._storage_write_text
+    real_write = lumen_chat_state._storage_write_text
     writes = []
     clear_raised = []
 
@@ -7883,7 +7884,7 @@ def test_delete_journal_clear_response_loss_survives_restart(replacement_store, 
                 clear_raised.append(True)
                 raise TimeoutError("journal clear response lost")
 
-    monkeypatch.setattr(bot, "_storage_write_text", write_storage)
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", write_storage)
     assert bot._delete_chat_storage(cid) is False
     assert clear_raised == [True]
     assert writes == [
@@ -7914,7 +7915,7 @@ def test_delete_journal_clear_response_loss_survives_restart(replacement_store, 
     state = lumen_chat_state.get_state(cid)
     state["history"] = [{"role": "user", "content": "new"}]
     lumen_chat_state.mark_state_dirty(cid)
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert json.loads(replacement_store[chat_key])["history"][0]["content"] == "new"
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid]
 
@@ -7944,12 +7945,12 @@ def test_interrupted_delete_finalizes_on_startup(replacement_store, monkeypatch,
     class SimulatedCrash(BaseException):
         pass
 
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def crash_before_index(payload, *, generation=None):
         raise SimulatedCrash
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", crash_before_index)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", crash_before_index)
     with pytest.raises(SimulatedCrash):
         bot._delete_chat_storage(cid)
     assert chat_key not in replacement_store
@@ -7961,7 +7962,7 @@ def test_interrupted_delete_finalizes_on_startup(replacement_store, monkeypatch,
     }
     assert cid in lcs._deletion_index_pending_ids
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", real_save_index)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", real_save_index)
 
     lcs.chat_state.clear()
     for name in (
@@ -7987,7 +7988,7 @@ def test_interrupted_delete_finalizes_on_startup(replacement_store, monkeypatch,
     state = lumen_chat_state.get_state(cid)
     state["history"] = [{"role": "user", "content": "new"}]
     lumen_chat_state.mark_state_dirty(cid)
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert json.loads(replacement_store[chat_key])["history"][0]["content"] == "new"
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid, other]
 
@@ -8008,15 +8009,15 @@ def test_delete_index_failure_keeps_journal_and_retry_state(replacement_store, m
     lcs._recreated_chat_ids.add(cid)
     lcs._deleting_chat_ids.add(cid)
     lcs._pending_chat_deletions.add(cid)
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
     payloads = []
 
     def fail_index(payload, *, generation=None):
         payloads.append(json.loads(payload))
         return False
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", fail_index)
-    asyncio.run(bot._flush_dirty_state_once())
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", fail_index)
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert chat_key not in replacement_store
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid]
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {
@@ -8030,8 +8031,8 @@ def test_delete_index_failure_keeps_journal_and_retry_state(replacement_store, m
     assert lcs._replacement_generations[cid] == generation
     assert lcs._index_dirty is True
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", real_save_index)
-    asyncio.run(bot._flush_dirty_state_once())
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", real_save_index)
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == []
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
     assert cid not in lcs._deletion_index_pending_ids
@@ -8069,13 +8070,13 @@ def test_recreation_during_delete_does_not_block_replacement_publication(replace
         state["history"] = [{"role": "user", "content": "replacement"}]
         replacement_store.pop(key, None)
 
-    monkeypatch.setattr(bot, "_storage_delete_text", delete_and_recreate)
+    monkeypatch.setattr(lumen_chat_state, "_storage_delete_text", delete_and_recreate)
     assert bot._delete_chat_storage(cid, generation=generation, order=order) is False
     assert cid not in lcs._deletion_index_pending_ids
     assert cid in lcs._recreated_chat_ids
 
     lumen_chat_state.mark_state_dirty(cid)
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid]
     assert json.loads(replacement_store[chat_key])["history"][0]["content"] == "replacement"
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
@@ -8097,10 +8098,12 @@ def test_ordinary_delete_journals_intent_and_recovers_after_crash(replacement_st
     class SimulatedCrash(BaseException):
         pass
 
+    real_save_index = lumen_chat_state._save_chat_index_payload
+
     def crash_before_index(payload, *, generation=None):
         raise SimulatedCrash
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", crash_before_index)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", crash_before_index)
     with pytest.raises(SimulatedCrash):
         bot._delete_chat_storage(cid)
     assert chat_key not in replacement_store
@@ -8108,7 +8111,7 @@ def test_ordinary_delete_journals_intent_and_recovers_after_crash(replacement_st
         str(cid): {"kind": "delete"},
     }
 
-    monkeypatch.setattr(bot, "_save_chat_index_payload", lcs._save_chat_index_payload)
+    monkeypatch.setattr(lumen_chat_state, "_save_chat_index_payload", real_save_index)
     lcs.chat_state.clear()
     for name in (
         "_dirty_chat_ids", "_unindexed_chat_ids", "_legacy_migration_pending_ids",
@@ -8129,7 +8132,7 @@ def test_ordinary_delete_journals_intent_and_recovers_after_crash(replacement_st
     state = lumen_chat_state.get_state(cid)
     state["history"] = [{"role": "user", "content": "new"}]
     lumen_chat_state.mark_state_dirty(cid)
-    asyncio.run(bot._flush_dirty_state_once())
+    asyncio.run(lumen_chat_state._flush_dirty_state_once())
     assert json.loads(replacement_store[lcs.CHAT_INDEX_KEY]) == [cid, other]
 
 
@@ -8142,7 +8145,7 @@ def test_delete_intent_write_failure_prevents_snapshot_delete(replacement_store,
     _seed_replacement_remote(replacement_store, cid)
     lcs._pending_chat_deletions.add(cid)
     lcs._deleting_chat_ids.add(cid)
-    real_write = bot._storage_write_text
+    real_write = lumen_chat_state._storage_write_text
     deletes = []
 
     def fail_intent(key, path, text):
@@ -8150,8 +8153,8 @@ def test_delete_intent_write_failure_prevents_snapshot_delete(replacement_store,
             raise RuntimeError("journal unavailable")
         real_write(key, path, text)
 
-    monkeypatch.setattr(bot, "_storage_write_text", fail_intent)
-    monkeypatch.setattr(bot, "_storage_delete_text", lambda key, path: deletes.append(key))
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text", fail_intent)
+    monkeypatch.setattr(lumen_chat_state, "_storage_delete_text", lambda key, path: deletes.append(key))
     assert bot._delete_chat_storage(cid) is False
     assert deletes == []
     assert chat_key in replacement_store
@@ -8222,10 +8225,10 @@ def test_recreated_chat_cancels_failed_periodic_deletion():
          patch.object(lcs, "_state_load_failed", False), \
          patch.object(lcs, "_index_dirty", False), \
          patch.object(lcs, "_quota_dirty", False), \
-         patch("bot._storage_delete_text", side_effect=fake_delete), \
-         patch("bot._storage_write_text", side_effect=fake_write), \
-         patch("bot._save_chat_index_payload", return_value=True):
-        asyncio.run(bot._flush_dirty_state_once())
+         patch("lumen.chat_state._storage_delete_text", side_effect=fake_delete), \
+         patch("lumen.chat_state._storage_write_text", side_effect=fake_write), \
+         patch("lumen.chat_state._save_chat_index_payload", return_value=True):
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert delete_calls == 1
         assert chat_id in lcs._pending_chat_deletions
 
@@ -8235,7 +8238,7 @@ def test_recreated_chat_cancels_failed_periodic_deletion():
         assert chat_id not in lcs._pending_chat_deletions
         assert chat_id not in lcs._deleted_chat_ids
 
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert delete_calls == 1
         assert json.loads(remote[lcs._chat_storage_key(chat_id)])["history"][0]["content"] == "new"
 
@@ -8260,7 +8263,7 @@ def test_recreated_chat_stays_unrecoverable_until_replacement_save_succeeds():
     }
     fail_delete = True
     fail_save = True
-    real_save_index = bot._save_chat_index_payload
+    real_save_index = lumen_chat_state._save_chat_index_payload
 
     def fake_delete(key, path):
         if fail_delete:
@@ -8288,12 +8291,12 @@ def test_recreated_chat_stays_unrecoverable_until_replacement_save_succeeds():
          patch.object(lcs, "_index_dirty", False), \
          patch.object(lcs, "_index_generation", 0), \
          patch.object(lcs, "_quota_dirty", False), \
-         patch("bot._storage_delete_text", side_effect=fake_delete), \
-         patch("bot._storage_write_text", side_effect=fake_write), \
-         patch("bot._storage_read_text", side_effect=fake_read), \
+         patch("lumen.chat_state._storage_delete_text", side_effect=fake_delete), \
+         patch("lumen.chat_state._storage_write_text", side_effect=fake_write), \
+         patch("lumen.chat_state._storage_read_text", side_effect=fake_read), \
          patch("bot.load_global_quota"), \
-         patch("bot._save_chat_index_payload", side_effect=real_save_index):
-        asyncio.run(bot._flush_dirty_state_once())
+         patch("lumen.chat_state._save_chat_index_payload", side_effect=real_save_index):
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert cid in lcs._pending_chat_deletions
 
         state = lumen_chat_state.get_state(cid)
@@ -8301,7 +8304,7 @@ def test_recreated_chat_stays_unrecoverable_until_replacement_save_succeeds():
         lumen_chat_state.mark_state_dirty(cid)
         assert cid in lcs._recreated_chat_ids
         assert lcs._index_ids() == []
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert str(cid) in json.loads(remote[lcs.CHAT_REPLACEMENTS_KEY])["pending"]
         assert json.loads(remote[chat_key])["history"][0]["content"] == "old"
         assert cid in lcs._recreated_chat_ids
@@ -8311,13 +8314,13 @@ def test_recreated_chat_stays_unrecoverable_until_replacement_save_succeeds():
             lcs._prune_old_chats()
         assert cid in lcs.chat_state
         assert cid not in lcs._pending_chat_deletions
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert str(cid) in json.loads(remote[lcs.CHAT_REPLACEMENTS_KEY])["pending"]
         assert cid in lcs._recreated_chat_ids
         assert lcs._index_ids() == []
 
         fail_save = False
-        asyncio.run(bot._flush_dirty_state_once())
+        asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert json.loads(remote[lcs.CHAT_INDEX_KEY]) == [cid]
         assert json.loads(remote[chat_key])["history"][0]["content"] == "new"
         assert cid not in lcs._recreated_chat_ids
@@ -8357,8 +8360,8 @@ def test_recreated_chat_cancels_failed_shutdown_deletion():
          patch.object(lcs, "_state_load_failed", False), \
          patch.object(lcs, "_index_dirty", False), \
          patch.object(lcs, "_quota_dirty", False), \
-         patch("bot._storage_delete_text", side_effect=fake_delete), \
-         patch("bot._storage_write_text", side_effect=fake_write), \
+         patch("lumen.chat_state._storage_delete_text", side_effect=fake_delete), \
+         patch("lumen.chat_state._storage_write_text", side_effect=fake_write), \
          patch("bot._save_chat_index", return_value=True):
         bot._flush_state_now()
         assert delete_calls == 1
@@ -8391,7 +8394,7 @@ def test_superseded_save_does_not_requeue_a_deleted_chat():
         return real_save_payload(chat_id, payload, generation=generation, order=order)
 
     async def scenario():
-        flush = asyncio.create_task(bot._flush_dirty_state_once())
+        flush = asyncio.create_task(lumen_chat_state._flush_dirty_state_once())
         assert await asyncio.to_thread(save_started.wait, 5), "save worker did not start"
         lcs.chat_state.pop(chat_id, None)
         lcs._pending_chat_deletions.add(chat_id)
@@ -8411,7 +8414,7 @@ def test_superseded_save_does_not_requeue_a_deleted_chat():
          patch.object(lcs, "_index_dirty", False), \
          patch.object(lcs, "_quota_dirty", False), \
          patch("bot._save_chat_payload", side_effect=delayed_save), \
-         patch("bot._storage_delete_text", return_value=True):
+         patch("lumen.chat_state._storage_delete_text", return_value=True):
         asyncio.run(scenario())
         assert chat_id not in lcs._dirty_chat_ids
 
@@ -8454,8 +8457,8 @@ def test_delayed_delete_cannot_remove_a_newer_chat_write():
 
     try:
         with patch("lumen.chat_state.asyncio.to_thread", side_effect=delayed_to_thread), \
-             patch("bot._storage_write_text", side_effect=fake_write), \
-             patch("bot._storage_delete_text", side_effect=fake_delete):
+             patch("lumen.chat_state._storage_write_text", side_effect=fake_write), \
+             patch("lumen.chat_state._storage_delete_text", side_effect=fake_delete):
             asyncio.run(scenario())
         assert remote["marker"] == "new"
     finally:
@@ -8507,8 +8510,8 @@ def test_delete_queued_before_chat_recreation_skips_newer_state():
              patch.object(lcs, "_state_load_failed", False), \
              patch.object(lcs, "_index_dirty", False), \
              patch.object(lcs, "_index_generation", 0), \
-             patch("bot._storage_write_text", side_effect=fake_write), \
-             patch("bot._storage_delete_text", side_effect=fake_delete):
+             patch("lumen.chat_state._storage_write_text", side_effect=fake_write), \
+             patch("lumen.chat_state._storage_delete_text", side_effect=fake_delete):
             asyncio.run(scenario())
         assert remote["marker"] == "new"
         assert delete_calls == []
@@ -8560,14 +8563,14 @@ def test_malformed_valid_snapshot_is_frozen_and_not_overwritten(broken_snapshot)
     try:
         lumen_chat_state.chat_state.pop(good, None)
         lumen_chat_state.chat_state.pop(broken, None)
-        with patch("bot._storage_read_text", side_effect=lambda key, path: remote.get(key)), patch("bot.load_global_quota"):
+        with patch("lumen.chat_state._storage_read_text", side_effect=lambda key, path: remote.get(key)), patch("bot.load_global_quota"):
             bot.load_state_from_disk()
         assert lumen_chat_state.chat_state[good]["history"] == [{"role": "user", "content": "keep"}]
         assert broken not in lumen_chat_state.chat_state
         assert broken in lcs._chat_snapshot_unloaded
         assert broken in lcs._index_extra_ids
         lumen_chat_state.get_state(broken)
-        with patch("bot._storage_write_text") as writer:
+        with patch("lumen.chat_state._storage_write_text") as writer:
             assert lcs._save_chat_payload(broken, '{"history": []}') is False
         writer.assert_not_called()
         assert remote[f"lumen:chat:{good}"] == json.dumps({"history": [{"role": "user", "content": "keep"}]})

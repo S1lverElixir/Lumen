@@ -241,8 +241,7 @@ def _replacement_journal_document(pending: dict[int, ChatJournalEntry]) -> dict[
 
 
 def _read_replacement_journal_unlocked() -> dict[int, ChatJournalEntry]:
-    import bot
-    raw = bot._storage_read_text(CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE)
+    raw = _storage_read_text(CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE)
     if raw is None:
         return {}
     parsed = _validate_replacement_journal(json.loads(raw))
@@ -309,7 +308,6 @@ def _load_replacement_journal() -> bool:
 
 def _ensure_replacement_generation(chat_id: int) -> str:
     """Persist the replacement intent before its snapshot and retain it across retries."""
-    import bot
     while True:
         with _replacement_journal_lock:
             pending = _read_replacement_journal_unlocked()
@@ -328,7 +326,7 @@ def _ensure_replacement_generation(chat_id: int) -> str:
                 )
             if current_entry != ("replacement", generation):
                 pending[chat_id] = ("replacement", generation)
-                bot._storage_write_text(
+                _storage_write_text(
                     CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE,
                     json.dumps(_replacement_journal_document(pending), ensure_ascii=False),
                 )
@@ -343,14 +341,13 @@ def _ensure_replacement_generation(chat_id: int) -> str:
 
 
 def _confirm_ambiguous_replacement_clear_locked(chat_id: int, generation: str) -> bool:
-    import bot
     try:
-        raw_index = bot._storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
+        raw_index = _storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
         parsed_index = _parse_index_document(raw_index) if raw_index is not None else None
         if parsed_index is None or chat_id not in parsed_index[0]:
             return False
-        raw_snapshot = bot._storage_read_text(
-            _chat_storage_key(chat_id), bot._chat_storage_path(chat_id),
+        raw_snapshot = _storage_read_text(
+            _chat_storage_key(chat_id), _chat_storage_path(chat_id),
         )
         if raw_snapshot is None:
             return False
@@ -365,7 +362,6 @@ def _confirm_ambiguous_replacement_clear_locked(chat_id: int, generation: str) -
 
 
 def _clear_replacement_journal_locked(chat_id: int, generation: str) -> bool:
-    import bot
     with _replacement_state_lock:
         if _replacement_generations.get(chat_id) != generation:
             return False
@@ -373,7 +369,7 @@ def _clear_replacement_journal_locked(chat_id: int, generation: str) -> bool:
     if pending.get(chat_id) == ("replacement", generation):
         pending.pop(chat_id, None)
         try:
-            bot._storage_write_text(
+            _storage_write_text(
                 CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE,
                 json.dumps(_replacement_journal_document(pending), ensure_ascii=False),
             )
@@ -418,7 +414,6 @@ def _ensure_chat_deletion_intent(
     chat_id: int, *, generation: int, order: _StateWriteOrder,
 ) -> bool:
     """Persist deletion authority before removing any snapshot."""
-    import bot
     if _state_load_failed:
         return False
     with _replacement_journal_lock:
@@ -431,7 +426,7 @@ def _ensure_chat_deletion_intent(
                 raise RuntimeError("chat deletion journal capacity reached")
         if pending.get(chat_id) != ("delete", None):
             pending[chat_id] = ("delete", None)
-            bot._storage_write_text(
+            _storage_write_text(
                 CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE,
                 json.dumps(_replacement_journal_document(pending), ensure_ascii=False),
             )
@@ -447,12 +442,11 @@ def _ensure_chat_deletion_intent(
 
 
 def _clear_deletion_journal_locked(chat_id: int) -> bool:
-    import bot
     pending = _read_replacement_journal_unlocked()
     if pending.get(chat_id) != ("delete", None):
         return False
     pending.pop(chat_id, None)
-    bot._storage_write_text(
+    _storage_write_text(
         CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE,
         json.dumps(_replacement_journal_document(pending), ensure_ascii=False),
     )
@@ -467,7 +461,6 @@ def _finish_chat_deletions(
     order: _StateWriteOrder | None = None, delete_snapshots: bool = False,
 ) -> set[int]:
     """Publish durable index exclusions before releasing replacement journals."""
-    import bot
     global _index_dirty, _index_generation
     if not chat_ids:
         return set()
@@ -484,7 +477,7 @@ def _finish_chat_deletions(
         if delete_snapshots:
             try:
                 for cid in sorted(chat_ids):
-                    bot._storage_delete_text(_chat_storage_key(cid), bot._chat_storage_path(cid))
+                    _storage_delete_text(_chat_storage_key(cid), _chat_storage_path(cid))
             except Exception as exc:
                 log.warning("[state] Removing interrupted chat snapshot(s) failed: %s", exc)
                 return set()
@@ -493,7 +486,7 @@ def _finish_chat_deletions(
         started_generation = _index_generation
         try:
             payload = json.dumps(_index_document(exclude=chat_ids))
-            saved = bot._save_chat_index_payload(payload, generation=started_generation)
+            saved = _save_chat_index_payload(payload, generation=started_generation)
         except Exception as exc:
             log.warning("[state] Publishing chat deletion index failed: %s", exc)
             return set()
@@ -630,7 +623,6 @@ def _delete_chat_storage(
     order: _StateWriteOrder | None = None,
 ) -> bool:
     """As above: undeleted items return to the queue, otherwise orphaned keys remain forever."""
-    import bot
     if chat_id in _legacy_migration_pending_ids:
         log.warning('[state] Skip deleting chat %s: legacy migration is not complete.', chat_id)
         return False
@@ -645,7 +637,7 @@ def _delete_chat_storage(
         try:
             if not _ensure_chat_deletion_intent(chat_id, generation=generation, order=order):
                 return False
-            bot._storage_delete_text(_chat_storage_key(chat_id), bot._chat_storage_path(chat_id))
+            _storage_delete_text(_chat_storage_key(chat_id), _chat_storage_path(chat_id))
             _note_storage_write()
             with _replacement_state_lock:
                 if (
@@ -1094,9 +1086,8 @@ Called from to_thread: the previous version changed _index_extra_ids and _chat_s
     if _index_retry_last_ts and now - _index_retry_last_ts < _INDEX_RETRY_SEC:
         return None
     _index_retry_last_ts = now
-    import bot
     try:
-        raw = bot._storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
+        raw = _storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
     except Exception as exc:
         log.warning('[state] Chat index retry failed: %s', exc)
         return None
@@ -1165,21 +1156,19 @@ def _recover_index_ids() -> bool:
 
 def _save_chat_index() -> bool:
     """True/False for retry in _flush_state_now: failure was previously lost silently (audit A5-1)."""
-    import bot
     try:
-        return bot._save_chat_index_payload(json.dumps(_index_document()), generation=_index_generation)
+        return _save_chat_index_payload(json.dumps(_index_document()), generation=_index_generation)
     except Exception as exc:
         log.warning("[state] Saving chat index failed: %s", exc)
         return False
 
 def _save_chat_index_payload(payload: str, *, generation: int | None = None) -> bool:
     """Write one index snapshot; a cancelled flush's late worker cannot replace a newer index."""
-    import bot
     with _index_write_lock:
         if generation is not None and generation != _index_generation:
             return False
         try:
-            bot._storage_write_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE, payload)
+            _storage_write_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE, payload)
             _note_storage_write()
             return True
         except Exception as exc:
@@ -1189,7 +1178,6 @@ def _save_chat_index_payload(payload: str, *, generation: int | None = None) -> 
 
 def _publish_recreated_chats(saved_ids: set[int]) -> bool:
     """Publish durable replacements, then clear their journals and barriers."""
-    import bot
     global _index_dirty, _index_generation
     with _replacement_state_lock:
         candidates = saved_ids & _recreated_chat_ids & set(chat_state)
@@ -1219,7 +1207,7 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
         _index_generation += 1
         started_generation = _index_generation
         payload = json.dumps(_index_document(include_recreated=candidates))
-        if not bot._save_chat_index_payload(payload, generation=started_generation):
+        if not _save_chat_index_payload(payload, generation=started_generation):
             log.warning("[state] Republishing recreated chat(s) failed, keeping index dirty.")
             return False
         if _index_generation != started_generation:
@@ -1238,7 +1226,6 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
 
 async def _persist_migration_progress(saved_ids: set[int]) -> None:
     """Publish snapshot completion before allowing legacy-backed chats to be deleted."""
-    import bot
     global _index_dirty, _index_generation
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
@@ -1254,7 +1241,7 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
     payload = json.dumps(_index_document(remaining))
     try:
         saved = await asyncio.to_thread(
-            bot._save_chat_index_payload, payload, generation=started_generation
+            _save_chat_index_payload, payload, generation=started_generation
         )
     except asyncio.CancelledError:
         _dirty_chat_ids.update(completed)
@@ -1270,7 +1257,6 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
 
 def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
     """Synchronous shutdown counterpart of _persist_migration_progress."""
-    import bot
     global _index_dirty, _index_generation
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
@@ -1280,7 +1266,7 @@ def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
     _index_dirty = True
     _index_generation += 1
     started_generation = _index_generation
-    saved = bot._save_chat_index_payload(
+    saved = _save_chat_index_payload(
         json.dumps(_index_document(remaining)), generation=started_generation
     )
     if saved and _index_generation == started_generation:
@@ -1294,12 +1280,11 @@ def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
 
 def _save_quota_payload(payload: str, *, generation: int | None = None) -> bool:
     """Write one quota snapshot unless a newer mutation already invalidated it."""
-    import bot
     with _quota_write_lock:
         if generation is not None and generation != _quota_generation:
             return False
         try:
-            bot._storage_write_text("lumen:global_quota", GLOBAL_QUOTA_FILE, payload)
+            _storage_write_text("lumen:global_quota", GLOBAL_QUOTA_FILE, payload)
             _note_storage_write()
             return True
         except Exception as exc:
@@ -1443,7 +1428,6 @@ def _save_chat_payload(
 
 def _save_chat_payload_locked(chat_id: int, payload: str) -> bool:
     """Only blocking I/O that writes a ready snapshot (see above), for to_thread."""
-    import bot
     if _state_load_failed:
         # See the shutdown path: an unknown set of remote chats prohibits writes.
         log.debug("[state] Skip chat %s save: chat index unreadable, keeping remote data intact.", chat_id)
@@ -1463,7 +1447,7 @@ def _save_chat_payload_locked(chat_id: int, payload: str) -> bool:
                 raise ValueError("replacement snapshot is not an object")
             snapshot["replacement_generation"] = replacement_generation
             payload = json.dumps(snapshot, ensure_ascii=False, allow_nan=False)
-        bot._storage_write_text(_chat_storage_key(chat_id), bot._chat_storage_path(chat_id), payload)
+        _storage_write_text(_chat_storage_key(chat_id), _chat_storage_path(chat_id), payload)
         _note_storage_write()
         return True
     except Exception as exc:
@@ -1639,7 +1623,7 @@ async def _flush_dirty_state_once() -> None:
                     index_payload = json.dumps(_index_document())
                     started_index_generation = _index_generation
                     if await asyncio.to_thread(
-                        bot._save_chat_index_payload, index_payload, generation=started_index_generation
+                        _save_chat_index_payload, index_payload, generation=started_index_generation
                     ):
                         if _index_generation == started_index_generation:
                             _unindexed_chat_ids.difference_update(indexed_new_ids)
@@ -1649,7 +1633,7 @@ async def _flush_dirty_state_once() -> None:
                 index_payload = json.dumps(_index_document())
                 started_index_generation = _index_generation
                 if await asyncio.to_thread(
-                    bot._save_chat_index_payload, index_payload, generation=started_index_generation
+                    _save_chat_index_payload, index_payload, generation=started_index_generation
                 ):
                     if _index_generation == started_index_generation:
                         _unindexed_chat_ids.difference_update(indexed_new_ids)
@@ -1708,7 +1692,7 @@ async def _flush_dirty_state_once() -> None:
                 quota_payload = json.dumps(GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
                 started_quota_generation = _quota_generation
                 if await asyncio.to_thread(
-                    bot._save_quota_payload,
+                    _save_quota_payload,
                     quota_payload,
                     generation=started_quota_generation,
                 ):
@@ -1719,10 +1703,9 @@ async def _flush_dirty_state_once() -> None:
 
 
 async def _flush_dirty_state() -> None:
-    import bot
     while True:
         await asyncio.sleep(FLUSH_INTERVAL_SEC)
-        await bot._flush_dirty_state_once()
+        await _flush_dirty_state_once()
 def _flush_state_now() -> None:
     """Synchronously flushes all "dirty" state at shutdown; used only when stopping the process (main(), finally): the event loop is stopping anyway, so blocking calls are not a problem, but losing unsaved changes between the last periodic flush tick and container shutdown is."""
     import bot
@@ -1803,7 +1786,6 @@ def _flush_state_now() -> None:
 
 def _restore_pending_replacement_chats() -> set[int]:
     """Recover matching snapshots and identify journaled interrupted deletions."""
-    import bot
     global _index_dirty, _index_generation
     interrupted_deletions: set[int] = set()
     for cid in list(_journal_deletion_ids):
@@ -1817,7 +1799,7 @@ def _restore_pending_replacement_chats() -> set[int]:
         _recreated_chat_ids.add(cid)
         _deleting_chat_ids.add(cid)
         try:
-            raw = bot._storage_read_text(_chat_storage_key(cid), bot._chat_storage_path(cid))
+            raw = _storage_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
             if raw is None:
                 interrupted_deletions.add(cid)
                 log.info("[state] Journaled chat %s has no snapshot; finalizing interrupted deletion.", cid)
@@ -1829,7 +1811,7 @@ def _restore_pending_replacement_chats() -> set[int]:
                 interrupted_deletions.add(cid)
                 log.info("[state] Journaled chat %s has a stale snapshot; finalizing interrupted deletion.", cid)
                 continue
-            bot._restore_single_chat(cid, snapshot)
+            _restore_single_chat(cid, snapshot)
             if cid not in chat_state:
                 raise ValueError("replacement snapshot did not restore")
         except Exception as exc:
@@ -1875,7 +1857,7 @@ def load_state_from_disk() -> None:
     index_raw = None
     index_read_failed = False
     try:
-        index_raw = bot._storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
+        index_raw = _storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
     except Exception as exc:
         index_read_failed = True
         _state_load_failed = True
@@ -1909,7 +1891,7 @@ def load_state_from_disk() -> None:
 
             def _read_one(cid: int) -> tuple[int, object]:
                 try:
-                    return cid, bot._storage_read_text(_chat_storage_key(cid), bot._chat_storage_path(cid))
+                    return cid, _storage_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
                 except Exception as exc:
                     return cid, exc
 
@@ -1938,7 +1920,7 @@ def load_state_from_disk() -> None:
                         log.warning('[state] Failed to parse chat state %s: %s', cid, exc)
                         continue
                     try:
-                        bot._restore_single_chat(cid, parsed_chat)
+                        _restore_single_chat(cid, parsed_chat)
                     except Exception as exc:
                         # One corrupt record does not interrupt recovery of the other chats.
                         _chat_snapshot_unloaded.add(cid)
@@ -1961,7 +1943,7 @@ def load_state_from_disk() -> None:
                 # Only the durable pending set proves that legacy is authoritative.
                 # Other missing keys may be deletions and must stay quarantined.
                 try:
-                    legacy_raw = bot._storage_read_text("lumen:chat_state", STATE_FILE_PATH)
+                    legacy_raw = _storage_read_text("lumen:chat_state", STATE_FILE_PATH)
                 except Exception as exc:
                     legacy_raw = None
                     log.warning('[state] Failed to read legacy fallback for missing snapshots: %s', exc)
@@ -1978,7 +1960,7 @@ def load_state_from_disk() -> None:
                             log.warning('[state] Legacy fallback has no snapshot for pending chat %s', cid)
                             continue
                         try:
-                            bot._restore_single_chat(cid, snapshot)
+                            _restore_single_chat(cid, snapshot)
                         except Exception as exc:
                             log.warning('[state] Failed to restore legacy fallback for chat %s: %s', cid, exc)
                             continue
@@ -2002,7 +1984,7 @@ def load_state_from_disk() -> None:
     # mark them dirty: the very first flush will rewrite them. The old key
     # do not delete — do not touch other people's data during migration.
     try:
-        raw = bot._storage_read_text("lumen:chat_state", STATE_FILE_PATH)
+        raw = _storage_read_text("lumen:chat_state", STATE_FILE_PATH)
         if not raw:
             if index_raw is not None:
                 # The index existed but could not be parsed, and there is no legacy: deleted per-chat
@@ -2023,7 +2005,7 @@ def load_state_from_disk() -> None:
             if cid in _recreated_chat_ids:
                 continue
             try:
-                bot._restore_single_chat(cid, s)
+                _restore_single_chat(cid, s)
             except Exception as exc:
                 # Keep the legacy-backed ID discoverable without freezing valid siblings.
                 chat_state.pop(cid, None)

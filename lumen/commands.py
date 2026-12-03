@@ -400,9 +400,9 @@ _desc_calls = 0
 
 
 def _description_budget_left() -> bool:
-    import bot
+    from lumen import state_storage as lumen_state_storage
     global _desc_day, _desc_calls
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     if today != _desc_day:
         _desc_day, _desc_calls = today, 0
     return _desc_calls < IMAGE_DESC_DAILY_LIMIT
