@@ -18,6 +18,7 @@ from tests.bot_test_helpers import (
     _FakeStatusExc,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -1334,7 +1335,7 @@ def test_provider_request_scrubs_api_key_from_network_exception_message(monkeypa
         return _FakeSessionRaisingWithKey()
 
     monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", fake_key)
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", fake_key)
     with pytest.raises(bot.MunitoAPIError) as exc_info:
         asyncio.run(bot._munito_request("chat/completions", "POST", json_body={"model": "x"}))
     assert fake_key not in str(exc_info.value)
@@ -1381,7 +1382,7 @@ def test_ask_munito_text_success_records_munito_quota(monkeypatch):
         return {"choices": [{"message": {"content": "Канберра."}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     recorded = {}
     monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, **kw: recorded.setdefault("v", (provider, model)))
     answer = asyncio.run(bot.ask_munito_text(chat_id, "Столица Австралии?", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
@@ -1408,7 +1409,7 @@ def test_ask_munito_text_falls_back_to_next_model_and_is_dispatched(monkeypatch)
 
     stream_probe = AsyncMock(return_value=(None, None))
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_try_munito_streaming", stream_probe)
     monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, **kw: None)
     answer, _ = asyncio.run(bot._run_route(
@@ -1433,7 +1434,7 @@ def test_ask_munito_text_sends_reasoning_effort_and_omits_it_when_unset(monkeypa
 
     monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": deque()})
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_record_quota_usage", lambda *args, **kwargs: None)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
     asyncio.run(bot.ask_munito_text(999704, "привет", model_chain=["m1"]))
@@ -1447,7 +1448,7 @@ def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
     # Without a key, return a clear error instead of making a network call, and do
     # not expose the API response
     # raw to the user (it may contain anything, including external data).
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     with pytest.raises(bot.MunitoAPIError):
         asyncio.run(bot._munito_request("chat/completions", "POST", json_body={"model": "x"}))
     text = bot._route_error_reply_text(
@@ -1473,7 +1474,7 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
         return {"choices": [{"message": {"content": "ok"}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, service=False: None)
     before_a = bot._stats_entry().get("model_attempts", 0)
     before_f = bot._stats_entry().get("model_failures", 0)
@@ -1495,7 +1496,7 @@ def test_shared_chain_raises_budget_error_without_second_attempt(monkeypatch):
         return {"choices": []}
 
     monkeypatch.setattr(bot, "_munito_request", slow_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     with pytest.raises(bot.RouteBudgetExceededError):
         asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1", "probe/m2"], deadline=time.monotonic() + 0.2))
     assert seen == ["probe/m1"]
@@ -1531,7 +1532,7 @@ def _fake_groq_audio_session(response_json, status=200):
 def test_transcribe_audio_success_does_not_pollute_quota(monkeypatch):
     # A service call is not charged to quota: /stats and exhausted triggers concern only answers to people.
     monkeypatch.setattr(bot, "_get_http_session", _fake_groq_audio_session({"text": "  привет мир  "}))
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     bot.GLOBAL_QUOTA.setdefault("groq", {}).pop("whisper-large-v3-turbo", None)
     try:
         assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) == "привет мир"
@@ -1571,14 +1572,14 @@ def test_record_quota_usage_clears_cooldown_and_exhausted_marks():
 def test_transcribe_audio_empty_result_is_none(monkeypatch):
     # An empty transcription counts as failure: the caller follows the previous path.
     monkeypatch.setattr(bot, "_get_http_session", _fake_groq_audio_session({"text": "   "}))
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
 
 
 def test_transcribe_audio_truncates_huge_transcript(monkeypatch):
     # An hour of speech without trimming would hit the limits of models farther down the route.
     monkeypatch.setattr(bot, "_get_http_session", _fake_groq_audio_session({"text": "слово " * 2000}))
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123))
     assert len(text) <= 4001
     assert text.endswith("…")
@@ -1589,16 +1590,16 @@ def test_transcribe_audio_no_key_or_oversize_skips_network(monkeypatch):
         raise AssertionError("no network without key or for oversize audio")
 
     monkeypatch.setattr(bot, "_get_http_session", must_not_be_called)
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "")
     assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "VOICE_TRANSCRIBE_MAX_BYTES", 4)
     assert asyncio.run(bot._transcribe_audio(b"too-big-bytes", "audio/ogg", 123)) is None
 
 
 def test_transcribe_audio_http_error_is_none(monkeypatch):
     monkeypatch.setattr(bot, "_get_http_session", _fake_groq_audio_session({}, status=503))
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
 
 
@@ -1612,7 +1613,7 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
         raise RuntimeError("connection failed, headers: Bearer fake-groq-key-123")
 
     monkeypatch.setattr(bot, "_get_http_session", raising_session)
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-groq-key-123")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-groq-key-123")
     with caplog.at_level(logging.WARNING, logger="bot"):
         assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
@@ -1652,7 +1653,7 @@ def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
         return _FakeSession()
 
     monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 5.0))
     assert text == "привет"
     assert captured["timeout"].total <= 5.0
@@ -1689,7 +1690,7 @@ def test_transcribe_audio_capped_by_own_limit(monkeypatch):
         return _FakeSession()
 
     monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     text = asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123, deadline=time.monotonic() + 1000.0))
     assert text == "привет"
     assert captured["timeout"].total <= lumen_routes._TRANSCRIBE_TIMEOUT_SEC
@@ -2024,7 +2025,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
 
     # The key includes Munito: without it, _build_route sends the entire text to Gemini, and usage
     # of the text provider would stop being checked.
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
     before = dict(bot._stats_entry())
     try:
@@ -2544,7 +2545,7 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
     async def fake_session():
         return _MunitoErrorSession(resp)
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-munito-key-longer-than-8")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-munito-key-longer-than-8")
     monkeypatch.setattr(bot, "_get_http_session", fake_session)
     with pytest.raises(bot.MunitoAPIError) as info:
         asyncio.run(bot._munito_request("chat/completions", "POST", json_body={}))

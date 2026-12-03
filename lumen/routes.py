@@ -37,6 +37,7 @@ from lumen.search import _SearchRequested, search_marker_requested, strip_search
 from lumen.security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
 from lumen.rich import NO_LINK_PREVIEW
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
@@ -84,13 +85,13 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
     removal of the key from error text. Whisper calls Groq separately and directly
     (_transcribe_audio uses multipart form, not JSON)."""
     import bot
-    if not bot.MUNITO_API_KEY:
+    if not lumen_config.MUNITO_API_KEY:
         raise bot.MunitoAPIError("MUNITO_API_KEY is not set")
-    headers = {"Authorization": f"Bearer {bot.MUNITO_API_KEY}"}
+    headers = {"Authorization": f"Bearer {lumen_config.MUNITO_API_KEY}"}
     if json_body is not None:
         headers["Content-Type"] = "application/json"
     session = await bot._get_http_session()
-    url = f"{bot.MUNITO_BASE_URL}/{path.lstrip('/')}"
+    url = f"{lumen_config.MUNITO_BASE_URL}/{path.lstrip('/')}"
     try:
         async with session.request(
             method.upper(), url, headers=headers, json=json_body,
@@ -108,9 +109,9 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
         raise
     except Exception as exc:
         exc_str = str(exc) or repr(exc) or exc.__class__.__name__
-        if bot.MUNITO_API_KEY:
+        if lumen_config.MUNITO_API_KEY:
             # Без капа по длине: ключ короче 9 символов раньше не красился вовсе.
-            exc_str = exc_str.replace(bot.MUNITO_API_KEY, "<KEY>")
+            exc_str = exc_str.replace(lumen_config.MUNITO_API_KEY, "<KEY>")
         raise bot.MunitoAPIError(f"Munito network error: {exc_str}") from exc
 
 
@@ -478,7 +479,7 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     route budget, not the full limit; otherwise voice notes would hold the lock past the budget."""
     import bot
     from lumen.media import _mime_suffix
-    if not bot.GROQ_API_KEY or not audio_bytes:
+    if not lumen_config.GROQ_API_KEY or not audio_bytes:
         return None
     if len(audio_bytes) > bot.VOICE_TRANSCRIBE_MAX_BYTES:
         log.warning("[groq] Voice message too big for transcription (%d bytes), leaving to Gemini.", len(audio_bytes))
@@ -494,8 +495,8 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     try:
         session = await bot._get_http_session()
         async with session.post(
-            f"{bot.GROQ_BASE_URL}/audio/transcriptions",
-            headers={"Authorization": f"Bearer {bot.GROQ_API_KEY}"},
+            f"{lumen_config.GROQ_BASE_URL}/audio/transcriptions",
+            headers={"Authorization": f"Bearer {lumen_config.GROQ_API_KEY}"},
             data=form,
             timeout=aiohttp.ClientTimeout(total=min(_attempt_timeout(bot, deadline), _TRANSCRIBE_TIMEOUT_SEC), connect=10.0),
         ) as resp:

@@ -21,6 +21,7 @@ from tests.bot_test_helpers import (
     _make_lang_query,
     _make_pick_query,
 )
+from lumen import config as lumen_config
 
 
 @pytest.fixture(autouse=True)
@@ -40,9 +41,9 @@ def test_cmd_logs_flushes_the_listeners_real_handlers_not_root():
     # only the QueueHandler itself remains there (its flush() is a no-op), the real
     # file_handler/console_handler live inside _LOG_LISTENER. Verify that
     # flush() actually reaches handlers registered in _LOG_LISTENER.
-    original_owner = bot.OWNER_ID
+    original_owner = lumen_config.OWNER_ID
     original_listener = bot._LOG_LISTENER
-    bot.OWNER_ID = 555001
+    lumen_config.OWNER_ID = 555001
 
     class _FakeHandler:
         def __init__(self):
@@ -68,7 +69,7 @@ def test_cmd_logs_flushes_the_listeners_real_handlers_not_root():
         asyncio.run(bot.cmd_logs(incoming))
         assert fake_handler.flushed is True
     finally:
-        bot.OWNER_ID = original_owner
+        lumen_config.OWNER_ID = original_owner
         bot._LOG_LISTENER = original_listener
 
 
@@ -76,7 +77,7 @@ def test_cmd_logs_uses_unique_temp_file(monkeypatch):
     # A predictable name in shared tmp means overwriting and reading someone
     # else file.
     import os
-    monkeypatch.setattr(bot, "OWNER_ID", 555002)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 555002)
     prior = None
     if bot.LOG_FILE_PATH.exists():
         prior = bot.LOG_FILE_PATH.read_bytes()
@@ -124,12 +125,12 @@ def test_cmd_stats_counts_only_recently_active_chats():
         sent["text"] = args[0] if args else kwargs.get("text", "")
         return SimpleNamespace()
 
-    original_owner = bot.OWNER_ID
+    original_owner = lumen_config.OWNER_ID
     original_tg_call = bot._tg_call
     real_quota = dict(bot.GLOBAL_QUOTA)
     real_states = dict(bot.chat_state)
     now = time.time()
-    bot.OWNER_ID = 777002
+    lumen_config.OWNER_ID = 777002
     bot._tg_call = fake_tg_call
     bot.GLOBAL_QUOTA.clear()
     bot.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
@@ -144,7 +145,7 @@ def test_cmd_stats_counts_only_recently_active_chats():
         asyncio.run(bot.cmd_stats(incoming))
         assert "Активных чатов (24ч): 1 (всего: 3)" in sent["text"]
     finally:
-        bot.OWNER_ID = original_owner
+        lumen_config.OWNER_ID = original_owner
         bot._tg_call = original_tg_call
         bot.GLOBAL_QUOTA.clear()
         bot.GLOBAL_QUOTA.update(real_quota)
@@ -159,7 +160,7 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
     # remaining quota. The Munito limit lives in env, not in the command: changing plans without
     # a code change must also change the output.
     monkeypatch.setattr(bot, "MUNITO_DAILY_LIMIT", munito_limit)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     # The Gemini limit applies only where set in env: one model has a limit, the other does not.
     monkeypatch.setattr(bot, "GEMINI_DAILY_LIMITS", {"gemini-3.6-flash": 20})
     chat_id = 999811
@@ -171,10 +172,10 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
         sent["text"] = args[0] if args else kwargs.get("text", "")
         return SimpleNamespace()
 
-    original_owner = bot.OWNER_ID
+    original_owner = lumen_config.OWNER_ID
     original_tg_call = bot._tg_call
     real_quota = dict(bot.GLOBAL_QUOTA)
-    bot.OWNER_ID = 777001
+    lumen_config.OWNER_ID = 777001
     bot._tg_call = fake_tg_call
     bot.GLOBAL_QUOTA.clear()
     bot.GLOBAL_QUOTA.update({
@@ -203,7 +204,7 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
         assert f"Σ: 5 / {munito_limit} (осталось {max(0, munito_limit - 5)})" in text
         assert len(text) <= lumen_limits.TG_MAX_LEN
     finally:
-        bot.OWNER_ID = original_owner
+        lumen_config.OWNER_ID = original_owner
         bot._tg_call = original_tg_call
         bot.GLOBAL_QUOTA.clear()
         bot.GLOBAL_QUOTA.update(real_quota)
@@ -215,7 +216,7 @@ def test_cmd_stats_hides_munito_section_without_key(monkeypatch):
     # What it protects: the Munito section is drawn only when the provider is active.
     # Regression: a section without a key is an empty block in /stats; the owner sees
     # "provider unavailable", although the route is honestly running on Gemini.
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     chat_id = 999812
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=777001)
@@ -226,7 +227,7 @@ def test_cmd_stats_hides_munito_section_without_key(monkeypatch):
         return SimpleNamespace()
 
     real_quota = dict(bot.GLOBAL_QUOTA)
-    monkeypatch.setattr(bot, "OWNER_ID", 777001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
     monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
     bot.GLOBAL_QUOTA.clear()
     bot.GLOBAL_QUOTA.update({
@@ -263,7 +264,7 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
     async def fake_webhook_info():
         return SimpleNamespace(pending_update_count=3, last_error_message="")
 
-    monkeypatch.setattr(bot, "OWNER_ID", 777001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
     monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
     monkeypatch.setattr(lcs, "_LAST_STORAGE_WRITE_TS", 1728000000.0)
@@ -309,7 +310,7 @@ def test_cmd_stats_webhook_error_and_failure_paths(monkeypatch):
     def _run_with_bot(fake_bot):
         incoming = _FakeIncomingMessage(chat_id)
         incoming.from_user = SimpleNamespace(id=777001)
-        monkeypatch.setattr(bot, "OWNER_ID", 777001)
+        monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
         monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
         monkeypatch.setattr(bot, "bot", fake_bot)
         real_quota = dict(bot.GLOBAL_QUOTA)
@@ -357,7 +358,7 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
     async def fake_webhook_info():
         return SimpleNamespace(pending_update_count=0, last_error_message="")
 
-    monkeypatch.setattr(bot, "OWNER_ID", 777001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
     monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
     real_quota = dict(bot.GLOBAL_QUOTA)
@@ -1347,7 +1348,7 @@ def test_inline_draw_refuses_when_user_total_limit_exhausted(monkeypatch):
     incoming = _FakeIncomingMessage(999491)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(id=777021)
-    monkeypatch.setattr(bot, "OWNER_ID", 1)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 2)
     monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
     bot._record_user_daily(777021)
@@ -1378,7 +1379,7 @@ def test_inline_draw_records_user_daily_on_success(monkeypatch):
     incoming = _FakeIncomingMessage(999492)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(id=777022)
-    monkeypatch.setattr(bot, "OWNER_ID", 1)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
 
     async def fake_generate(session, prompt, timeout_sec=None, **_):
         return b"\x89PNG fake bytes"
@@ -2036,7 +2037,7 @@ def test_inline_draw_user_draw_limit_refuses(monkeypatch):
     # images, not messages.
     chat_id = 999438
     uid = 777038
-    monkeypatch.setattr(bot, "OWNER_ID", 1)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 1)
     bot._reserve_user_daily(uid, total=1, draw=1)
 
@@ -2062,7 +2063,7 @@ def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypa
 
     chat_id = 999440
     uid = 777040
-    monkeypatch.setattr(bot, "OWNER_ID", 1)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
     monkeypatch.setitem(bot.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
     monkeypatch.setitem(bot.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
@@ -2336,7 +2337,7 @@ def test_translate_draw_prompt_translates_non_ascii(monkeypatch):
         calls.append(json_body)
         return {"choices": [{"message": {"content": "one apple"}}]}
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     deadline = time.monotonic() + 60
     assert asyncio.run(bot._translate_draw_prompt("яблоко одно", deadline)) == "one apple"
@@ -2366,12 +2367,12 @@ def test_translate_draw_prompt_keeps_original_on_failure(monkeypatch):
     async def long_munito(*args, **kwargs):
         return {"choices": [{"message": {"content": "x" * (lumen_images.IMAGE_PROMPT_MAX_CHARS + 1)}}]}
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     deadline = time.monotonic() + 60
     for fake in (failing_munito, empty_munito, long_munito):
         monkeypatch.setattr(bot, "_munito_request", fake)
         assert asyncio.run(bot._translate_draw_prompt("кот", deadline)) == "кот"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     assert asyncio.run(bot._translate_draw_prompt("кот", deadline)) == "кот"
     assert asyncio.run(bot._translate_draw_prompt("кот", time.monotonic() - 1)) == "кот"
 
@@ -2399,7 +2400,7 @@ def test_cloudflare_gets_original_prompt_and_pollinations_the_translation(monkey
             return SimpleNamespace()
 
     _two_image_providers(monkeypatch, failing_cloudflare, ok_pollinations)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     incoming = _FakeIncomingMessage(chat_id)
@@ -2449,7 +2450,7 @@ def test_inline_draw_sends_translated_prompt_to_provider(monkeypatch):
             return SimpleNamespace()
 
     _one_image_provider(monkeypatch, ok)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     incoming = _FakeIncomingMessage(chat_id)
@@ -4381,7 +4382,7 @@ def _setup_selftest_fakes(monkeypatch, fail_heads=()):
         return SimpleNamespace()
 
     # The text head is Munito, and the probe is sent only when the provider is active.
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "selftest_llm_head", fake_head)
     monkeypatch.setattr(bot, "_get_http_session", fake_session)
     monkeypatch.setattr(bot, "probe_url", fake_probe)
@@ -4392,7 +4393,7 @@ def _setup_selftest_fakes(monkeypatch, fail_heads=()):
 
 def test_cmd_selftest_denies_non_owner_without_probing(monkeypatch):
     # An outsider must not even trigger probes; otherwise anyone could drain quota and see internals.
-    monkeypatch.setattr(bot, "OWNER_ID", 111001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 111001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     incoming = _make_selftest_message(999701, 222002)
     asyncio.run(bot.cmd_selftest(incoming))
@@ -4403,7 +4404,7 @@ def test_cmd_selftest_denies_non_owner_without_probing(monkeypatch):
 def test_cmd_selftest_group_only_for_owner(monkeypatch):
     # Do not expose model IDs in groups: the command only refuses there, with no probes.
     from lumen.router_config import GEMINI_DEFAULT_CHAIN, _MUNITO_ORDER
-    monkeypatch.setattr(bot, "OWNER_ID", 333001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 333001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     incoming = _make_selftest_message(999702, 333001, group=True)
     asyncio.run(bot.cmd_selftest(incoming))
@@ -4417,7 +4418,7 @@ def test_cmd_selftest_reports_the_search_layer(monkeypatch):
     # Search-layer status line: after a Space restart, it shows whether the agent cycle is
     # active and how many source requests have been spent. Without it, the owner would test
     # the switches blindly.
-    monkeypatch.setattr(bot, "OWNER_ID", 444002)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 444002)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999713, 444002)))
     text = fake_tg_call.text
@@ -4427,7 +4428,7 @@ def test_cmd_selftest_reports_the_search_layer(monkeypatch):
 
 def test_cmd_selftest_cooldown_blocks_second_run(monkeypatch):
     # Without a pause, the owner could accidentally burn quota with repeated taps.
-    monkeypatch.setattr(bot, "OWNER_ID", 444001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 444001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999703, 444001)))
     assert calls == ["munito"]
@@ -4439,7 +4440,7 @@ def test_cmd_selftest_cooldown_blocks_second_run(monkeypatch):
 def test_cmd_selftest_first_run_after_boot_not_throttled(monkeypatch):
     # CI failure on a dependabot PR: monotonic() in a fresh container is under 60 seconds,
     # and treating zero as "long ago" caused a false cooldown on the very first launch.
-    monkeypatch.setattr(bot, "OWNER_ID", 109001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 109001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     monkeypatch.setattr(time, "monotonic", lambda: 42.0)
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999809, 109001)))
@@ -4458,7 +4459,7 @@ def test_selftest_short_error_redacts_org_id():
 def test_cmd_selftest_default_skips_gemini_and_hides_model_ids(monkeypatch):
     # The default without gemini preserves the scarcest quota; model IDs are absent from the response.
     from lumen.router_config import GEMINI_DEFAULT_CHAIN, _MUNITO_ORDER
-    monkeypatch.setattr(bot, "OWNER_ID", 555001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 555001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999704, 555001)))
     assert calls == ["munito"]
@@ -4470,9 +4471,9 @@ def test_cmd_selftest_default_skips_gemini_and_hides_model_ids(monkeypatch):
 def test_cmd_selftest_without_key_skips_munito_probe(monkeypatch):
     # What it protects: no provider means no probe. Regression: /selftest would spend
     # an attempt and the owner's time on a provider the route does not use.
-    monkeypatch.setattr(bot, "OWNER_ID", 555002)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 555002)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999708, 555002)))
     assert calls == []
     assert "Munito" not in fake_tg_call.text
@@ -4480,7 +4481,7 @@ def test_cmd_selftest_without_key_skips_munito_probe(monkeypatch):
 
 def test_cmd_selftest_with_gemini_arg_probes_gemini(monkeypatch):
     # An explicit argument enables the Gemini probe.
-    monkeypatch.setattr(bot, "OWNER_ID", 666001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 666001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999705, 666001, "/selftest gemini")))
     assert calls == ["munito", "gemini"]
@@ -4490,7 +4491,7 @@ def test_cmd_selftest_with_gemini_arg_probes_gemini(monkeypatch):
 def test_cmd_selftest_reports_failed_head(monkeypatch):
     # A failed head is a FAIL line with a reason, not silence or a command crash;
     # the other report lines remain live.
-    monkeypatch.setattr(bot, "OWNER_ID", 777001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch, fail_heads=("munito",))
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999706, 777001)))
     assert "Munito: FAIL" in fake_tg_call.text
@@ -4549,7 +4550,7 @@ def test_selftest_llm_head_munito_error_returns_false_without_quota(monkeypatch)
 
 def test_cmd_stats_shows_quarantine(monkeypatch):
     # Quarantine is visible to the owner in /stats: otherwise bypassing a model would look like magic.
-    monkeypatch.setattr(bot, "OWNER_ID", 888001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 888001)
     for _ in range(3):
         bot._record_model_outcome("munito", "qs-model", bad=True)
     incoming = _FakeIncomingMessage(999707)
@@ -4589,7 +4590,7 @@ def _capture_replies(monkeypatch):
 
 def test_ban_flow_by_id_unban_and_list(monkeypatch):
     # Full cycle: ID ban, list, unban, repeated unban — skip.
-    monkeypatch.setattr(bot, "OWNER_ID", 101001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 101001)
     sent = _capture_replies(monkeypatch)
     assert bot._is_banned(777002) is False
     asyncio.run(bot.cmd_ban(_make_ban_message(999801, 101001, "/ban 777002")))
@@ -4608,7 +4609,7 @@ def test_ban_flow_by_id_unban_and_list(monkeypatch):
 
 def test_ban_by_reply_and_usage_and_owner_refuse(monkeypatch):
     # Target is the reply to a message; garbage instead of an ID is a hint; the owner gets a refusal.
-    monkeypatch.setattr(bot, "OWNER_ID", 102001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 102001)
     sent = _capture_replies(monkeypatch)
     replied = SimpleNamespace(from_user=SimpleNamespace(id=555003))
     asyncio.run(bot.cmd_ban(_make_ban_message(999802, 102001, "/ban", reply_to=replied)))
@@ -4622,7 +4623,7 @@ def test_ban_by_reply_and_usage_and_owner_refuse(monkeypatch):
 
 def test_ban_denies_non_owner_and_group(monkeypatch):
     # Outsider and group: refusal only; the list is unchanged.
-    monkeypatch.setattr(bot, "OWNER_ID", 103001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 103001)
     sent = _capture_replies(monkeypatch)
     asyncio.run(bot.cmd_ban(_make_ban_message(999803, 999999, "/ban 123")))
     assert sent["text"] == bot._t(999803, "stats_deny")
@@ -4634,7 +4635,7 @@ def test_ban_denies_non_owner_and_group(monkeypatch):
 def test_handle_message_ignores_banned_user(monkeypatch):
     # Blocked: no reply and no core allocation (group context and limit counters live there).
     from unittest.mock import AsyncMock
-    monkeypatch.setattr(bot, "OWNER_ID", 104001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 104001)
     bot._ban_user(605001)
     fake_core = AsyncMock()
     monkeypatch.setattr(bot, "_handle_message_core", fake_core)
@@ -4658,7 +4659,7 @@ def test_handle_message_ignores_banned_user(monkeypatch):
 def test_banned_list_survives_quota_reload(monkeypatch):
     # The list lives in the same file as the quota: a restart does not reset it.
     import json
-    monkeypatch.setattr(bot, "OWNER_ID", 105001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 105001)
     bot._ban_user(606001)
     snapshot = json.dumps(dict(bot.GLOBAL_QUOTA), ensure_ascii=False)
     monkeypatch.setattr(bot, "_storage_read_text", lambda *args, **kwargs: snapshot)
@@ -4671,7 +4672,7 @@ def test_banned_list_survives_quota_reload(monkeypatch):
 def test_pick_callback_ignores_banned_user(monkeypatch):
     # A banned user gets neither replies nor buttons; otherwise the ignore could be bypassed with live picks.
     from unittest.mock import AsyncMock
-    monkeypatch.setattr(bot, "OWNER_ID", 106001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 106001)
     bot._ban_user(607001)
     fake_core = AsyncMock()
     monkeypatch.setattr(bot, "_handle_message_core", fake_core)
@@ -4762,7 +4763,7 @@ def test_banned_user_commands_send_nothing(monkeypatch):
     # Ban bypass through direct commands: a catch-all with _is_banned does not catch
     # cmd_* registered earlier, each checking on its first line.
     from unittest.mock import AsyncMock
-    monkeypatch.setattr(bot, "OWNER_ID", 106002)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 106002)
     banned_id = 607002
     bot._ban_user(banned_id)
     try:
@@ -4880,7 +4881,7 @@ def test_selftest_llm_head_gemini_empty_feeds_quarantine(monkeypatch):
 
 def test_cmd_banlist_cuts_long_output(monkeypatch):
     # Hundreds of bans do not make the command hit Telegram's limit: split by lines.
-    monkeypatch.setattr(bot, "OWNER_ID", 107001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 107001)
     sent = _capture_replies(monkeypatch)
     for uid in range(200001, 200601):
         bot._ban_user(uid)
@@ -5554,7 +5555,7 @@ def _draw_prep_env(monkeypatch, chat_id, reply=""):
         captured["text"] = text
         return b"\x89PNG fake bytes"
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare",))
     monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare",))
@@ -5825,7 +5826,7 @@ def test_resolve_draw_request_payload_keeps_current_request(monkeypatch):
         payloads.append(json_body["messages"][1]["content"])
         return {"choices": [{"message": {"content": "A cat in a blue hat on a roof."}}]}
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     state = {"history": [
         {"role": "user", "sender": "Ann", "content": ("кот рыжий сидит на луне " * 60)[i:i + 200]}
@@ -5851,7 +5852,7 @@ def test_resolve_draw_request_history_is_flattened_data(monkeypatch):
         payloads.append(json_body["messages"][1]["content"])
         return {"choices": [{"message": {"content": "A photorealistic portrait of a cat."}}]}
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
     state = {"history": [
         {"role": "user", "sender": "Ann",

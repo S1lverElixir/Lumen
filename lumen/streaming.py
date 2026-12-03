@@ -61,6 +61,7 @@ from lumen.typing_pace import (
 from lumen.status import _spinner_glyph
 from lumen.rich import NO_LINK_PREVIEW, _rich_html_with_limit
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -357,16 +358,16 @@ async def _remember_turn(
 async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline: float | None = None, effort: str | None = None):
     """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured 05.11.2026: first token 0.24s at the chain head)."""
     import bot
-    if not bot.MUNITO_API_KEY:
+    if not lumen_config.MUNITO_API_KEY:
         raise bot.MunitoAPIError("MUNITO_API_KEY is not set")
     headers = {
-        "Authorization": f"Bearer {bot.MUNITO_API_KEY}",
+        "Authorization": f"Bearer {lumen_config.MUNITO_API_KEY}",
         "Content-Type": "application/json",
     }
     session = await bot._get_http_session()
     from lumen.router_config import _munito_payload_extras
     async for piece in _sse_pieces(
-        session, f"{bot.MUNITO_BASE_URL}/chat/completions", headers,
+        session, f"{lumen_config.MUNITO_BASE_URL}/chat/completions", headers,
         {"model": model_id, "messages": messages, "stream": True, **_munito_payload_extras(effort, model_id)},
         err_cls=bot.MunitoAPIError, provider_label="Munito", deadline=deadline,
     ):

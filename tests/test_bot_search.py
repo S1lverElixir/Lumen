@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import bot
 from lumen import message_core as lumen_message_core
 from tests.bot_test_helpers import _FakeStatus, _run_core_capturing_prompt
+from lumen import config as lumen_config
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
 
@@ -285,7 +286,7 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
     # only Gemini).
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
     captured: dict = {}
 
@@ -314,7 +315,7 @@ def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, mo
     # If external search is also empty, the "no search" marker must remain.
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
     captured: dict = {}
 

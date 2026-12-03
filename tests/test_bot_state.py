@@ -26,6 +26,7 @@ from tests.bot_test_helpers import (
     _FakeOwnerBot,
     _run_core_capturing_prompt,
 )
+from lumen import config as lumen_config
 
 
 def test_split_text_chunks_short_text_returns_single_chunk():
@@ -1885,10 +1886,10 @@ def test_save_chat_to_storage_limited_snapshots_before_thread():
 
 
 def test_sentry_scrub_secrets_redacts_known_tokens():
-    original_bot_token, original_gemini_key, original_munito_key = bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY
-    bot.BOT_TOKEN = "secret-bot-token-123"
-    bot.GEMINI_API_KEY = "secret-gemini-key-456"
-    bot.MUNITO_API_KEY = "secret-munito-key-789"
+    original_bot_token, original_gemini_key, original_munito_key = lumen_config.BOT_TOKEN, lumen_config.GEMINI_API_KEY, lumen_config.MUNITO_API_KEY
+    lumen_config.BOT_TOKEN = "secret-bot-token-123"
+    lumen_config.GEMINI_API_KEY = "secret-gemini-key-456"
+    lumen_config.MUNITO_API_KEY = "secret-munito-key-789"
     try:
         event = {
             "message": "failed calling token secret-bot-token-123",
@@ -1909,7 +1910,7 @@ def test_sentry_scrub_secrets_redacts_known_tokens():
         assert "secret-bot-token-123" not in direct
         assert "secret-gemini-key-456" not in direct
     finally:
-        bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
+        lumen_config.BOT_TOKEN, lumen_config.GEMINI_API_KEY, lumen_config.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
 
 
 def test_sentry_scrub_secrets_redacts_webhook_admin_and_upstash_tokens():
@@ -1920,24 +1921,24 @@ def test_sentry_scrub_secrets_redacts_webhook_admin_and_upstash_tokens():
     original_upstash = bot.UPSTASH_REDIS_REST_TOKEN
     bot.UPSTASH_REDIS_REST_TOKEN = "secret-upstash-token-xyz"
     try:
-        event = {"message": f"leak {bot.WEBHOOK_SECRET} {bot.ADMIN_PANEL_KEY} secret-upstash-token-xyz"}
+        event = {"message": f"leak {lumen_config.WEBHOOK_SECRET} {lumen_config.ADMIN_PANEL_KEY} secret-upstash-token-xyz"}
         payload = json.dumps(bot._sentry_scrub_secrets(event, {}))
-        assert bot.WEBHOOK_SECRET not in payload
-        assert bot.ADMIN_PANEL_KEY not in payload
+        assert lumen_config.WEBHOOK_SECRET not in payload
+        assert lumen_config.ADMIN_PANEL_KEY not in payload
         assert "secret-upstash-token-xyz" not in payload
     finally:
         bot.UPSTASH_REDIS_REST_TOKEN = original_upstash
 
 
 def test_sentry_scrub_secrets_redacts_free_form_text_without_secrets():
-    original_bot_token, original_gemini_key, original_munito_key = bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY
-    bot.BOT_TOKEN = bot.GEMINI_API_KEY = bot.MUNITO_API_KEY = ""
+    original_bot_token, original_gemini_key, original_munito_key = lumen_config.BOT_TOKEN, lumen_config.GEMINI_API_KEY, lumen_config.MUNITO_API_KEY
+    lumen_config.BOT_TOKEN = lumen_config.GEMINI_API_KEY = lumen_config.MUNITO_API_KEY = ""
     try:
         event = {"message": "ordinary error, nothing secret here"}
         scrubbed = bot._sentry_scrub_secrets(event, {})
         assert scrubbed["message"] == "Message redacted"
     finally:
-        bot.BOT_TOKEN, bot.GEMINI_API_KEY, bot.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
+        lumen_config.BOT_TOKEN, lumen_config.GEMINI_API_KEY, lumen_config.MUNITO_API_KEY = original_bot_token, original_gemini_key, original_munito_key
 
 
 def test_sentry_scrub_secrets_handles_special_characters(monkeypatch):
@@ -4096,7 +4097,7 @@ def test_trim_history_short_is_untouched(monkeypatch):
         raise AssertionError("no LLM call for short history")
 
     monkeypatch.setattr(bot, "_munito_request", must_not_be_called)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     history = _make_long_history(50)
     asyncio.run(bot._trim_history(history))
     assert len(history) == 50
@@ -4112,7 +4113,7 @@ def test_trim_history_summarizes_old_keeps_recent(monkeypatch):
         return {"choices": [{"message": {"content": "Обсуждали погоду и котов."}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "_record_quota_usage", lambda provider, model, service=False: None)
     history = _make_long_history(205)
     state = {}
@@ -4130,7 +4131,7 @@ def test_trim_history_falls_back_to_pending_on_failure(monkeypatch):
         raise bot.MunitoAPIError("overloaded", status_code=503)
 
     monkeypatch.setattr(bot, "_munito_request", failing_request)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     history = _make_long_history(205)
     state = {}
     asyncio.run(bot._trim_history(history, state))
@@ -4170,7 +4171,7 @@ def test_summarize_prefers_gemini_and_falls_back_to_munito(monkeypatch):
 
     monkeypatch.setattr(bot, "_record_quota_usage", lambda *a, **k: None)
     monkeypatch.setattr(bot, "_munito_request", fake_munito)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     try:
         bot.client = _Client()
         assert asyncio.run(lumen_chat_state._summarize_text("digest")) == "Люди: m1st. Факты: кот рыжий."
@@ -4227,7 +4228,7 @@ def test_trim_history_without_keys_keeps_pending(monkeypatch):
         raise AssertionError("no LLM call without keys")
 
     monkeypatch.setattr(bot, "_munito_request", must_not_be_called)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     history = _make_long_history(205)
     state = {}
     asyncio.run(bot._trim_history(history, state))
@@ -4833,9 +4834,9 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
         raise bot.GeminiAllModelsExhaustedError(["CANARY"])
 
     original_run_route = bot._run_route
-    original_owner = bot.OWNER_ID
+    original_owner = lumen_config.OWNER_ID
     bot._run_route = failing_run_route
-    bot.OWNER_ID = None  # without an owner alert, which is outside this test's focus
+    lumen_config.OWNER_ID = None  # without an owner alert, which is outside this test's focus
     bot.user_rate_limits.pop(chat_id, None)
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
@@ -4846,7 +4847,7 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
         assert "GeminiAllModelsExhaustedError" in caplog.text
     finally:
         bot._run_route = original_run_route
-        bot.OWNER_ID = original_owner
+        lumen_config.OWNER_ID = original_owner
         bot.user_rate_limits.pop(chat_id, None)
         bot.chat_state.pop(chat_id, None)
 
@@ -4865,7 +4866,7 @@ def test_handle_message_core_user_facing_input_logs_warning_not_exception(monkey
         raise bot.UserFacingInputError("unsupported attachment CANARY")
 
     monkeypatch.setattr(bot, "_run_route", failing_run_route)
-    monkeypatch.setattr(bot, "OWNER_ID", None)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", None)
     bot.user_rate_limits.pop(chat_id, None)
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
@@ -4996,8 +4997,8 @@ def test_resolve_incoming_media_sticker_request_finds_older_sticker_past_newer_p
 
 
 def test_notify_owner_sends_message_when_owner_and_bot_configured():
-    original_owner, original_bot = bot.OWNER_ID, bot.bot
-    bot.OWNER_ID = 12345
+    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    lumen_config.OWNER_ID = 12345
     fake = _FakeOwnerBot()
     bot.bot = fake
     try:
@@ -5006,24 +5007,24 @@ def test_notify_owner_sends_message_when_owner_and_bot_configured():
         assert fake.sent[0]["chat_id"] == 12345
         assert fake.sent[0]["text"] == "тестовый алерт"
     finally:
-        bot.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
 
 
 def test_notify_owner_noop_without_owner_id():
-    original_owner, original_bot = bot.OWNER_ID, bot.bot
-    bot.OWNER_ID = None
+    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    lumen_config.OWNER_ID = None
     fake = _FakeOwnerBot()
     bot.bot = fake
     try:
         asyncio.run(bot._notify_owner("не должно уйти"))
         assert fake.sent == []
     finally:
-        bot.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
 
 
 def test_notify_owner_never_raises_on_send_failure():
-    original_owner, original_bot = bot.OWNER_ID, bot.bot
-    bot.OWNER_ID = 12345
+    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    lumen_config.OWNER_ID = 12345
 
     class _FailingBot:
         async def send_message(self, **kwargs):
@@ -5037,7 +5038,7 @@ def test_notify_owner_never_raises_on_send_failure():
         except Exception as exc:
             raise AssertionError(f"_notify_owner must never raise, got {exc!r}") from exc
     finally:
-        bot.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
 
 
 def test_maybe_alert_gemini_exhausted_throttled():
@@ -5047,8 +5048,8 @@ def test_maybe_alert_gemini_exhausted_throttled():
     # ago" needs
     # be expressed relative to the current time.monotonic(), not a literal 0.0.
     original_last = lq._last_gemini_exhausted_alert_monotonic
-    original_owner, original_bot = bot.OWNER_ID, bot.bot
-    bot.OWNER_ID = 12345
+    original_owner, original_bot = lumen_config.OWNER_ID, bot.bot
+    lumen_config.OWNER_ID = 12345
     fake = _FakeOwnerBot()
     bot.bot = fake
     lq._last_gemini_exhausted_alert_monotonic = time.monotonic() - bot.GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC - 10.0
@@ -5058,7 +5059,7 @@ def test_maybe_alert_gemini_exhausted_throttled():
         assert len(fake.sent) == 1  # a second call immediately afterward — throttling blocks the repeat
     finally:
         lq._last_gemini_exhausted_alert_monotonic = original_last
-        bot.OWNER_ID, bot.bot = original_owner, original_bot
+        lumen_config.OWNER_ID, bot.bot = original_owner, original_bot
 
 
 def test_passive_group_message_does_not_consume_quota(rate_guard_setup, monkeypatch):
@@ -5263,7 +5264,7 @@ def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
     # The guest path bypassed the ban gate in handle_message: a banned guest
     # received answers, quota, and context.
     from lumen import message_core as lumen_message_core
-    monkeypatch.setattr(bot, "OWNER_ID", 108001)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 108001)
     bot._ban_user(608001)
     events = []
     fake_msg = SimpleNamespace(chat=SimpleNamespace(id=124),
@@ -5785,7 +5786,7 @@ def test_download_retry_warning_redacts_bot_token(monkeypatch, caplog):
     import logging
     from types import SimpleNamespace
     token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
-    monkeypatch.setattr(bot, "BOT_TOKEN", token)
+    monkeypatch.setattr(lumen_config, "BOT_TOKEN", token)
 
     async def boom_get_file(file_id):
         raise RuntimeError(f"https://api.telegram.org/file/bot{token}/photos/x.jpg boom")
@@ -6222,10 +6223,10 @@ def test_bound_user_daily_reservation_task_done_callback_refunds_early_return():
 def test_user_daily_owner_and_unknown_are_unlimited():
     # New: the owner is unrestricted and leaves no records — regression
     # "the owner is blocked by their own limits".
-    original_owner = bot.OWNER_ID
+    original_owner = lumen_config.OWNER_ID
     uid = 999888772
     try:
-        bot.OWNER_ID = uid
+        lumen_config.OWNER_ID = uid
         bot._record_user_daily(uid, gemini=True, tts=True)
         owner_reservation = bot._reserve_user_daily(uid, total=1)
         assert owner_reservation is not None and owner_reservation.total == 0
@@ -6234,7 +6235,7 @@ def test_user_daily_owner_and_unknown_are_unlimited():
         assert bot._user_daily_tts_exhausted(uid) is False
         assert str(uid) not in bot.GLOBAL_QUOTA.get("user_daily", {})
     finally:
-        bot.OWNER_ID = original_owner
+        lumen_config.OWNER_ID = original_owner
     unknown_reservation = bot._reserve_user_daily(None, total=1)
     assert unknown_reservation is not None and unknown_reservation.total == 0
     assert bot._user_daily_total_exhausted(None) is False
@@ -6399,7 +6400,7 @@ def test_core_falls_back_without_gemini_and_marks_no_search(rate_guard_setup, mo
     # the "no search" marker.
     message = rate_guard_setup()
     message.text = "что нового сегодня"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "DAILY_USER_GEMINI_LIMIT", 1)
     bot._record_user_daily(456, gemini=True)
     captured = {}

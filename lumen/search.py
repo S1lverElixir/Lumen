@@ -24,6 +24,7 @@ import aiohttp
 
 from lumen.router_config import GEMINI_MODELS, _looks_like_freshness_query
 from lumen import search_terms as lumen_search_terms
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -176,9 +177,8 @@ def reset_search_actor(token) -> None:
 
 
 def _actor_is_owner() -> bool:
-    import bot
     user_id = _SEARCH_ACTOR.get()
-    return bot.OWNER_ID is not None and user_id is not None and user_id == bot.OWNER_ID
+    return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
 
 
 def _search_api_user_limit() -> int:

@@ -27,6 +27,7 @@ from lumen.state_storage import (
     _validate_chat_snapshot,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -51,8 +52,7 @@ def _check_bearer_token(request: Request, expected: str) -> bool:
     return bool(expected) and bool(provided) and hmac.compare_digest(provided.encode(), expected.encode())
 
 def _check_admin_key(request: Request) -> bool:
-    import bot
-    return _check_bearer_token(request, bot.ADMIN_PANEL_KEY)
+    return _check_bearer_token(request, lumen_config.ADMIN_PANEL_KEY)
 
 _ADMIN_DENIED_LOG_INTERVAL_SEC = 60.0
 _admin_denied_count = 0
@@ -95,8 +95,7 @@ def _redact_secret(value: str) -> str:
 
 def _check_bot_token_auth(request: Request) -> bool:
     """Like _check_admin_key, but the master secret is BOT_TOKEN; only for /admin_keys (otherwise circular)."""
-    import bot
-    return _check_bearer_token(request, bot.BOT_TOKEN)
+    return _check_bearer_token(request, lumen_config.BOT_TOKEN)
 
 @app.get("/")
 async def healthcheck() -> dict[str, Any]:
@@ -111,8 +110,7 @@ async def get_admin_keys(request: Request) -> Any:
     if not _check_bot_token_auth(request):
         _log_denied(request, "GET /admin_keys")
         return _forbidden()
-    import bot
-    return {"webhook_secret": bot.WEBHOOK_SECRET, "admin_panel_key": bot.ADMIN_PANEL_KEY}
+    return {"webhook_secret": lumen_config.WEBHOOK_SECRET, "admin_panel_key": lumen_config.ADMIN_PANEL_KEY}
 
 @app.get("/webhook_url")
 async def get_webhook_url(request: Request) -> Any:
@@ -188,7 +186,7 @@ async def webhook_handler(request: Request) -> Any:
     import json as _json
     token = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
     # An empty secret is invalid; byte comparison keeps non-ASCII safe from TypeError.
-    if not bot.WEBHOOK_SECRET or not token or not hmac.compare_digest(token.encode(), bot.WEBHOOK_SECRET.encode()):
+    if not lumen_config.WEBHOOK_SECRET or not token or not hmac.compare_digest(token.encode(), lumen_config.WEBHOOK_SECRET.encode()):
         _log_webhook_denied("invalid secret token")
         return {"ok": False}
     # State is still loading: return 503 so Telegram retries later instead of creating
@@ -296,7 +294,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         return _forbidden()
     import bot
     from urllib.parse import quote, urlsplit
-    bot_token = bot.BOT_TOKEN
+    bot_token = lumen_config.BOT_TOKEN
     tikwm_base = bot.TIKWM_API_BASE_URL
     # The direct TikWM host does not receive the secret: only the proxy needs it.
     tikwm_via_proxy = bool(tikwm_base) and urlsplit(tikwm_base).hostname not in {"www.tikwm.com", "tikwm.com"}
@@ -320,7 +318,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         # A bare address prefix: the /chat/completions path without a key would return
         # 401/404
         # and painted the live host red.
-        "munito_api": urlsplit(bot.MUNITO_BASE_URL)._replace(path="", query="", fragment="").geturl(),
+        "munito_api": urlsplit(lumen_config.MUNITO_BASE_URL)._replace(path="", query="", fragment="").geturl(),
         # /api/ is the same path as for real requests: the proxy root could
         # respond with 200 while the API path itself is broken (review 28.10.2026).
         "tikwm": (tikwm_base + "/api/") if tikwm_via_proxy else "https://www.tikwm.com",

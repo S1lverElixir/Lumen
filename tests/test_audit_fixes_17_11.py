@@ -25,6 +25,7 @@ from lumen import status as lumen_status
 import pytest
 from tests.bot_test_helpers import _FakeIncomingMessage
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 
 @pytest.fixture(autouse=True)
@@ -1014,7 +1015,7 @@ def test_generic_500_without_marker_is_provider_error():
 
 def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
     import lumen.search as ls
-    monkeypatch.setattr(bot, "OWNER_ID", 999)
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 999)
     ls.reset_search_counters_for_tests()
     token = ls.set_search_actor(501)
     try:

@@ -27,6 +27,7 @@ import pytest
 
 from lumen import router_config as lumen_router_config
 from datetime import date
+from lumen import config as lumen_config
 
 
 
@@ -274,10 +275,9 @@ _GEMINI_SEARCH_FIXED = [
 
 
 def _munito_mode(monkeypatch, *, disabled=False, key="fake-munito-key-123"):
-    """The switch is router data (read at import), the key is bot.py: both places must be patched."""
-    import bot
+    """The switch is router data (read at import), the key is lumen/config.py: both places must be patched."""
     monkeypatch.setattr(lumen_router_config, "_MUNITO_DISABLED", disabled)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", key)
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", key)
 
 
 def _route_for(**kwargs):
@@ -1039,7 +1039,7 @@ def test_munito_route_yields_to_gemini_when_daily_ceiling_is_reached(monkeypatch
     # move the route to the unconditional Gemini fallback, not into a storm of refusals.
     import bot
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key-for-test")
     monkeypatch.setattr(lumen_router_config, "_MUNITO_DISABLED", False)
     saved = dict(bot.GLOBAL_QUOTA.get("munito") or {})
     try:

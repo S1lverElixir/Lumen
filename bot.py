@@ -9,6 +9,7 @@ from __future__ import annotations
 # empty state/quotas and permanent 503 (production incident, September 2026).
 import sys as _sys
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 _sys.modules.setdefault("bot", _sys.modules[__name__])
 del _sys
 
@@ -77,22 +78,6 @@ _LOG_QUEUE: queue.SimpleQueue[logging.LogRecord] = queue.SimpleQueue()
 _LOG_QUEUE_HANDLER = logging.handlers.QueueHandler(_LOG_QUEUE)
 _LOG_LISTENER: logging.handlers.QueueListener | None = None
 
-_SECRET_NAMES = (
-    "BOT_TOKEN", "TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY",
-    "GROQ_API_KEY", "ADMIN_SECRET_SEED",
-    "MUNITO_API_KEY",
-    "_ADMIN_SECRET_SEED", "WEBHOOK_SECRET", "ADMIN_PANEL_KEY",
-    "UPSTASH_REDIS_REST_TOKEN", "LUMEN_PROXY_SECRET", "CLOUDFLARE_API_TOKEN",
-    # Читаются из окружения и уходят в заголовки/URL, но здесь их не было — AGENTS.md
-    # требует регистрировать каждую секретную переменную (review 30.11.2026).
-    "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY",
-    "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
-)
-# Порог отсекает только совсем короткие значения: токен в один символ съедал обычные
-# буквы в диагностике («token» → «t<REDACTED>en»). На 8 он распространялся и на реальные
-# ключи, и короткая секрета не маскировалась нигде — ни в /logs, ни в Sentry, при том что
-# переменная зарегистрирована в _SECRET_NAMES (review 30.11.2026, круг 10).
-_MIN_SECRET_LEN = 4
 
 
 def _exc_struct_status(exc: BaseException) -> int | None:
@@ -137,12 +122,13 @@ def _exc_struct_label(exc: BaseException) -> str:
     return f"{name}{tail}" if tail else name
 
 
-def _current_log_secrets(_names=_SECRET_NAMES, _getenv=os.getenv,
-                         _min_len=_MIN_SECRET_LEN) -> tuple[str, ...]:
+def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
+                         _min_len=lumen_config._MIN_SECRET_LEN) -> tuple[str, ...]:
     # Круг 30 (r30L1/r30L2): на финализации интерпретатора os и _SECRET_NAMES уже None,
     # и маска молча переставала работать именно тогда, когда строка уходит в stdout.
+    _cfgd = getattr(sys.modules.get("lumen.config"), "__dict__", {})
     values = [value for name in _names
-              for value in (globals().get(name), _getenv(name, ""))
+              for value in (globals().get(name), _cfgd.get(name), _getenv(name, ""))
               if isinstance(value, str) and len(value) >= _min_len]
     return tuple(sorted(set(values), key=len, reverse=True))
 
@@ -229,7 +215,7 @@ def _request_stream_stop(chat_id: int, user_id: int | None = None, *, token: str
     if token is not None and entry.get("token") != token:
         return False
     owner = entry.get("user_id")
-    if owner is not None and user_id is not None and user_id != owner and user_id != OWNER_ID:
+    if owner is not None and user_id is not None and user_id != owner and user_id != lumen_config.OWNER_ID:
         return False
     event = entry.get("event")
     if event is None or event.is_set():
@@ -349,45 +335,9 @@ atexit.register(_stop_logging)
 
 
 
-def _load_env_file(path: Path) -> None:
-    if not path.exists():
-        return
-    try:
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("export "):
-                line = line[7:].strip()
-            if "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip()
-            if not key or key in os.environ:
-                continue
-            if (value.startswith('"') and value.endswith('"')) or (value.startswith("'") and value.endswith("'")):
-                value = value[1:-1]
-            value = value.replace('\\n', '\n').replace('\\t', '\t')
-            os.environ[key] = value
-    except Exception as exc:
-        log.warning("[setup] Failed to parse .env file %s: %s", path, exc)
-
-for _env_path in (Path('/app/.env'), Path('.env')):
-    _load_env_file(_env_path)
 
 # environment variables and configuration
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-if not BOT_TOKEN:
-    BOT_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
-if not BOT_TOKEN:
-    BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-
-if not BOT_TOKEN:
-    log.warning("[setup] BOT_TOKEN is empty! Please verify BOT_TOKEN/TELEGRAM_BOT_TOKEN environment variables in settings or .env.")
-else:
-    log.info("[setup] BOT_TOKEN configured successfully (length: %d)", len(BOT_TOKEN))
 
 def _normalize_telegram_base_url(url: str) -> str:
     """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error."""
@@ -476,7 +426,7 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
     the token is not logged (it is in the URL, so logs contain only the host)."""
     if not base_url or base_url == "https://api.telegram.org":
         return True
-    url = f"{base_url}/bot{BOT_TOKEN}/getMe"
+    url = f"{base_url}/bot{lumen_config.BOT_TOKEN}/getMe"
     try:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout_sec),
@@ -574,15 +524,6 @@ an empty list, not a crash of the shared session (created by middleware with val
 BOT_USERNAME = os.getenv("BOT_USERNAME", "LumenAI_bot").strip().lstrip("@")
 
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-# Groq is only for Whisper voice transcription (_transcribe_audio); Groq chat models were removed from the code on 05.11.2026.
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-# Munito AI — the primary text and vision provider since 05.11.2026 (measured by eval/munito_probe.py):
-# zero retention by default, and training on prompts is prohibited. With no key, the route
-# pretends the provider does not exist and answers only with Gemini.
-MUNITO_API_KEY = os.getenv("MUNITO_API_KEY", "").strip()
-MUNITO_BASE_URL = (os.getenv("MUNITO_BASE_URL", "").strip() or "https://api.munito.ai/inference/v1").rstrip("/")
 # 3M tokens/day under the owner plan at ~11K input tokens per request is
 # about 250 responses.
 MUNITO_DAILY_LIMIT = lumen_limits._env_number("MUNITO_DAILY_LIMIT", 250, cast=int, min_value=1)
@@ -1032,12 +973,6 @@ if SENTRY_DSN:
         # exception class: SENTRY_DSN is a secret and must not reach the log.
         log.error('[setup] Sentry init failed (%s) — error tracking disabled.', type(exc).__name__)
 
-OWNER_ID: int | None = None
-for env_name in ("OWNER_ID", "BOT_OWNER_ID", "ADMIN_ID", "TELEGRAM_OWNER_ID"):
-    val = os.getenv(env_name, "").strip()
-    if val and val.isdigit():
-        OWNER_ID = int(val)
-        break
 
 TELEGRAM_AI_TIMEOUT = lumen_limits._env_number("TELEGRAM_AI_TIMEOUT", 45, min_value=1)
 # Global cap on concurrent media downloads: albums and TikTok slideshows from
@@ -1518,27 +1453,6 @@ from lumen.admin import (
     devtrace,
 )
 
-# ADMIN_SECRET_SEED — an independent salt for secrets (otherwise everything was derived from BOT_TOKEN and rotated only with it). An empty seed with an empty token means a random process secret, not a hardcoded string.
-_ADMIN_SECRET_SEED_ENV = os.getenv("ADMIN_SECRET_SEED", "").strip()
-if not _ADMIN_SECRET_SEED_ENV and BOT_TOKEN and (os.getenv("SPACE_ID") or os.getenv("SPACE_HOST")):
-    # Weak fallback is forbidden in production: otherwise a token leak leads to /export_state
-    # and update forgery. The seed is set on HF Space; losing configuration should
-    # crash startup rather than silently weaken the admin panel (28.10.2026 audit).
-    raise RuntimeError(
-        "ADMIN_SECRET_SEED is required in production (HF Space): without it "
-        "WEBHOOK_SECRET/ADMIN_PANEL_KEY are derived from BOT_TOKEN."
-    )
-_ADMIN_SECRET_SEED = _ADMIN_SECRET_SEED_ENV or BOT_TOKEN or secrets.token_hex(32)
-if not _ADMIN_SECRET_SEED_ENV and BOT_TOKEN:
-    # This is not a failure, but a loud warning in local development: the keys
-    # are derived from the bot token, so a token leak means exposure of all chats
-    # and forged updates (audit 26.09.2026).
-    log.warning(
-        "[setup] ADMIN_SECRET_SEED is not set — WEBHOOK_SECRET/ADMIN_PANEL_KEY are derived from BOT_TOKEN. "
-        "A leaked bot token then exposes /export_state and /webhook. Set ADMIN_SECRET_SEED as an HF Space secret.",
-    )
-WEBHOOK_SECRET = hashlib.sha256(_ADMIN_SECRET_SEED.encode()).hexdigest()[:32]
-ADMIN_PANEL_KEY = hashlib.sha256(_ADMIN_SECRET_SEED.encode() + b"admin_panel").hexdigest()[:24]
 
 # guest_message is a valid Update field from the Bot API (guest mode: changelog and
 # the Update section at core.telegram.org/bots/api, verified 2026-09-21).
@@ -2374,7 +2288,7 @@ async def _webhook_startup() -> None:
     log.info("[webhook] Webhook endpoint: %s", webhook_url)
     # Do not print full secrets to logs, only a fingerprint; full ones go through
     # /admin_keys with Bearer BOT_TOKEN (a token in the URL remains in proxy logs).
-    log.info('[webhook] WEBHOOK_SECRET (fingerprint): %s', _redact_secret(WEBHOOK_SECRET))
+    log.info('[webhook] WEBHOOK_SECRET (fingerprint): %s', _redact_secret(lumen_config.WEBHOOK_SECRET))
     log.info(
         '[admin] Full keys (WEBHOOK_SECRET/ADMIN_PANEL_KEY): curl -H "Authorization: Bearer <your BOT_TOKEN>" https://%s/admin_keys',
         space_host,
@@ -2437,7 +2351,7 @@ async def _webhook_startup() -> None:
                 await asyncio.wait_for(
                     telegram_api_call("setWebhook", {
                         "url": webhook_url,
-                        "secret_token": WEBHOOK_SECRET,
+                        "secret_token": lumen_config.WEBHOOK_SECRET,
                         # drop_pending_updates=True — the owner's decision (27.09.2026): after
                         # downtime from replying in a burst to old messages. The cost is messages,
                         # updates that arrived while the bot was down are lost.
@@ -2562,10 +2476,10 @@ async def _drain_inflight_tasks() -> None:
 def _require_bot_token() -> str:
     # An empty token previously died inside Bot() with TokenValidationError and caused restarts:
     # exit immediately with a clear reason.
-    if not BOT_TOKEN:
+    if not lumen_config.BOT_TOKEN:
         log.error("[setup] BOT_TOKEN пуст — задайте BOT_TOKEN/TELEGRAM_BOT_TOKEN и перезапустите.")
         raise SystemExit(1)
-    return BOT_TOKEN
+    return lumen_config.BOT_TOKEN
 
 
 @contextlib.contextmanager
@@ -2612,11 +2526,11 @@ async def main() -> None:
         sess = IPv4AiohttpSession(
             proxy_secret=LUMEN_PROXY_SECRET, proxy_base_urls=_TELEGRAM_PROXY_CANDIDATES,
         )
-    bot = Bot(token=BOT_TOKEN, session=sess)
+    bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
     # v1beta: system_instruction (“Developer instruction”) and response_modalities
     # on v1 respond "not enabled for api version v1" (prod 17.11.2026).
     client = genai.Client(
-        api_key=GEMINI_API_KEY,
+        api_key=lumen_config.GEMINI_API_KEY,
         http_options=types.HttpOptions(api_version="v1beta"),
     )
 

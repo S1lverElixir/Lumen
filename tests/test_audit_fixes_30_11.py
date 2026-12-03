@@ -20,6 +20,7 @@ from lumen import admin as lumen_admin
 import lumen.chat_state as lcs
 import lumen.quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
+from lumen import config as lumen_config
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -1282,7 +1283,7 @@ def test_gemini_tts_log_failure_does_not_stop_failover(monkeypatch, caplog):
 
 
 def test_every_secret_env_var_is_registered_for_redaction():
-    """AGENTS.md требует регистрировать новую секретную переменную в bot._SECRET_NAMES."""
+    """AGENTS.md требует регистрировать новую секретную переменную в lumen_config._SECRET_NAMES."""
     import re
 
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -1291,7 +1292,7 @@ def test_every_secret_env_var_is_registered_for_redaction():
     read = set()
     for path in [root / "bot.py", root / "lumen/system_prompt.py", *sorted(root.glob("lumen/*.py"))]:
         read |= set(reader.findall(path.read_text(encoding="utf-8")))
-    unregistered = {name for name in read if secret_like.search(name)} - set(bot._SECRET_NAMES)
+    unregistered = {name for name in read if secret_like.search(name)} - set(lumen_config._SECRET_NAMES)
     assert not unregistered, "не маскируются: " + ", ".join(sorted(unregistered))
 
 
@@ -1300,10 +1301,10 @@ def test_secret_masking_threshold_is_the_registered_boundary(monkeypatch):
     # диагностике), но на 8 он распространялся и на реальные ключи: короткая секрета
     # не маскировалась ни в /logs, ни в Sentry, оставаясь зарегистрированной в
     # _SECRET_NAMES (review 30.11.2026, круг 10).
-    assert bot._MIN_SECRET_LEN == 4
+    assert lumen_config._MIN_SECRET_LEN == 4
     monkeypatch.delenv("LUMEN_PROXY_SECRET", raising=False)
-    short = "s" * (bot._MIN_SECRET_LEN - 1)
-    exact = "s" * bot._MIN_SECRET_LEN
+    short = "s" * (lumen_config._MIN_SECRET_LEN - 1)
+    exact = "s" * lumen_config._MIN_SECRET_LEN
     monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", short, raising=False)
     assert short not in bot._current_log_secrets()
     monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", exact, raising=False)
@@ -2305,7 +2306,7 @@ def test_relay_flattened_proxy_connect_failure_is_counted_and_definite(monkeypat
 def test_short_secret_is_still_masked_in_logs_and_sentry(monkeypatch):
     monkeypatch.delenv("ADMIN_PANEL_KEY", raising=False)
     key = "abc123"
-    monkeypatch.setattr(bot, "ADMIN_PANEL_KEY", key, raising=False)
+    monkeypatch.setattr(lumen_config, "ADMIN_PANEL_KEY", key, raising=False)
     assert key in bot._current_log_secrets()
     formatter = bot._SecretLogFormatter("%(message)s")
     record = logging.LogRecord("bot", logging.WARNING, __file__, 1, f"panel key {key} here", (), None)
@@ -3684,7 +3685,7 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
     from aiogram.exceptions import ClientDecodeError
 
     fake = "123456789:AA" + "Zq" * 15
-    monkeypatch.setattr(bot, "BOT_TOKEN", fake)
+    monkeypatch.setattr(lumen_config, "BOT_TOKEN", fake)
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(bot, "_tg_proxy_breaker", br)
 
@@ -3807,7 +3808,7 @@ def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog
     from aiogram.exceptions import TelegramServerError
 
     fake = "123456789:" + "Aa" * 15
-    monkeypatch.setattr(bot, "BOT_TOKEN", fake)
+    monkeypatch.setattr(lumen_config, "BOT_TOKEN", fake)
 
     async def method(**kwargs):
         raise TelegramServerError(

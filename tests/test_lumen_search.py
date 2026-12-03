@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import aiohttp
 import pytest
 from lumen import search as lumen_search
+from lumen import config as lumen_config
 
 
 _DDG_FIXTURE = """
@@ -1146,7 +1147,7 @@ def test_search_credit_refund_cannot_consume_next_day_budget():
         dict(lumen_search._search_api_user_calls), lumen_search._search_api_user_day,
     )
     today = bot._current_quota_day()
-    with mock.patch.object(bot, "OWNER_ID", None), mock.patch.dict(
+    with mock.patch.object(lumen_config, "OWNER_ID", None), mock.patch.dict(
         os.environ, {"SEARCH_API_DAILY_LIMIT": "1", "SEARCH_API_USER_DAILY_LIMIT": "1"}
     ):
         lumen_search._search_api_day = today
@@ -1185,7 +1186,7 @@ def test_search_credit_refund_at_rollover_boundary_preserves_next_day_credit():
         dict(lumen_search._search_api_user_calls), lumen_search._search_api_user_day,
     )
     today = bot._current_quota_day()
-    with mock.patch.object(bot, "OWNER_ID", None):
+    with mock.patch.object(lumen_config, "OWNER_ID", None):
         lumen_search._search_api_day = today
         lumen_search._search_api_calls = 0
         lumen_search._search_api_user_day = today

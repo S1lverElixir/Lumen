@@ -55,6 +55,7 @@ from lumen.tts import (
     _gemini_tts_bytes as _lumen_gemini_tts_bytes,
 )
 from lumen import limits as lumen_limits
+from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
 
@@ -2566,7 +2567,7 @@ once per minute. Successful probes are counted against quota."""
     )
     try:
         session = await bot._get_http_session()
-        token = bot.BOT_TOKEN or ""
+        token = lumen_config.BOT_TOKEN or ""
         proxy_url = bot.TELEGRAM_API_BASE_URL + "/bot" + (token[:6] if token else "x") + "/getMe"
         proxy_headers = {"X-Lumen-Proxy-Secret": bot.LUMEN_PROXY_SECRET} if bot.LUMEN_PROXY_SECRET else None
         tg_headers = proxy_headers if bot.TELEGRAM_API_BASE_URL != "https://api.telegram.org" else None

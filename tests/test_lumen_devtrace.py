@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import bot
 from lumen import devtrace as lumen_devtrace
 from tests.bot_test_helpers import _FakeAdminRequest
+from lumen import config as lumen_config
 
 
 def _enable_trace(monkeypatch, tmp_path):
@@ -24,7 +25,7 @@ def test_devtrace_answer_clips_and_redacts_secret(monkeypatch, tmp_path):
     # Protects parsing of model nonsense (the full route and answer in the file) and
     # the absence of secrets in it: the regression is a raw token in the trace file.
     _enable_trace(monkeypatch, tmp_path)
-    monkeypatch.setattr(bot, "BOT_TOKEN", "devtrace-secret-abc")
+    monkeypatch.setattr(lumen_config, "BOT_TOKEN", "devtrace-secret-abc")
     ok = lumen_devtrace.record_answer(
         5, user_text="devtrace-secret-abc " + "x" * 2500, route=[("groq", "m1")],
         provider="groq", model="m1", latency_ms=12, reply="y" * 5000,
@@ -52,8 +53,8 @@ def test_devtrace_read_tail_returns_last_n_and_skips_broken(monkeypatch, tmp_pat
 
 
 def test_devtrace_endpoint_rejects_missing_or_wrong_key(monkeypatch):
-    original = bot.ADMIN_PANEL_KEY
-    bot.ADMIN_PANEL_KEY = "real-admin-key"
+    original = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         result = asyncio.run(bot.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
         assert result.status_code == 401
@@ -61,14 +62,14 @@ def test_devtrace_endpoint_rejects_missing_or_wrong_key(monkeypatch):
         missing = asyncio.run(bot.devtrace(_FakeAdminRequest(headers={})))
         assert missing.status_code == 401
     finally:
-        bot.ADMIN_PANEL_KEY = original
+        lumen_config.ADMIN_PANEL_KEY = original
 
 
 def test_devtrace_endpoint_returns_entries(monkeypatch, tmp_path):
     # Guard: a valid key returns the recorded trace, not an empty list.
     _enable_trace(monkeypatch, tmp_path)
-    original = bot.ADMIN_PANEL_KEY
-    bot.ADMIN_PANEL_KEY = "real-admin-key"
+    original = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         assert lumen_devtrace.record_failure(9, user_text="q", error="boom") is True
         result = asyncio.run(bot.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
@@ -76,7 +77,7 @@ def test_devtrace_endpoint_returns_entries(monkeypatch, tmp_path):
         assert result["entries"][0]["kind"] == "failure"
         assert result["enabled"] is True
     finally:
-        bot.ADMIN_PANEL_KEY = original
+        lumen_config.ADMIN_PANEL_KEY = original
 
 
 def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):

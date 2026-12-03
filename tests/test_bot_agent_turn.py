@@ -18,6 +18,7 @@ import pytest
 import bot
 from lumen import agent as lumen_agent
 from tests.bot_test_helpers import _FakeStatus
+from lumen import config as lumen_config
 
 
 def _run_core(message, monkeypatch, *, captured=None):
@@ -54,7 +55,7 @@ def test_fresh_question_searches_with_model_queries_not_user_words(rate_guard_se
     message.text = "кто сейчас главный тренер сборной Беларуси?"
     # The live head of the text route is Munito: without a key, the router sends all text
     # Gemini, while the planning loop lives in Munito.
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     seen = {"fetch": [], "loop": 0}
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
@@ -139,7 +140,7 @@ def test_kill_switch_returns_to_single_fetch(rate_guard_setup, monkeypatch):
     message.text = "погоде сегодня в Минске верить?"
     # Without the Munito head, the loop would not start even without the switch: the key is required,
     # otherwise the assertion “the loop was not called” is trivial.
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     seen = {"loop": 0, "fetch": 0}
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
@@ -166,7 +167,7 @@ def test_search_disabled_switch_skips_the_loop_too(rate_guard_setup, monkeypatch
     # planning calls when external search is forbidden by the owner.
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     seen = {"loop": 0}
 
     async def fake_turn(**kwargs):
@@ -199,7 +200,7 @@ def test_effort_of_the_message_reaches_the_route(rate_guard_setup, monkeypatch, 
 def test_effort_auto_off_passes_none_and_disables_the_loop(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "спроектируй архитектуру бота"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setenv("EFFORT_AUTO", "0")
     seen = {"loop": 0}
 
@@ -225,7 +226,7 @@ def test_gemini_only_route_does_not_run_munito_loop(rate_guard_setup, monkeypatc
     # Only Gemini reads links and YouTube: the planning Munito call has no way to
     # replace, and the loop has no right to substitute it.
     message = rate_guard_setup()
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     message.text = "расскажи про https://example.org/page что там нового"
     seen = {"loop": 0}
 
@@ -250,7 +251,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
     message = rate_guard_setup()
     message.text = "когда вышла Fable 5.2"
     monkeypatch.setattr("lumen.message_core._wants_web_search", lambda text, *, previous="": False)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     seen = {"fetch": [], "loop": 0}
     prompts: list[str] = []
 
@@ -293,7 +294,7 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
 
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -330,7 +331,7 @@ def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup
 
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -365,7 +366,7 @@ def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monk
 
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -397,7 +398,7 @@ def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup
 
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -431,7 +432,7 @@ def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypat
 
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -461,7 +462,7 @@ def test_search_loop_failure_closes_the_step_once(rate_guard_setup, monkeypatch)
     # once and with the number of fallback search sources.
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -506,7 +507,7 @@ def test_group_chat_gets_the_agent_status_bubble(rate_guard_setup, monkeypatch):
     # The bot does not answer background group messages at all: addressee detection is needed,
     # otherwise the test would measure the early exit, not the bubble.
     monkeypatch.setattr(bot, "message_mentions_bot", lambda msg: True)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -534,7 +535,7 @@ def test_guest_does_not_get_the_bubble(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
     monkeypatch.setattr(bot, "is_guest_message", lambda msg: True)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     started: list[str] = []
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -605,7 +606,7 @@ def test_loop_metrics_reach_the_devtrace(rate_guard_setup, monkeypatch, tmp_path
     monkeypatch.setenv("DEV_TRACE_PATH", str(tmp_path / "trace.jsonl"))
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
 
     async def fake_turn(**kwargs):
         result = _turn(queries=["тренер сборной Беларуси"],
@@ -639,7 +640,7 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
 
     message = rate_guard_setup()
     message.text = "когда вышла Fable 5.2?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     fake_status = _FakeStatus()
     prompts: list[str] = []
     passes = {"n": 0}
@@ -703,7 +704,7 @@ def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monk
 
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     passes = {"n": 0}
 
     async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
@@ -733,7 +734,7 @@ def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setu
     # notice up to three planning model calls. Privacy review 12.11.2026.
     message = rate_guard_setup()
     message.text = "какая ключевая ставка ЦБ России сегодня?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr("lumen.message_core.search_daily_budget_left", lambda: 0)
     seen = {"loop": 0, "fetch": 0}
 
@@ -761,7 +762,7 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
     # on the raw phrase (up to 6s and one counted search) before checking the flag.
     message = rate_guard_setup()
     message.text = "какая сейчас ключевая ставка"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     seen = {"fetch": 0}
 
     async def fake_fetch(*args, **kwargs):
@@ -799,7 +800,7 @@ def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):
     # could reach 66 seconds instead of 45. The phase deadline is computed once.
     message = rate_guard_setup()
     message.text = "кто сейчас канцлер Германии?"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     from lumen import agent_gemini as lumen_agent_gemini
     monkeypatch.setattr(lumen_agent_gemini, "gemini_agent_enabled", lambda: True)
     seen = {}
