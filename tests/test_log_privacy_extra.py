@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import bot
-import lumen_chat_state
+from lumen import lumen_chat_state as lumen_chat_state
 import lumen_rich
 import lumen_router_config
 import pytest

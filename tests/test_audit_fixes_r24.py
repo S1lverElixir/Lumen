@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 import bot
-import lumen_chat_state
+from lumen import lumen_chat_state as lumen_chat_state
 import lumen_images
 import lumen_message_core
 import lumen_message_parse
@@ -359,7 +359,7 @@ def test_v2_restore_still_normalizes_roles():
     # и v2-снимок с ролью "model" уходил в провайдера как выдуманный ход пользователя.
     # Круг 28 (критик V3): проверка по живому состоянию, а не по шпиону: снимок строит
     # настоящий сериализатор писателя, валидатор не подменён, исключения не глотаются.
-    import lumen_chat_state as cs
+    import lumen.lumen_chat_state as cs
     from lumen_state_storage import _serialize_chat_state
 
     snapshot = _serialize_chat_state({"history": [
@@ -380,7 +380,7 @@ def test_legacy_history_matches_what_context_readers_expect():
     # Круг 28 (панель B2 + критики V1/V2): контракт допускает text-only запись, а
     # читатели контекста берут только content; часть {"data": base64} не показывал
     # никто, но нормализатор клал её в тело реплики и в бэкап.
-    import lumen_chat_state as cs
+    import lumen.lumen_chat_state as cs
     import lumen_memory as mem
 
     text_only = cs._normalize_legacy_history([{"role": "user", "text": "привет"}])
@@ -456,7 +456,7 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
 def test_guest_refusal_leaves_no_chat_state_record(monkeypatch):
     # Круг 30 (панель X + критики): заголовок inline-ответа брался через _t, и
     # гостевой отказ создавал запись чата вместо того, чтобы остаться без следа.
-    import lumen_chat_state as cs
+    import lumen.lumen_chat_state as cs
     import lumen_message_core as core
 
     async def fake_api(method, payload=None, **kwargs):

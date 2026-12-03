@@ -378,7 +378,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         await asyncio.gather(*pending, return_exceptions=True)
     # Storage state lives here too: a "frozen" chat record after a failure
     # of the index is otherwise visible only in the log (16.11.2026 audit).
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     state_info = {
         "ready": bool(getattr(bot, "_state_ready", True)),
         "index_unreadable": bool(lcs._state_load_failed),
@@ -391,7 +391,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
 def _export_snapshot_incomplete_reason() -> str | None:
     """Return a privacy-safe reason when the live state is known to be partial."""
     import bot
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
 
     if lcs._chat_snapshot_unloaded:
         return "unloaded_chat_snapshots"
@@ -447,7 +447,7 @@ async def export_state(request: Request) -> Any:
         # would have committed it as daily (audit 16.11.2026). Let cron retry.
         log.info("[admin] /export_state requested while state is still loading, asking to retry")
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
-    import lumen_chat_state as lcs
+    import lumen.lumen_chat_state as lcs
     if lcs._state_load_failed or lcs._quota_load_failed:
         # Load failure: the snapshot will be empty, and state-backup.yml will commit it
         # like the daily backup (review 17.11.2026). An honest 503 makes cron retry.

@@ -388,7 +388,7 @@ def test_versions_survive_serialize_and_restore():
     # REGRESSION (review 10.11.2026): the serializer wrote only last_draw*,
     # so after the very first deploy, "restore the previous version" replied
     # "no versions", although the images remained in the chat.
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     import lumen_state_storage
     cid = 999560
     state = _versions_state(3)
@@ -406,7 +406,7 @@ def test_versions_survive_serialize_and_restore():
 def test_restore_drops_broken_version_entries():
     # A snapshot could come from an old schema version or be corrupt: lists() must not
     # turn out not to be dictionaries, otherwise revert will fail on target["file_id"].
-    import lumen_chat_state
+    from lumen import lumen_chat_state as lumen_chat_state
     cid = 999561
     lumen_chat_state.chat_state.pop(cid, None)
     lumen_chat_state._restore_single_chat(cid, {
