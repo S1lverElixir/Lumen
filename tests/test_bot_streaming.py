@@ -1304,7 +1304,7 @@ def test_run_streaming_reply_reuses_given_placeholder():
 
 
 def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text():
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     chat_id = 999110
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
@@ -1347,7 +1347,7 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
 
 
 def test_run_streaming_reply_records_observed_speed_on_success():
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     chat_id = 999111
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
@@ -1379,7 +1379,7 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
     # too low, and no matter how many characters remain to 'finish' in one chunk, the count
     # artificial pauses is capped by STREAM_TYPING_MAX_CATCHUP_SEC — the real
     # response speed must not suffer for the sake of pretty typing.
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     chat_id = 999112
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
@@ -1425,7 +1425,7 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
 def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
     # Catch-up is edited with the same throttling as the main loop: a shorter tick
     # the edit interval, the series would quickly hit 429.
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     import time
     chat_id = 999113
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
@@ -2047,7 +2047,7 @@ def test_stop_command_is_silent_without_an_active_stream():
 
 def test_group_catchup_uses_the_shorter_ceiling():
     # In a group, the chat lock is shared: a long tail must not hold it for 20 seconds.
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
 
     chat_id = 999113
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
@@ -2083,7 +2083,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
     assert len(sleep_calls) > 0
     assert (answer or "").strip() == ("Буква " * 500).strip()
 def test_catchup_tick_budget_arithmetic():
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     # Review 11.11.2026: the tick ceiling equals budget seconds / actual step (pause
     # + an edit). A zero budget and zero step must not cause even one pause.
     assert lumen_typing_pace.catchup_tick_budget(20.0, 1.2) == 16
@@ -2097,7 +2097,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
     # even though each tick also costs an edit (0.5-0.7 s through the relay). 20 seconds
     # budget at steps of 1, 2s means 16 ticks, not 40: previously a long tail
     # held the chat lock twice as long as allowed and exceeded the message budget.
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     chat_id = 999312
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
     saved_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
@@ -2133,7 +2133,7 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
     # Review 11.11.2026: STREAM_TYPING_TICK_SEC allows 0, and dividing the budget
     # to zero sent the entire answer down the failure branch marked "Connection
     # interrupted”. A config typo must not break delivery.
-    import lumen_typing_pace
+    from lumen import lumen_typing_pace as lumen_typing_pace
     chat_id = 999313
     pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
     saved_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
