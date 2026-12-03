@@ -743,7 +743,7 @@ def test_expected_provider_outcome_uses_types_and_specific_phrases():
 
 def test_draw_description_failure_logs_sanitized_warning(monkeypatch, caplog):
     # The optional description call must never publish provider text when it falls back.
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
 
     marker = "DESCRIPTION CANARY: private prompt"
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
@@ -778,7 +778,7 @@ def test_draw_description_failure_logs_sanitized_warning(monkeypatch, caplog):
     "NONE",
 ])
 def test_draw_translation_rejects_identity_refusal_and_none(monkeypatch, answer):
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
     monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})
@@ -967,7 +967,7 @@ def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_se
 def test_draw_description_rejects_preamble_prefixed_none(monkeypatch, answer):
     # The preamble was removed after the NONE check, so "Sure: NONE" became the prompt sent
     # to the image provider and charged the budget (review 30.11.2026).
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
     monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})
@@ -4402,7 +4402,7 @@ def test_cmd_selftest_denies_non_owner_without_probing(monkeypatch):
 
 def test_cmd_selftest_group_only_for_owner(monkeypatch):
     # Do not expose model IDs in groups: the command only refuses there, with no probes.
-    from lumen.lumen_router_config import GEMINI_DEFAULT_CHAIN, _MUNITO_ORDER
+    from lumen.router_config import GEMINI_DEFAULT_CHAIN, _MUNITO_ORDER
     monkeypatch.setattr(bot, "OWNER_ID", 333001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     incoming = _make_selftest_message(999702, 333001, group=True)
@@ -4457,7 +4457,7 @@ def test_selftest_short_error_redacts_org_id():
 
 def test_cmd_selftest_default_skips_gemini_and_hides_model_ids(monkeypatch):
     # The default without gemini preserves the scarcest quota; model IDs are absent from the response.
-    from lumen.lumen_router_config import GEMINI_DEFAULT_CHAIN, _MUNITO_ORDER
+    from lumen.router_config import GEMINI_DEFAULT_CHAIN, _MUNITO_ORDER
     monkeypatch.setattr(bot, "OWNER_ID", 555001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     asyncio.run(bot.cmd_selftest(_make_selftest_message(999704, 555001)))
@@ -4502,7 +4502,7 @@ def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monke
     # Honest accounting: a successful probe goes to the very front of the text route and adds +1 to the quota.
     from lumen import model_speed as lumen_model_speed
     from lumen import lumen_routes as lumen_routes
-    from lumen.lumen_router_config import _MUNITO_ORDER
+    from lumen.router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
     seen = {}
 
@@ -4533,7 +4533,7 @@ def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monke
 def test_selftest_llm_head_munito_error_returns_false_without_quota(monkeypatch):
     # Failure does not consume quota (as in ask_*); otherwise an error would cost as much as an answer.
     from lumen import lumen_routes as lumen_routes
-    from lumen.lumen_router_config import _MUNITO_ORDER
+    from lumen.router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
 
     async def boom(path, method="GET", *, json_body=None, deadline=None):
@@ -4829,7 +4829,7 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
     # do not move: this is a service ping, not an answer to the user.
     from lumen import model_speed as lumen_model_speed
     from lumen import lumen_routes as lumen_routes
-    from lumen.lumen_router_config import GEMINI_DEFAULT_CHAIN
+    from lumen.router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]
 
     class _FakeModels:
@@ -4863,9 +4863,9 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
 
 def test_selftest_llm_head_gemini_empty_feeds_quarantine(monkeypatch):
     # An empty Gemini probe is also a bad outcome, as in the chain.
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
     from lumen import lumen_routes as lumen_routes
-    from lumen.lumen_router_config import GEMINI_DEFAULT_CHAIN
+    from lumen.router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]
 
     async def generate_empty(*, model, contents, config=None):
@@ -5801,7 +5801,7 @@ def test_reserve_translation_memoized_per_text(monkeypatch):
 
 
 def test_draw_translation_failure_warning_hides_raw_error(monkeypatch, caplog):
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
 
     async def fail(*args, **kwargs):
         raise RuntimeError("provider CANARY")

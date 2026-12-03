@@ -2401,7 +2401,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
 async def _summarize_text(text: str) -> str:
     """Updated chat memory: Gemini flash-lite, then the Munito head; empty means failure."""
     import bot
-    from lumen.lumen_router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
+    from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     budget = bot.HISTORY_SUMMARY_BUDGET_SEC
     remaining = bot._msg_remaining_sec()
     if remaining is not None:

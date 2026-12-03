@@ -30,7 +30,7 @@ from lumen.model_speed import (
     record_response as _record_model_latency,
     first_chunk_limit_sec as _model_first_chunk_limit,
 )
-from lumen.lumen_router_config import GEMINI_MODELS
+from lumen.router_config import GEMINI_MODELS
 from lumen.lumen_search import (
     _SearchRequested,
     search_marker_state,
@@ -363,7 +363,7 @@ async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline
         "Content-Type": "application/json",
     }
     session = await bot._get_http_session()
-    from lumen.lumen_router_config import _munito_payload_extras
+    from lumen.router_config import _munito_payload_extras
     async for piece in _sse_pieces(
         session, f"{bot.MUNITO_BASE_URL}/chat/completions", headers,
         {"model": model_id, "messages": messages, "stream": True, **_munito_payload_extras(effort, model_id)},

@@ -18,7 +18,7 @@ from lumen import errors as lumen_errors
 from lumen import images as lumen_images
 from lumen import model_speed as lumen_model_speed
 import lumen.quotas as lq
-from lumen import lumen_router_config as lumen_router_config
+from lumen import router_config as lumen_router_config
 from lumen import lumen_routes as lumen_routes
 import lumen.lumen_state_storage as lss
 from lumen import lumen_status as lumen_status

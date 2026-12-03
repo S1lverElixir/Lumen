@@ -25,7 +25,7 @@ Run:
 """
 import pytest
 
-from lumen import lumen_router_config as lumen_router_config
+from lumen import router_config as lumen_router_config
 from datetime import date
 
 

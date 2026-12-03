@@ -56,7 +56,7 @@ from lumen.media import (
     _youtube_summary_prompt,
 )
 from lumen.agent import evidence_trace
-from lumen.lumen_router_config import (
+from lumen.router_config import (
     _build_route,
     _effort_auto_on,
     _looks_like_freshness_query,
@@ -202,7 +202,7 @@ previous is the preceding question: \"who was before her\" has no topic of its o
 def _munito_head(route: list[tuple[str, str]]) -> str | None:
     """The route's first Munito model that supports tools: the planning call
     is needed only for it (Gemini has its own server-side grounding tools)."""
-    from lumen.lumen_router_config import _munito_model_supports
+    from lumen.router_config import _munito_model_supports
 
     for provider, model_id in route:
         if provider != "munito":
@@ -243,7 +243,7 @@ at least one slot, otherwise deciding whether to search is impossible in princip
 Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     import bot
     from lumen import agent as lumen_agent
-    from lumen.lumen_router_config import agent_max_searches
+    from lumen.router_config import agent_max_searches
 
     if not web_search_is_enabled():
         return [], [], False, {}

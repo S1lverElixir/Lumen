@@ -7,7 +7,7 @@ import asyncio
 from types import SimpleNamespace
 import bot
 import pytest
-from lumen.lumen_router_config import GEMINI_TTS_MODELS as _TTS_MODELS
+from lumen.router_config import GEMINI_TTS_MODELS as _TTS_MODELS
 TTS_HEAD, TTS_FALLBACK = _TTS_MODELS[0], _TTS_MODELS[1]
 from tests.bot_test_helpers import (
     _FakeIncomingMessage,

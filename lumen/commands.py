@@ -659,7 +659,7 @@ async def _draw_llm_description(
     """One short Munito request for an image description: '' means the model
 is unavailable, the answer is unusable, or no budget remains."""
     import bot
-    from lumen.lumen_router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
+    from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     if not _munito_active() or not user_text.strip():
         return ""
     if not _description_budget_left():
@@ -777,7 +777,7 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
     draws something random. If translation fails or times out, use the original, as before.
     """
     import bot
-    from lumen.lumen_router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
+    from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     if prompt.isascii() or not _munito_active():
         return prompt
     if not _description_budget_left():
@@ -2416,7 +2416,7 @@ async def cmd_stats(message: Message) -> None:
 
     gemini_text = _quota_section(gemini_quota, None, bot.GEMINI_DAILY_LIMITS)
     # Show the Munito section only when the provider is active: no empty line in /stats.
-    from lumen.lumen_router_config import _munito_active
+    from lumen.router_config import _munito_active
     munito_block = (
         f"<b>Munito — запросов по моделям (лимит провайдера справочно):</b>\n"
         f"{_quota_section(bot.GLOBAL_QUOTA.get('munito', {}), bot.MUNITO_DAILY_LIMIT)}\n\n"
@@ -2433,7 +2433,7 @@ async def cmd_stats(message: Message) -> None:
     )
     _quarantined_now = bot._quarantine_status()
     if _quarantined_now:
-        from lumen import lumen_router_config as lumen_router_config
+        from lumen import router_config as lumen_router_config
 
         # Not "consecutively until the end of the day": the window starts at the first bad response,
         # and this is a different promise to the person (docs review 12.11.2026).
@@ -2536,7 +2536,7 @@ once per minute. Successful probes are counted against quota."""
     want_gemini = len(args) > 1 and args[1].split("@")[0].lower() == "gemini"
     rows: list[str] = []
     summary: list[str] = []
-    from lumen.lumen_router_config import _munito_active
+    from lumen.router_config import _munito_active
     # Munito still serves text, but not images, so /selftest skips image checks and
     #     saves the quota.
     probe_providers = (("munito", "Munito"),) if _munito_active() else ()

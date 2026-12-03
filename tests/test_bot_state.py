@@ -4105,7 +4105,7 @@ def test_trim_history_short_is_untouched(monkeypatch):
 
 def test_trim_history_summarizes_old_keeps_recent(monkeypatch):
     # Overflow: the old 55 go into the state summary; the latest 150 stay as they were.
-    from lumen.lumen_router_config import _MUNITO_ORDER
+    from lumen.router_config import _MUNITO_ORDER
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None):
         assert json_body["model"] == _MUNITO_ORDER[0]
