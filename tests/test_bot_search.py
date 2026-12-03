@@ -609,7 +609,7 @@ def _routing_penalty_spies(monkeypatch):
     """Counters for everything that makes the model strike something from routing:
     a search request is not a refusal by the model, and none of these hooks
     should fire."""
-    from lumen import lumen_routes as lumen_routes
+    from lumen import routes as lumen_routes
     marks: list = []
     monkeypatch.setattr(bot, "_mark_rate_limited", lambda provider, model_id: marks.append("rate_limited"))
     monkeypatch.setattr(bot, "_mark_quota_exhausted", lambda provider, model_id: marks.append("quota_exhausted"))
@@ -725,7 +725,7 @@ def test_search_marker_never_reaches_the_chat_inside_an_answer():
     # The model emitted the marker and still wrote an answer: the internal token must
     # be truncated instead of going to chat (measurement 11.11.2026 — only the marker saw
     # the "marker only" branch; the admixture in the text was displayed as is).
-    from lumen import lumen_routes as lumen_routes
+    from lumen import routes as lumen_routes
     assert lumen_routes._raise_if_search_requested("[[SEARCH]] Обычный ответ", "munito", "m-x") == "Обычный ответ"
     assert lumen_routes._raise_if_search_requested("Обычный ответ", "munito", "m-x") == "Обычный ответ"
     with pytest.raises(lumen_routes._SearchRequested):
