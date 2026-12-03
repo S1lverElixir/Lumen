@@ -1497,7 +1497,7 @@ from lumen.lumen_router_config import (
     _quarantine_status,
 )
 # The error layer lives in lumen_errors.py (P2): only name re-exports are here.
-from lumen.lumen_errors import (
+from lumen.errors import (
     _error_text,
     _error_status,
     _classify_model_error,
