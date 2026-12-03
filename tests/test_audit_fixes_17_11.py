@@ -944,19 +944,19 @@ def _finishes_within(fn, *args, seconds=2.0):
 
 
 def test_unpaired_html_tags_are_linear():
-    from lumen import lumen_formatting as lumen_formatting
+    from lumen import formatting as lumen_formatting
     assert _finishes_within(lumen_formatting._md_to_html, "<b>x" * 15000) is not None
     assert _finishes_within(lumen_formatting._md_to_rich_html, "<b>x" * 15000) is not None
 
 
 def test_unpaired_latex_delimiters_are_linear():
-    from lumen import lumen_formatting as lumen_formatting
+    from lumen import formatting as lumen_formatting
     assert _finishes_within(lumen_formatting._md_to_html, "\\[x" * 15000) is not None
     assert _finishes_within(lumen_formatting._md_to_rich_html, "\\[x" * 15000) is not None
 
 
 def test_guest_truncation_of_adversarial_text_is_bounded():
-    from lumen import lumen_formatting as lumen_formatting
+    from lumen import formatting as lumen_formatting
     out = _finishes_within(lumen_formatting._truncate_html_to_fit, "<b>x" * 15000, 4096)
     assert isinstance(out, str)
 
@@ -1618,7 +1618,7 @@ def test_five_snippets_fit_the_prompt_block():
 
 
 def test_bare_url_tail_stays_outside_the_link():
-    import lumen.lumen_formatting as lf
+    import lumen.formatting as lf
     assert lf._md_to_html("_https://example.com_") == "<i>https://example.com</i>"
     assert lf._strip_markdown("(см. https://example.com)") == "(см. https://example.com)"
     assert lf._split_bare_url("https://example.com.Далее") == ("https://example.com", ".Далее")

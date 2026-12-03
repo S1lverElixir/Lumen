@@ -1426,7 +1426,7 @@ _tg_proxy_breaker = _TelegramProxyCircuitBreaker(cooldown_sec=TELEGRAM_PROXY_COO
 # Markdown-to-HTML conversion, JSON utilities
 
 # Conversion of markdown/LaTeX/tables to Telegram HTML — pure functions in lumen_formatting.py.
-from lumen.lumen_formatting import _split_text_chunks
+from lumen.formatting import _split_text_chunks
 
 _PRUNE_SENTINEL = object()
 

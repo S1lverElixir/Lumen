@@ -1,5 +1,5 @@
 """Regressions in linear formatting replacers (review 17.11.2026)."""
-import lumen.lumen_formatting as lf
+import lumen.formatting as lf
 
 
 def test_tag_replacement_survives_case_folding_length_change():

@@ -8,7 +8,7 @@ import time
 
 from aiogram.types import InlineKeyboardMarkup, Message
 
-from lumen.lumen_formatting import _is_table_separator, _md_to_html, _tg_len
+from lumen.formatting import _is_table_separator, _md_to_html, _tg_len
 from lumen.lumen_lang import t as _lang_t
 from lumen.lumen_rich import NO_LINK_PREVIEW
 from lumen.lumen_typing_pace import take_edit_slot

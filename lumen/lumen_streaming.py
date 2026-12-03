@@ -21,7 +21,7 @@ from aiogram.types import (
 )
 
 from lumen.errors import _error_status, _is_empty_like
-from lumen.lumen_formatting import _md_to_html, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
+from lumen.formatting import _md_to_html, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
 from lumen.lumen_lang import t as _lang_t
 from lumen.lumen_message_parse import _history_user_text
 from lumen import lumen_memory as lumen_memory
