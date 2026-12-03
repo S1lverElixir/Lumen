@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 import asyncio
 import bot
-from lumen import lumen_router_config as lumen_router_config
+from lumen import router_config as lumen_router_config
 import pytest
 import time
 from tests.bot_test_helpers import (
@@ -551,7 +551,7 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
     # head, producing an answer with no effort at all. Therefore extras are recalculated per model
     # the attempt (extra_payload_fn), and this test locks in the recalculation.
     from lumen import lumen_routes as lumen_routes
-    from lumen.lumen_router_config import _munito_payload_extras
+    from lumen.router_config import _munito_payload_extras
 
     monkeypatch.delenv("MUNITO_REASONING_EFFORT", raising=False)
     gemma = "google/gemma-4-12b"

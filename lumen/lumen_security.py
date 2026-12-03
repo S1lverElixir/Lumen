@@ -11,7 +11,7 @@ import re
 import unicodedata
 from collections import deque
 
-from lumen.lumen_router_config import GEMINI_MODELS, GEMINI_TTS_MODELS, _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION
+from lumen.router_config import GEMINI_MODELS, GEMINI_TTS_MODELS, _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION
 
 # Единый логгер "bot" (а не __name__) — чтобы caplog.at_level(..., logger="bot")
 # в тестах продолжал ловить предупреждения независимо от того, в каком

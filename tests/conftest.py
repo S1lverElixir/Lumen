@@ -114,7 +114,7 @@ finally:
 # control messages; separate tests enable them.
 bot.STOP_BUTTON_ENABLED = False
 from lumen import limits as lumen_limits
-from lumen import lumen_router_config as lumen_router_config
+from lumen import router_config as lumen_router_config
 
 
 @pytest.fixture(autouse=True)

@@ -145,7 +145,7 @@ def _identity_names() -> tuple[str, ...]:
     away from them."""
     global _IDENTITY_NAMES
     if not _IDENTITY_NAMES:
-        from lumen.lumen_router_config import GEMINI_MODELS, _MUNITO_ORDER
+        from lumen.router_config import GEMINI_MODELS, _MUNITO_ORDER
 
         names = set(_MUNITO_ORDER) | set(GEMINI_MODELS)
         names |= {"munito", "gemini", "deepseek", "qwen", "zai", "gemma", "openrouter"}
@@ -312,7 +312,7 @@ async def _plan_call(
     """Sends a new query to the search engine. None is not an empty result: the caller
     preserves the previous context and can make a different decision based on it."""
     import bot
-    from lumen.lumen_router_config import _munito_model_supports, _munito_payload_extras
+    from lumen.router_config import _munito_model_supports, _munito_payload_extras
 
     if not _munito_model_supports(model_id, "tools"):
         return None

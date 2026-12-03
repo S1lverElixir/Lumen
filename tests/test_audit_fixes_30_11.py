@@ -1031,7 +1031,7 @@ def test_draw_description_rejects_sentinel_behind_a_preamble_and_bare_acks(monke
     # NONE после длинной подводки и ответ из одного междометия: раньше оба уходили в
     # провайдера как описание (review 30.11.2026, V1).
     from lumen import commands as lumen_commands
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
     monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})
@@ -1934,7 +1934,7 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
 
 def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypatch):
     import lumen.commands as lc
-    from lumen import lumen_router_config as lumen_router_config
+    from lumen import router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
     monkeypatch.setattr(lumen_router_config, "_munito_payload_extras", lambda: {})

@@ -28,7 +28,7 @@ from lumen.model_speed import (
     record_response as _record_model_latency,
     reorder_route as _speed_reorder_route,
 )
-from lumen.lumen_router_config import (
+from lumen.router_config import (
     GEMINI_MODELS,
     GEMINI_DEFAULT_CHAIN,
     _looks_like_heavy_query,
@@ -322,7 +322,7 @@ async def _chat_completion_chain(
 async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], *, deadline: float | None = None, history_text: str | None = None, provenance: dict | None = None, history_meta: dict[str, Any] | None = None, effort: str | None = None) -> str:
     """Text through Munito AI: one attempt per model, identity leak scrubbing, charged to the \"munito\" quota. Memory is a single log of up to 200 messages; past photos are attached as a separate message."""
     import bot
-    from lumen.lumen_router_config import _MUNITO_ORDER, _munito_payload_extras
+    from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = bot.get_state(chat_id)
     trial_models = list(dict.fromkeys(model_chain)) or [_MUNITO_ORDER[0]]
     primary_model_id = trial_models[0]
@@ -357,7 +357,7 @@ async def ask_munito_multimodal(
 ) -> str:
     """Images through Munito AI (vision verified by a live call on 05.11.2026): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
     import bot
-    from lumen.lumen_router_config import _MUNITO_ORDER, _munito_payload_extras
+    from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = bot.get_state(chat_id)
     if isinstance(media_tuple, tuple) and media_tuple and isinstance(media_tuple[0], bytes):
         media_items = [media_tuple]
@@ -416,7 +416,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
     history — the probe must not linger in the owner's context. It never raises:
     failure is returned as a (False, reason, seconds) tuple."""
     import bot
-    from lumen.lumen_router_config import _MUNITO_ORDER, _munito_payload_extras
+    from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     start = time.monotonic()
     try:
         # Read query names through bot. at call time so test substitution keeps working.
@@ -569,7 +569,7 @@ def _build_gemini_call_config(
     # effort) and only when EFFORT_AUTO=0 does the previous non-heavy heuristic remain (calibration
     # On 18.08.2026, 3.7-flash was caught timing out 17 times out of 18). 3.x uses thinking_level; 2.5 uses thinking_budget.
     if effort is not None:
-        from lumen.lumen_router_config import gemini_thinking_for
+        from lumen.router_config import gemini_thinking_for
 
         _param, _value = gemini_thinking_for(model_id, effort)
         if _param:
