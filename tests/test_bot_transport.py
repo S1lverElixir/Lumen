@@ -5,7 +5,7 @@ Extracted from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
 import asyncio
 import json
 import bot
-from lumen import lumen_telegram_transport as lumen_telegram_transport
+from lumen import telegram_transport as lumen_telegram_transport
 import pytest
 import time
 from unittest.mock import MagicMock
@@ -316,7 +316,7 @@ def _restore_breaker_state(saved):
 def test_ipv4_session_request_timeout_matches_session_total():
     # aiogram applies self.timeout (default 60 seconds) to each request on top of the default
     # session: without an explicit value here, 60s would apply instead of total=30.
-    from lumen import lumen_telegram_transport as lumen_telegram_transport
+    from lumen import telegram_transport as lumen_telegram_transport
     sess = lumen_telegram_transport.IPv4AiohttpSession(proxy_secret="x", proxy_base_urls=())
     try:
         assert sess.timeout == 30.0

@@ -2051,7 +2051,7 @@ def _r9_relay_flattened(source):
     import yarl
     from multidict import CIMultiDict
 
-    from lumen.lumen_telegram_transport import proxy_auth_middlewares
+    from lumen.telegram_transport import proxy_auth_middlewares
 
     (authenticate,) = proxy_auth_middlewares(
         proxy_secret="k" * 40, proxy_base_urls=("https://relay.example/dev",)
@@ -2511,7 +2511,7 @@ def _r8_transport_calls_ltc():
 def test_relay_redirect_is_an_unknown_outcome_and_never_retried(monkeypatch):
     import inspect
 
-    import lumen.lumen_telegram_transport as ltt
+    import lumen.telegram_transport as ltt
 
     reasons = _r8_transport_env(monkeypatch, [])
     redirect = RuntimeError("Authenticated proxy redirects are disabled")
@@ -3395,7 +3395,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
     from aiogram import Bot
     from aiogram.client.telegram import TelegramAPIServer
 
-    import lumen.lumen_telegram_transport as tr
+    import lumen.telegram_transport as tr
 
     st = {"posts": 0}
     br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
