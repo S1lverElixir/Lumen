@@ -257,7 +257,7 @@ def test_status_start_is_deleted_when_pre_route_setup_raises(rate_guard_setup, m
         raise RuntimeError("prompt assembly failed")
 
     monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
-    monkeypatch.setattr(bot, "_tagged_prompt", broken_tagged_prompt)
+    monkeypatch.setattr(lumen_message_core, "_tagged_prompt", broken_tagged_prompt)
     asyncio.run(lumen_message_core._handle_message_core(message))
     assert fake_status.deleted is True
     assert len(delete_calls) == 1
@@ -294,7 +294,7 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(lumen_chat_state, "_user_daily_gemini_exhausted", lambda uid, entry: True)
     captured: dict = {}
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
@@ -323,7 +323,7 @@ def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, mo
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(lumen_chat_state, "_user_daily_gemini_exhausted", lambda uid, entry: True)
     captured: dict = {}
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
@@ -619,7 +619,7 @@ def _routing_penalty_spies(monkeypatch):
     should fire."""
     marks: list = []
     monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda provider, model_id: marks.append("rate_limited"))
-    monkeypatch.setattr(bot, "_mark_quota_exhausted", lambda provider, model_id: marks.append("quota_exhausted"))
+    monkeypatch.setattr(lumen_chat_state, "_mark_quota_exhausted", lambda provider, model_id: marks.append("quota_exhausted"))
     monkeypatch.setattr(lumen_routes, "_mark_model_unavailable",
                         lambda provider, model_id, exc: marks.append("unavailable"))
 

@@ -194,11 +194,10 @@ The official model list and the AI Studio dashboard showed that the models were 
 quota was available, so this was a temporary refusal, not removal from the free tier. Therefore we do NOT
 remove the model from the chains; we skip it for QUOTA_RATE_LIMIT_COOLDOWN_SEC:
 the cooldown expires on its own, and a successful response clears the mark anyway."""
-    import bot
     try:
-        txt = bot._error_text(exc).strip() or exc.__class__.__name__
-        status = bot._error_status(exc, txt)
-        if bot._classify_model_error(status, txt) != "unavailable":
+        txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
+        status = lumen_errors._error_status(exc, txt)
+        if lumen_errors._classify_model_error(status, txt) != "unavailable":
             return False
         # 400 — a deterministic error for one request (an oversized image),
         # rather than model unavailability: cooldown disabled the head for everyone (review 17.11.2026).
@@ -237,7 +236,6 @@ async def _chat_completion_chain(
     Exactly one attempt per model: retries of the same model during widespread instability slowed the entire route. This loop previously lived in three copies that silently diverged from the original (audit 26.09.2026). Returns (answer, used_model); otherwise raises the last exception or RouteBudgetExceededError.
 
     log_label is a tag for logs/scrub sources: providers historically used a short tag (\"or\"), so it is supplied externally rather than derived from the provider string."""
-    import bot
     label = log_label or provider
     last_exc: Exception | None = None
     tried: list[str] = []
@@ -247,7 +245,7 @@ async def _chat_completion_chain(
             raise RouteBudgetExceededError(tried)
         tried.append(model_trial)
         lumen_quotas._record_stats_event("model_attempts")
-        system_text = bot.get_system_prompt(model_trial)
+        system_text = lumen_errors.get_system_prompt(model_trial)
         if chat_id is not None:
             # The builder already includes memory; overwriting it with a bare prompt lost the memory
             # on every non-streaming Munito attempt (review 17.11.2026).
@@ -306,9 +304,9 @@ async def _chat_completion_chain(
             kind = "other"
             status = None
             try:
-                _txt = bot._error_text(exc).strip() or exc_class
-                status = bot._error_status(exc, _txt)
-                kind = bot._classify_model_error(status, _txt)
+                _txt = lumen_errors._error_text(exc).strip() or exc_class
+                status = lumen_errors._error_status(exc, _txt)
+                kind = lumen_errors._classify_model_error(status, _txt)
                 if kind == "rate_limit":
                     lumen_quotas._mark_rate_limited(provider, model_trial)
             except Exception:
@@ -328,12 +326,11 @@ async def _chat_completion_chain(
 async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], *, deadline: float | None = None, history_text: str | None = None, provenance: dict | None = None, history_meta: dict[str, Any] | None = None, effort: str | None = None) -> str:
     """Text through Munito AI: one attempt per model, identity leak scrubbing, charged to the \"munito\" quota. Memory is a single log of up to 200 messages; past photos are attached as a separate message."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = lumen_chat_state.get_state(chat_id)
     trial_models = list(dict.fromkeys(model_chain)) or [_MUNITO_ORDER[0]]
     primary_model_id = trial_models[0]
-    messages = await bot._build_openai_turn_messages(
+    messages = await _build_openai_turn_messages(
         chat_id, user_text, primary_model_id, history_meta=history_meta,
     )
 
@@ -364,7 +361,6 @@ async def ask_munito_multimodal(
 ) -> str:
     """Images through Munito AI (vision verified by a live call on 05.11.2026): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = lumen_chat_state.get_state(chat_id)
     if isinstance(media_tuple, tuple) and media_tuple and isinstance(media_tuple[0], bytes):
@@ -382,7 +378,7 @@ async def ask_munito_multimodal(
 
     trial_models = list(dict.fromkeys(model_chain)) or [_MUNITO_ORDER[0]]
     primary_model_id = trial_models[0]
-    messages = await bot._build_openai_turn_messages(
+    messages = await _build_openai_turn_messages(
         chat_id, user_text, primary_model_id,
         history_meta=history_meta, current_parts=parts,
     )
@@ -424,7 +420,6 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
     history — the probe must not linger in the owner's context. It never raises:
     failure is returned as a (False, reason, seconds) tuple."""
     from lumen.app_context import APP
-    import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     start = time.monotonic()
     try:
@@ -454,12 +449,12 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             model = GEMINI_DEFAULT_CHAIN[0]
             deadline = start + lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
             contents = [types.Content(role="user", parts=[types.Part.from_text(text=_SELFTEST_PING_TEXT)])]
-            call_contents, gconfig = bot._build_gemini_call_config(model, contents)
+            call_contents, gconfig = _build_gemini_call_config(model, contents)
             resp = await asyncio.wait_for(
                 APP.client.aio.models.generate_content(model=model, contents=call_contents, config=gconfig),
                 timeout=max(1.0, deadline - time.monotonic()),
             )
-            ans = await bot._extract_gemini_answer_text(
+            ans = await _extract_gemini_answer_text(
                 resp, model_id=model, call_contents=call_contents, gconfig=gconfig, deadline=deadline)
             if _is_empty_like(_strip_provider_artifacts(ans)):
                 lumen_router_config._record_model_outcome("gemini", model, bad=True)
@@ -549,11 +544,10 @@ def _build_gemini_call_config(
     effort: str | None = None,
 ) -> tuple[list[types.Content], "types.GenerateContentConfig | None"]:
     """Builds (call_contents, gconfig) for ONE Gemini call: system_instruction and dashboard grounding. One function serves ask_gemini and streaming so they cannot diverge."""
-    import bot
     conf = GEMINI_MODELS.get(model_id, {})
     kwargs: dict[str, Any] = {}
     kwargs["system_instruction"] = lumen_memory.system_prompt_with_memory(
-        bot.get_system_prompt(model_id), {"memory_summary": memory_summary},
+        lumen_errors.get_system_prompt(model_id), {"memory_summary": memory_summary},
     )
     # Tools — only for those with free quota on the dashboard (3.5/preview map is 0/0).
     tools_list = []
@@ -710,7 +704,7 @@ async def ask_gemini(
              if _is_gemini_supported_mime(mime):
                  extra_parts.append(types.Part.from_bytes(data=b, mime_type=mime))
              else:
-                 raise bot.UserFacingInputError(lumen_chat_state._t(
+                 raise lumen_errors.UserFacingInputError(lumen_chat_state._t(
                      chat_id, "err_unsupported_attachment", mime=_user_mime_label(mime)))
     if youtube_url:
           # YouTube is a file_uri with no download. Set mime_type explicitly to video/*:
@@ -740,7 +734,7 @@ async def ask_gemini(
             raise RouteBudgetExceededError(sorted(tried_models))
         tried_models.add(curr_model_id)
         lumen_quotas._record_stats_event("model_attempts")
-        call_contents, gconfig = bot._build_gemini_call_config(
+        call_contents, gconfig = _build_gemini_call_config(
             curr_model_id, contents, memory_summary=state.get("memory_summary") or "",
             effort=effort,
         )
@@ -754,7 +748,7 @@ async def ask_gemini(
                 timeout=_attempt_timeout(bot, deadline),
             )
             gem_out: dict[str, Any] = {}
-            ans = await bot._extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline, out=gem_out)
+            ans = await _extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline, out=gem_out)
             ans = _strip_provider_artifacts(ans)
             if _is_empty_like(ans):
                 # Empty response — try the next model (prod 17.09.2026: a user saw the literal “Empty response”).
@@ -764,7 +758,7 @@ async def ask_gemini(
         except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            next_model = bot._next_fallback_model(tried_models, chain)
+            next_model = lumen_errors._next_fallback_model(tried_models, chain)
             if next_model:
                 lumen_quotas._record_stats_event("model_failures")
                 log.warning("[gemini] Model %s timed out (%.0fs). Switching to %s", curr_model_id, lumen_limits.ROUTE_MODEL_TIMEOUT_SEC, next_model)
@@ -775,9 +769,9 @@ async def ask_gemini(
             raise
         except Exception as exc:
             # Use shared helpers (_error_status/_classify_model_error) for classification, not a third ad-hoc copy.
-            txt = bot._error_text(exc).strip() or exc.__class__.__name__
-            status_code = bot._error_status(exc, txt)
-            kind = bot._classify_model_error(status_code, txt)
+            txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
+            status_code = lumen_errors._error_status(exc, txt)
+            kind = lumen_errors._classify_model_error(status_code, txt)
             exc_class = exc.__class__.__name__
 
             if kind == "rate_limit":
@@ -785,12 +779,12 @@ async def ask_gemini(
                 # Previously, any 429 set a daily mark, and one burst removed the model from
                 # route until midnight (adversarial review 27.09.2026). The daily Google quota
                 # identify it by the error text — then the marker stays until morning.
-                if bot._is_gemini_daily_quota(txt):
-                    bot._mark_quota_exhausted("gemini", curr_model_id)
+                if _is_gemini_daily_quota(txt):
+                    lumen_chat_state._mark_quota_exhausted("gemini", curr_model_id)
                     quota_exhausted_models.append(curr_model_id)
                 else:
                     lumen_quotas._mark_rate_limited("gemini", curr_model_id)
-                next_model = bot._next_fallback_model(tried_models, chain)
+                next_model = lumen_errors._next_fallback_model(tried_models, chain)
                 if next_model:
                     lumen_quotas._record_stats_event("model_failures")
                     log.warning("[gemini] Model %s quota exhausted (429). Switching to %s", curr_model_id, next_model)
@@ -798,7 +792,7 @@ async def ask_gemini(
                     continue
                 if quota_exhausted_models:
                     log.warning("[gemini] All Gemini models in route exhausted their quota (429): %s", ", ".join(quota_exhausted_models))
-                    raise bot.GeminiAllModelsExhaustedError(quota_exhausted_models) from exc
+                    raise lumen_errors.GeminiAllModelsExhaustedError(quota_exhausted_models) from exc
                 # Per-minute spikes only: there was no daily exhaustion — return
                 # return the last 429 as-is, not an empty "everything exhausted".
                 log.warning("[gemini] All Gemini models in route rate-limited (429), no daily exhaustion.")
@@ -806,7 +800,7 @@ async def ask_gemini(
 
             # All other outcomes get one attempt, then move directly to the next model, without retries.
             _mark_model_unavailable("gemini", curr_model_id, exc)
-            next_model = bot._next_fallback_model(tried_models, chain)
+            next_model = lumen_errors._next_fallback_model(tried_models, chain)
             if next_model:
                 lumen_quotas._record_stats_event("model_failures")
                 reason = f"{kind}/{status_code}" if status_code else f"{kind}/{exc_class}"
@@ -848,9 +842,8 @@ async def _build_gemini_turn_contents(
     """Contents for one turn: memory with authors, past photos, and the current question."""
     from lumen import media_flow as lumen_media_flow
     from lumen import chat_state as lumen_chat_state
-    import bot
     state = lumen_chat_state.get_state(chat_id)
-    contents = await bot._gemini_history_contents(state.get("history") or [])
+    contents = await _gemini_history_contents(state.get("history") or [])
     meta = history_meta if isinstance(history_meta, dict) else {}
     skip = set(meta.get("skip_file_ids") or [])
     if meta.get("attach_past", True):
@@ -897,10 +890,9 @@ async def _build_openai_turn_messages(
 Past photos are attached as a separate user message rather than to the current question, so the model does not confuse them with the newly sent attachment."""
     from lumen import chat_state as lumen_chat_state
     from lumen import media_flow as lumen_media_flow
-    import bot
     state = lumen_chat_state.get_state(chat_id)
     meta = history_meta if isinstance(history_meta, dict) else {}
-    system_text = lumen_memory.system_prompt_with_memory(bot.get_system_prompt(model_id), state)
+    system_text = lumen_memory.system_prompt_with_memory(lumen_errors.get_system_prompt(model_id), state)
     messages: list[dict] = [{"role": "system", "content": system_text}]
     history = state.get("history") or []
     skip = set(meta.get("skip_file_ids") or [])
@@ -953,13 +945,13 @@ def _route_error_reply_text(exc: Exception, head_model: str, *, youtube_url_to_a
     import bot
     if youtube_url_to_analyze:
         return bot._lang_t(lang, "err_youtube_fail")
-    if isinstance(exc, bot.GeminiAllModelsExhaustedError):
-        return bot._gemini_error_msg(exc, head_model, lang)
+    if isinstance(exc, lumen_errors.GeminiAllModelsExhaustedError):
+        return lumen_errors._gemini_error_msg(exc, head_model, lang)
     if isinstance(exc, RouteBudgetExceededError):
         return bot._lang_t(lang, "err_budget")
     if isinstance(exc, MunitoAPIError):
-        return bot._or_error_msg(exc, lang)
-    return bot._gemini_error_msg(exc, head_model, lang)
+        return lumen_errors._or_error_msg(exc, lang)
+    return lumen_errors._gemini_error_msg(exc, head_model, lang)
 
 
 class RouteBudgetExceededError(RuntimeError):
@@ -1001,6 +993,7 @@ async def _run_route(
     preserve_grounded_head: bool = False,
 ) -> tuple[str, bool]:
     """Follows the _build_route route: one attempt per model within a provider, then the reserve if the entire provider fails. Returns (response, reply_already_sent)."""
+    from lumen import message_parse as lumen_message_parse
     import bot
     if not route:
         raise RuntimeError("Empty route — no model to choose from.")
@@ -1035,7 +1028,7 @@ async def _run_route(
         if lumen_streaming._ANSWER_COUNTED.get():
             return
         lumen_streaming._ANSWER_COUNTED.set(True)
-        bot._record_user_daily(lumen_quotas._user_key_for_message(message), gemini=provider_name == "gemini")
+        lumen_chat_state._record_user_daily(lumen_quotas._user_key_for_message(message), gemini=provider_name == "gemini")
         lumen_quotas._record_stats_event("answers_sent")
 
     # Who actually answered (production 12.10.2026): for post-checking live search.
@@ -1070,7 +1063,7 @@ async def _run_route(
             effort=effort,
         )
         if provider_name == "gemini":
-            return await bot._try_gemini_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
+            return await lumen_streaming._try_gemini_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
         return await lumen_streaming._try_munito_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
 
     is_video_or_audio = bool(media) and any(not (m[1] or "").startswith("image/") for m in media)
@@ -1122,9 +1115,9 @@ async def _run_route(
             reusable_placeholder.reply_markup = None
         try:
             if provider == "gemini":
-                ans = await bot.ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)
+                ans = await ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)
             elif provider == "munito" and media:
-                ans = await bot.ask_munito_multimodal(chat_id, ai_prompt, media, media_filename, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
+                ans = await ask_munito_multimodal(chat_id, ai_prompt, media, media_filename, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             elif provider == "munito":
                 ans = await ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             else:
@@ -1199,8 +1192,8 @@ async def _run_route(
             last_exc = exc
             if provider == "gemini" and isinstance(exc, ValueError) and media and not media_note_added:
                 # Unsupported MIME type: the media text fallback does not see it and would answer blindly without a note.
-                if not ai_prompt.endswith(bot._NO_MEDIA_NOTE):
-                    ai_prompt += bot._NO_MEDIA_NOTE
+                if not ai_prompt.endswith(lumen_message_parse._NO_MEDIA_NOTE):
+                    ai_prompt += lumen_message_parse._NO_MEDIA_NOTE
                 media_note_added = True
             # Круг 22: exc — текст провайдера (у genai APIError в str живёт тело ответа);
             # в лог идут имя класса и HTTP-статус, только если он уже есть в атрибутах.

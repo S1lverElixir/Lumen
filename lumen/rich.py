@@ -50,7 +50,8 @@ def is_guest_message(message: Message | dict) -> bool:
     return bool(getattr(message, "guest_query_id", None))
 
 async def _answer_guest_text(message: Message, text: str) -> None:
-    import bot
+    from lumen import chat_state as lumen_chat_state
+    from lumen import transport_calls as lumen_transport_calls
     qid = getattr(message, "guest_query_id", None)
     if not qid:
         return
@@ -60,12 +61,12 @@ async def _answer_guest_text(message: Message, text: str) -> None:
         # Круг 30 (панель X): язык берётся через _t_no_create - обычный _t дёргает
         # get_state и создаёт запись чата, то есть отказ гостю возвращал ровно тот
         # мусорный индекс, против которого и введён _t_no_create.
-        id=res_id, title=bot._t_no_create(message.chat.id, "inline_answer_title"),
+        id=res_id, title=lumen_chat_state._t_no_create(message.chat.id, "inline_answer_title"),
         input_message_content=InputTextMessageContent(message_text=payload, parse_mode="HTML",
                                                        link_preview_options=NO_LINK_PREVIEW),
     )
     try:
-        await bot.telegram_api_call("answerGuestQuery", {
+        await lumen_transport_calls.telegram_api_call("answerGuestQuery", {
             "guest_query_id": str(qid),
             "result": res_art.model_dump(exclude_none=True),
         }, request_timeout=10)
@@ -97,15 +98,14 @@ def _answer_sender(message: Message):
     """Where to send the answer: in a private chat — a normal message without a quoted reply,
     as in Claude; in a group — a reply for context. Test fakes without a real
     aiogram Bot receive a reply (previous behavior)."""
-    import bot
+    from lumen.app_context import APP
     chat = getattr(message, "chat", None)
     if (getattr(chat, "type", None) == ChatType.PRIVATE
-            and isinstance(getattr(bot, "bot", None), Bot)):
+            and isinstance(APP.bot, Bot)):
         async def _send(text: str, **kwargs: Any):
             # Text as a separate kwarg: partial(chat_id=...) + positional text
             # caused "multiple values for argument 'chat_id'" and killed the stream
             # with responses in DMs (production 28.10.2026).
-            from lumen.app_context import APP
             return await APP.bot.send_message(chat_id=chat.id, text=text, **kwargs)
         return _send
     return message.reply
@@ -115,7 +115,6 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
     """Rich send; definite failure returns None, unknown delivery preserves the sentinel.
     Only the first chunk is threaded, so each piece does not make a separate notification sound."""
     from lumen.app_context import APP
-    import bot
     if not lumen_limits.RICH_MESSAGES_ENABLED:
         return None
     sender = getattr(APP.bot, "send_rich_message", None)
@@ -135,13 +134,12 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
     )
     if lumen_transport._tg_outcome_unknown(res):
         return res
-    return res if bot._is_real_telegram_message(res) else None
+    return res if _is_real_telegram_message(res) else None
 
 
 async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> Any:
     """Rich edit; True on success, None/False on definite failure, sentinel on unknown delivery."""
     from lumen.app_context import APP
-    import bot
     if not lumen_limits.RICH_MESSAGES_ENABLED or msg is None:
         return False
     editor = getattr(APP.bot, "edit_message_text", None)
@@ -159,14 +157,14 @@ async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> 
     )
     if lumen_transport._tg_outcome_unknown(res):
         return res
-    return bot._is_real_telegram_message(res)
+    return _is_real_telegram_message(res)
 
 
 async def _send_text(message: Message, text: str, parse_html: bool = True, **kwargs: Any) -> None:
     from lumen.app_context import APP
     import bot
-    if bot.is_guest_message(message):
-        await bot._answer_guest_text(message, text)
+    if is_guest_message(message):
+        await _answer_guest_text(message, text)
         return
 
     chunks = _split_text_chunks(text, lumen_limits.TG_MAX_LEN)
@@ -186,7 +184,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             # (external audit 16.11.2026). Send an overly long item immediately via the normal path.
             rich_html = _rich_html_with_limit(chunk)
             if _tg_len(rich_html) <= lumen_limits.TG_MAX_LEN:
-                rich_res = await bot._try_send_rich(message, rich_html, is_first_chunk=(i == 0), **chunk_kwargs)
+                rich_res = await _try_send_rich(message, rich_html, is_first_chunk=(i == 0), **chunk_kwargs)
                 if rich_res is not None:
                     continue
         if i == 0:
@@ -221,8 +219,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                 )
 
 async def _safe_reply(message: Message, text: str, parse_html: bool = True, **kwargs: Any) -> None:
-    import bot
-    await bot._send_text(message, text, parse_html=parse_html, **kwargs)
+    await _send_text(message, text, parse_html=parse_html, **kwargs)
 
 async def _delete_message_quietly(msg: Message | None) -> bool:
     if msg is None:
@@ -234,7 +231,6 @@ async def _delete_message_quietly(msg: Message | None) -> bool:
         return False
 
 async def _edit_message_quietly(msg: Message | None, text: str, **kwargs: Any) -> bool:
-    import bot
     if msg is None:
         return False
     kwargs.setdefault("link_preview_options", NO_LINK_PREVIEW)
@@ -242,7 +238,7 @@ async def _edit_message_quietly(msg: Message | None, text: str, **kwargs: Any) -
         # Order: rich → HTML → plain text; tables are visible only through rich.
         rich_html = _rich_html_with_limit(text)
         if lumen_limits.RICH_MESSAGES_ENABLED and _tg_len(rich_html) <= lumen_limits.TG_MAX_LEN:
-            rich_res = await bot._try_edit_rich(msg, rich_html, **kwargs)
+            rich_res = await _try_edit_rich(msg, rich_html, **kwargs)
             if rich_res is True:
                 return True
             if lumen_transport._tg_outcome_unknown(rich_res):

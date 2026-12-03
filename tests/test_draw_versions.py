@@ -26,6 +26,7 @@ from lumen import images as lumen_images
 from lumen import routes as lumen_routes
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP
+from lumen import telegram_transport as lumen_telegram_transport
 
 
 def _photo_message(mid=10):
@@ -136,7 +137,7 @@ def test_revert_unknown_delivery_does_not_commit_state(revert_env, monkeypatch):
     async def unknown_tg_call(method, *args, **kwargs):
         sent.append(kwargs)
         if "photo" in kwargs:
-            return bot._TG_UNKNOWN
+            return lumen_transport_calls._TG_UNKNOWN
         return SimpleNamespace()
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
@@ -207,7 +208,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
 
         async def unknown_tg_call(method, *args, **kwargs):
             sent.append(kwargs)
-            return bot._TG_UNKNOWN
+            return lumen_transport_calls._TG_UNKNOWN
 
         monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     else:
@@ -223,7 +224,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
                 return SimpleNamespace(message_id=1)
 
         monkeypatch.setattr(APP, "bot", _DecodeFailingBot())
-        monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+        monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", lumen_telegram_transport._TelegramProxyCircuitBreaker(
             cooldown_sec=20.0, trip_threshold=5,
         ))
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
@@ -356,7 +357,7 @@ def test_reset_forgets_versions(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     try:
-        asyncio.run(bot.cmd_reset(incoming))
+        asyncio.run(lumen_commands.cmd_reset(incoming))
         assert "draw_versions" not in lumen_chat_state.chat_state[chat_id]
         assert "draw_redo" not in lumen_chat_state.chat_state[chat_id]
     finally:
@@ -477,7 +478,7 @@ def test_revert_consumes_no_daily_slot(revert_env, monkeypatch):
     state = _versions_state(3)
     calls = []
     monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *a, **k: calls.append("reserve"))
-    monkeypatch.setattr(bot, "_image_budget_exhausted", lambda: calls.append("budget") or False)
+    monkeypatch.setattr(lumen_chat_state, "_image_budget_exhausted", lambda: calls.append("budget") or False)
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("456", None)
     asyncio.run(lumen_commands.revert_draw_version(message, state))
     assert calls == []

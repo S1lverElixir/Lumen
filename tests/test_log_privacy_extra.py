@@ -20,6 +20,8 @@ from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen import quotas as lumen_quotas
 from lumen.app_context import APP
+from lumen import limits as lumen_limits
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _lines(caplog, needle):
@@ -58,7 +60,7 @@ def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
     monkeypatch.setattr(lumen_transport, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+        assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     lines = _lines(caplog, "Whisper HTTP")
     assert len(lines) == 1
     assert "503" in lines[0]
@@ -75,7 +77,7 @@ def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
     monkeypatch.setattr(lumen_transport, "_get_http_session", raising_session)
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-groq-key-123")
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+        assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     lines = _lines(caplog, "Whisper request failed")
     assert len(lines) == 1
     assert "RuntimeError" in lines[0]
@@ -95,7 +97,7 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
     APP.client = fake_client
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
-        ans = asyncio.run(bot._extract_gemini_answer_text(
+        ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
             resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
             deadline=time.monotonic() + 30.0,
         ))
@@ -179,7 +181,7 @@ def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
     async def failing_call(method, payload, **kwargs):
         raise RuntimeError("Telegram API answerGuestQuery failed: 400 Bad Request: GUEST-NODE-DESC-33")
 
-    monkeypatch.setattr(bot, "telegram_api_call", failing_call)
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", failing_call)
     message = SimpleNamespace(guest_query_id=777, chat=SimpleNamespace(id=555))
     asyncio.run(lumen_rich._answer_guest_text(message, "ответ гостю"))
     lines = _lines(caplog, "Failed answering guest")
@@ -190,11 +192,11 @@ def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
 
 def _patch_startup(monkeypatch, tg_impl):
     # Копия харнесса test_bot_admin: _webhook_startup не должен трогать диск/сеть.
-    monkeypatch.setattr(bot, "load_state_from_disk", MagicMock())
-    monkeypatch.setattr(bot, "_check_unconfirmed_model_quotas", MagicMock())
-    monkeypatch.setattr(bot, "telegram_api_call", tg_impl)
-    monkeypatch.setattr(bot, "_cleanup_rate_limit_dict", MagicMock())
-    monkeypatch.setattr(bot, "_evict_orphan_chat_locks", MagicMock())
+    monkeypatch.setattr(lumen_chat_state, "load_state_from_disk", MagicMock())
+    monkeypatch.setattr(lumen_router_config, "_check_unconfirmed_model_quotas", MagicMock())
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", tg_impl)
+    monkeypatch.setattr(lumen_limits, "_cleanup_rate_limit_dict", MagicMock())
+    monkeypatch.setattr(lumen_chat_state, "_evict_orphan_chat_locks", MagicMock())
     monkeypatch.setattr(lumen_quotas, "_reset_quota_if_new_day", MagicMock())
     monkeypatch.setattr(bot, "BOT_USERNAME", bot.BOT_USERNAME)
 

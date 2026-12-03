@@ -36,6 +36,7 @@ from lumen import streaming as lumen_streaming
 from lumen import tiktok as lumen_tiktok
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP
+from lumen import tiktok_flow as lumen_tiktok_flow
 
 
 @pytest.fixture(autouse=True)
@@ -230,7 +231,7 @@ def test_flush_quota_recovery_runs_off_event_loop():
         return False
 
     try:
-        with patch("bot.recover_global_quota", side_effect=fake_recover), \
+        with patch("lumen.chat_state.recover_global_quota", side_effect=fake_recover), \
              patch("lumen.chat_state._save_chat_index_payload"), patch("lumen.chat_state._save_quota_payload"):
             asyncio.run(lumen_chat_state._flush_dirty_state_once())
         assert seen, "восстановление квоты должно вызываться"
@@ -317,9 +318,9 @@ def test_quota_recovery_sums_live_counters_and_merges_all_providers(monkeypatch)
     lumen_quotas.GLOBAL_QUOTA.clear()
     lumen_quotas.GLOBAL_QUOTA.update({"gemini": {}, "image": {}, "user_daily": {}, "quota_day": today})
     lcs._quota_load_failed = True
-    bot._ban_user(998331)
-    bot._record_user_daily(998332)
-    bot._record_user_daily(998332)
+    lumen_chat_state._ban_user(998331)
+    lumen_chat_state._record_user_daily(998332)
+    lumen_chat_state._record_user_daily(998332)
     lumen_quotas._record_quota_usage("gemini", "m1")
     lumen_quotas.GLOBAL_QUOTA["image"]["cf"] = {
         "used": 7, "neurons": 700.0, "exhausted_at": None, "cooldown_until": None,
@@ -344,7 +345,7 @@ def test_quota_recovery_keeps_ban_across_midnight(monkeypatch):
     })
     lumen_quotas.GLOBAL_QUOTA.update({"quota_day": "2026-11-17"})
     lcs._quota_load_failed = True
-    bot._ban_user(998333)
+    lumen_chat_state._ban_user(998333)
     lq._quota_retry_last_ts = -1e9
     monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: remote)
     assert lq.recover_global_quota() is True
@@ -483,7 +484,7 @@ def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(mo
         "play": "http://x/audio.mp3",
     }
     with pytest.raises(lumen_tiktok.TikTokUserFacingError):
-        asyncio.run(bot._try_send_tiktok_slideshow(None, media_data, incoming, None, "author", {}))
+        asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(None, media_data, incoming, None, "author", {}))
     assert sends == [], "аудио не должно уходить ни как видео, ни как фото"
     lumen_chat_state.chat_state.pop(998351, None)
 
@@ -552,7 +553,7 @@ def test_placeholders_are_still_empty_like(text):
 
 
 def test_402_billing_quota_is_paid_not_rate_limit():
-    assert bot._classify_model_error(402, "billing quota exceeded") == "paid"
+    assert lumen_errors._classify_model_error(402, "billing quota exceeded") == "paid"
 
 
 # ── F-039 (adversarial pass): the shutdown flush does not delete frozen chats ──
@@ -901,7 +902,7 @@ def test_file_and_output_errors_do_not_cool_the_model(text):
 
 
 def test_stats_survives_infinite_last_write_ts(monkeypatch):
-    monkeypatch.setattr(bot, "_last_storage_write_ts", lambda: float("inf"))
+    monkeypatch.setattr(lumen_chat_state, "_last_storage_write_ts", lambda: float("inf"))
     text = lumen_commands._storage_backend_text()
     assert "записей пока не было" in text
 
@@ -934,7 +935,7 @@ def test_private_url_is_dropped_from_snippets_and_dedupe():
 
 
 def test_stats_survives_out_of_range_finite_timestamp(monkeypatch):
-    monkeypatch.setattr(bot, "_last_storage_write_ts", lambda: 1e300)
+    monkeypatch.setattr(lumen_chat_state, "_last_storage_write_ts", lambda: 1e300)
     text = lumen_commands._storage_backend_text()
     assert "записей пока не было" in text
 
@@ -1433,7 +1434,7 @@ def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
     begun = []
     monkeypatch.setattr(lumen_streaming, "_begin_stream_stop_scope", lambda cid, uid: begun.append(cid))
     monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: None)
-    monkeypatch.setattr(bot, "_t_no_create", lambda cid, key: key)
+    monkeypatch.setattr(lumen_chat_state, "_t_no_create", lambda cid, key: key)
     monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: AsyncMock())
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     bot._chat_lock_waiters[555] = bot._MAX_CHAT_LOCK_WAITERS

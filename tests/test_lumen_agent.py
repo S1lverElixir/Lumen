@@ -65,10 +65,9 @@ def _install(monkeypatch, replies, snippets_by_query=None):
         return table.get(text, [{"title": text + " news", "url": "https://example.org/" + text[:16],
                                  "snippet": "facts", "publisher": "example.org"}])
 
-    import bot
 
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", fake_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", fake_build)
     monkeypatch.setattr(lumen_agent, "fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_router_config, "_munito_model_supports", lambda model_id, param: True)
     return calls, queries
@@ -393,9 +392,8 @@ def test_tool_result_carries_the_untrusted_data_caveat(monkeypatch):
         built.append(messages)
         return messages
 
-    import bot
 
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", capture_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", capture_build)
 
     async def scenario():
         return await lumen_agent.run_search_turn(
@@ -426,8 +424,7 @@ def test_empty_search_result_says_so_plainly(monkeypatch):
         built.append(messages)
         return messages
 
-    import bot
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", capture_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", capture_build)
 
     async def scenario():
         return await lumen_agent.run_search_turn(
@@ -476,8 +473,7 @@ def test_search_results_reach_the_transcript_after_query_normalization(monkeypat
         built.append(messages)
         return messages
 
-    import bot
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", capture_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", capture_build)
 
     async def scenario():
         return await lumen_agent.run_search_turn(

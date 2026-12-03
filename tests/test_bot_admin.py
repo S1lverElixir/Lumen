@@ -21,6 +21,12 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import transport_calls as lumen_transport_calls
 from lumen.app_context import APP
+from lumen import telegram_transport as lumen_telegram_transport
+from lumen import limits as lumen_limits
+from lumen import router_config as lumen_router_config
+from lumen import state_storage as lumen_state_storage
+from lumen import admin as lumen_admin
+from lumen import message_core as lumen_message_core
 
 
 def _fake_webhook_secret() -> str:
@@ -58,7 +64,7 @@ def test_check_bot_token_auth_accepts_correct_bearer_header():
     lumen_config.BOT_TOKEN = "real-secret-token"
     try:
         req = _FakeAdminRequest(headers={"Authorization": "Bearer real-secret-token"})
-        assert bot._check_bot_token_auth(req) is True
+        assert lumen_admin._check_bot_token_auth(req) is True
     finally:
         lumen_config.BOT_TOKEN = original
 
@@ -72,7 +78,7 @@ def test_check_bot_token_auth_rejects_query_param_regression():
     lumen_config.BOT_TOKEN = "real-secret-token"
     try:
         req = _FakeAdminRequest(headers={}, query_params={"bot_token": "real-secret-token"})
-        assert bot._check_bot_token_auth(req) is False
+        assert lumen_admin._check_bot_token_auth(req) is False
     finally:
         lumen_config.BOT_TOKEN = original
 
@@ -81,10 +87,10 @@ def test_check_bot_token_auth_rejects_wrong_or_missing_header():
     original = lumen_config.BOT_TOKEN
     lumen_config.BOT_TOKEN = "real-secret-token"
     try:
-        assert bot._check_bot_token_auth(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})) is False
-        assert bot._check_bot_token_auth(_FakeAdminRequest(headers={})) is False
+        assert lumen_admin._check_bot_token_auth(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})) is False
+        assert lumen_admin._check_bot_token_auth(_FakeAdminRequest(headers={})) is False
         # Without the "Bearer " prefix, also refuse, even if the token itself matches.
-        assert bot._check_bot_token_auth(_FakeAdminRequest(headers={"Authorization": "real-secret-token"})) is False
+        assert lumen_admin._check_bot_token_auth(_FakeAdminRequest(headers={"Authorization": "real-secret-token"})) is False
     finally:
         lumen_config.BOT_TOKEN = original
 
@@ -94,7 +100,7 @@ def test_check_admin_key_accepts_correct_bearer_header():
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         req = _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})
-        assert bot._check_admin_key(req) is True
+        assert lumen_admin._check_admin_key(req) is True
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
 
@@ -109,7 +115,7 @@ def test_check_admin_key_rejects_query_param_regression():
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         req = _FakeAdminRequest(headers={}, query_params={"key": "real-admin-key"})
-        assert bot._check_admin_key(req) is False
+        assert lumen_admin._check_admin_key(req) is False
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
 
@@ -118,9 +124,9 @@ def test_check_admin_key_rejects_wrong_or_missing_key():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
-        assert bot._check_admin_key(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})) is False
-        assert bot._check_admin_key(_FakeAdminRequest(headers={})) is False
-        assert bot._check_admin_key(_FakeAdminRequest(headers={"Authorization": "real-admin-key"})) is False
+        assert lumen_admin._check_admin_key(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})) is False
+        assert lumen_admin._check_admin_key(_FakeAdminRequest(headers={})) is False
+        assert lumen_admin._check_admin_key(_FakeAdminRequest(headers={"Authorization": "real-admin-key"})) is False
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
 
@@ -130,8 +136,8 @@ def test_bearer_non_ascii_returns_false_not_500():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
-        assert bot._check_bearer_token(_FakeAdminRequest(headers={"Authorization": "Bearer café"}), "real-admin-key") is False
-        assert bot._check_admin_key(_FakeAdminRequest(headers={"Authorization": "Bearer café"})) is False
+        assert lumen_admin._check_bearer_token(_FakeAdminRequest(headers={"Authorization": "Bearer café"}), "real-admin-key") is False
+        assert lumen_admin._check_admin_key(_FakeAdminRequest(headers={"Authorization": "Bearer café"})) is False
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
 
@@ -150,7 +156,7 @@ def test_webhook_non_ascii_secret_returns_false_not_500():
 def test_webhook_handler_tracks_dispatched_task_for_shutdown():
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     bot._inflight_tasks.clear()
@@ -163,7 +169,7 @@ def test_webhook_handler_tracks_dispatched_task_for_shutdown():
         assert bot._inflight_tasks, "живая задача не зарегистрирована"
         await release.wait()
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         req = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -182,7 +188,7 @@ def test_webhook_handler_tracks_dispatched_task_for_shutdown():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
 
 
 def test_webhook_returns_503_until_state_is_ready():
@@ -190,13 +196,13 @@ def test_webhook_returns_503_until_state_is_ready():
     # overwrite deleted history (audit 28.10.2026).
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     original_ready = bot._state_ready
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     bot._state_ready = False
     process = AsyncMock()
-    bot._process_raw_update = process
+    lumen_message_core._process_raw_update = process
     try:
         req = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -208,7 +214,7 @@ def test_webhook_returns_503_until_state_is_ready():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
         bot._state_ready = original_ready
 
 
@@ -217,7 +223,7 @@ def test_webhook_handler_ignores_duplicate_update_id():
     # a second response, a download, and quota usage (audit 28.10.2026).
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     bot._inflight_tasks.clear()
@@ -230,7 +236,7 @@ def test_webhook_handler_ignores_duplicate_update_id():
         calls.append(raw_update)
         await asyncio.sleep(0)
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         headers = {"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"}
         for _ in range(2):
@@ -240,7 +246,7 @@ def test_webhook_handler_ignores_duplicate_update_id():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
         lumen_admin._seen_update_ids.clear()
         lumen_admin._seen_update_id_set.clear()
 
@@ -250,7 +256,7 @@ def test_healthcheck_reports_not_ready_when_bot_or_client_uninitialized():
     APP.bot = None
     APP.client = None
     try:
-        result = asyncio.run(bot.healthcheck())
+        result = asyncio.run(lumen_admin.healthcheck())
         assert result == {"status": "starting", "ready": False}
     finally:
         APP.bot, APP.client = original_bot, original_client
@@ -261,7 +267,7 @@ def test_healthcheck_reports_ready_when_initialized():
     APP.bot = object()
     APP.client = object()
     try:
-        result = asyncio.run(bot.healthcheck())
+        result = asyncio.run(lumen_admin.healthcheck())
         assert result == {"status": "ok", "ready": True}
     finally:
         APP.bot, APP.client = original_bot, original_client
@@ -271,7 +277,7 @@ def test_export_state_rejects_missing_or_wrong_key():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
-        result = asyncio.run(bot.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
+        result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
         # Refusal is an honest 401, not 200 with body {"error": ...}: otherwise, brute force
         # key differed from success only in the response body (audit 26.09.2026).
         assert result.status_code == 401
@@ -288,7 +294,7 @@ def test_export_state_refuses_while_state_is_loading():
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     bot._state_ready = False
     try:
-        result = asyncio.run(bot.export_state(
+        result = asyncio.run(lumen_admin.export_state(
             _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
         assert getattr(result, "status_code", None) == 503
     finally:
@@ -309,7 +315,7 @@ def test_export_state_logs_denied_attempt(caplog):
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
-            asyncio.run(bot.export_state(_FakeAdminRequest(headers={})))
+            asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={})))
         # Формат гроздевой записи: Denied N request(s): ... (last: GET /export_state ...)
         assert any("Denied" in r.getMessage() and "GET /export_state" in r.getMessage() for r in caplog.records)
     finally:
@@ -318,9 +324,9 @@ def test_export_state_logs_denied_attempt(caplog):
 
 def test_fastapi_schema_endpoints_are_disabled():
     # The public schema on the HF Space exposed every endpoint for free.
-    assert bot.app.docs_url is None
-    assert bot.app.redoc_url is None
-    assert bot.app.openapi_url is None
+    assert lumen_admin.app.docs_url is None
+    assert lumen_admin.app.redoc_url is None
+    assert lumen_admin.app.openapi_url is None
 
 
 def test_export_state_returns_detached_snapshot():
@@ -333,7 +339,7 @@ def test_export_state_returns_detached_snapshot():
     state["history"].append({"role": "user", "content": "hi"})
     lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})["snaptest"] = {"used": 1}
     try:
-        result = asyncio.run(bot.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
         lumen_quotas.GLOBAL_QUOTA["munito"]["snaptest"]["used"] = 999
         state["history"].append({"role": "user", "content": "after"})
         assert result["global_quota"]["munito"]["snaptest"]["used"] == 1
@@ -351,7 +357,7 @@ def test_export_state_rejects_query_param_regression():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
-        result = asyncio.run(bot.export_state(_FakeAdminRequest(headers={}, query_params={"key": "real-admin-key"})))
+        result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={}, query_params={"key": "real-admin-key"})))
         assert result.status_code == 401
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
@@ -366,7 +372,7 @@ def test_export_state_returns_chats_and_quota_with_valid_key():
         "quota": {}, "recent_media_ids": {}, "last_activity": 0.0,
     }
     try:
-        result = asyncio.run(bot.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
         assert str(chat_id) in result["chats"]
         assert result["chats"][str(chat_id)]["history"] == [{"role": "user", "content": "hi"}]
         assert "global_quota" in result
@@ -393,7 +399,7 @@ def test_export_state_refuses_known_incomplete_state(attribute, monkeypatch):
         missing_id = chat_id + 1 if name == "_index_extra_ids" else chat_id
         monkeypatch.setattr(lcs, name, {missing_id} if name == attribute else set(), raising=False)
 
-    result = asyncio.run(bot.export_state(
+    result = asyncio.run(lumen_admin.export_state(
         _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -418,7 +424,7 @@ def test_export_state_refuses_unresolved_chat_replacement(monkeypatch):
     assert chat_id in lcs._recreated_chat_ids
     assert chat_id in lcs._deleting_chat_ids
 
-    result = asyncio.run(bot.export_state(
+    result = asyncio.run(lumen_admin.export_state(
         _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -426,7 +432,7 @@ def test_export_state_refuses_unresolved_chat_replacement(monkeypatch):
 
 @pytest.mark.parametrize("snapshot", [
     {"schema_version": 2},
-    bot._serialize_chat_state({"history": [{"role": "user", "content": 123}]}),
+    lumen_state_storage._serialize_chat_state({"history": [{"role": "user", "content": 123}]}),
 ])
 def test_export_state_refuses_structurally_invalid_snapshot(monkeypatch, snapshot):
     from lumen import admin as lumen_admin
@@ -439,7 +445,7 @@ def test_export_state_refuses_structurally_invalid_snapshot(monkeypatch, snapsho
         monkeypatch.setattr(lcs, name, set())
     monkeypatch.setattr(lumen_admin, "_serialize_chat_state", lambda state: snapshot)
 
-    result = asyncio.run(bot.export_state(
+    result = asyncio.run(lumen_admin.export_state(
         _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -453,7 +459,7 @@ def test_export_state_refuses_empty_snapshot(monkeypatch):
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         monkeypatch.setattr(lcs, name, set(), raising=False)
 
-    result = asyncio.run(bot.export_state(
+    result = asyncio.run(lumen_admin.export_state(
         _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -462,7 +468,7 @@ def test_export_state_refuses_empty_snapshot(monkeypatch):
 def test_export_validator_accepts_integral_json_numbers():
     from lumen import admin as lumen_admin
 
-    snapshot = bot._serialize_chat_state({"history": [{"role": "user", "content": "hi"}]})
+    snapshot = lumen_state_storage._serialize_chat_state({"history": [{"role": "user", "content": "hi"}]})
     snapshot["schema_version"] = float(snapshot["schema_version"])
     payload = {
         "export_schema_version": 1.0,
@@ -485,7 +491,7 @@ def test_export_state_refuses_malformed_nested_quota(monkeypatch):
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         monkeypatch.setattr(lcs, name, set(), raising=False)
 
-    result = asyncio.run(bot.export_state(
+    result = asyncio.run(lumen_admin.export_state(
         _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -505,7 +511,7 @@ def test_export_state_refuses_unrepresentable_quota_number(monkeypatch, quota):
     for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions", "_index_extra_ids", "_deleting_chat_ids"):
         monkeypatch.setattr(lcs, name, set(), raising=False)
 
-    result = asyncio.run(bot.export_state(
+    result = asyncio.run(lumen_admin.export_state(
         _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -526,7 +532,7 @@ def test_export_state_serialization_failure_is_retryable_and_private(monkeypatch
 
     monkeypatch.setattr(lumen_admin, "_serialize_chat_state", fail)
     with caplog.at_level(logging.WARNING, logger="bot"):
-        result = asyncio.run(bot.export_state(
+        result = asyncio.run(lumen_admin.export_state(
             _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
 
     assert getattr(result, "status_code", None) == 503
@@ -536,7 +542,7 @@ def test_export_state_serialization_failure_is_retryable_and_private(monkeypatch
 def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()  # non-None is enough to pass the "bot is already initialized" check
     calls = []
@@ -544,7 +550,7 @@ def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
     async def fake_process(raw_update):
         calls.append(raw_update)
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         req = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -556,7 +562,7 @@ def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
 
 
 def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
@@ -569,7 +575,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
 
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     bot._inflight_tasks.clear()
@@ -591,7 +597,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
                 yield chunk
 
     monkeypatch.setattr(lumen_admin, "_is_duplicate_update", lambda _update_id: False)
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         req = _FillingRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -603,7 +609,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
         for task in filler:
             task.cancel()
         bot._inflight_tasks.clear()
@@ -617,7 +623,7 @@ def test_webhook_503_does_not_burn_update_retry():
 
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = "real-webhook-secret"
     APP.bot = object()
     bot._inflight_tasks.clear()
@@ -638,7 +644,7 @@ def test_webhook_503_does_not_burn_update_retry():
             async for chunk in super().stream():
                 yield chunk
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         first = _FillingRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -661,7 +667,7 @@ def test_webhook_503_does_not_burn_update_retry():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
         for task in filler:
             task.cancel()
         bot._inflight_tasks.clear()
@@ -669,14 +675,14 @@ def test_webhook_503_does_not_burn_update_retry():
 
 def test_webhook_handler_rejects_invalid_or_missing_secret_and_does_not_dispatch():
     original_secret = lumen_config.WEBHOOK_SECRET
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     calls = []
 
     async def fake_process(raw_update):
         calls.append(raw_update)
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         for bad_headers in (
             {"X-Telegram-Bot-Api-Secret-Token": "wrong-secret"},
@@ -688,7 +694,7 @@ def test_webhook_handler_rejects_invalid_or_missing_secret_and_does_not_dispatch
         assert calls == []
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
 
 
 def test_webhook_handler_rejects_oversized_body_before_reading():
@@ -758,7 +764,7 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
     from lumen import admin as lumen_admin
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     calls = []
@@ -766,7 +772,7 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
     async def fake_process(raw_update):
         calls.append(raw_update)
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     monkeypatch.setattr(lumen_admin, "WEBHOOK_MAX_INFLIGHT_TASKS", 0)
     try:
         req = _FakeWebhookRequest(
@@ -782,7 +788,7 @@ def test_webhook_handler_returns_503_when_inflight_full(monkeypatch):
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
 
 
 @pytest.mark.parametrize(("env_value", "expected"), [
@@ -803,7 +809,7 @@ def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
     # Telegram retried the update, so do not count the drop as a success (AUD-E-003).
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = None
     calls = []
@@ -811,7 +817,7 @@ def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
     async def fake_process(raw_update):
         calls.append(raw_update)
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         req = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -823,14 +829,14 @@ def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
 
 
 def test_webhook_handler_retries_broken_body_instead_of_swallowing():
     # A malformed body previously returned ok:true and Telegram considered the drop successful (audit M2).
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
-    original_process = bot._process_raw_update
+    original_process = lumen_message_core._process_raw_update
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     calls = []
@@ -838,7 +844,7 @@ def test_webhook_handler_retries_broken_body_instead_of_swallowing():
     async def fake_process(raw_update):
         calls.append(raw_update)
 
-    bot._process_raw_update = fake_process
+    lumen_message_core._process_raw_update = fake_process
     try:
         req = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
@@ -851,7 +857,7 @@ def test_webhook_handler_retries_broken_body_instead_of_swallowing():
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
-        bot._process_raw_update = original_process
+        lumen_message_core._process_raw_update = original_process
 
 
 def test_allowed_updates_contains_only_real_telegram_types():
@@ -960,11 +966,11 @@ def _sleep_then_cancel(loop_sleeps):
 
 
 def _patch_startup(monkeypatch, tg_impl, loader=None):
-    monkeypatch.setattr(bot, "load_state_from_disk", loader or Mock())
-    monkeypatch.setattr(bot, "_check_unconfirmed_model_quotas", Mock())
-    monkeypatch.setattr(bot, "telegram_api_call", tg_impl)
-    monkeypatch.setattr(bot, "_cleanup_rate_limit_dict", Mock())
-    monkeypatch.setattr(bot, "_evict_orphan_chat_locks", Mock())
+    monkeypatch.setattr(lumen_chat_state, "load_state_from_disk", loader or Mock())
+    monkeypatch.setattr(lumen_router_config, "_check_unconfirmed_model_quotas", Mock())
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", tg_impl)
+    monkeypatch.setattr(lumen_limits, "_cleanup_rate_limit_dict", Mock())
+    monkeypatch.setattr(lumen_chat_state, "_evict_orphan_chat_locks", Mock())
     monkeypatch.setattr(lumen_quotas, "_reset_quota_if_new_day", Mock())
     # getMe in try_setup rewrites globals; this is a snapshot for rollback.
     monkeypatch.setattr(bot, "BOT_USERNAME", bot.BOT_USERNAME)
@@ -982,15 +988,15 @@ def test_hourly_tick_survives_failing_step(monkeypatch):
     monkeypatch.setattr(bot.asyncio, "sleep", _sleep_then_cancel(2))
     _patch_startup(monkeypatch, _fake_tg_ok)
     monkeypatch.setattr(
-        bot, "_cleanup_rate_limit_dict",
+        lumen_limits, "_cleanup_rate_limit_dict",
         Mock(side_effect=[RuntimeError("boom"), None]),
     )
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(bot._webhook_startup())
     # A failed step skips the rest of its tick, but the loop survives: cleanup was called
     # twice (the second tick occurred), evict — once (the first tick was interrupted).
-    assert bot._cleanup_rate_limit_dict.call_count == 2
-    assert bot._evict_orphan_chat_locks.call_count == 1
+    assert lumen_limits._cleanup_rate_limit_dict.call_count == 2
+    assert lumen_chat_state._evict_orphan_chat_locks.call_count == 1
 
 
 def test_startup_loads_state_off_loop(monkeypatch):
@@ -1106,7 +1112,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
     from lumen import chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(lumen_telegram_transport, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
 
     async def _never():
@@ -1115,7 +1121,7 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
     monkeypatch.setattr(bot, "_webhook_startup", _never)
     monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
-    monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
+    monkeypatch.setattr(lumen_transport_calls, "_close_sessions", AsyncMock())
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
 
     class _DeadServer:
@@ -1155,7 +1161,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     from lumen import chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(lumen_telegram_transport, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", AsyncMock(return_value=None))
 
@@ -1170,7 +1176,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     drain = AsyncMock()
     close = AsyncMock()
     monkeypatch.setattr(bot, "_drain_inflight_tasks", drain)
-    monkeypatch.setattr(bot, "_close_sessions", close)
+    monkeypatch.setattr(lumen_transport_calls, "_close_sessions", close)
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
 
     class _Server:
@@ -1234,7 +1240,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
     from lumen import chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(lumen_telegram_transport, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", AsyncMock(return_value=None))
     startup_error = RuntimeError("late startup boom")
@@ -1256,7 +1262,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
     monkeypatch.setattr(bot, "_webhook_startup", _fail_startup)
     monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
-    monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
+    monkeypatch.setattr(lumen_transport_calls, "_close_sessions", AsyncMock())
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.asyncio, "wait", _fake_wait)
 
@@ -1313,7 +1319,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     from lumen import chat_state as lumen_chat_state
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(lumen_telegram_transport, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
 
     async def _never():
@@ -1322,7 +1328,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     monkeypatch.setattr(bot, "_webhook_startup", _never)
     monkeypatch.setattr(lumen_chat_state, "_flush_dirty_state", _never)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", AsyncMock())
-    monkeypatch.setattr(bot, "_close_sessions", AsyncMock())
+    monkeypatch.setattr(lumen_transport_calls, "_close_sessions", AsyncMock())
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
 
     class _StoppedServer:
@@ -1333,8 +1339,8 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _StoppedServer())
     emitted = []
-    monkeypatch.setattr(bot, "_flush_state_now", lambda: emitted.append("chats"))
-    monkeypatch.setattr(bot, "save_global_quota", lambda: emitted.append("quota"))
+    monkeypatch.setattr(lumen_chat_state, "_flush_state_now", lambda: emitted.append("chats"))
+    monkeypatch.setattr(lumen_chat_state, "save_global_quota", lambda: emitted.append("quota"))
     orig_bot, orig_client = APP.bot, APP.client
     orig_ready = bot._state_ready
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
@@ -1392,7 +1398,7 @@ def test_probe_url_marks_http_errors_unhealthy_and_sends_headers():
             return _FakeResp()
 
     session = _FakeSession()
-    res = asyncio.run(bot.probe_url(
+    res = asyncio.run(lumen_admin.probe_url(
         session, "http://x", headers={"X-Lumen-Proxy-Secret": "s"},
     ))
     assert res["ok"] is False and res["status"] == 401
@@ -1420,7 +1426,7 @@ def test_probe_url_treats_telegram_401_as_reachable_proxy():
         def get(self, url, **kwargs):
             return _FakeResp()
 
-    res = asyncio.run(bot.probe_url(_FakeSession(), "http://x"))
+    res = asyncio.run(lumen_admin.probe_url(_FakeSession(), "http://x"))
     assert res["ok"] is True and res["status"] == 401
 
 
@@ -1437,7 +1443,7 @@ def test_probe_url_does_not_follow_redirects():
     # Круг 33 (r33D): проба ходила за редиректом и повторяла кастомные заголовки
     # (X-Lumen-Proxy-Secret, Authorization) уже другому хосту из Location.
     session = _RedirectProbeSession()
-    res = asyncio.run(bot.probe_url(session, "http://relay.example/ping"))
+    res = asyncio.run(lumen_admin.probe_url(session, "http://relay.example/ping"))
     assert session.kwargs is not None
     assert session.kwargs.get("allow_redirects") is False, "редирект должен быть закрыт"
     assert res["ok"] is False and "net down" in res["error"]
@@ -1462,9 +1468,9 @@ def test_probe_url_returns_ok_shape_and_redacts_secret_on_error():
         def get(self, url, **kwargs):
             raise RuntimeError("net down, token abc123")
 
-    ok = asyncio.run(bot.probe_url(_FakeSession(), "http://x"))
+    ok = asyncio.run(lumen_admin.probe_url(_FakeSession(), "http://x"))
     assert ok["ok"] is True and ok["status"] == 200 and ok["elapsed_sec"] >= 0
-    err = asyncio.run(bot.probe_url(_BoomSession(), "http://x", redact="abc123"))
+    err = asyncio.run(lumen_admin.probe_url(_BoomSession(), "http://x", redact="abc123"))
     assert err["ok"] is False
     assert "abc123" not in err["error"] and "<TOKEN>" in err["error"]
 
@@ -1480,7 +1486,7 @@ def test_export_state_refuses_after_failed_startup_load(flag):
     try:
         lcs._state_load_failed = flag == "_state_load_failed"
         lcs._quota_load_failed = flag == "_quota_load_failed"
-        result = asyncio.run(bot.export_state(
+        result = asyncio.run(lumen_admin.export_state(
             _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
         assert getattr(result, "status_code", None) == 503
     finally:

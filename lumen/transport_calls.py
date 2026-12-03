@@ -148,7 +148,6 @@ _proxy_failure_nested: contextvars.ContextVar[bool] = contextvars.ContextVar(
 async def _handle_proxy_failure(context: str) -> None:
     """Handles \"proxy returned non-JSON/is unavailable\" (previously duplicated in _tg_call and telegram_api_call). It only updates the breaker and logs; the caller decides whether to abort the attempt."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     if _proxy_failure_nested.get():
         # Nested failure from _notify_owner below: the counter still grows, but a second
         # call does not start the notification branch, or the chain would repeat.
@@ -165,7 +164,7 @@ async def _handle_proxy_failure(context: str) -> None:
     # _tg_call, то есть вызывающий код терял три-стейт None/_TG_UNKNOWN, а trip() не
     # выполнялся и мёртвый адрес продолжал долбить все чаты с полным таймаутом.
     try:
-        lap_not_done = await bot._rotate_telegram_proxy()
+        lap_not_done = await _rotate_telegram_proxy()
     except asyncio.CancelledError:
         _tg_proxy_breaker.trip()
         raise
@@ -477,9 +476,8 @@ async def _tg_proxy_failure_marked(method: Any, reason: str) -> None:
     """_handle_proxy_failure awaits network work: cancellation there must still carry the
     delivery marks, otherwise the caller refunds media that may already be in the chat
     (review 30.11.2026, панель 4)."""
-    import bot
     try:
-        await bot._handle_proxy_failure(reason)
+        await _handle_proxy_failure(reason)
     except asyncio.CancelledError as exc:
         exc._lumen_tg_unknown = True
         exc._lumen_tg_method = method
@@ -633,7 +631,7 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
         # A non-JSON response from the proxy is an isolated node hiccup, not a reason to
         # silence all chats: count it as ONE failure in a series (precedent: a one-off glitch
         # looked like "the bot is not responding").
-        await bot._handle_proxy_failure("вызове (не-JSON ответ прокси)")
+        await _handle_proxy_failure("вызове (не-JSON ответ прокси)")
         return None
     # Круг 11: %s подставляется уже внутри logging.getMessage(), то есть вне except-блока:
     # hostile __str__ ронял весь вызов вместо возврата три-стейта, а в проде просто терял строку.
@@ -645,7 +643,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
     if _tg_proxy_breaker.is_down(bot.time.monotonic()):
         raise RuntimeError(f"Telegram API {method}: proxy is currently marked unavailable (see previous [telegram] warnings), skipping the network call.")
     url = f"{TELEGRAM_API_BASE_URL}/bot{lumen_config.BOT_TOKEN}/{method}"
-    session = await bot._get_telegram_session()
+    session = await _get_telegram_session()
     pruned = bot._json_prune_defaults(payload)
     timeout = aiohttp.ClientTimeout(total=request_timeout or lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
     try:
@@ -664,7 +662,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         if _tg_proxy_garbage(exc):
             # See _handle_proxy_failure: the breaker opens on the configured consecutive-failure
             # count (_TelegramProxyCircuitBreaker), not on the first failure.
-            await bot._handle_proxy_failure(f"вызове {method}")
+            await _handle_proxy_failure(f"вызове {method}")
         # Preserve the chain with from exc: Sentry must see the root cause, not just the wrapper.
         raise RuntimeError(f"Network error in telegram_api_call for {method}: {exc_str}") from exc
     if not isinstance(data, dict) or not data.get("ok"):

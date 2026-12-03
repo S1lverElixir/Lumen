@@ -34,6 +34,7 @@ from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP
+from lumen import telegram_transport as lumen_telegram_transport
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -552,8 +553,8 @@ def _daily_case(monkeypatch, uid, chat_id, message_id):
     lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop(str(uid), None)
     monkeypatch.setattr(
-        bot, "_tg_proxy_breaker",
-        bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=50),
+        lumen_transport_calls, "_tg_proxy_breaker",
+        lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=50),
     )
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = message_id
@@ -754,7 +755,7 @@ def test_inline_draw_unknown_send_keeps_slot_and_previous_anchor(monkeypatch):
     async def unknown_tg_call(method, *args, **kwargs):
         # Bound methods are rebuilt on every attribute access: compare with ==, not is.
         if method == fake.send_photo:
-            return bot._TG_UNKNOWN
+            return lumen_transport_calls._TG_UNKNOWN
         return None
 
     gen = _draw_env(monkeypatch)
@@ -823,7 +824,7 @@ def test_tg_call_timeouts_and_disconnects_trip_the_breaker(monkeypatch):
 
     monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", [])
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", fake_notify)
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=2)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=2)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", breaker)
 
     async def timeout_send(**kwargs):
@@ -881,7 +882,7 @@ def test_quota_day_change_breaks_the_check_throttle(monkeypatch):
     saved_due = lq._quota_rollover_due_mono
     saved_bucket = dict(lq.GLOBAL_QUOTA.get("user_daily", {}))
     monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-11-30")
-    monkeypatch.setattr(bot, "_quota_day_reset_in_sec", lambda: 43200.0)
+    monkeypatch.setattr(lumen_state_storage, "_quota_day_reset_in_sec", lambda: 43200.0)
     lq.GLOBAL_QUOTA["quota_day"] = "2026-11-29"
     lq.GLOBAL_QUOTA.setdefault("user_daily", {})[str(uid)] = {
         "total": 99, "gemini": 9, "tts": 0, "draw": 0, "bonus": 0,
@@ -965,7 +966,7 @@ def test_clean_draw_answer_strips_preamble_but_keeps_the_subject():
 
 def _r6_breaker(monkeypatch, mode: str) -> tuple[object, list]:
     """Свежий автомат + прокси-сеи, которые падают по заказу (review 30.11.2026)."""
-    breaker = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=1)
+    breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=1)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", breaker)
     monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", [])
     notified: list = []
@@ -982,7 +983,7 @@ def _r6_breaker(monkeypatch, mode: str) -> tuple[object, list]:
             raise RuntimeError("owner unreachable")
         notified.append(text)
 
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", rot)
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", rot)
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
     return breaker, notified
 
@@ -1246,7 +1247,7 @@ def test_stats_event_survives_between_two_lazy_day_checks(monkeypatch):
         # Разблокировка троттла происходит сама собой при следующем доступе того же дня.
         lumen_quotas._last_quota_check_monotonic = 0.0
         lumen_quotas._quota_rollover_due_mono = 0.0
-        entry = bot._stats_entry()
+        entry = lumen_chat_state._stats_entry()
         assert entry["fallbacks"] == 1, entry
         assert entry["messages_received"] == 0, entry
     finally:
@@ -1501,7 +1502,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     # Неизвестный исход молчит, иначе возврат дублирует кадр.
     async def unknown_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     state = fresh_state()
@@ -1531,7 +1532,7 @@ def _r8_transport_env(monkeypatch, reasons):
     async def fake_handler(reason):
         reasons.append(reason)
 
-    monkeypatch.setattr(bot, "_handle_proxy_failure", fake_handler)
+    monkeypatch.setattr(lumen_transport_calls, "_handle_proxy_failure", fake_handler)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", _R8Breaker())
     return reasons
 
@@ -1568,7 +1569,7 @@ def test_tg_call_read_timeout_stays_unknown(monkeypatch):
         exc.original = aiohttp.ServerTimeoutError()
         raise exc
 
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is lumen_transport_calls._TG_UNKNOWN
     assert reasons == ["вызове (таймаут сессии aiogram)"]
 
 
@@ -1583,7 +1584,7 @@ def test_tg_call_torn_response_body_is_not_retried(monkeypatch):
         raise aiohttp.ClientPayloadError("Response payload is not completed: <TransferEncodingError: 400>")
 
     # Обрыв тела после отправки: повтор создал бы дубль медиа, а None вернул бы оплаченный слот.
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -1604,7 +1605,7 @@ def test_tg_call_status_inside_network_error_text_does_not_reset_the_breaker(mon
 
     # Статус из repr сетевого слоя считался клиентской ошибкой: счётчик прокси сбрасывался,
     # и узел, портящий тела, никогда не переключался (review 30.11.2026, панель 4).
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert breaker.success == 0
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
@@ -1623,7 +1624,7 @@ def test_tg_call_counts_one_failure_per_disconnect(monkeypatch):
 
     # Ветка разрыва и финальный fallback звали обработчик на один вызов: порог 3 срабатывал
     # на двух сбоях, а /stats удваивал счётчик (review 30.11.2026, панель 4).
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is lumen_transport_calls._TG_UNKNOWN
     assert reasons == ["вызове (разрыв после отправки)"]
 
 
@@ -1631,7 +1632,7 @@ def test_tg_call_cancelled_inside_proxy_failure_keeps_the_unknown_marks(monkeypa
     async def cancelling_handler(reason):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(bot, "_handle_proxy_failure", cancelling_handler)
+    monkeypatch.setattr(lumen_transport_calls, "_handle_proxy_failure", cancelling_handler)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", _R8Breaker())
 
     async def timing_out(**kwargs):
@@ -1845,7 +1846,7 @@ def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatc
         # Ленивый сеттл записывал событие вчерашний день в окно троттла, и следующий сброс
         # обнулял его, тогда как списание уходило в новый день (review 30.11.2026, круг 8).
         assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == "2026-11-30"
-        entry = bot._stats_entry()
+        entry = lumen_chat_state._stats_entry()
         assert entry["fallbacks"] == 1, entry
         assert entry["messages_received"] == 0, entry
         # Дискриминатор (круг 9): в новом дне обязано лежать ровно одно событие, иначе
@@ -1882,14 +1883,14 @@ def test_unsettled_day_still_charges_stats_and_daily_counters(monkeypatch):
         lumen_quotas.GLOBAL_QUOTA["stats"] = {}
         lumen_quotas.GLOBAL_QUOTA["user_daily"] = {}
         lumen_quotas._record_stats_event("fallbacks")
-        bot._record_user_daily(uid, tts=True)
+        lumen_chat_state._record_user_daily(uid, tts=True)
         assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == "2026-11-30"
-        assert bot._stats_entry()["fallbacks"] == 1
+        assert lumen_chat_state._stats_entry()["fallbacks"] == 1
         assert lumen_quotas.GLOBAL_QUOTA["user_daily"][str(uid)]["tts"] == 1
         # Просроченная проверка в том же дне не имеет права ничего стереть.
         lq._quota_rollover_due_mono = now - 1.0
         lumen_quotas._reset_quota_if_new_day()
-        assert bot._stats_entry()["fallbacks"] == 1
+        assert lumen_chat_state._stats_entry()["fallbacks"] == 1
         assert lumen_quotas.GLOBAL_QUOTA["user_daily"][str(uid)]["tts"] == 1
     finally:
         for key, value in snapshot.items():
@@ -2102,7 +2103,7 @@ def test_relay_flattened_torn_response_is_still_an_unknown_outcome(monkeypatch):
         raise flat
 
     # Повтор создал бы дубль медиа, а None вернул бы оплаченный слот (круг 9).
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
     assert breaker.success == 0
@@ -2122,7 +2123,7 @@ def test_relay_flattened_disconnect_timeout_and_connect_keep_their_kinds(monkeyp
     async def raise_disc(**kwargs):
         raise flat_disc
 
-    assert asyncio.run(lumen_transport._tg_call(raise_disc, chat_id=1, retries=1)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(raise_disc, chat_id=1, retries=1)) is lumen_transport_calls._TG_UNKNOWN
     assert reasons[-1] == "вызове (разрыв после отправки)"
 
     async def raise_conn(**kwargs):
@@ -2285,7 +2286,7 @@ def test_relay_flattened_reset_by_peer_stays_an_unknown_outcome(monkeypatch):
         attempts.append(kwargs)
         raise flat
 
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (разрыв после отправки)"]
     assert breaker.success == 0
@@ -2535,7 +2536,7 @@ def test_relay_redirect_is_an_unknown_outcome_and_never_retried(monkeypatch):
         attempts.append(kwargs)
         raise redirect
 
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (помеченный неизвестный исход)"]
     # Контракт между слоями: middleware обязан ставить ту же метку, иначе классификатор слеп.
@@ -2676,17 +2677,17 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
 
     monkeypatch.setattr(bot, "_require_bot_token", lambda: "123:abc")
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(lumen_telegram_transport, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "genai", SimpleNamespace(Client=lambda *a, **k: SimpleNamespace()))
     monkeypatch.setattr(bot.uvicorn, "Config", lambda *a, **k: SimpleNamespace())
 
     closed = AsyncMock()
     drained = AsyncMock()
-    monkeypatch.setattr(bot, "_close_sessions", closed)
+    monkeypatch.setattr(lumen_transport_calls, "_close_sessions", closed)
     monkeypatch.setattr(bot, "_drain_inflight_tasks", drained)
     flushed_now = []
-    monkeypatch.setattr(bot, "_flush_state_now", lambda: flushed_now.append("chats"))
-    monkeypatch.setattr(bot, "save_global_quota", lambda: flushed_now.append("quota"))
+    monkeypatch.setattr(lumen_chat_state, "_flush_state_now", lambda: flushed_now.append("chats"))
+    monkeypatch.setattr(lumen_chat_state, "save_global_quota", lambda: flushed_now.append("quota"))
     # Финальный сброс вызывается только при наличии грязных чатов (висячая бронь состояния).
     orig_dirty = set(lumen_chat_state._dirty_chat_ids)
     lumen_chat_state._dirty_chat_ids.clear()
@@ -2757,7 +2758,7 @@ def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, mon
     async def record_reply(msg, text):
         replies.append(text)
 
-    monkeypatch.setattr(bot, '_run_route', AsyncMock(side_effect=exc))
+    monkeypatch.setattr(lumen_routes, '_run_route', AsyncMock(side_effect=exc))
     monkeypatch.setattr(lumen_rich, '_safe_reply', record_reply)
     try:
         asyncio.run(lumen_message_core._handle_message_core(message))
@@ -2775,7 +2776,7 @@ def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup
     message.text = 'привет'
     state = {'stopped_by_user': True}
     monkeypatch.setattr(lumen_chat_state, 'get_state', lambda chat_id: state)
-    monkeypatch.setattr(bot, '_run_route', AsyncMock(side_effect=ValueError('route exploded')))
+    monkeypatch.setattr(lumen_routes, '_run_route', AsyncMock(side_effect=ValueError('route exploded')))
     monkeypatch.setattr(lumen_rich, '_safe_reply', AsyncMock())
     try:
         asyncio.run(lumen_message_core._handle_message_core(message))
@@ -2955,7 +2956,7 @@ def test_tg_call_relay_nested_decode_error_is_unknown(monkeypatch):
         exc.original = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
         raise exc
 
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -2970,7 +2971,7 @@ def test_tg_call_relay_nested_incomplete_read_is_unknown(monkeypatch):
         exc.original = asyncio.IncompleteReadError(b"", 10)
         raise exc
 
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -2985,7 +2986,7 @@ def test_tg_call_wrapper_text_still_wins_over_nested_incomplete_read(monkeypatch
 
     # Проверка вложенного типа идёт ДО подмены wrapper'а: прежняя форма не должна деградировать
     # в definite None (круг 14, критик E1).
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
 
@@ -3004,7 +3005,7 @@ def test_tg_call_localized_network_error_is_counted_as_unknown(monkeypatch):
         exc.original = aiohttp.ClientOSError(10054, "Удаленный хост принудительно разорвал связь")
         raise exc
 
-    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is bot._TG_UNKNOWN
+    assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (сетевой сбой без текстовых признаков)"]
 
@@ -3411,7 +3412,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
     import lumen.telegram_transport as tr
 
     st = {"posts": 0}
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
@@ -3421,7 +3422,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
         return False
 
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", no_rotate)
 
     async def scenario():
         async def handle(reader, writer):
@@ -3519,8 +3520,8 @@ def test_tg_call_survives_str_raising_base_exception(monkeypatch):
     async def fake_handler(reason):
         reasons.append(reason)
 
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_handle_proxy_failure", fake_handler)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(lumen_transport_calls, "_handle_proxy_failure", fake_handler)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     class BadStr(Exception):
@@ -3547,8 +3548,8 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
     async def fake_handler(reason):
         return None
 
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
-    monkeypatch.setattr(bot, "_handle_proxy_failure", fake_handler)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    monkeypatch.setattr(lumen_transport_calls, "_handle_proxy_failure", fake_handler)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     import aiohttp
@@ -3574,7 +3575,7 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
     # счётчик релея: слот возвращался, а принятое узлом медиа могло уйти повторно (R4-03).
     import aiohttp
 
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
@@ -3584,7 +3585,7 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
         return False
 
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", no_rotate)
 
     seen = []
 
@@ -3616,7 +3617,7 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
 
     monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
 
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
@@ -3626,7 +3627,7 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
         return False
 
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", no_rotate)
 
     async def one(body):
         async def method(**kwargs):
@@ -3698,7 +3699,7 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
 
     fake = "123456789:AA" + "Zq" * 15
     monkeypatch.setattr(lumen_config, "BOT_TOKEN", fake)
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
 
     async def notify(*a, **k):
@@ -3708,7 +3709,7 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
         return False
 
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", notify)
-    monkeypatch.setattr(bot, "_rotate_telegram_proxy", no_rotate)
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", no_rotate)
 
     fragment = fake[3:33]
     body = f"nginx 502 for {fragment}/setWebhook, chat title «Рабочий чат», text «привет»"
@@ -3778,7 +3779,7 @@ def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
 
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", _time.monotonic() - 1e6)
     monkeypatch.setattr(lq, "_quota_rollover_due_mono", _time.monotonic() - 1e6)
-    monkeypatch.setattr(bot, "_quota_day_reset_in_sec", lambda: (_ for _ in ()).throw(RuntimeError("bad zone")))
+    monkeypatch.setattr(lumen_state_storage, "_quota_day_reset_in_sec", lambda: (_ for _ in ()).throw(RuntimeError("bad zone")))
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     before = _time.monotonic()
     lq._reset_quota_if_new_day()
@@ -3863,7 +3864,7 @@ def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
     # definite None: слот возвращался, принятое узлом медиа уходило повторно, узел не ротировался.
     from aiogram.exceptions import TelegramServerError
 
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
     for _ in range(4):
         br.note_failure()
@@ -3885,7 +3886,7 @@ def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
     # на ней полагается (tests/test_bot_streaming.py). Гард по типу обязан оставить этот путь.
     from aiogram.exceptions import TelegramBadRequest
 
-    br = bot._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
+    br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", br)
     for _ in range(4):
         br.note_failure()
@@ -4023,7 +4024,7 @@ def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
 
     uid, chat_id = 777531, 999931
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12401)
-    monkeypatch.setattr(bot, "_image_budget_exhausted", lambda: False)
+    monkeypatch.setattr(lumen_chat_state, "_image_budget_exhausted", lambda: False)
     monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 5)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 30)
     try:
@@ -4060,7 +4061,7 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
         return f"<{key}>"
 
     monkeypatch.setattr(lumen_chat_state, "_t", fake_t)
-    monkeypatch.setattr(bot, "_model_error_text", lambda kind, lang: "<fallback>")
+    monkeypatch.setattr(lumen_errors, "_model_error_text", lambda kind, lang: "<fallback>")
     try:
         bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
         bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": float("inf"), "draw": 0, "bonus": 0}

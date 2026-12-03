@@ -10,7 +10,15 @@ from __future__ import annotations
 import sys as _sys
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
-from lumen.app_context import APP
+from lumen import commands as lumen_commands
+from lumen import tiktok as lumen_tiktok
+from lumen import admin as lumen_admin
+from lumen import media as lumen_media
+from lumen import message_parse as lumen_message_parse
+from lumen import router_config as lumen_router_config
+from lumen import app_context as lumen_app_context
+from lumen import lang as lumen_lang
+from lumen import telegram_transport as lumen_telegram_transport
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
@@ -33,7 +41,6 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-import urllib.request as _urllib_request
 
 import sentry_sdk
 import uvicorn
@@ -46,8 +53,8 @@ try:
 except ImportError:
     GoogleGenAIIntegration = None
 from aiogram import Bot, Dispatcher, F
+from aiogram.enums import ChatType
 from aiogram.client.telegram import TelegramAPIServer
-from aiogram.enums import ChatType, ParseMode
 from aiogram.filters import Command
 from aiogram.types import (
     BotCommand,
@@ -60,15 +67,13 @@ from google.genai import types  # tests need it as bot.types (Content/Part assem
 # that the bot sends itself (/start, hints, errors, statuses). AI answers
 # do not touch it — the model answers in the interlocutor's language.
 from lumen.lang import (
-    DEFAULT_LANG,
-    SUPPORTED_LANGS,
     t as _lang_t,
 )
 
 # setMyCommands accepts only two-letter ISO 639-1 codes (production incident:
 # "fil" broke registration with 400 Bad Request). Filipino has no such code
 # (fil — ISO 639-2); these users see commands in English by default.
-COMMAND_LOCALES = [c for c in SUPPORTED_LANGS if c != DEFAULT_LANG and c != "fil"]
+COMMAND_LOCALES = [c for c in lumen_lang.SUPPORTED_LANGS if c != lumen_lang.DEFAULT_LANG and c != "fil"]
 
 # logging
 
@@ -255,7 +260,7 @@ def group_wake_request(text: str) -> tuple[bool, str]:
     """(whether it was addressed by a word, text without a name). Switch — GROUP_WAKE_ENABLED."""
     if not GROUP_WAKE_ENABLED or not text:
         return False, text
-    return strip_group_wake_word(text, GROUP_WAKE_WORDS)
+    return lumen_message_parse.strip_group_wake_word(text, GROUP_WAKE_WORDS)
 
 
 
@@ -972,109 +977,13 @@ _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCU
 TIKTOK_SLIDESHOW_MAX_BYTES = lumen_limits._env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 1024 * 1024, cast=int, min_value=1024 * 1024)
 
 # State/quotas/locks live in lumen_chat_state.py (P2): here only the re-export
-# of names (the same objects — tests mutate bot.chat_state/bot.GLOBAL_QUOTA as before).
+# of names (the same objects — tests mutate lumen_chat_state.chat_state/lumen_chat_state.GLOBAL_QUOTA as before).
 from lumen import chat_state as lumen_chat_state
 from lumen import state_storage as lumen_state_storage
-from lumen.chat_state import (
-    chat_state,
-    MAX_TOTAL_MEMORY_MESSAGES,
-    HISTORY_SUMMARIZE_KEEP,
-    _STATE_DIR,
-    _CHATS_DIR,
-    _storage_config,
-    _upstash_set,
-    _upstash_get,
-    _upstash_delete,
-    _storage_write_text,
-    _storage_read_text,
-    _storage_delete_text,
-    _chat_storage_path,
-    _save_chat_to_storage,
-    _delete_chat_storage,
-    _save_chat_payload,
-    GLOBAL_QUOTA,
-    _QUOTA_CHECK_THROTTLE_SEC,
-    _maybe_alert_gemini_exhausted,
-    _mark_rate_limited,
-    load_global_quota,
-    save_global_quota,
-    _restore_single_chat,
-    _save_chat_index,
-    _save_chat_index_payload,
-    _save_quota_payload,
-    _dirty_chat_ids,
-    _pending_chat_deletions,
-    _save_chat_to_storage_limited,
-    _delete_chat_storage_limited,
-    mark_state_dirty,
-    _mark_new_chat_id,
-    mark_quota_dirty,
-    _flush_dirty_state_once,
-    _flush_dirty_state,
-    _flush_state_now,
-    load_state_from_disk,
-    get_state,
-    _chat_lang,
-    _t,
-    _t_no_create,
-    _peek_chat_lang,
-    _prune_old_chats,
-    get_chat_lock,
-    acquire_chat_lock,
-    _evict_orphan_chat_locks,
-    _is_owner,
-    _notify_owner,
-    BANNED_KEY,
-    _is_banned,
-    _ban_user,
-    _unban_user,
-    _banned_list,
-    _is_privileged_in_chat,
-    _quota_entry,
-    _mark_quota_exhausted,
-    _record_quota_usage,
-    _stats_entry,
-    _record_stats_event,
-    _image_usage_total,
-    _image_budget_exhausted,
-    _reserve_image_neurons,
-    _release_image_neurons,
-    _image_neurons_total,
-    recover_global_quota,
-    _image_provider_block_reason,
-    _image_provider_ready,
-    _note_image_success,
-    _note_image_rate_limited,
-    _note_image_budget_exhausted,
-    _last_storage_write_ts,
-    USER_DAILY_KEY,
-    _user_daily_entry,
-    _user_daily_peek,
-    _user_daily_admission_blocked,
-    _user_daily_limit,
-    _user_daily_total_exhausted,
-    _user_daily_gemini_exhausted,
-    _user_daily_tts_exhausted,
-    _record_user_daily,
-    _reserve_user_daily,
-    _refund_user_daily,
-    _user_key_for_message,
-    _user_daily_reset_in,
-    _trim_history,
-    _note_sender,
-    _resolve_nick,
-)
 
 # The simple rate-limit tracker and the clarification-button queue live in
 # lumen_limits.py (P2): read scalars from their owning module rather than copying them—
 # copy in bot.X would silently diverge from test patches (audit A5-8).
-from lumen.limits import (
-    user_rate_limits,
-    _cleanup_rate_limit_dict,
-    _check_and_register_rate_limit,
-    _pending_picks,
-    _enforce_pending_picks_cap,
-)
 
 # Initialize clients inside the event-processing loop (fixes RuntimeError).
 dp = Dispatcher()
@@ -1083,57 +992,24 @@ dp = Dispatcher()
 async def _inject_app_context(handler, event, data):
     """B3: handlers may declare workflow_data["app_ctx"] instead of importing bot."""
     wf = data.setdefault("workflow_data", {})
-    wf["app_ctx"] = APP
+    wf["app_ctx"] = lumen_app_context.APP
     return await handler(event, data)
 
 
 
 
 
-# B2.2b: Upstash names live in lumen/config.py; hub copies stay readable until B4.
-from lumen.config import (
-    UPSTASH_REDIS_REST_URL,
-    UPSTASH_REDIS_REST_TOKEN,
-    USE_UPSTASH,
-)
-# B2.2a: LUMEN_PROXY_SECRET lives in lumen/config.py; hub copy kept readable until B4.
 LUMEN_PROXY_SECRET = lumen_config.LUMEN_PROXY_SECRET
 
 # Transport chain lives in lumen_transport_calls.py (B2.2a); here only re-exports.
 from lumen import transport_calls as lumen_transport_calls
 from lumen import message_core as lumen_message_core
-from lumen.transport_calls import (
-    _normalize_telegram_base_url,
-    TELEGRAM_API_BASE_URL,
-    _TELEGRAM_PROXY_FALLBACKS,
-    _TELEGRAM_PROXY_CANDIDATES,
-    _telegram_proxy_idx,
-    _proxy_rotation_lock,
-    _SMALL_BODY_PROXY_HOSTS,
-    _proxy_host,
-    _pick_media_candidate,
-    _probe_telegram_base,
-    _choose_telegram_media_base,
-    _media_base_url,
-    _media_probe_failures,
-    _media_relay_outage_reported,
-    _telegram_media_relay_watchdog,
-    TELEGRAM_PROXY_COOLDOWN_SEC,
-    TELEGRAM_PROXY_TRIP_THRESHOLD,
-    _tg_proxy_breaker,
-)
 # Transport belongs in lumen_transport_calls.py.
-from lumen.telegram_transport import (
-    PROXY_AUTH_HEADER,
-    _TelegramProxyCircuitBreaker,
-    IPv4AiohttpSession,
-)
 
 
 # Markdown-to-HTML conversion, JSON utilities
 
 # Conversion of markdown/LaTeX/tables to Telegram HTML — pure functions in lumen_formatting.py.
-from lumen.formatting import _split_text_chunks
 
 _PRUNE_SENTINEL = object()
 
@@ -1152,71 +1028,16 @@ def _json_prune_defaults(val: Any) -> Any:
     return val
 
 # Transport calls live in lumen_transport_calls.py (P2).
-from lumen.transport_calls import (
-    _get_telegram_session,
-    _rotate_telegram_proxy,
-    _get_http_session,
-    _close_sessions,
-    _handle_proxy_failure,
-    _tg_call,
-    _TG_UNKNOWN,
-    _tg_outcome_unknown,
-    _tg_cancelled_unknown,
-    telegram_api_call,
-)
 
 # Sending (rich/guests/ch-text) lives in lumen_rich.py, media downloading in
 # lumen_media_flow.py (P2): here it is only a re-export of names.
-from lumen.rich import (
-    is_guest_message,
-    _answer_guest_text,
-    _is_real_telegram_message,
-    _answer_sender,
-    _try_send_rich,
-    _try_edit_rich,
-    _send_text,
-    _safe_reply,
-    _delete_message_quietly,
-    _edit_message_quietly,
-)
-from lumen.media_flow import (
-    _MediaTooLargeError,
-    _download_telegram_file_bytes,
-    _save_media_to_history,
-    _download_message_attachment,
-    _fetch_media,
-    _resolve_edit_references,
-    _fresh_generation_ref,
-)
 
 # error parsing
 
 # model list
 #
 # Model configuration and routing live in lumen_router_config.py (imported where the former GEMINI_MODELS was; only names actually used).
-from lumen.router_config import (
-    DEFAULT_GEMINI_MODEL,
-    _check_unconfirmed_model_quotas,
-    _MUNITO_ORDER,
-    GEMINI_TTS_MODELS,
-    _record_model_outcome,
-    _is_quarantined,
-    _quarantine_status,
-)
 # The error layer lives in lumen_errors.py (P2): only name re-exports are here.
-from lumen.errors import (
-    _error_text,
-    _error_status,
-    _classify_model_error,
-    _model_error_text,
-    _or_error_msg,
-    UserFacingInputError,
-    GeminiAllModelsExhaustedError,
-    _next_fallback_model,
-    _gemini_error_msg,
-    get_system_prompt,
-    _MODEL_ERROR_FALLBACK_MSG,
-)
 
 # The shape of chat_state[chat_id] is the ChatState TypedDict in lumen_chat_state.py.
 
@@ -1254,18 +1075,6 @@ def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
 # /diag, /export_state) lives in lumen_admin.py (P2): here only the names are re-exported,
 # so that `bot.X` in tests and main() do not change. Secrets are printed here below —
 # tests patch bot.WEBHOOK_SECRET/bot.ADMIN_PANEL_KEY directly.
-from lumen.admin import (
-    app,
-    _check_bearer_token,
-    _check_admin_key,
-    _redact_secret,
-    _check_bot_token_auth,
-    healthcheck,
-    webhook_handler,
-    probe_url,
-    export_state,
-    devtrace,
-)
 
 
 # guest_message is a valid Update field from the Bot API (guest mode: changelog and
@@ -1279,286 +1088,15 @@ ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "guest_message
 
 log.info(
     '[setup] Persistent storage: %s',
-    "Upstash Redis" if lumen_config.USE_UPSTASH else f"локальный файл в {_STATE_DIR} (см. README про эфемерность на HF Spaces)"
+    "Upstash Redis" if lumen_config.USE_UPSTASH else f"локальный файл в {lumen_chat_state._STATE_DIR} (см. README про эфемерность на HF Spaces)"
 )
 
 # Storage is in lumen_state_storage.py + lumen_chat_state.py.
-from lumen.state_storage import (
-    CHAT_STATE_SCHEMA_VERSION,
-    _serialize_chat_state,
-    _current_quota_day,
-    _quota_day_reset_in_sec,
-)
 
 
 # `_urllib_request` is no longer used in bot.py — the Upstash client moved to
 # lumen_state_storage.py. Kept for tests that patch `bot._urllib_request.urlopen`
 # (Like CHAT_STATE_SCHEMA_VERSION; see the explanation of __all__ in the first block at the top of the file.)
-__all__ = [
-    "_urllib_request",
-    "CHAT_STATE_SCHEMA_VERSION",
-    "user_rate_limits",
-    # Names from lumen_admin.py (app, gates, endpoints) are not read directly by bot.py
-    # (main() takes only app) — existing tests need them as `bot.X`.
-    "app",
-    "_check_bearer_token",
-    "_check_admin_key",
-    "_redact_secret",
-    "_check_bot_token_auth",
-    "healthcheck",
-    "webhook_handler",
-    "probe_url",
-    "export_state",
-    "devtrace",
-    # Names from lumen_streaming.py are not read by bot.py itself — they are needed as `bot.X`
-    # existing tests and `_run_route` below.
-    "_tick_waiting_dots",
-    "_pieces_with_waiting_feedback",
-    "_munito_stream_pieces",
-    "_run_streaming_reply",
-    "_try_gemini_streaming",
-    "_try_munito_streaming",
-    # Test substitution point (see monkeypatch in tests/); bot.py itself
-    # no longer reads directly after streaming was moved out.
-    "_model_first_chunk_limit",
-    # Test fallback constants (read as bot._IDENTITY_LEAK_FALLBACK).
-    "_IDENTITY_LEAK_FALLBACK",
-    # Names from lumen_tiktok_flow.py are not read by bot.py itself; they are needed as
-    # `bot.X` for existing tests and `_handle_message_core` below.
-    "_send_tiktok_music",
-    "handle_tiktok_sound",
-    "_fetch_tikwm_media_data_with_proxy_fallback",
-    "_try_send_tiktok_slideshow",
-    "handle_tiktok",
-    # The mechanics of lumen_tiktok.py as `bot.X` for existing tests.
-    "_original_sound_label",
-    "_chunk_tiktok_media_items",
-    "_looks_like_video_bytes",
-    "_slideshow_slide_urls",
-    "_tiktok_video_candidates",
-    "TikTokUserFacingError",
-    "_tiktok_music_page_id",
-    "_write_mp3_tags",
-    "_download_url_bin",
-    "_probe_audio_duration",
-    "_probe_video_dimensions",
-    "_generate_video_thumbnail",
-    "_probe_and_thumbnail_from_bytes",
-    "_resolve_tiktok_short",
-    "_fetch_tikwm_media_data",
-    # bot.py does not read names from lumen_routes.py itself — they are needed as `bot.X`
-    # existing tests and `_handle_message_core` below.
-    "MunitoAPIError",
-    "_munito_request",
-    "_attempt_timeout",
-    "_or_extract_text",
-    "_is_gemini_daily_quota",
-    "ask_munito_text",
-    "ask_munito_multimodal",
-    "selftest_llm_head",
-    "_transcribe_audio",
-    "_gemini_history_contents",
-    "_build_gemini_call_config",
-    "_extract_gemini_answer_text",
-    "ask_gemini",
-    "_build_gemini_turn_contents",
-    "_build_openai_turn_messages",
-    "_route_error_reply_text",
-    "RouteBudgetExceededError",
-    "_run_route",
-    # Model orders and history cleanup are read by tests as bot.X.
-    "_MUNITO_ORDER",
-    "_history_user_text",
-    "_clean_history_entry",
-    # Namespace for genai types in tests (bot.types.Content/...).
-    "types",
-    # bot.py does not read the names from lumen_chat_state.py itself; they are
-    # needed as
-    # `bot.X` for existing tests.
-    "MAX_TOTAL_MEMORY_MESSAGES",
-    "HISTORY_SUMMARIZE_KEEP",
-    "_CHATS_DIR",
-    "_storage_config",
-    "_upstash_set",
-    "_upstash_get",
-    "_upstash_delete",
-    "_storage_write_text",
-    "_storage_read_text",
-    "_storage_delete_text",
-    "_chat_storage_path",
-    "_save_chat_to_storage",
-    "_delete_chat_storage",
-    "_save_chat_payload",
-    "_QUOTA_CHECK_THROTTLE_SEC",
-    "load_global_quota",
-    "_restore_single_chat",
-    "_save_chat_index",
-    "_save_chat_index_payload",
-    "_save_quota_payload",
-    "_dirty_chat_ids",
-    "_pending_chat_deletions",
-    "_save_chat_to_storage_limited",
-    "_delete_chat_storage_limited",
-    "_mark_new_chat_id",
-    "mark_quota_dirty",
-    "_flush_dirty_state_once",
-    "_flush_dirty_state",
-    "_prune_old_chats",
-    "_quota_entry",
-    "_stats_entry",
-    "_record_stats_event",
-    "_last_storage_write_ts",
-    # bot.py obtains chat locks through acquire_chat_lock; both names below are
-    # only for `bot.X` in tests.
-    "get_chat_lock",
-    "acquire_chat_lock",
-    # Direct lumen_state_storage names for tests.
-    "_serialize_chat_state",
-    "_current_quota_day",
-    "_quota_day_reset_in_sec",
-    "USER_DAILY_KEY",
-    "_user_daily_entry",
-    "_user_daily_peek",
-    "_user_daily_admission_blocked",
-    "_user_daily_limit",
-    "_user_daily_total_exhausted",
-    "_user_daily_gemini_exhausted",
-    "_user_daily_tts_exhausted",
-    "_record_user_daily",
-    "_reserve_user_daily",
-    "_refund_user_daily",
-    "_user_key_for_message",
-    "_user_daily_reset_in",
-    # Unknown-outcome transport contract — for `bot.X` in tests (R4-03).
-    "_TG_UNKNOWN",
-    "_tg_outcome_unknown",
-    "_tg_cancelled_unknown",
-    # Names of the other extracted modules are only for `bot.X` in tests.
-    "GEMINI_TTS_MODELS",
-    "_cloudflare_text_to_image",
-    "_cloudflare_edit_to_image",
-    "_pollinations_text_to_image",
-    "detect_image_size",
-    "image_dimensions",
-    "size_for_reference",
-    "image_provider_names",
-    "image_filename",
-    "_gemini_tts_bytes",
-    "chat_state",
-    "GLOBAL_QUOTA",
-    "_is_owner",
-    "_is_privileged_in_chat",
-    "BANNED_KEY",
-    "_is_banned",
-    "_ban_user",
-    "_unban_user",
-    "_banned_list",
-    "_mark_quota_exhausted",
-    "_mark_rate_limited",
-    "_record_quota_usage",
-    "_image_usage_total",
-    "_image_budget_exhausted",
-    "_reserve_image_neurons",
-    "_release_image_neurons",
-    "_image_neurons_total",
-    "recover_global_quota",
-    "_image_provider_block_reason",
-    "_image_provider_ready",
-    "_note_image_success",
-    "_note_image_rate_limited",
-    "_note_image_budget_exhausted",
-    "_trim_history",
-    "_note_sender",
-    "_resolve_nick",
-    "_pending_picks",
-    "_enforce_pending_picks_cap",
-    # The bot code does not read names from lumen_errors.py itself — tests only use `bot.X`.
-    "_error_text",
-    "_error_status",
-    "_classify_model_error",
-    "_model_error_text",
-    "_or_error_msg",
-    "UserFacingInputError",
-    "GeminiAllModelsExhaustedError",
-    "_next_fallback_model",
-    "_gemini_error_msg",
-    "get_system_prompt",
-    "_MODEL_ERROR_FALLBACK_MSG",
-    # Names of the other extracted modules are only for `bot.X` in tests.
-    "ParseMode",
-    "_split_text_chunks",
-    "is_guest_message",
-    "_answer_guest_text",
-    "_is_real_telegram_message",
-    "_answer_sender",
-    "_try_send_rich",
-    "_try_edit_rich",
-    "_send_text",
-    "_safe_reply",
-    "_delete_message_quietly",
-    "_edit_message_quietly",
-    "_download_telegram_file_bytes",
-    "_MediaTooLargeError",
-    "_save_media_to_history",
-    "_download_message_attachment",
-    "_resolve_edit_references",
-    "_fresh_generation_ref",
-    "_fetch_media",
-    "_sanitize_mime_type",
-    "_mime_suffix",
-    "_msg_media_source",
-    "_ensure_prompt_text",
-    "DRAW_TRIGGER_PREFIXES",
-    "TTS_TRIGGER_PREFIXES",
-    "_NO_MEDIA_NOTE",
-    "_match_trigger_prefix",
-    "_media_reference_category",
-    "_find_recent_media_by_category",
-    "_strip_reply_marker",
-    "extract_url",
-    "is_tiktok",
-    "is_youtube",
-    "match_pick_request",
-    "clean_mention",
-    "inline_draw",
-    "_translate_draw_prompt",
-    "resolve_draw_request",
-    "revert_draw_version",
-    "handle_draw_more_callback",
-    "inline_draw_variants",
-    "inline_tts",
-    "_send_pick_question",
-    "DEFAULT_GEMINI_MODEL",
-    "_record_model_outcome",
-    "_is_quarantined",
-    "_quarantine_status",
-    "_maybe_alert_gemini_exhausted",
-    "mark_state_dirty",
-    "get_state",
-    "_chat_lang",
-    "_t",
-    "_t_no_create",
-    "_peek_chat_lang",
-    "_check_and_register_rate_limit",
-    "_record_passive_group_context",
-    "_should_only_record_passively",
-    "_reply_target_block",
-    "_tagged_prompt",
-    "_prompt_with_reference",
-    "_rate_limit_key_for_message",
-    "_reject_rate_limited_message",
-    "_resolve_incoming_media",
-    "_process_raw_update",
-    # Transport call names and _notify_owner are only for `bot.X` in tests.
-    "_get_telegram_session",
-    "_rotate_telegram_proxy",
-    "_get_http_session",
-    "_close_sessions",
-    "_handle_proxy_failure",
-    "_tg_call",
-    "telegram_api_call",
-    "_notify_owner",
-]
 
 # Throttling for notifying the owner that the Gemini quota is fully exhausted (see
 # _handle_message_core) — without it, the same alert would be sent for EVERY
@@ -1570,33 +1108,10 @@ GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 # image generation (Cloudflare Workers AI + Pollinations reserve)
 #
 # Image generation belongs in lumen_images.py (pure functions; the caller passes the session).
-from lumen.images import (
-    ImageBudgetExhaustedError,
-    ImageModerationError,
-    ImageProviderError,
-    ImageRateLimitedError,
-    _cloudflare_edit_to_image,
-    _cloudflare_text_to_image,
-    _pollinations_text_to_image,
-    detect_image_size,
-    image_dimensions,
-    image_filename,
-    image_provider_names,
-    size_for_reference,
-)
 
-# Provider and error names are needed only by tests as `bot.X` (see the explanation
-# see __all__ in the first block at the start of the file).
-__all__ += ["ImageProviderError", "ImageRateLimitedError", "ImageBudgetExhaustedError", "ImageModerationError"]
 
 # Pure media utilities belong in lumen_media.py; the network part remains here
 # (it needs a session, BOT_TOKEN, and bot.get_file).
-from lumen.media import (
-    _sanitize_mime_type,
-    _mime_suffix,
-    _msg_media_source,
-    _ensure_prompt_text,
-)
 # (import lumen_lang is at the top of the file, next to system_prompt: _MODEL_ERROR_MESSAGES
 # already uses it at module level above in the file),
 # media loading
@@ -1610,142 +1125,29 @@ from lumen.media import (
 # ─────────────────── protection against provider/model leaks and prompt injection ───────────────────
 # Leak/injection detectors are pure functions in lumen_security.py (import only what
 #     is used).
-from lumen.security import (
-    _IDENTITY_LEAK_FALLBACK,
-)
 # (_INJECTION_PROBE_REPLY is no longer imported here: the response to provocations
 # is now taken from lumen_lang.py according to the chat language — see the injection_probe_reply key)
 
 
 # LLM routing lives in lumen_routes.py (P2): this is only a re-export
 # names, so `bot.X` in tests and `_handle_message_core` do not change.
-from lumen.routes import (
-    MunitoAPIError,
-    _munito_request,
-    _or_extract_text,
-    _attempt_timeout,
-    _is_gemini_daily_quota,
-    ask_munito_text,
-    ask_munito_multimodal,
-    selftest_llm_head,
-    _transcribe_audio,
-    _gemini_history_contents,
-    _build_gemini_call_config,
-    _extract_gemini_answer_text,
-    ask_gemini,
-    _build_gemini_turn_contents,
-    _build_openai_turn_messages,
-    _route_error_reply_text,
-    RouteBudgetExceededError,
-    _run_route,
-)
 
 # downloading TikTok
 #
 # Downloader mechanics — in lumen_tiktok.py, orchestration — in lumen_tiktok_flow.py.
 # The names below are needed as `bot.X` by existing tests, so they are here too.
-from lumen.tiktok import (
-    _original_sound_label,
-    _chunk_tiktok_media_items,
-    _looks_like_video_bytes,
-    _slideshow_slide_urls,
-    _tiktok_video_candidates,
-    TikTokUserFacingError,
-    _tiktok_music_page_id,
-    _write_mp3_tags,
-    _download_url_bin,
-    TIKTOK_DOWNLOAD_MAX_BYTES,
-    _probe_audio_duration,
-    _probe_video_dimensions,
-    _generate_video_thumbnail,
-    _probe_and_thumbnail_from_bytes,
-    _resolve_tiktok_short,
-    _fetch_tikwm_media_data,
-    _looks_like_resolved_tiktok_url,
-)
 
-# B2.2a re-export registry for the moved proxy chain.
-__all__ += [
-    "_normalize_telegram_base_url",
-    "TELEGRAM_API_BASE_URL",
-    "_TELEGRAM_PROXY_FALLBACKS",
-    "_TELEGRAM_PROXY_CANDIDATES",
-    "_telegram_proxy_idx",
-    "_proxy_rotation_lock",
-    "_SMALL_BODY_PROXY_HOSTS",
-    "_proxy_host",
-    "_pick_media_candidate",
-    "_probe_telegram_base",
-    "_choose_telegram_media_base",
-    "_media_base_url",
-    "_media_probe_failures",
-    "_media_relay_outage_reported",
-    "_telegram_media_relay_watchdog",
-    "TELEGRAM_PROXY_COOLDOWN_SEC",
-    "TELEGRAM_PROXY_TRIP_THRESHOLD",
-    "_tg_proxy_breaker",
-    "UPSTASH_REDIS_REST_URL",
-    "UPSTASH_REDIS_REST_TOKEN",
-    "USE_UPSTASH",
-    "LUMEN_PROXY_SECRET",
-    "PROXY_AUTH_HEADER",
-    "_TelegramProxyCircuitBreaker",
-    "_MSG_DEADLINE",
-    "_ANSWER_COUNTED",
-    "_STREAM_STOPS",
-    "_begin_stream_stop_scope",
-    "_end_stream_stop_scope",
-    "_stream_stop_token",
-    "_stream_stop_requested",
-    "_consume_stream_stop",
-    "_request_stream_stop",
-    "_msg_remaining_sec",
-    "_deadline_within_message",
-]
-# B2.4: message-core handlers live in lumen_message_core.py; hub names remain readable for tests.
-__all__ += ["_run_under_chat_lock", "_handle_message_core"]
-# B2.2a: the proxy chain moved to lumen_transport_calls.py; hub names remain readable for tests.
-# Needed only by regression tests as `bot._looks_like_resolved_tiktok_url`
-# (see the explanation of __all__ by the first block at the start of the file).
-__all__ += ["_looks_like_resolved_tiktok_url"]
 
 # TikTok orchestration lives in lumen_tiktok_flow.py (P2); here there is only a re-export
 # names, so that `bot.X` in tests and `_handle_message_core` do not change.
-from lumen.tiktok_flow import (
-    _send_tiktok_music,
-    handle_tiktok_sound,
-    _fetch_tikwm_media_data_with_proxy_fallback,
-    _try_send_tiktok_slideshow,
-    handle_tiktok,
-)
 
 
-# B2.3: stream-stop flags and deadline live in lumen_streaming.py (hub until B4).
 from lumen import streaming as lumen_streaming
-from lumen.streaming import (
-    _MSG_DEADLINE,
-    _ANSWER_COUNTED,
-    _STREAM_STOPS,
-    _begin_stream_stop_scope,
-    _end_stream_stop_scope,
-    _stream_stop_token,
-    _stream_stop_requested,
-    _consume_stream_stop,
-    _request_stream_stop,
-    _msg_remaining_sec,
-    _deadline_within_message,
-)
 
 # Text delivery speed is a backend property, not a model property, so measure it directly
 # on every stream + EMA (see lumen_typing_pace.py). A new model is calibrated
 # learns them from the first answers; nothing needs manual updating.
 
-# Self-calibrating model latency estimate — see the lumen_model_speed.py docstring.
-# Only the test replacement name placeholder remains here; the measurement itself moved to
-# lumen_routes.py/lumen_streaming.py together with the calling code.
-from lumen.model_speed import (
-    first_chunk_limit_sec as _model_first_chunk_limit,
-)
 
 # Seam for replacing completion sleep: tests/conftest.py patches it, or the suite slows down.
 _typing_sleep = asyncio.sleep
@@ -1754,41 +1156,10 @@ _typing_sleep = asyncio.sleep
 _dots_sleep = asyncio.sleep
 
 
-# Streaming lives in lumen_streaming.py (P2): here, only name re-exports,
-# so `bot.X` in tests and `_run_route` do not change.
-from lumen.streaming import (
-    _tick_waiting_dots,
-    _pieces_with_waiting_feedback,
-    _munito_stream_pieces,
-    _run_streaming_reply,
-    _try_gemini_streaming,
-    _try_munito_streaming,
-)
 
-# Pure parsing functions — in lumen_message_parse.py. clean_mention remains
-# here: it needs BOT_USERNAME from this module.
-from lumen.message_parse import (
-    DRAW_TRIGGER_PREFIXES,
-    strip_group_wake_word,
-    TTS_TRIGGER_PREFIXES,
-    _NO_MEDIA_NOTE,
-    _clean_history_entry,
-    _history_user_text,
-    _match_trigger_prefix,
-    _media_reference_category,
-    _looks_like_media_reference,
-    _mime_matches_media_category,
-    _find_recent_media_by_category,
-    _strip_reply_marker,
-    extract_url,
-    is_tiktok,
-    is_youtube,
-    match_pick_request,
-)
 
 # Needed only by tests as `bot.X` (see the explanation of __all__ in the first block
 # at the top of the file).
-__all__ += ["_looks_like_media_reference", "_mime_matches_media_category"]
 
 def clean_mention(text: str) -> str:
     return re.sub(rf"@{re.escape(BOT_USERNAME)}", "", text, flags=re.IGNORECASE).strip()
@@ -1816,53 +1187,24 @@ def message_mentions_bot(message: Message) -> bool:
 
 # bot commands
 
-# Commands/TTS/Draw/pick live in lumen_commands.py; this only imports their names
-# and handler registration use explicit register calls (same order, same behavior).
-from lumen.commands import (
-    cmd_start,
-    cmd_stop,
-    handle_stop_callback,
-    inline_draw,
-    _translate_draw_prompt,
-    resolve_draw_request,
-    revert_draw_version,
-    cmd_draw,
-    handle_draw_more_callback,
-    inline_draw_variants,
-    _gemini_tts_bytes,
-    inline_tts,
-    cmd_tts,
-    cmd_reset,
-    cmd_lang,
-    handle_lang_callback,
-    cmd_logs,
-    cmd_stats,
-    cmd_selftest,
-    cmd_ban,
-    cmd_unban,
-    cmd_banlist,
-    chat_locked,
-    _send_pick_question,
-    handle_pick_callback,
-)
 # /help is an alias for /start: people habitually ask for help this way, and without it
 # of the alias, its text was sent to the model (owner decision 11.11.2026). It is not duplicated in the menu.
-dp.message.register(cmd_start, Command("start", "help"))
-dp.message.register(cmd_draw, Command("draw"))
-dp.callback_query.register(handle_draw_more_callback, F.data == "draw:more")
-dp.message.register(chat_locked(cmd_tts), Command("tts"))
-dp.message.register(chat_locked(cmd_reset), Command("reset"))
-dp.message.register(cmd_stop, Command("stop"))
-dp.callback_query.register(handle_stop_callback, F.data.startswith("stop:"))
-dp.message.register(cmd_lang, Command("lang"))
-dp.callback_query.register(handle_lang_callback, F.data.startswith("lang:"))
-dp.message.register(cmd_logs, Command("logs"))
-dp.message.register(cmd_stats, Command("stats"))
-dp.message.register(cmd_selftest, Command("selftest"))
-dp.message.register(cmd_ban, Command("ban"))
-dp.message.register(cmd_unban, Command("unban"))
-dp.message.register(cmd_banlist, Command("banlist"))
-dp.callback_query.register(handle_pick_callback, F.data.startswith("pick:"))
+dp.message.register(lumen_commands.cmd_start, Command("start", "help"))
+dp.message.register(lumen_commands.cmd_draw, Command("draw"))
+dp.callback_query.register(lumen_commands.handle_draw_more_callback, F.data == "draw:more")
+dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_tts), Command("tts"))
+dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_reset), Command("reset"))
+dp.message.register(lumen_commands.cmd_stop, Command("stop"))
+dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
+dp.message.register(lumen_commands.cmd_lang, Command("lang"))
+dp.callback_query.register(lumen_commands.handle_lang_callback, F.data.startswith("lang:"))
+dp.message.register(lumen_commands.cmd_logs, Command("logs"))
+dp.message.register(lumen_commands.cmd_stats, Command("stats"))
+dp.message.register(lumen_commands.cmd_selftest, Command("selftest"))
+dp.message.register(lumen_commands.cmd_ban, Command("ban"))
+dp.message.register(lumen_commands.cmd_unban, Command("unban"))
+dp.message.register(lumen_commands.cmd_banlist, Command("banlist"))
+dp.callback_query.register(lumen_commands.handle_pick_callback, F.data.startswith("pick:"))
 
 
 # ─────────────────── automatic model selection (router) ───────────────────
@@ -1939,7 +1281,7 @@ async def _handle_message(message: Message) -> None:
         _mg_buffers.setdefault(mgid, []).append(message)
         _mg_evict_if_full()
         if mgid not in _mg_tasks or _mg_tasks[mgid].done():
-             _mg_tasks[mgid] = _track_inflight_task(asyncio.create_task(_process_media_group_buffers(mgid)))
+             _mg_tasks[mgid] = _track_inflight_task(asyncio.create_task(lumen_message_core._process_media_group_buffers(mgid)))
         return
 
     chat_id = message.chat.id if message.chat else 0
@@ -1956,7 +1298,7 @@ async def _handle_message(message: Message) -> None:
         mentioned = group_wake_request(message.text or message.caption or "")[0]
     # Always log incoming media: otherwise a silent drop (production 23.09.2026)
     # not diagnose anything at all.
-    _in_src = _msg_media_source(message)
+    _in_src = lumen_media._msg_media_source(message)
     if _in_src is not None:
         log.info(
             "[in] media message: chat=%s kind=%s has_text=%s",
@@ -1976,21 +1318,6 @@ async def _handle_message(message: Message) -> None:
     # album and guest diverged in their protections (audit 28.10.2026 + 01.11.2026).
     await lumen_message_core._run_under_chat_lock(message, lambda: lumen_message_core._handle_message_core(message))
 
-# webhook and startup
-from lumen.message_core import (
-    _process_media_group_buffers,
-    _record_passive_group_context,
-    _should_only_record_passively,
-    _rate_limit_key_for_message,
-    _reject_rate_limited_message,
-    _resolve_incoming_media,
-    _reply_target_block,
-    _tagged_prompt,
-    _prompt_with_reference,
-    _run_under_chat_lock,
-    _handle_message_core,
-    _process_raw_update,
-)
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 
@@ -2008,7 +1335,7 @@ _state_ready = True
 # outside the list). Keeping only the ten "most popular" languages would leave
 # Thai, Urdu, and Zulu with English
 # "About," even though command descriptions exist in their languages (verified 11.11.2026).
-PROFILE_LANGS: tuple[str, ...] = (DEFAULT_LANG,) + tuple(COMMAND_LOCALES)
+PROFILE_LANGS: tuple[str, ...] = (lumen_lang.DEFAULT_LANG,) + tuple(COMMAND_LOCALES)
 
 # the STRINGS key -> (Bot method, text argument name)
 _PROFILE_FIELDS: tuple[tuple[str, str, str], ...] = (
@@ -2045,12 +1372,12 @@ _PROFILE_READ_METHODS = {
 def _profile_payloads() -> list[tuple[str, dict[str, str]]]:
     payloads: list[tuple[str, dict[str, str]]] = []
     for lang in PROFILE_LANGS:
-        where = {} if lang == DEFAULT_LANG else {"language_code": lang}
+        where = {} if lang == lumen_lang.DEFAULT_LANG else {"language_code": lang}
         for key, method_name, arg_name in _PROFILE_FIELDS:
             value = _lang_t(lang, key)
             # For a language without its own text, Telegram shows the value for
             # by default: a separate record changes nothing, but consumes the limit.
-            if lang != DEFAULT_LANG and value == _lang_t(DEFAULT_LANG, key):
+            if lang != lumen_lang.DEFAULT_LANG and value == _lang_t(lumen_lang.DEFAULT_LANG, key):
                 continue
             payloads.append((method_name, {arg_name: value, **where}))
     return payloads
@@ -2065,7 +1392,7 @@ async def _profile_pending_payloads() -> list[tuple[str, dict[str, str]]]:
     pending: list[tuple[str, dict[str, str]]] = []
     for method_name, kwargs in _profile_payloads():
         read = _PROFILE_READ_METHODS.get(method_name)
-        method = getattr(APP.bot, read[0], None) if read else None
+        method = getattr(lumen_app_context.APP.bot, read[0], None) if read else None
         if method is None:
             pending.append((method_name, kwargs))
             continue
@@ -2075,7 +1402,7 @@ async def _profile_pending_payloads() -> list[tuple[str, dict[str, str]]]:
             got = await lumen_transport._tg_call(method, **read_kwargs, call_timeout=10.0, retries=0)
             current = getattr(got, attr, None)
         except Exception as exc:
-            log.info("[webhook] %s read skipped (%s): %s", getter_name, kwargs.get("language_code", DEFAULT_LANG), type(exc).__name__)
+            log.info("[webhook] %s read skipped (%s): %s", getter_name, kwargs.get("language_code", lumen_lang.DEFAULT_LANG), type(exc).__name__)
             current = None
         if current != _profile_field_value(kwargs):
             pending.append((method_name, kwargs))
@@ -2085,7 +1412,7 @@ async def _profile_pending_payloads() -> list[tuple[str, dict[str, str]]]:
 async def _register_bot_profile(limit: int | None = None) -> int:
     """The bot profile name and “About” text are set from code, not only through BotFather; otherwise they drift from lumen_lang and are not covered by tests. Nothing is raised: the profile does not affect message reception, so startup must not fail because of it."""
     global _profile_queue
-    if APP.bot is None:
+    if lumen_app_context.APP.bot is None:
         log.warning("[webhook] Bot profile skipped: bot instance is not initialized")
         return 0
     if not _profile_queue:
@@ -2101,7 +1428,7 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             # retries=0: retrying on flood control only worsens the penalty.
             # R4-03 (audit 26.11.2026): an unknown result is not success — the profile write
             # is idempotent and will be rescheduled on the next startup; false-ok would suppress retries.
-            _profile_res = await lumen_transport._tg_call(getattr(APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
+            _profile_res = await lumen_transport._tg_call(getattr(lumen_app_context.APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:
             # str(exc) здесь — единственный путь, где текст узла мог бы попасть в лог
@@ -2109,7 +1436,7 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             # поэтому это страховка, а не правка активной утечки (круг 20).
             log.warning(
                 "[webhook] %s failed (%s): %s",
-                method_name, kwargs.get("language_code", DEFAULT_LANG), type(exc).__name__,
+                method_name, kwargs.get("language_code", lumen_lang.DEFAULT_LANG), type(exc).__name__,
             )
             ok = False
         if not ok:
@@ -2129,7 +1456,7 @@ async def _register_bot_profile(limit: int | None = None) -> int:
 async def _webhook_startup() -> None:
     global _state_ready
     # Synchronous disk read in a thread: otherwise startup blocks /webhook reception.
-    await asyncio.to_thread(load_state_from_disk)
+    await asyncio.to_thread(lumen_chat_state.load_state_from_disk)
     _state_ready = True
     log.info("Bot startup: webhook mode.")
     # On Space, the cap can be overridden by env: without this line, the logs do not show
@@ -2137,11 +1464,11 @@ async def _webhook_startup() -> None:
     log.info(
         "[setup] TikTok limits: post=%.0fMB, slide=%.0fMB, slide concurrency=%d, Telegram upload=%.0fMB",
         TIKTOK_SLIDESHOW_MAX_BYTES / (1024 * 1024),
-        TIKTOK_DOWNLOAD_MAX_BYTES / (1024 * 1024),
+        lumen_tiktok.TIKTOK_DOWNLOAD_MAX_BYTES / (1024 * 1024),
         TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY,
         TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES / (1024 * 1024),
     )
-    _check_unconfirmed_model_quotas()
+    lumen_router_config._check_unconfirmed_model_quotas()
     # requests BEFORE Telegram tries to validate availability
     # /webhook when registered through setWebhook.
     await asyncio.sleep(1.5)
@@ -2157,18 +1484,18 @@ async def _webhook_startup() -> None:
     log.info("[webhook] Webhook endpoint: %s", webhook_url)
     # Do not print full secrets to logs, only a fingerprint; full ones go through
     # /admin_keys with Bearer BOT_TOKEN (a token in the URL remains in proxy logs).
-    log.info('[webhook] WEBHOOK_SECRET (fingerprint): %s', _redact_secret(lumen_config.WEBHOOK_SECRET))
+    log.info('[webhook] WEBHOOK_SECRET (fingerprint): %s', lumen_admin._redact_secret(lumen_config.WEBHOOK_SECRET))
     log.info(
         '[admin] Full keys (WEBHOOK_SECRET/ADMIN_PANEL_KEY): curl -H "Authorization: Bearer <your BOT_TOKEN>" https://%s/admin_keys',
         space_host,
     )
 
     commands = [
-        BotCommand(command="start", description=_lang_t(DEFAULT_LANG, "cmd_desc_start")),
-        BotCommand(command="draw", description=_lang_t(DEFAULT_LANG, "cmd_desc_draw")),
-        BotCommand(command="tts", description=_lang_t(DEFAULT_LANG, "cmd_desc_tts")),
-        BotCommand(command="reset", description=_lang_t(DEFAULT_LANG, "cmd_desc_reset")),
-        BotCommand(command="lang", description=_lang_t(DEFAULT_LANG, "cmd_desc_lang")),
+        BotCommand(command="start", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_start")),
+        BotCommand(command="draw", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_draw")),
+        BotCommand(command="tts", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_tts")),
+        BotCommand(command="reset", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_reset")),
+        BotCommand(command="lang", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_lang")),
     ]
     # Command descriptions in the client’s language; one language failing does not break the others.
     localized_commands = [
@@ -2191,7 +1518,7 @@ async def _webhook_startup() -> None:
         global BOT_USERNAME
         nonlocal last_webhook_error
         try:
-            me_data = await telegram_api_call("getMe", {})
+            me_data = await lumen_transport_calls.telegram_api_call("getMe", {})
             if isinstance(me_data, dict) and me_data.get("username"):
                 BOT_USERNAME = me_data["username"].strip().lstrip("@")
                 log.info("[webhook] Dynamically fetched BOT_USERNAME: @%s", BOT_USERNAME)
@@ -2202,7 +1529,7 @@ async def _webhook_startup() -> None:
 
         try:
             await asyncio.wait_for(
-                telegram_api_call("deleteWebhook", {"drop_pending_updates": False}, request_timeout=15.0),
+                lumen_transport_calls.telegram_api_call("deleteWebhook", {"drop_pending_updates": False}, request_timeout=15.0),
                 timeout=18.0
             )
             log.info("[webhook] Old webhook/polling cleared.")
@@ -2218,7 +1545,7 @@ async def _webhook_startup() -> None:
         for attempt in range(1, SETWEBHOOK_MAX_ATTEMPTS + 1):
             try:
                 await asyncio.wait_for(
-                    telegram_api_call("setWebhook", {
+                    lumen_transport_calls.telegram_api_call("setWebhook", {
                         "url": webhook_url,
                         "secret_token": lumen_config.WEBHOOK_SECRET,
                         # drop_pending_updates=True — the owner's decision (27.09.2026): after
@@ -2267,7 +1594,7 @@ async def _webhook_startup() -> None:
         async def _register_commands(cmd_payload: dict) -> None:
             async with _commands_sem:
                 await asyncio.wait_for(
-                    telegram_api_call("setMyCommands", cmd_payload, request_timeout=15.0),
+                    lumen_transport_calls.telegram_api_call("setMyCommands", cmd_payload, request_timeout=15.0),
                     timeout=18.0,
                 )
 
@@ -2307,8 +1634,8 @@ async def _webhook_startup() -> None:
     while True:
         await asyncio.sleep(3600)
         try:
-            _cleanup_rate_limit_dict()
-            _evict_orphan_chat_locks()
+            lumen_limits._cleanup_rate_limit_dict()
+            lumen_chat_state._evict_orphan_chat_locks()
             # Profile fields not received at startup or inserted during flood control:
             # the hourly cycle drains the queue slowly, outside the live-answer path.
             await _register_bot_profile()
@@ -2318,7 +1645,7 @@ async def _webhook_startup() -> None:
             today = lumen_state_storage._current_quota_day()
             if today != _last_daily_check_date:
                 _last_daily_check_date = today
-                _check_unconfirmed_model_quotas()
+                lumen_router_config._check_unconfirmed_model_quotas()
         except Exception as exc:
             # A failed tick does not kill the loop: otherwise cleanup and quotas would stall forever.
             safe = _safe_exception(exc, "Hourly maintenance tick failed")
@@ -2386,18 +1713,18 @@ async def main() -> None:
     log.info("[telegram] Media relay in use: %s", lumen_transport_calls._proxy_host(lumen_transport_calls._media_base_url) or "direct")
     if lumen_transport_calls._media_base_url != "https://api.telegram.org":
         api_server = TelegramAPIServer.from_base(lumen_transport_calls._media_base_url)
-        sess = IPv4AiohttpSession(
+        sess = lumen_telegram_transport.IPv4AiohttpSession(
             api=api_server,
             proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
         )
     else:
-        sess = IPv4AiohttpSession(
+        sess = lumen_telegram_transport.IPv4AiohttpSession(
             proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
         )
-    APP.bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
+    lumen_app_context.APP.bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
     # v1beta: system_instruction (“Developer instruction”) and response_modalities
     # on v1 respond "not enabled for api version v1" (prod 17.11.2026).
-    APP.client = genai.Client(
+    lumen_app_context.APP.client = genai.Client(
         api_key=lumen_config.GEMINI_API_KEY,
         http_options=types.HttpOptions(api_version="v1beta"),
     )
@@ -2417,7 +1744,7 @@ async def main() -> None:
         # log_level=None: uvicorn itself enables uvicorn.access at any level
         # back to INFO and overrides suppression in _setup_logging — health-check
         # GET / was logged once a minute (production 27.10.2026).
-        app=app, host="0.0.0.0", port=7860, log_level=None, loop="asyncio", log_config=None,
+        app=lumen_admin.app, host="0.0.0.0", port=7860, log_level=None, loop="asyncio", log_config=None,
     )
     server = uvicorn.Server(srv_config)
     # Do not let uvicorn re-raise SIGTERM after serve(): otherwise the final
@@ -2496,15 +1823,15 @@ async def main() -> None:
         # are skipped so deleted data is not overwritten (audit A5-2).
         if lumen_chat_state._dirty_chat_ids or lumen_chat_state._index_dirty or lumen_chat_state._pending_chat_deletions:
             try:
-                await asyncio.wait_for(asyncio.to_thread(_flush_state_now), timeout=15.0)
+                await asyncio.wait_for(asyncio.to_thread(lumen_chat_state._flush_state_now), timeout=15.0)
             except asyncio.TimeoutError:
                 log.warning('[state] Final flush exceeded 15s; abandoning the remainder.')
         if lumen_chat_state._quota_dirty:
             try:
-                await asyncio.wait_for(asyncio.to_thread(save_global_quota), timeout=10.0)
+                await asyncio.wait_for(asyncio.to_thread(lumen_chat_state.save_global_quota), timeout=10.0)
             except asyncio.TimeoutError:
                 log.warning('[state] Final quota save exceeded 10s; abandoning the remainder.')
-        await _close_sessions()
+        await lumen_transport_calls._close_sessions()
 
     if unhandled_startup_error is not None:
         raise SystemExit(1) from unhandled_startup_error
@@ -2512,13 +1839,3 @@ async def main() -> None:
 if __name__ == "__main__":
     asyncio.run(main())
 
-_APP_RUNTIME_FIELDS = {"bot": "bot", "client": "client",
-                       "_http_session": "http_session", "_chat_locks": "chat_locks"}
-
-
-def __getattr__(name):
-    """B3 read bridge: legacy hub attribute access maps to AppContext; deleted in B4."""
-    field = _APP_RUNTIME_FIELDS.get(name)
-    if field is not None:
-        return getattr(APP, field)
-    raise AttributeError(name)

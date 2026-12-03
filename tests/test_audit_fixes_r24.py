@@ -19,6 +19,7 @@ from lumen import errors as lumen_errors
 from lumen import media_flow as lumen_media_flow
 from lumen import commands as lumen_commands
 from lumen import limits as lumen_limits
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _lines(caplog, needle):
@@ -148,7 +149,7 @@ def test_telegram_api_call_error_carries_status_attributes(monkeypatch):
     async def fake_session():
         return _Session()
 
-    monkeypatch.setattr(bot, "_get_telegram_session", fake_session)
+    monkeypatch.setattr(lumen_transport_calls, "_get_telegram_session", fake_session)
     with pytest.raises(RuntimeError) as caught:
         asyncio.run(ltc.telegram_api_call("sendMessage", {"chat_id": 1, "text": "x"}))
     exc = caught.value
@@ -164,7 +165,7 @@ def test_guest_failure_log_keeps_numbers_without_node_text(monkeypatch, caplog):
         exc._lumen_tg_error_code = 400
         raise exc
 
-    monkeypatch.setattr(bot, "telegram_api_call", failing_call)
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", failing_call)
     message = SimpleNamespace(guest_query_id=991, chat=SimpleNamespace(id=551))
     asyncio.run(lumen_rich._answer_guest_text(message, "ответ"))
     lines = _lines(caplog, "Failed answering guest")
@@ -414,10 +415,10 @@ def test_guest_rejections_answer_through_guest_query(monkeypatch):
     async def forbidden_sender(text, **kwargs):
         raise AssertionError("гостю нельзя отвечать в чат")
 
-    monkeypatch.setattr(bot, "telegram_api_call", fake_api)
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", fake_api)
     monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: forbidden_sender)
     monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda key: True)
-    monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 777)
+    monkeypatch.setattr(lumen_message_core, "_rate_limit_key_for_message", lambda message: 777)
 
     guest = SimpleNamespace(chat=SimpleNamespace(id=777001, type="private"), guest_query_id="g1")
     assert asyncio.run(core._reject_rate_limited_message(guest)) is True
@@ -466,9 +467,9 @@ def test_guest_refusal_leaves_no_chat_state_record(monkeypatch):
     async def fake_api(method, payload=None, **kwargs):
         return {"ok": True}
 
-    monkeypatch.setattr(bot, "telegram_api_call", fake_api)
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", fake_api)
     monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda key: True)
-    monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 991)
+    monkeypatch.setattr(lumen_message_core, "_rate_limit_key_for_message", lambda message: 991)
 
     chat_id = 99111777301
     assert chat_id not in cs.chat_state

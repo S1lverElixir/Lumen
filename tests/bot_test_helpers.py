@@ -8,6 +8,8 @@ from lumen import routes as lumen_routes
 from lumen import tiktok as lumen_tiktok
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP
+from lumen import admin as lumen_admin
+from lumen import tiktok_flow as lumen_tiktok_flow
 
 
 class _FakeResolveResponse:
@@ -269,16 +271,16 @@ def _run_send_tiktok_music(media_data: dict, language_code: str | None = "ru"):
         captured["artist"] = artist
 
     original_download = lumen_tiktok._download_url_bin
-    original_write_tags = bot._write_mp3_tags
+    original_write_tags = lumen_tiktok._write_mp3_tags
     original_bot = APP.bot
     lumen_tiktok._download_url_bin = fake_download
-    bot._write_mp3_tags = fake_write_tags
+    lumen_tiktok._write_mp3_tags = fake_write_tags
     APP.bot = _FakeAudioBot()
     try:
-        asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "VideoPosterNickname", {}))
+        asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "VideoPosterNickname", {}))
     finally:
         lumen_tiktok._download_url_bin = original_download
-        bot._write_mp3_tags = original_write_tags
+        lumen_tiktok._write_mp3_tags = original_write_tags
         APP.bot = original_bot
     return captured.get("title"), captured.get("artist")
 
@@ -353,7 +355,7 @@ class _FakeWebhookRequest:
 
 async def _run_webhook_handler(req: "_FakeWebhookRequest") -> dict:
     """asyncio.create_task in webhook_handler starts update handling without waiting for it to finish. One await asyncio.sleep(0) after the call gives the scheduler a chance to run the scheduled task (the fake handler below performs no awaits of its own, so this is enough for determinism)."""
-    result = await bot.webhook_handler(req)
+    result = await lumen_admin.webhook_handler(req)
     await asyncio.sleep(0)
     return result
 

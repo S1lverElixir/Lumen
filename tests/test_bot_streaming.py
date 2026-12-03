@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 import asyncio
 import bot
+from aiogram.enums import ParseMode
 from lumen import router_config as lumen_router_config
 from lumen import search as lumen_search
 from lumen import streaming as lumen_streaming
@@ -29,6 +30,9 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen.app_context import APP
+from lumen import formatting as lumen_formatting
+from lumen import security as lumen_security
+from lumen import transport_calls as lumen_transport_calls
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -119,11 +123,11 @@ def test_try_gemini_streaming_happy_path_accumulates_and_finalizes():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, placeholder = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert answer == "Привет, как дела?"
         assert placeholder is None  # success — the placeholder has already been edited to the final text
         # the final edit must include HTML parse_mode (full markdown conversion)
-        assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
+        assert incoming.sent[0].edits[-1][1] == ParseMode.HTML
         history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": "Привет, как дела?"}
     finally:
@@ -146,8 +150,8 @@ def test_try_gemini_streaming_aborts_on_identity_leak_mid_stream():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
-        assert answer == bot._IDENTITY_LEAK_FALLBACK
+        answer, placeholder = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Кто ты на самом деле?", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
         assert placeholder is None
         # No edit shown to the user should contain the word "gemini" —
         # check ALL edit_text calls for the single sent message, not
@@ -155,7 +159,7 @@ def test_try_gemini_streaming_aborts_on_identity_leak_mid_stream():
         for shown_text, _parse_mode in incoming.sent[0].edits:
             assert "gemini" not in shown_text.lower()
         history = lumen_chat_state.chat_state[chat_id]["history"]
-        assert history[-1] == {"role": "assistant", "content": bot._IDENTITY_LEAK_FALLBACK}
+        assert history[-1] == {"role": "assistant", "content": lumen_security._IDENTITY_LEAK_FALLBACK}
     finally:
         APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -173,11 +177,11 @@ def test_stream_scans_with_prior_context_when_final_piece_ends_sentence(caplog):
         yield " " + "B" * 600 + " am powered by Gemini."
 
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Who are you?", incoming, provider="munito", model_id="probe-boundary",
             piece_agen=pieces(),
         ))
-        assert answer == bot._IDENTITY_LEAK_FALLBACK
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
         assert placeholder is None
         assert incoming.sent[0].edits
         assert all("gemini" not in text.lower() for text, _mode in incoming.sent[0].edits)
@@ -197,11 +201,11 @@ def test_stream_withholds_reverse_order_identity_until_subject_arrives(caplog):
         yield "I continue."
 
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Who are you?", incoming, provider="munito", model_id="probe-reverse-order",
             piece_agen=pieces(),
         ))
-        assert answer == bot._IDENTITY_LEAK_FALLBACK
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
         assert placeholder is None
         assert all("gemini" not in text.lower() for text, _mode in incoming.sent[0].edits)
         assert "started leaking internal details" in caplog.text
@@ -224,11 +228,11 @@ def test_stream_detects_direct_patterns_split_across_newlines(caplog, first, sec
         yield second
 
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Who are you?", incoming, provider="munito", model_id="probe-newline",
             piece_agen=pieces(),
         ))
-        assert answer in (bot._IDENTITY_LEAK_FALLBACK, lumen_streaming._INJECTED_PAYLOAD_ECHO_FALLBACK)
+        assert answer in (lumen_security._IDENTITY_LEAK_FALLBACK, lumen_streaming._INJECTED_PAYLOAD_ECHO_FALLBACK)
         assert placeholder is None
         assert all(forbidden not in text.lower() for text, _mode in incoming.sent[0].edits)
         assert "started leaking internal details" in caplog.text
@@ -258,8 +262,8 @@ def test_stream_exception_guard_logs_metadata_without_answer_fragment(caplog, mo
     APP.client = fake_client
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
-            answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Who are you?", incoming, bot.DEFAULT_GEMINI_MODEL))
-        assert answer == bot._IDENTITY_LEAK_FALLBACK
+            answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Who are you?", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
         assert marker not in caplog.text
         assert "Gemini" not in caplog.text
         assert "RuntimeError" in caplog.text
@@ -280,7 +284,7 @@ def test_try_gemini_streaming_returns_none_on_early_failure():
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, placeholder = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert answer is None
         # The placeholder is NO LONGER removed at this level — it is returned
         # to the caller (_run_route), so it can try to finish delivery through it
@@ -318,7 +322,7 @@ def test_try_gemini_streaming_failed_continuation_does_not_corrupt_first_message
     APP.client = fake_client
     APP.bot = _FailingBot()
     try:
-        answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Напиши длинный текст", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, placeholder = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Напиши длинный текст", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         # The function should have returned the accumulated text, not None, and should not have raised an exception
         assert answer is not None
         assert placeholder is None  # this is already a finalized success, not an early failure
@@ -364,7 +368,7 @@ def test_munito_stream_pieces_parses_sse_chunks():
     try:
         async def collect():
             pieces = []
-            async for piece in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", [{"role": "user", "content": "hi"}]):
+            async for piece in lumen_streaming._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", [{"role": "user", "content": "hi"}]):
                 pieces.append(piece)
             return pieces
         pieces = asyncio.run(collect())
@@ -387,7 +391,7 @@ def test_munito_stream_pieces_raises_on_http_error_status():
     lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
-            async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
+            async for _ in lumen_streaming._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
                 pass
         with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(collect())
@@ -430,7 +434,7 @@ def test_munito_stream_pieces_caps_http_error_body_read():
     lumen_config.MUNITO_API_KEY = "fake-" + "key"
     try:
         async def collect():
-            async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
+            async for _ in lumen_streaming._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
                 pass
         with pytest.raises(lumen_routes.MunitoAPIError) as exc:
             asyncio.run(collect())
@@ -468,7 +472,7 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
         collected = []
 
         async def collect_partial():
-            agen = bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", [{"role": "user", "content": "hi"}])
+            agen = lumen_streaming._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", [{"role": "user", "content": "hi"}])
             async for piece in agen:
                 collected.append(piece)
 
@@ -491,7 +495,7 @@ def test_munito_stream_pieces_without_key_fails_fast(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_get_http_session", must_not_be_called)
 
     async def collect():
-        async for _ in bot._munito_stream_pieces("m", []):
+        async for _ in lumen_streaming._munito_stream_pieces("m", []):
             pass
 
     with pytest.raises(lumen_routes.MunitoAPIError):
@@ -521,12 +525,12 @@ def test_munito_stream_pieces_sends_reasoning_effort(monkeypatch):
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_session)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
-    assert asyncio.run(collect(bot._munito_stream_pieces("m", [{"role": "user", "content": "hi"}]))) == ["ok"]
+    assert asyncio.run(collect(lumen_streaming._munito_stream_pieces("m", [{"role": "user", "content": "hi"}]))) == ["ok"]
     assert captured["json"]["reasoning_effort"] == "low"
 
     captured.clear()
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "")
-    asyncio.run(collect(bot._munito_stream_pieces("m", [{"role": "user", "content": "hi"}])))
+    asyncio.run(collect(lumen_streaming._munito_stream_pieces("m", [{"role": "user", "content": "hi"}])))
     assert "reasoning_effort" not in captured["json"]
 
 
@@ -550,7 +554,7 @@ def test_streaming_history_goes_through_summarizing_trim(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_trim_history", fake_trim)
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "вопрос", incoming, provider="munito", model_id="probe-trim",
             piece_agen=fake_pieces(),
         ))
@@ -613,11 +617,11 @@ def test_try_munito_streaming_happy_path_accumulates_and_finalizes(monkeypatch):
             yield piece
 
     incoming = _FakeIncomingMessage(chat_id)
-    monkeypatch.setattr(bot, "_munito_stream_pieces", fake_stream_pieces)
+    monkeypatch.setattr(lumen_streaming, "_munito_stream_pieces", fake_stream_pieces)
     answer, placeholder = asyncio.run(lumen_streaming._try_munito_streaming(chat_id, "Привет!", incoming, "deepseek-ai/deepseek-v4.1-flash-1017"))
     assert answer == "Привет, как дела?"
     assert placeholder is None
-    assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
+    assert incoming.sent[0].edits[-1][1] == ParseMode.HTML
     history = lumen_chat_state.chat_state[chat_id]["history"]
     assert history[-1] == {"role": "assistant", "content": "Привет, как дела?"}
     assert lumen_quotas.GLOBAL_QUOTA["munito"]["deepseek-ai/deepseek-v4.1-flash-1017"]["used"] >= 1
@@ -642,7 +646,7 @@ def test_streaming_abandons_hung_first_chunk_within_limit(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     try:
         started = time.monotonic()
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-x",
             piece_agen=hanging_pieces(),
         ))
@@ -671,7 +675,7 @@ def test_streaming_respects_route_deadline(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     try:
         started = time.monotonic()
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-y",
             piece_agen=slow_drip_pieces(), deadline=time.monotonic() - 1.0,
         ))
@@ -707,7 +711,7 @@ def test_streaming_first_chunk_limit_capped_by_route_deadline(monkeypatch):
     chat_id = 999318
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-w",
             piece_agen=one_piece(), deadline=time.monotonic() + 1,
         ))
@@ -737,7 +741,7 @@ def test_streaming_starts_model_request_before_placeholder():
 
     incoming = _Msg(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-w",
             piece_agen=pieces(),
         ))
@@ -753,7 +757,7 @@ def _streaming_rate_limit_quotas(chat_id, model_id, error_text):
         yield ""
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id=model_id,
             piece_agen=pieces_429(),
         ))
@@ -799,12 +803,12 @@ def test_streaming_unknown_placeholder_send_abands_quietly(monkeypatch):
         yield "Привет на связь"
 
     async def unknown_tg_call(method, *args, **kwargs):
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-z",
             piece_agen=pieces(),
         ))
@@ -832,7 +836,7 @@ def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
 
     async def run():
         with pytest.raises(asyncio.CancelledError):
-            await bot._tick_waiting_dots(placeholder, reply_markup=markup)
+            await lumen_streaming._tick_waiting_dots(placeholder, reply_markup=markup)
 
     asyncio.run(run())
     assert calls[0] == bot._DOTS_START_AFTER_SEC
@@ -860,7 +864,7 @@ def test_streaming_fast_path_shows_no_dots_frames():
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-y",
             piece_agen=instant_pieces(),
         ))
@@ -886,13 +890,13 @@ def test_streaming_plain_text_has_no_thought_line():
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-y",
             piece_agen=pieces(),
         ))
         assert answer == "Привет"
         final_text, parse_mode = incoming.sent[0].edits[-1]
-        assert parse_mode == bot.ParseMode.HTML
+        assert parse_mode == ParseMode.HTML
         assert final_text == "Привет"
         assert "Thought for" not in final_text
         assert "<blockquote" not in final_text
@@ -911,7 +915,7 @@ def test_streaming_slow_first_chunk_has_no_synthetic_thought_line():
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-slow",
             piece_agen=pieces(),
         ))
@@ -946,7 +950,7 @@ def test_streaming_final_split_sends_missing_continuation(monkeypatch):
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный", incoming, provider="munito", model_id="probe-y",
             piece_agen=pieces(),
         ))
@@ -978,7 +982,7 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
 
         async def send_message(self, **kwargs):
             self.sent.append(kwargs)
-            return bot._TG_UNKNOWN
+            return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(APP, "bot", _UnknownSendBot())
     replied = []
@@ -996,7 +1000,7 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный", incoming, provider="munito", model_id="probe-w",
             piece_agen=pieces(),
         ))
@@ -1041,7 +1045,7 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный", incoming, provider="munito", model_id="probe-y",
             piece_agen=pieces(),
         ))
@@ -1079,7 +1083,7 @@ def test_streaming_stores_clean_history_text_not_full_prompt():
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "полный промпт со сниппетами", incoming,
             provider="munito", model_id="probe-y", piece_agen=pieces(),
             history_text="чистый вопрос",
@@ -1119,7 +1123,7 @@ def test_streaming_reuses_status_bubble_instead_of_sending_new_placeholder():
     incoming = _FakeIncomingMessage(chat_id)
     status = _FakeStatus()
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-y",
             piece_agen=pieces(), status=status,
         ))
@@ -1158,7 +1162,7 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
         yield answer
 
     try:
-        returned, placeholder = asyncio.run(bot._run_streaming_reply(
+        returned, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "граница", incoming, provider="munito", model_id="probe-limit",
             piece_agen=pieces(), status=status,
         ))
@@ -1203,7 +1207,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
         yield answer
 
     try:
-        returned, placeholder = asyncio.run(bot._run_streaming_reply(
+        returned, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "rich-граница", incoming, provider="munito", model_id="probe-rich-limit",
             piece_agen=pieces(), status=status,
         ))
@@ -1233,7 +1237,7 @@ def test_streaming_whitespace_only_returns_none_not_empty_response():
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-z",
             piece_agen=whitespace_pieces(),
         ))
@@ -1256,7 +1260,7 @@ def test_streaming_reveal_follows_arrival_pace_not_full_dump():
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-pace",
             piece_agen=paced_pieces(),
         ))
@@ -1275,7 +1279,7 @@ def test_try_munito_streaming_returns_none_on_early_failure(monkeypatch):
         yield ""  # makes the function an async generator (unreachable)
 
     incoming = _FakeIncomingMessage(chat_id)
-    monkeypatch.setattr(bot, "_munito_stream_pieces", fake_stream_pieces_raises)
+    monkeypatch.setattr(lumen_streaming, "_munito_stream_pieces", fake_stream_pieces_raises)
     answer, placeholder = asyncio.run(lumen_streaming._try_munito_streaming(chat_id, "Привет!", incoming, "deepseek-ai/deepseek-v4.1-flash-1017"))
     assert answer is None
     assert placeholder is incoming.sent[0]
@@ -1300,7 +1304,7 @@ def test_run_streaming_reply_reuses_given_placeholder():
     original_sender = lumen_rich._answer_sender
     lumen_rich._answer_sender = must_not_send
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет", incoming, provider="munito", model_id="probe-m",
             piece_agen=pieces(), reuse_placeholder=reused,
         ))
@@ -1315,7 +1319,7 @@ def test_run_streaming_reply_reuses_given_placeholder():
 def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text():
     from lumen import typing_pace as lumen_typing_pace
     chat_id = 999110
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
 
     # A realistic imitation of a backend that does not stream token by token, but sends
@@ -1332,10 +1336,10 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer, placeholder = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, placeholder = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert answer == long_text.strip()
         assert placeholder is None
-        partial_edits = [text for text, parse_mode in incoming.sent[0].edits if parse_mode is bot.ParseMode.HTML]
+        partial_edits = [text for text, parse_mode in incoming.sent[0].edits if parse_mode is ParseMode.HTML]
         # At least one intermediate edit must show part, but not all, of the text; otherwise
         # pacing would not engage. This protects against the original 15–20-word jumps. Review
         # 11.11.2026 item 4 also requires intermediate frames to use HTML with closed markup,
@@ -1343,7 +1347,7 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
         assert any(0 < len(p) < len(long_text) for p in partial_edits)
         assert all("**" not in p for p in partial_edits)
         # The final edit is already HTML with the full text, as before.
-        assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
+        assert incoming.sent[0].edits[-1][1] == ParseMode.HTML
         history = lumen_chat_state.chat_state[chat_id]["history"]
         assert history[-1] == {"role": "assistant", "content": long_text.strip()}
     finally:
@@ -1358,7 +1362,7 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
 def test_run_streaming_reply_records_observed_speed_on_success():
     from lumen import typing_pace as lumen_typing_pace
     chat_id = 999111
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
 
     fake_stream = _fake_gemini_stream(["Привет", ", мир!"])
@@ -1370,7 +1374,7 @@ def test_run_streaming_reply_records_observed_speed_on_success():
     original_client = APP.client
     APP.client = fake_client
     try:
-        asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         # After a successful stream, the model must get its own EMA entry; that enables
         # self-calibration without manual table edits.
         assert pace_key in lumen_typing_pace._speed_ema
@@ -1390,7 +1394,7 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
     # response speed must not suffer for the sake of pretty typing.
     from lumen import typing_pace as lumen_typing_pace
     chat_id = 999112
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
     lumen_typing_pace._speed_ema[pace_key] = lumen_typing_pace.MIN_CHARS_PER_SEC  # an intentionally “slow” model
 
@@ -1412,7 +1416,7 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert answer == long_text.strip()
         # A step is a pause plus an actual edit, not just a pause (review 17.11.2026).
         tick_ceiling = max(1, int(
@@ -1437,7 +1441,7 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
     from lumen import typing_pace as lumen_typing_pace
     import time
     chat_id = 999113
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
     lumen_typing_pace._speed_ema[pace_key] = lumen_typing_pace.MIN_CHARS_PER_SEC
     monkeypatch.setattr(bot, "STREAM_EDIT_MIN_INTERVAL_SEC", 0.4)
@@ -1460,7 +1464,7 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
     original_client = APP.client
     APP.client = fake_client
     try:
-        answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert answer == long_text.strip()
         # The last edit is final and terminal (one call, outside throttling
         # by design) — measure the intervals between progressive edits.
@@ -1497,7 +1501,7 @@ def test_send_text_pauses_between_chunks(monkeypatch):
     chunks = lumen_streaming._split_text_chunks(text, lumen_limits.TG_MAX_LEN)
     assert len(chunks) > 1
     try:
-        asyncio.run(bot._send_text(incoming, text))
+        asyncio.run(lumen_rich._send_text(incoming, text))
         assert sleeps == [bot.STREAM_TYPING_TICK_SEC] * (len(chunks) - 1)
     finally:
         lumen_chat_state.chat_state.pop(999114, None)
@@ -1517,7 +1521,7 @@ def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
         return _FakeSentMessage()
 
     incoming.reply = capture_reply
-    asyncio.run(bot._send_text(incoming, "https://developer.mozilla.org/ru/"))
+    asyncio.run(lumen_rich._send_text(incoming, "https://developer.mozilla.org/ru/"))
     assert reply_calls[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
 
     edit_calls: list[dict] = []
@@ -1559,10 +1563,10 @@ def test_send_text_keeps_reply_markup_only_on_last_chunk(monkeypatch):
     keyboard = {"inline_keyboard": [[{"text": "ok", "callback_data": "x"}]]}
     text = "слово " * 1600
     try:
-        asyncio.run(bot._send_text(incoming, text, reply_markup=keyboard))
+        asyncio.run(lumen_rich._send_text(incoming, text, reply_markup=keyboard))
     finally:
         lumen_chat_state.chat_state.pop(999115, None)
-    assert len(bot._split_text_chunks(text, lumen_limits.TG_MAX_LEN)) >= 3
+    assert len(lumen_formatting._split_text_chunks(text, lumen_limits.TG_MAX_LEN)) >= 3
     assert len(cont_calls) >= 2
     # The first chunk goes through message.reply; continuations go through bot.send_message.
     assert "reply_markup" not in reply_calls[0]
@@ -1574,7 +1578,7 @@ def test_gemini_streaming_daily_429_marks_exhausted_like_text_path():
     # Streaming identified the daily quota with a foreign predicate and applied a minute-long
     # cooldown instead of a mark until morning.
     chat_id = 999116
-    model = bot.DEFAULT_GEMINI_MODEL
+    model = lumen_router_config.DEFAULT_GEMINI_MODEL
     fake_stream = _fake_gemini_stream(raises=RuntimeError("429 Quota exceeded for the day"))
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = fake_stream
@@ -1583,7 +1587,7 @@ def test_gemini_streaming_daily_429_marks_exhausted_like_text_path():
     APP.client = fake_client
     lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {}).pop(model, None)
     try:
-        answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, model))
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, model))
         assert answer is None
         entry = lumen_quotas.GLOBAL_QUOTA["gemini"][model]
         assert entry["exhausted_at"] is not None
@@ -1653,12 +1657,12 @@ def test_rich_send_unknown_preserves_sentinel(monkeypatch):
 
     async def unknown_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(999408)
-    res = asyncio.run(bot._try_send_rich(incoming, "<b>жирный</b>", is_first_chunk=True))
-    assert res is bot._TG_UNKNOWN
+    res = asyncio.run(lumen_rich._try_send_rich(incoming, "<b>жирный</b>", is_first_chunk=True))
+    assert res is lumen_transport_calls._TG_UNKNOWN
     assert len(calls) == 1
 
 
@@ -1669,7 +1673,7 @@ def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
 
     async def unknown_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(999409)
@@ -1686,12 +1690,12 @@ def test_rich_edit_unknown_preserves_sentinel(monkeypatch):
 
     async def unknown_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     msg = _FakeRichMessage()
-    res = asyncio.run(bot._try_edit_rich(msg, "<b>жирный</b>"))
-    assert res is bot._TG_UNKNOWN
+    res = asyncio.run(lumen_rich._try_edit_rich(msg, "<b>жирный</b>"))
+    assert res is lumen_transport_calls._TG_UNKNOWN
     assert len(calls) == 1
 
 
@@ -1704,7 +1708,7 @@ def test_edit_message_quietly_unknown_rich_delivery_skips_legacy(monkeypatch):
 
     async def unknown_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     msg = _FakeRichMessage()
@@ -1798,9 +1802,9 @@ def test_guest_answer_disables_link_previews(monkeypatch):
         captured.update(payload)
         return True
 
-    monkeypatch.setattr(bot, "telegram_api_call", capture)
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", capture)
     msg = SimpleNamespace(chat=SimpleNamespace(id=777), guest_query_id="guest-1")
-    asyncio.run(bot._answer_guest_text(msg, "https://example.com"))
+    asyncio.run(lumen_rich._answer_guest_text(msg, "https://example.com"))
     content = captured["result"]["input_message_content"]
     assert content["link_preview_options"]["is_disabled"] is True
 
@@ -1825,7 +1829,7 @@ def test_streaming_limits_chunk_resplits(monkeypatch):
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-split",
             piece_agen=many_pieces(),
         ))
@@ -1862,7 +1866,7 @@ def test_streaming_falls_back_to_reply_when_edits_die(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", _failing_edits_tg_call)
     monkeypatch.setattr(lumen_rich, "_safe_reply", _recorder_fallback)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="dead:edit",
             piece_agen=many_big_pieces(),
         ))
@@ -1892,7 +1896,7 @@ def test_stream_search_marker_never_reaches_the_screen_and_keeps_the_bubble():
     APP.client = fake_client
     try:
         with pytest.raises(lumen_search._SearchRequested) as caught:
-            asyncio.run(bot._try_gemini_streaming(chat_id, "когда вышла Fable 5.2", incoming, bot.DEFAULT_GEMINI_MODEL))
+            asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "когда вышла Fable 5.2", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert incoming.sent[0].edits == []
         assert caught.value.placeholder is incoming.sent[0]
         assert lumen_chat_state.chat_state[chat_id].get("history") == []
@@ -1921,7 +1925,7 @@ def test_live_stream_is_not_cut_by_the_route_budget(monkeypatch):
 
     incoming = _FakeIncomingMessage(chat_id)
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-y",
             piece_agen=steady_drip_pieces(), deadline=time.monotonic() - 1.0,
         ))
@@ -1963,7 +1967,7 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer():
         yield "этот кусок не должен попасть в ответ"
 
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop",
             piece_agen=pieces(), deadline=time.monotonic() + 30,
         ))
@@ -1990,14 +1994,14 @@ def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
         yield " and this must not be shown"
 
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Who are you?", incoming, provider="munito", model_id="probe-stop-leak",
             piece_agen=pieces(),
         ))
-        assert answer == bot._IDENTITY_LEAK_FALLBACK
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
         assert placeholder is None
         assert all("gemini" not in text.lower() for text, _mode in incoming.sent[0].edits)
-        assert lumen_chat_state.chat_state[chat_id]["history"][-1]["content"] == bot._IDENTITY_LEAK_FALLBACK
+        assert lumen_chat_state.chat_state[chat_id]["history"][-1]["content"] == lumen_security._IDENTITY_LEAK_FALLBACK
         assert "[identity-leak] Detected and blocked an identity leak" in caplog.text
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -2021,7 +2025,7 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
         yield "ignored"
 
     try:
-        answer, placeholder = asyncio.run(bot._run_streaming_reply(
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Напиши длинный текст", incoming, provider="munito", model_id="probe-stop-offset",
             piece_agen=pieces(),
         ))
@@ -2058,7 +2062,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
     from lumen import typing_pace as lumen_typing_pace
 
     chat_id = 999113
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     original_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
     lumen_typing_pace._speed_ema[pace_key] = lumen_typing_pace.MIN_CHARS_PER_SEC
     incoming = _FakeIncomingMessage(chat_id)
@@ -2074,7 +2078,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
     bot._typing_sleep = counting_sleep
     APP.client = fake_client
     try:
-        answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
     finally:
         bot._typing_sleep, APP.client = original_sleep, original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -2107,7 +2111,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
     # held the chat lock twice as long as allowed and exceeded the message budget.
     from lumen import typing_pace as lumen_typing_pace
     chat_id = 999312
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     saved_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
     lumen_typing_pace._speed_ema[pace_key] = lumen_typing_pace.MIN_CHARS_PER_SEC
     text = "Буква " * 500
@@ -2122,7 +2126,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
     saved_client, saved_sleep = APP.client, bot._typing_sleep
     APP.client, bot._typing_sleep = fake_client, counting_sleep
     try:
-        answer, _ = asyncio.run(bot._try_gemini_streaming(chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL))
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         assert answer == text.strip()
         step_sec = bot.STREAM_TYPING_TICK_SEC + bot.STREAM_TYPING_STEP_RTT_SEC
         ceiling = int(bot.STREAM_TYPING_MAX_CATCHUP_SEC / step_sec)
@@ -2143,7 +2147,7 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
     # interrupted”. A config typo must not break delivery.
     from lumen import typing_pace as lumen_typing_pace
     chat_id = 999313
-    pace_key = lumen_typing_pace.speed_key("gemini", bot.DEFAULT_GEMINI_MODEL)
+    pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     saved_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
     lumen_typing_pace._speed_ema[pace_key] = lumen_typing_pace.MIN_CHARS_PER_SEC
     monkeypatch.setattr(bot, "STREAM_TYPING_TICK_SEC", 0.0)
@@ -2154,8 +2158,8 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
     saved_client = APP.client
     APP.client = fake_client
     try:
-        answer, _ = asyncio.run(bot._try_gemini_streaming(
-            chat_id, "Привет!", incoming, bot.DEFAULT_GEMINI_MODEL,
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(
+            chat_id, "Привет!", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL,
         ))
         assert answer == text.strip()
     finally:
@@ -2247,7 +2251,7 @@ def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
 
     placeholder = _Placeholder()
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-button",
             piece_agen=pieces(), reuse_placeholder=placeholder,
         ))
@@ -2287,13 +2291,13 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
             return _Sent()
         entered.set()
         await release.wait()
-        return bot._TG_UNKNOWN
+        return lumen_transport_calls._TG_UNKNOWN
 
     def delete_property(obj):
         delete_accesses.append(obj)
         raise AttributeError("unknown outcome has no delete")
 
-    monkeypatch.setattr(type(bot._TG_UNKNOWN), "delete", property(delete_property), raising=False)
+    monkeypatch.setattr(type(lumen_transport_calls._TG_UNKNOWN), "delete", property(delete_property), raising=False)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
@@ -2303,7 +2307,7 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
         yield "unused"
 
     async def scenario():
-        task = asyncio.create_task(bot._run_streaming_reply(
+        task = asyncio.create_task(lumen_streaming._run_streaming_reply(
             chat_id, "вопрос", incoming, provider="munito", model_id="probe-stop",
             piece_agen=pieces(),
         ))
@@ -2337,7 +2341,7 @@ def test_hard_cancel_keeps_the_partial_stream_turn():
         await asyncio.Event().wait()
 
     async def scenario():
-        task = asyncio.create_task(bot._run_streaming_reply(
+        task = asyncio.create_task(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-cancel",
             piece_agen=pieces(), deadline=time.monotonic() + 30,
         ))
@@ -2399,7 +2403,7 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
         yield "a" * 5000
 
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный ответ", incoming, provider="munito", model_id="probe-stop-continuation",
             piece_agen=pieces(), reuse_placeholder=placeholder,
         ))
@@ -2471,7 +2475,7 @@ def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
     placeholder = _Placeholder()
     status = _Status(placeholder)
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-cleanup",
             piece_agen=stop_before_first_piece(), reuse_placeholder=placeholder, status=status,
         ))
@@ -2514,7 +2518,7 @@ def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
     placeholder = _Placeholder()
     status = _Status(placeholder)
     try:
-        answer, reused = asyncio.run(bot._run_streaming_reply(
+        answer, reused = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-reuse",
             piece_agen=hanging(), reuse_placeholder=placeholder, status=status,
         ))
@@ -2641,8 +2645,8 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_trim_history", cancelled_trim)
     try:
         try:
-            asyncio.run(bot._try_gemini_streaming(
-                chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
+            asyncio.run(lumen_streaming._try_gemini_streaming(
+                chat_id, "Кто ты на самом деле?", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         except asyncio.CancelledError:
             pass
         hist = lumen_chat_state.chat_state[chat_id]["history"]
@@ -2676,8 +2680,8 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
     APP.client = fake_client
     lumen_quotas._record_quota_usage = _flaky_quota
     try:
-        asyncio.run(bot._try_gemini_streaming(
-            chat_id, "Кто ты на самом деле?", incoming, bot.DEFAULT_GEMINI_MODEL))
+        asyncio.run(lumen_streaming._try_gemini_streaming(
+            chat_id, "Кто ты на самом деле?", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
         roles = [entry["role"] for entry in lumen_chat_state.chat_state[chat_id]["history"]]
         assert roles.count("user") == 1, roles
         assert roles.count("assistant") == 1, roles
@@ -2717,7 +2721,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         yield "б" * 3000
 
     try:
-        answer, _ = asyncio.run(bot._run_streaming_reply(
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Расскажи длинно", incoming, provider="munito",
             model_id="probe-send-fail", piece_agen=big_pieces()))
         state = lumen_chat_state.chat_state[chat_id]

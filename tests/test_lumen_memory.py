@@ -143,7 +143,6 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
     # Completeness critique 16.11.2026: the photo count was checked only against constants.
     # Here we count the actual inline parts in the assembled turn.
     import asyncio
-    import bot
 
     now = time.time()
     history = [
@@ -165,7 +164,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
                    if getattr(part, "inline_data", None))
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
-    monkeypatch.setattr(bot, "_gemini_history_contents", fake_hist)
+    monkeypatch.setattr(lumen_routes, "_gemini_history_contents", fake_hist)
     try:
         ref = asyncio.run(lumen_routes._build_gemini_turn_contents(
             chat_id, "посмотри на те фото"))

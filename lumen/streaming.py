@@ -296,7 +296,7 @@ async def _sse_pieces(
     try:
         # Headers without a total hung forever and held the chat lock until restart (audit 29.09.2026).
         # Bound admission by the route attempt while still consuming the stream body chunk by chunk.
-        resp = await asyncio.wait_for(post_cm.__aenter__(), timeout=bot._attempt_timeout(bot, deadline))
+        resp = await asyncio.wait_for(post_cm.__aenter__(), timeout=lumen_routes._attempt_timeout(bot, deadline))
     except BaseException:
         with contextlib.suppress(Exception):
             await post_cm.__aexit__(None, None, None)
@@ -1096,12 +1096,12 @@ async def _run_streaming_reply(
             # locked the model until midnight — hostile review 27.09.2026).
             try:
                 _txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
-                if bot._classify_model_error(lumen_errors._error_status(exc, _txt), _txt) == "rate_limit":
+                if lumen_errors._classify_model_error(lumen_errors._error_status(exc, _txt), _txt) == "rate_limit":
                     # Only Gemini recognizes a daily quota: Munito has windowed limits
                     # (200 requests in 30 seconds); there is no reason to keep it at 429 until morning.
-                    _daily = provider == "gemini" and bot._is_gemini_daily_quota(_txt)
+                    _daily = provider == "gemini" and lumen_routes._is_gemini_daily_quota(_txt)
                     if _daily:
-                        bot._mark_quota_exhausted(provider, model_id)
+                        lumen_chat_state._mark_quota_exhausted(provider, model_id)
                     else:
                         lumen_quotas._mark_rate_limited(provider, model_id)
                 else:
@@ -1261,13 +1261,12 @@ async def _run_streaming_reply(
 async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None) -> tuple[str | None, Message | None]:
     """The _run_streaming_reply wrapper for Gemini (builds contents/config)."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     conf = GEMINI_MODELS.get(model_id, {})
     if not conf.get("stream", True):
         return None, None
     state = lumen_chat_state.get_state(chat_id)
     contents = await lumen_routes._build_gemini_turn_contents(chat_id, user_text, history_meta=history_meta)
-    call_contents, gconfig = bot._build_gemini_call_config(
+    call_contents, gconfig = lumen_routes._build_gemini_call_config(
         model_id, contents, memory_summary=state.get("memory_summary") or "", effort=effort,
     )
     piece_agen = _gemini_stream_pieces(model_id, call_contents, gconfig, deadline=deadline)
@@ -1275,12 +1274,11 @@ async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, 
 
 async def _try_munito_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None) -> tuple[str | None, Message | None]:
     """_run_streaming_reply wrapper for Munito (SSE via chat/completions), with untrimmed memory; see ask_munito_text."""
-    import bot
-    messages = await bot._build_openai_turn_messages(
+    messages = await lumen_routes._build_openai_turn_messages(
         chat_id, user_text, model_id, history_meta=history_meta,
     )
-    # The generator goes through bot.: tests replace bot._munito_stream_pieces with a fake.
-    piece_agen = bot._munito_stream_pieces(model_id, messages, deadline=deadline, effort=effort)
+    # The generator goes through bot.: tests replace _munito_stream_pieces with a fake.
+    piece_agen = _munito_stream_pieces(model_id, messages, deadline=deadline, effort=effort)
     return await _run_streaming_reply(chat_id, user_text, message, provider="munito", model_id=model_id, piece_agen=piece_agen, deadline=deadline, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta)
 
 # ── Stream-stop flags and per-update deadline (B2.3 from bot.py).

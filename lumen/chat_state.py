@@ -204,20 +204,16 @@ def _upstash_delete(key: str) -> None:
     _lumen_upstash_delete(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _storage_write_text(key: str, path: Path, text: str) -> None:
-    import bot
-    _lumen_storage_write_text(bot._storage_config(), key, path, text)
+    _lumen_storage_write_text(_storage_config(), key, path, text)
 
 def _storage_read_text(key: str, path: Path) -> str | None:
-    import bot
-    return _lumen_storage_read_text(bot._storage_config(), key, path)
+    return _lumen_storage_read_text(_storage_config(), key, path)
 
 def _storage_delete_text(key: str, path: Path) -> None:
-    import bot
-    _lumen_storage_delete_text(bot._storage_config(), key, path)
+    _lumen_storage_delete_text(_storage_config(), key, path)
 
 def _chat_storage_path(chat_id: int) -> Path:
-    import bot
-    return _lumen_chat_storage_path(bot._storage_config(), chat_id)
+    return _lumen_chat_storage_path(_storage_config(), chat_id)
 
 
 _replacement_journal_lock = threading.Lock()
@@ -1395,12 +1391,12 @@ def _flush_semaphore() -> asyncio.Semaphore:
     return _state_flush_semaphore
 
 async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> bool:
-    import bot
+    from lumen import state_storage as lumen_state_storage
     async with _flush_semaphore():
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
         # and live state in to_thread could mutate between iterations (broken snapshot).
         try:
-            payload = json.dumps(bot._serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
+            payload = json.dumps(lumen_state_storage._serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
         except Exception as exc:
             log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
             return False
@@ -1530,7 +1526,6 @@ async def _flush_dirty_state_once() -> None:
     _flush_dirty_state (which now only sleeps and calls this function in a loop)
     into a separate function so it can be tested directly without waiting for
     the real FLUSH_INTERVAL_SEC in tests."""
-    import bot
     global _index_dirty, _index_generation, _quota_dirty
     attempted_ids: list[int] = []
     failed_ids: set[int] = set()
@@ -1555,7 +1550,7 @@ async def _flush_dirty_state_once() -> None:
                             len(guarded))
             _deleting_chat_ids.update(to_delete)
             delete_gather = asyncio.gather(
-                *(bot._delete_chat_storage_limited(cid) for cid in to_delete),
+                *(_delete_chat_storage_limited(cid) for cid in to_delete),
                 return_exceptions=True,
             )
             cancelled = False
@@ -1650,7 +1645,7 @@ async def _flush_dirty_state_once() -> None:
             )
             try:
                 save_results = await asyncio.gather(
-                    *(bot._save_chat_to_storage_limited(cid, chat_state[cid]) for cid in attempted_ids),
+                    *(_save_chat_to_storage_limited(cid, chat_state[cid]) for cid in attempted_ids),
                     return_exceptions=True,
                 )
             except asyncio.CancelledError:
@@ -1703,7 +1698,6 @@ async def _flush_dirty_state() -> None:
         await _flush_dirty_state_once()
 def _flush_state_now() -> None:
     """Synchronously flushes all "dirty" state at shutdown; used only when stopping the process (main(), finally): the event loop is stopping anyway, so blocking calls are not a problem, but losing unsaved changes between the last periodic flush tick and container shutdown is."""
-    import bot
     global _index_dirty, _index_generation
     # Failure goes back into the queue with a loud log, as in the async flush: silently
     # clearing queues on shutdown would silently lose records (audit A5-1).
@@ -1739,12 +1733,12 @@ def _flush_state_now() -> None:
         index_saved = False
         if _state_load_failed:
             if _recover_index_ids():
-                index_saved = bot._save_chat_index() is True
+                index_saved = _save_chat_index() is True
             else:
                 log.warning('[state] Skip index save: startup load failed, keeping remote data intact.')
         else:
             try:
-                index_saved = bot._save_chat_index() is True
+                index_saved = _save_chat_index() is True
             except Exception as exc:
                 index_saved = False
                 log.warning('[state] Saving chat index failed: %s', exc)
@@ -1763,7 +1757,7 @@ def _flush_state_now() -> None:
             _dirty_chat_ids.discard(cid)
             continue
         try:
-            saved = bot._save_chat_to_storage(cid, st)
+            saved = _save_chat_to_storage(cid, st)
         except Exception as exc:
             saved = False
             log.warning('[state] Saving chat %s failed: %s', cid, exc)
@@ -2042,13 +2036,12 @@ def load_state_from_disk() -> None:
     _finish_interrupted_chat_deletions(interrupted_deletions)
 
 def get_state(chat_id: int) -> dict[str, Any]:
-    import bot
     if chat_id not in chat_state:
         if chat_id in _pending_chat_deletions or chat_id in _deleted_chat_ids:
             _cancel_chat_deletion(chat_id)
         # Barrier before insertion: when the journal cap is full, a new ID must not
         # remain in memory without protection against orphan-index publication.
-        bot._mark_new_chat_id(chat_id)
+        _mark_new_chat_id(chat_id)
         if _state_load_failed:
             _created_during_outage.add(chat_id)
         chat_state[chat_id] = {
@@ -2067,7 +2060,7 @@ def get_state(chat_id: int) -> dict[str, Any]:
     if len(chat_state) > MAX_CHAT_LIMIT:
         # The requested chat may be the only removable entry when memory is full.
         # Never evict it before returning state to its active caller.
-        bot._prune_old_chats(keep_chat_id=chat_id)
+        _prune_old_chats(keep_chat_id=chat_id)
     return chat_state[chat_id]
 
 def _chat_lang(chat_id: int | None) -> str:

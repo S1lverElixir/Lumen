@@ -32,7 +32,7 @@ def _capture(payload: dict) -> list[str]:
     logger = logging.getLogger("bot")
     logger.addHandler(handler)
     try:
-        asyncio.run(bot._process_raw_update(payload))
+        asyncio.run(lumen_message_core._process_raw_update(payload))
     finally:
         logger.removeHandler(handler)
     return [line for line in handler.lines if "processing failed" in line]

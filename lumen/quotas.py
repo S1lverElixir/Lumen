@@ -120,7 +120,6 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
     """Resets used/exhausted_at for ALL models of ALL providers in _QUOTA_PROVIDERS if a new calendar day has begun since the last reset (America/Los_Angeles). Called both lazily (see _quota_entry — on every quota access) and explicitly once an hour from the background loop in _webhook_startup, so the reset does not depend on whether a new message arrives just after midnight."""
     from lumen import state_storage as lumen_state_storage
     from lumen import chat_state as lumen_chat_state
-    import bot
     global _last_quota_check_monotonic, _quota_rollover_due_mono
     now_mono = time.monotonic()
     # Троттл действует только до ближайшей полуночи зоны квоты: иначе в первую минуту после
@@ -136,7 +135,7 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
     _last_quota_check_monotonic = now_mono
     today = lumen_state_storage._current_quota_day()
     try:
-        _quota_rollover_due_mono = now_mono + max(1.0, float(bot._quota_day_reset_in_sec()))
+        _quota_rollover_due_mono = now_mono + max(1.0, float(lumen_state_storage._quota_day_reset_in_sec()))
     except Exception:
         _quota_rollover_due_mono = now_mono + _QUOTA_CHECK_THROTTLE_SEC
     if GLOBAL_QUOTA.get("quota_day") == today:
@@ -474,7 +473,7 @@ def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
 
 async def recover_global_quota_async() -> bool:
     """Offload only quota I/O and parsing, then apply and merge on the event loop."""
-    import bot
+    from lumen import chat_state as lumen_chat_state
     import lumen.chat_state as lcs
     if not lcs._quota_load_failed:
         return True
@@ -482,7 +481,7 @@ async def recover_global_quota_async() -> bool:
         return False
     token = _quota_recovery_read_only.set(True)
     try:
-        result = await asyncio.to_thread(bot.recover_global_quota)
+        result = await asyncio.to_thread(lumen_chat_state.recover_global_quota)
     except Exception as exc:
         result = exc
     finally:
@@ -743,8 +742,8 @@ def _note_image_rate_limited(provider: str, *, retry_after_sec: float | None = N
 
 
 def _note_image_budget_exhausted(provider: str) -> None:
-    import bot
-    bot._mark_quota_exhausted(IMAGE_QUOTA_PROVIDER, provider)
+    from lumen import chat_state as lumen_chat_state
+    lumen_chat_state._mark_quota_exhausted(IMAGE_QUOTA_PROVIDER, provider)
 
 
 # ── Daily counters for /stats (received/answered/refused) ──
@@ -1149,9 +1148,9 @@ def _user_key_for_message(message: Any) -> int | None:
 
 def _user_daily_reset_in() -> tuple[int, int]:
     """Hours and minutes until the daily reset (for the global-limit refusal text)."""
-    import bot
+    from lumen import state_storage as lumen_state_storage
     try:
-        secs = float(bot._quota_day_reset_in_sec())
+        secs = float(lumen_state_storage._quota_day_reset_in_sec())
     except Exception:
         return 0, 0
     return int(secs // 3600), int((secs % 3600) // 60)

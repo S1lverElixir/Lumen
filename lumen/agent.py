@@ -402,8 +402,8 @@ async def run_search_turn(
     call is forbidden. max_searches limits the NUMBER OF SEARCHES: parallel
     tool_calls in one step each count as a query; otherwise one step became three
     network calls."""
+    from lumen import routes as lumen_routes
     from lumen import streaming as lumen_streaming
-    import bot
     result = AgentTurnResult()
     if max_searches <= 0:
         return result
@@ -412,7 +412,7 @@ async def run_search_turn(
     # through the proxy for every fresh question (review 12.11.2026).
     plan_meta["attach_past"] = False
     try:
-        messages: list[dict] = await bot._build_openai_turn_messages(
+        messages: list[dict] = await lumen_routes._build_openai_turn_messages(
             chat_id, user_prompt, model_id, history_meta=plan_meta,
         )
     except Exception as exc:
