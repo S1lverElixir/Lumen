@@ -7,7 +7,7 @@ _speed_ema is module-level state; each test uses a unique key (via speed_key wit
 Run:
     pytest test_lumen_typing_pace.py -v
 """
-from lumen import lumen_typing_pace as lumen_typing_pace
+from lumen import typing_pace as lumen_typing_pace
 
 
 # ─────────────────────────── speed_key ───────────────────────────

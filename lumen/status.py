@@ -11,7 +11,7 @@ from aiogram.types import InlineKeyboardMarkup, Message
 from lumen.formatting import _is_table_separator, _md_to_html, _tg_len
 from lumen.lang import t as _lang_t
 from lumen.rich import NO_LINK_PREVIEW
-from lumen.lumen_typing_pace import take_edit_slot
+from lumen.typing_pace import take_edit_slot
 
 # Claude indicator: three dots in a triangle, rotating around the center.
 # Single glyphs instead of ASCII art do not spread apart on a proportional
