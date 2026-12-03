@@ -1397,7 +1397,7 @@ from lumen.lumen_chat_state import (
 # The simple rate-limit tracker and the clarification-button queue live in
 # lumen_limits.py (P2): read scalars from their owning module rather than copying them—
 # copy in bot.X would silently diverge from test patches (audit A5-8).
-from lumen_limits import (
+from lumen.lumen_limits import (
     user_rate_limits,
     _cleanup_rate_limit_dict,
     _check_and_register_rate_limit,

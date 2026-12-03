@@ -113,7 +113,7 @@ finally:
 # Production always shows Stop; the shared suite must not get extra
 # control messages; separate tests enable them.
 bot.STOP_BUTTON_ENABLED = False
-import lumen_limits
+from lumen import lumen_limits as lumen_limits
 import lumen_router_config
 
 

@@ -2999,7 +2999,7 @@ def test_tg_call_localized_network_error_is_counted_as_unknown(monkeypatch):
 def _r14_guard_probe_containers():
     import lumen.lumen_chat_state as lcs
     import lumen.lumen_commands as lcmd
-    import lumen_limits as ll
+    import lumen.lumen_limits as ll
     import lumen_model_speed as lms
     import lumen_search as ls
     import lumen_tiktok as lt
