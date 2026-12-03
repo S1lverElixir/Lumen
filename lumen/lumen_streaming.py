@@ -31,7 +31,7 @@ from lumen.model_speed import (
     first_chunk_limit_sec as _model_first_chunk_limit,
 )
 from lumen.router_config import GEMINI_MODELS
-from lumen.lumen_search import (
+from lumen.search import (
     _SearchRequested,
     search_marker_state,
     search_marker_requested,

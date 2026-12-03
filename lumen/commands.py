@@ -2452,7 +2452,7 @@ async def cmd_stats(message: Message) -> None:
 
     # Proxy state comes from the breaker itself (previously the command reached into four globals directly).
     proxy_line = bot._tg_proxy_breaker.status_text()
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     # External search layer: how many source requests have already been made today and
     # whether it is enabled at all — the owner checks this line after deploying the cycle.
     _search_calls = lumen_search.search_calls_today()
@@ -2552,7 +2552,7 @@ once per minute. Successful probes are counted against quota."""
     # call budget — this line shows whether the cycle is active after a restart.
     from lumen import agent as lumen_agent
     from lumen import read_page as lumen_read_page
-    from lumen import lumen_search as lumen_search
+    from lumen import search as lumen_search
     rows.append(
         f"Поиск: {'включён' if lumen_search.web_search_is_enabled() else 'выключен'}"
         f" · цикл: {'включён' if lumen_agent.agent_turn_enabled() else 'выключен'}"

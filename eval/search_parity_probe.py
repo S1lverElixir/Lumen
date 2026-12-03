@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from lumen import lumen_search as lumen_search  # noqa: E402
+from lumen import search as lumen_search  # noqa: E402
 
 # (question, required tokens in the block, whether we expect at least one result)
 CASES = [

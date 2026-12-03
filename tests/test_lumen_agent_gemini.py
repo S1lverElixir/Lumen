@@ -8,7 +8,7 @@ import bot
 from google.genai import types
 from lumen import agent_gemini as lumen_agent_gemini
 from lumen.agent import WEB_SEARCH_TOOL
-from lumen.lumen_search import format_snippets_for_prompt, web_search_max_results
+from lumen.search import format_snippets_for_prompt, web_search_max_results
 
 
 def _fake_client(replies, *, expected_model="gemini-3.8-flash"):
