@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import aiohttp
 import bot
 from lumen import media_flow as lumen_media_flow
-import lumen.lumen_transport_calls as ltc
+import lumen.transport_calls as ltc
 import pytest
 import yarl
 from multidict import CIMultiDict

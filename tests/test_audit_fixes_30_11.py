@@ -2280,7 +2280,7 @@ def test_relay_flattened_reset_by_peer_stays_an_unknown_outcome(monkeypatch):
 
 def test_relay_flattened_proxy_connect_failure_is_counted_and_definite(monkeypatch):
     import aiohttp
-    import lumen.lumen_transport_calls as ltc
+    import lumen.transport_calls as ltc
 
     reasons = _r8_transport_env(monkeypatch, [])
     conn = aiohttp.ClientProxyConnectionError(
@@ -2391,7 +2391,7 @@ def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
     # Круг 11 (сам найдено исполнением): str(exc) у частично собранного aiohttp-исключения
     # бросает AttributeError прямо из __str__, и _tg_call выходил наружу исключением вместо
     # контракта «результат / None / _TG_UNKNOWN».
-    import lumen.lumen_transport_calls as tx
+    import lumen.transport_calls as tx
     class _Hostile(Exception):
         def __str__(self):
             raise AttributeError("_conn_key")
@@ -2503,7 +2503,7 @@ def test_real_aborted_upload_shape_is_a_counted_definite_failure(monkeypatch):
 
 
 def _r8_transport_calls_ltc():
-    from lumen import lumen_transport_calls as lumen_transport_calls
+    from lumen import transport_calls as lumen_transport_calls
 
     return lumen_transport_calls
 
@@ -3207,7 +3207,7 @@ def test_error_status_skips_a_non_http_close_code():
 
 def test_tg_call_hostile_exception_fields_keep_the_tri_state(monkeypatch):
     import asyncio
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
 
     # Круг 15 (панель transport, F17): свойство или __str__ сетевого исключения могут бросить,
     # и тогда _tg_call выходит наружу вместо result / None / _TG_UNKNOWN.
@@ -3471,7 +3471,7 @@ def test_tg_call_plain_text_relay_page_stays_unknown():
     # = исход неизвестен, слот не возвращается. Повтор дал бы дубль медиа, поэтому фикс
     # панели F обязан был оставить эту ветку нетронутой.
     import aiohttp
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
 
     err = RuntimeError("RelayError")
     err.original = aiohttp.ContentTypeError(MagicMock(), (), message="Cannot connect to host")
@@ -3481,7 +3481,7 @@ def test_response_parse_garbage_is_structural_not_a_status_number():
     import aiohttp
     from aiohttp.http_exceptions import HttpProcessingError
 
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
 
     plain = aiohttp.ClientResponseError(MagicMock(), (), status=502, message="Bad Gateway")
     assert tc._tg_is_response_parse_garbage(plain) is False
@@ -3529,7 +3529,7 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
     # и в Space не оставалось ни класса ошибки, ни имени метода.
     import logging
 
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
 
     async def fake_handler(reason):
         return None
@@ -3599,7 +3599,7 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
     # Круг 18 (критик V): текстовый матчер _looks_like_proxy_garbage тоже видел «decode»
     # и давал unknown без isinstance-гарда, поэтому тест не пинил сам фикс. Гард остаётся
     # единственным путём к unknown.
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
 
     monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
 
@@ -3633,7 +3633,7 @@ def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
     # Круг 18 (критик V): текстовый матчер _looks_like_proxy_garbage тоже видел «decode»
     # и давал unknown без isinstance-гарда, поэтому тест не пинил сам фикс. Гард остаётся
     # единственным путём к unknown.
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
     monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
     page = b"<html>nginx error 403 forbidden</html>"
     reply = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: "
@@ -3665,7 +3665,7 @@ def test_tg_is_client_error_never_scrapes_aiogram_typed_text():
     # note_success() на битом релее. Настоящие 4xx покрыты типами, текст для них не нужен.
     from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter, TelegramServerError
 
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
 
     bad = TelegramBadRequest(method=None, message="Bad Request: bot was blocked by the user")
     assert tc._tg_is_client_error(bad) is True

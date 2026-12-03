@@ -1469,7 +1469,7 @@ def test_index_fetch_does_not_mutate_shared_sets():
 
 def test_proxy_rotation_defers_old_session_close(monkeypatch):
     import contextlib
-    import lumen.lumen_transport_calls as tc
+    import lumen.transport_calls as tc
     closed = []
 
     class _OldSession:
