@@ -351,7 +351,7 @@ async def _plan_call(
     if not choices:
         bot._record_stats_event("model_failures")
         return None
-    from lumen_routes import _log_llm_usage, _usage_from_openai_response
+    from lumen.lumen_routes import _log_llm_usage, _usage_from_openai_response
 
     _pt, _ct, _tt = _usage_from_openai_response(resp)
     # The planner is not written to the response quota (it is not a response), but its tokens

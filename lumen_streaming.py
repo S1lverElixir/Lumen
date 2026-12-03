@@ -1093,7 +1093,7 @@ async def _run_streaming_reply(
                     # 503/404 and other "unavailable" errors get a cooldown on the same terms
                     # (production 05.10.2026: without it, five 3.x models repeated for
                     # on every message, wasting 22 seconds per attempt).
-                    from lumen_routes import _mark_model_unavailable
+                    from lumen.lumen_routes import _mark_model_unavailable
                     _mark_model_unavailable(provider, model_id, exc)
             except Exception:
                 pass

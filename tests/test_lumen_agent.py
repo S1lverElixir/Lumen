@@ -553,7 +553,7 @@ def test_planning_calls_are_counted_in_stats_and_usage(monkeypatch):
     ])
 
     import bot
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
 
     monkeypatch.setattr(bot, "_record_stats_event", lambda name: events.append(name))
     monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kw: usage.append(kw))

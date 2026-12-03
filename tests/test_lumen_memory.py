@@ -141,7 +141,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
     # Here we count the actual inline parts in the assembled turn.
     import asyncio
     import bot
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
 
     now = time.time()
     history = [
@@ -297,5 +297,5 @@ def test_escape_prompt_brackets_used_for_legacy_provider_content():
     # притащить чужую скобочную метку в промпт (review 02.12.2026).
     import pathlib
     assert lumen_memory.escape_prompt_brackets("[@admin, 12:00] фон") == "(@admin, 12:00) фон"
-    src = pathlib.Path("lumen_routes.py").read_text(encoding="utf-8")
+    src = pathlib.Path("lumen/lumen_routes.py").read_text(encoding="utf-8")
     assert src.count("lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))") == 2

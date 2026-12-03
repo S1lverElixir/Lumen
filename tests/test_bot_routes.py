@@ -94,7 +94,7 @@ def test_user_mime_label_never_becomes_markup():
     # A client-side MIME type in error text must not render as a link or tag
     # (confirmed run-2 finding, low), but ordinary types with parameters are alive.
     from lumen import lumen_formatting as lumen_formatting
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     label = lumen_routes._user_mime_label
     assert label("[Google](https://evil.example)") == "неизвестный тип"
     assert label("image/<b>x") == "неизвестный тип"
@@ -218,7 +218,7 @@ def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     # a hardcoded literal for a dead model. Replace the order with our own list:
     # the test fails if the default is restored as a literal instead of a read from the head
     # _MUNITO_ORDER (Munito has text and vision in one chain).
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     chat_id = 999401
 
     calls = []
@@ -481,7 +481,7 @@ def test_chain_empty_response_falls_through_to_next_model(monkeypatch, empty_pay
     # response" — an empty response must advance the chain rather than go to the chat.
     # A provider placeholder (non-empty string) is caught by the same condition:
     # the 05.11.2026 backup sample — 7 such answers in one dialog.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     calls = []
 
     async def fake_request(payload, deadline):
@@ -529,7 +529,7 @@ def test_munito_provenance_names_model_and_truncation(monkeypatch):
 def test_chain_safety_label_only_response_moves_to_next_model(monkeypatch):
     # Prod case from the 05.11.2026 backup: the user's entire answer was 39 characters
     # "User Safety: safe" from the head model; a nonempty string passed the check.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
 
     async def fake_request(payload, deadline):
         if payload["model"] == "probe/empty-head":
@@ -550,7 +550,7 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
     # route, it would go both ways: on gemma — a guaranteed 400, on
     # head, producing an answer with no effort at all. Therefore extras are recalculated per model
     # the attempt (extra_payload_fn), and this test locks in the recalculation.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     from lumen.lumen_router_config import _munito_payload_extras
 
     monkeypatch.delenv("MUNITO_REASONING_EFFORT", raising=False)
@@ -586,7 +586,7 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
 def test_chain_empty_responses_feed_quarantine_counter(monkeypatch):
     # Three consecutive empty responses from one head trigger quarantine (a real regression: a dead head
     # would chew on every attempt until the end of the day instead of backing off after the third).
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
 
     async def fake_request(payload, deadline):
         return {"choices": []}
@@ -605,7 +605,7 @@ def test_chain_empty_responses_feed_quarantine_counter(monkeypatch):
 def test_chain_garbled_response_delivered_but_feeds_quarantine(monkeypatch):
     # Junk is delivered as before (without substitution), but counts toward the counter: three such —
     # and the head is in quarantine.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     mush = "результат: " + "dataданные fileфайл testтест " + "продолжение " + "я" * 80
     assert len(mush) >= 100
 
@@ -626,7 +626,7 @@ def test_chain_garbled_response_delivered_but_feeds_quarantine(monkeypatch):
 def test_chain_echoed_mix_does_not_feed_quarantine(monkeypatch):
     # The same mush, but the tokens were already in the request: the model repeated after
     # by a user — that is an echo; do not feed quarantine (otherwise anyone could disable models).
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     mush = "результат: " + "dataданные fileфайл testтест " + "продолжение " + "я" * 80
     user_text = "повтори за мной: dataданные fileфайл testтест и дальше своими словами"
 
@@ -991,7 +991,7 @@ def test_chat_completion_chain_cools_down_model_on_429():
     # A non-streaming text provider must write cooldown after 429—a mirror
     # streaming, otherwise _is_quota_exhausted does not see it and the model is hammered again.
     # Munito limits are windowed, so use cooldown rather than a daily mark.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     exc_cls = bot.MunitoAPIError
 
     async def boom_429(payload, deadline):
@@ -1020,7 +1020,7 @@ def test_chat_completion_chain_cools_down_model_on_unavailable():
     # the model on QUOTA_RATE_LIMIT_COOLDOWN_SEC must be allowed through. It fails on an old
     # code where "unavailable" left no marks. Production 05.11.2026: Munito had the same 503
     # "no free capacity" on the free tier.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     exc_cls = bot.MunitoAPIError
 
     async def boom_503(payload, deadline):
@@ -1203,7 +1203,7 @@ def test_ask_gemini_raises_when_route_budget_exceeded():
 
 @pytest.mark.parametrize(("status_code", "message"), [(429, "rate limit exceeded"), (403, "forbidden")])
 def test_chain_switches_model_on_provider_error(status_code, message):
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     # Both a windowed 429 and an apparently permanent 403 continue to the next
     # of the model: exactly one attempt per model, regardless of error classification.
     async def fake_request(payload, deadline):
@@ -1221,7 +1221,7 @@ def test_chain_switches_model_on_provider_error(status_code, message):
 
 
 def test_chain_whole_failure_raises_last_model_error():
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     # The whole chain failed—the LAST model's error propagates upward (its mapper
     # _route_error_reply_text), not the first one: the user must see the status
     # fallback, not the head. Regression: returning the first error would show 'model
@@ -1661,7 +1661,7 @@ def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
 def test_transcribe_audio_capped_by_own_limit(monkeypatch):
     # A2-12 audit: transcription waited for the remainder of the entire budget and starved the model —
     # now a separate smaller limit on top of the remainder.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     captured = {}
 
     class _FakeResp:

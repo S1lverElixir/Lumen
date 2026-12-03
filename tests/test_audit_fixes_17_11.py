@@ -19,7 +19,7 @@ from lumen import lumen_images as lumen_images
 from lumen import lumen_model_speed as lumen_model_speed
 import lumen.lumen_quotas as lq
 from lumen import lumen_router_config as lumen_router_config
-import lumen_routes
+from lumen import lumen_routes as lumen_routes
 import lumen_state_storage as lss
 import lumen_status
 import pytest
