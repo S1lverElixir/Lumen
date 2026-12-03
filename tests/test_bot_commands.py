@@ -12,7 +12,7 @@ import contextlib
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import images as lumen_images
-from lumen import lumen_limits as lumen_limits
+from lumen import limits as lumen_limits
 import pytest
 import time
 from tests.bot_test_helpers import (

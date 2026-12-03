@@ -40,7 +40,7 @@ from lumen.lumen_message_parse import (
     _match_trigger_prefix,
     _split_image_variants,
 )
-from lumen.lumen_limits import (
+from lumen.limits import (
     PICK_TTL_SEC,
     _purge_expired_picks,
     _enforce_pending_picks_cap,
