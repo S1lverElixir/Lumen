@@ -618,7 +618,7 @@ def test_loop_metrics_reach_the_devtrace(rate_guard_setup, monkeypatch, tmp_path
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     _run_core(message, monkeypatch)
 
-    from lumen import lumen_devtrace as lumen_devtrace
+    from lumen import devtrace as lumen_devtrace
 
     entries = [e for e in lumen_devtrace.read_tail(10) if e.get("kind") == "answer"]
     assert entries, "след ответа обязан быть записан"
