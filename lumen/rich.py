@@ -27,6 +27,7 @@ from lumen.formatting import (
 )
 from lumen import limits as lumen_limits
 from lumen import errors as lumen_errors
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -126,11 +127,11 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
             and isinstance(getattr(message, "message_id", None), int)):
         reply_parameters = ReplyParameters(message_id=message.message_id)
     call_timeout = kwargs.pop("call_timeout", lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
-    res = await bot._tg_call(
+    res = await lumen_transport._tg_call(
         sender, chat_id=message.chat.id, rich_message=InputRichMessage(html=rich_html),
         reply_parameters=reply_parameters, call_timeout=call_timeout, **kwargs,
     )
-    if bot._tg_outcome_unknown(res):
+    if lumen_transport._tg_outcome_unknown(res):
         return res
     return res if bot._is_real_telegram_message(res) else None
 
@@ -148,12 +149,12 @@ async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> 
         return False
     kwargs.pop("parse_mode", None)
     call_timeout = kwargs.pop("call_timeout", 15.0)
-    res = await bot._tg_call(
+    res = await lumen_transport._tg_call(
         _edit_with_not_modified_success(editor, msg),
         text=None, rich_message=InputRichMessage(html=rich_html),
         chat_id=chat_id, message_id=message_id, call_timeout=call_timeout, **kwargs,
     )
-    if bot._tg_outcome_unknown(res):
+    if lumen_transport._tg_outcome_unknown(res):
         return res
     return bot._is_real_telegram_message(res)
 
@@ -185,21 +186,21 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                 if rich_res is not None:
                     continue
         if i == 0:
-            res = await bot._tg_call(
+            res = await lumen_transport._tg_call(
                 sender, _md_to_html(chunk) if parse_html else chunk,
                 call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 parse_mode=ParseMode.HTML if parse_html else None,
                 **chunk_kwargs,
             )
             if res is None and parse_html:
-                res = await bot._tg_call(
+                res = await lumen_transport._tg_call(
                     sender, _strip_markdown(chunk),
                     call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,
                     **chunk_kwargs,
                 )
         else:
-            res = await bot._tg_call(
+            res = await lumen_transport._tg_call(
                 bot.bot.send_message,
                 chat_id=message.chat.id, text=_md_to_html(chunk) if parse_html else chunk,
                 call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
@@ -207,7 +208,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                 **chunk_kwargs,
             )
             if res is None and parse_html:
-                await bot._tg_call(
+                await lumen_transport._tg_call(
                     bot.bot.send_message,
                     chat_id=message.chat.id, text=_strip_markdown(chunk),
                     call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
@@ -240,18 +241,18 @@ async def _edit_message_quietly(msg: Message | None, text: str, **kwargs: Any) -
             rich_res = await bot._try_edit_rich(msg, rich_html, **kwargs)
             if rich_res is True:
                 return True
-            if bot._tg_outcome_unknown(rich_res):
+            if lumen_transport._tg_outcome_unknown(rich_res):
                 # Callers use a boolean `if not edited` check: unknown must close the retry
                 # path, otherwise a legacy HTML/plain duplicate follows an accepted Rich response.
                 return True
         kwargs.setdefault("parse_mode", ParseMode.HTML)
-        res = await bot._tg_call(_edit_with_not_modified_success(msg.edit_text, msg), _md_to_html(text), **kwargs)
+        res = await lumen_transport._tg_call(_edit_with_not_modified_success(msg.edit_text, msg), _md_to_html(text), **kwargs)
         if res is not None:
             return True
         kwargs["parse_mode"] = None
         # The last line of defense — plain text WITHOUT markdown syntax (see
         # _strip_markdown): raw `**` in chat is worse than losing bold.
-        res = await bot._tg_call(msg.edit_text, _strip_markdown(text), **kwargs)
+        res = await lumen_transport._tg_call(msg.edit_text, _strip_markdown(text), **kwargs)
         return res is not None
     except Exception:
         return False

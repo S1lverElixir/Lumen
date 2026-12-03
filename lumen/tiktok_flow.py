@@ -37,6 +37,7 @@ from lumen.tiktok import (
 )
 from lumen.status import StatusMessage
 from lumen import limits as lumen_limits
+from lumen import transport_calls as lumen_transport
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
@@ -293,7 +294,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          send_performer = performer_name[:64] if performer_name else performer_name
          # Via _tg_call: breaker gate, timeout and RetryAfter instead of direct send_audio.
          # None instead of an exception: the rest of the logic is the same as it was in except.
-         sent_audio = await bot._tg_call(
+         sent_audio = await lumen_transport._tg_call(
               bot.bot.send_audio,
               chat_id=message.chat.id,
               audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
@@ -312,7 +313,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               # A TikWM cover can be large; Telegram rejects the entire send, so the track never arrives
               # failed silently. Retry without the cover art: music matters more than the image.
               log.warning("[tiktok] send_audio with thumbnail failed, retrying without")
-              sent_audio = await bot._tg_call(
+              sent_audio = await lumen_transport._tg_call(
                    bot.bot.send_audio,
                    chat_id=message.chat.id,
                    audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
@@ -548,7 +549,7 @@ async def _try_send_tiktok_slideshow(
                              value = getattr(only_item, attr, None)
                              if value:
                                   slide_kwargs[attr] = value
-                        sent_slide = await bot._tg_call(
+                        sent_slide = await lumen_transport._tg_call(
                              bot.bot.send_video,
                              chat_id=message.chat.id, video=only_item.media,
                              supports_streaming=True, reply_to_message_id=message.message_id,
@@ -558,7 +559,7 @@ async def _try_send_tiktok_slideshow(
                              **slide_kwargs,
                         )
                    else:
-                        sent_slide = await bot._tg_call(
+                        sent_slide = await lumen_transport._tg_call(
                              bot.bot.send_photo,
                              chat_id=message.chat.id, photo=only_item.media,
                              reply_to_message_id=message.message_id,
@@ -571,7 +572,7 @@ async def _try_send_tiktok_slideshow(
                     # Groups of 10 without a single-item tail (Telegram's strict 2–10 requirement); the first is a reply to the link.
                    chunks = _chunk_tiktok_media_items(media_items)
                    for chunk_idx, chunk in enumerate(chunks):
-                        sent_chunk = await bot._tg_call(
+                        sent_chunk = await lumen_transport._tg_call(
                              bot.bot.send_media_group,
                              chat_id=message.chat.id, media=chunk,
                              reply_to_message_id=message.message_id if chunk_idx == 0 else None,
@@ -681,7 +682,7 @@ async def _send_tiktok_single_video(
               # Through _tg_call: breaker gate, timeout, and RetryAfter. None means failure
               # sending: try the next option, as before when an exception occurred.
               # No blind retry: resending after a failure would produce a duplicate.
-              sent_video = await bot._tg_call(
+              sent_video = await lumen_transport._tg_call(
                    bot.bot.send_video, **send_kwargs,
                    call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                    retries=0,
@@ -716,7 +717,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
         message, bot._chat_lang(message.chat.id), bot._t(message.chat.id, "tiktok_processing"),
     )
     try:
-         session = await bot._get_http_session()
+         session = await lumen_transport._get_http_session()
          resolved_url = await bot._resolve_tiktok_short(session, url)
          if "?" in resolved_url:
               resolved_url = resolved_url.split("?")[0]

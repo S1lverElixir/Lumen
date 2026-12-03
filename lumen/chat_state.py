@@ -91,6 +91,7 @@ from lumen.quotas import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
 
 __all__ = [
     "GLOBAL_QUOTA",
@@ -2285,7 +2286,7 @@ async def _notify_owner(text: str) -> None:
     if lumen_config.OWNER_ID is None or bot.bot is None:
         return
     with contextlib.suppress(Exception):
-        await bot._tg_call(bot.bot.send_message, chat_id=lumen_config.OWNER_ID, text=text, call_timeout=10.0)
+        await lumen_transport._tg_call(bot.bot.send_message, chat_id=lumen_config.OWNER_ID, text=text, call_timeout=10.0)
 
 async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | None) -> bool:
     """Shared chat settings: DMs always, owner everywhere, groups only creator/admin."""

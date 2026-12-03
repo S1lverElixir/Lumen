@@ -1,7 +1,6 @@
 """lumen_admin.py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
 The connection to bot.py is only through a deferred `import bot` inside functions.
 """
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -28,6 +27,7 @@ from lumen.state_storage import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
@@ -337,7 +337,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         "upstash": bot.UPSTASH_REDIS_REST_URL if bot.USE_UPSTASH else "https://upstash.com",
     }
     results: dict[str, Any] = {}
-    session = await bot._get_http_session()
+    session = await lumen_transport._get_http_session()
     # One shared budget instead of sequential 14×6s (~84s of hanging
     # diagnostics):
     # probes run in parallel, and the tail is cut off by the budget (AUD-F-001).

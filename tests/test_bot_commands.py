@@ -23,6 +23,8 @@ from tests.bot_test_helpers import (
 )
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
+from lumen import transport_calls as lumen_transport
+from lumen import router_config as lumen_router_config
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +35,7 @@ def _stub_http_session(monkeypatch):
     async def fake_get_http_session():
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
 
 
 def test_cmd_logs_flushes_the_listeners_real_handlers_not_root():
@@ -97,7 +99,7 @@ def test_cmd_logs_uses_unique_temp_file(monkeypatch):
     async def fake_tg_call(method, *args, **kwargs):
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     try:
         asyncio.run(bot.cmd_logs(incoming))
         assert seen.get("path"), "document must be sent"
@@ -127,12 +129,12 @@ def test_cmd_stats_counts_only_recently_active_chats():
         return SimpleNamespace()
 
     original_owner = lumen_config.OWNER_ID
-    original_tg_call = bot._tg_call
+    original_tg_call = lumen_transport._tg_call
     real_quota = dict(bot.GLOBAL_QUOTA)
     real_states = dict(bot.chat_state)
     now = time.time()
     lumen_config.OWNER_ID = 777002
-    bot._tg_call = fake_tg_call
+    lumen_transport._tg_call = fake_tg_call
     bot.GLOBAL_QUOTA.clear()
     bot.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
     bot.chat_state.clear()
@@ -147,7 +149,7 @@ def test_cmd_stats_counts_only_recently_active_chats():
         assert "Активных чатов (24ч): 1 (всего: 3)" in sent["text"]
     finally:
         lumen_config.OWNER_ID = original_owner
-        bot._tg_call = original_tg_call
+        lumen_transport._tg_call = original_tg_call
         bot.GLOBAL_QUOTA.clear()
         bot.GLOBAL_QUOTA.update(real_quota)
         bot.chat_state.clear()
@@ -174,10 +176,10 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
         return SimpleNamespace()
 
     original_owner = lumen_config.OWNER_ID
-    original_tg_call = bot._tg_call
+    original_tg_call = lumen_transport._tg_call
     real_quota = dict(bot.GLOBAL_QUOTA)
     lumen_config.OWNER_ID = 777001
-    bot._tg_call = fake_tg_call
+    lumen_transport._tg_call = fake_tg_call
     bot.GLOBAL_QUOTA.clear()
     bot.GLOBAL_QUOTA.update({
         "gemini": {
@@ -206,7 +208,7 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
         assert len(text) <= lumen_limits.TG_MAX_LEN
     finally:
         lumen_config.OWNER_ID = original_owner
-        bot._tg_call = original_tg_call
+        lumen_transport._tg_call = original_tg_call
         bot.GLOBAL_QUOTA.clear()
         bot.GLOBAL_QUOTA.update(real_quota)
         bot.chat_state.pop(chat_id, None)
@@ -229,7 +231,7 @@ def test_cmd_stats_hides_munito_section_without_key(monkeypatch):
 
     real_quota = dict(bot.GLOBAL_QUOTA)
     monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     bot.GLOBAL_QUOTA.clear()
     bot.GLOBAL_QUOTA.update({
         "gemini": {"gemini-3.6-flash": {"used": 3, "exhausted_at": None}},
@@ -266,7 +268,7 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
         return SimpleNamespace(pending_update_count=3, last_error_message="")
 
     monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
     monkeypatch.setattr(lcs, "_LAST_STORAGE_WRITE_TS", 1728000000.0)
     real_quota = dict(bot.GLOBAL_QUOTA)
@@ -312,7 +314,7 @@ def test_cmd_stats_webhook_error_and_failure_paths(monkeypatch):
         incoming = _FakeIncomingMessage(chat_id)
         incoming.from_user = SimpleNamespace(id=777001)
         monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
-        monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+        monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
         monkeypatch.setattr(bot, "bot", fake_bot)
         real_quota = dict(bot.GLOBAL_QUOTA)
         bot.GLOBAL_QUOTA.clear()
@@ -360,7 +362,7 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
         return SimpleNamespace(pending_update_count=0, last_error_message="")
 
     monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
     real_quota = dict(bot.GLOBAL_QUOTA)
     many = {f"model-{i:04d}-with-long-name": {"used": 1, "exhausted_at": None} for i in range(400)}
@@ -500,11 +502,11 @@ def test_draw_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypat
     async def fake_get_http_session():
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(bot, "_pollinations_text_to_image", failing_generate)
-    monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     # The rate_guard_setup fixture silences AsyncMock pipelines — restore the real one.
     monkeypatch.setattr(bot, "inline_draw", lumen_commands.inline_draw)
     asyncio.run(bot.cmd_draw(message))
@@ -532,7 +534,7 @@ def test_tts_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatc
     async def failing_synth(text):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(bot, "_gemini_tts_bytes", failing_synth)
@@ -557,7 +559,7 @@ def test_inline_tts_rate_limit_logs_warning_not_error(rate_guard_setup, monkeypa
     async def rate_limited(text):
         raise RuntimeError("429 rate limit")
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "_gemini_tts_bytes", rate_limited)
     monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
@@ -599,7 +601,7 @@ def test_inline_tts_503_quota_text_logs_error(rate_guard_setup, monkeypatch, cap
     async def server_error(text):
         raise ServerError(503, {"message": marker})
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "_gemini_tts_bytes", server_error)
     monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
@@ -817,7 +819,7 @@ def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, mon
     async def timeout(text):
         raise httpx.ConnectTimeout("connect")
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "_gemini_tts_bytes", timeout)
     monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
@@ -925,7 +927,7 @@ def test_inline_tts_terminal_timeout_logs_no_error(rate_guard_setup, monkeypatch
     async def timeout(text):
         raise asyncio.TimeoutError()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "_gemini_tts_bytes", timeout)
     monkeypatch.setattr(bot, "inline_tts", lumen_commands.inline_tts)
@@ -949,7 +951,7 @@ def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_se
 
     monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
     with caplog.at_level(logging.WARNING, logger="bot"):
         asyncio.run(lumen_commands.inline_tts(message, "привет"))
@@ -1009,7 +1011,7 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
 
     monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
-    monkeypatch.setattr(bot, "_tg_call", failing_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
     with pytest.raises(RuntimeError):
@@ -1045,7 +1047,7 @@ def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, 
 
     monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda *args, **kwargs: ["first", "second"])
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
-    monkeypatch.setattr(bot, "_tg_call", refused_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", refused_tg_call)
     monkeypatch.setattr(bot, "_safe_reply", record_notice)
     monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=voice_method))
@@ -1076,7 +1078,7 @@ def test_inline_draw_shared_exception_object_logs_once(monkeypatch, caplog):
     async def fake_tg_call(method, *args, **kwargs):
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1623,7 +1625,7 @@ def test_inline_draw_send_failure_after_rate_limit_logs_error(monkeypatch, caplo
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1651,7 +1653,7 @@ def test_inline_draw_unexpected_error_with_successful_fallback_logs_error(monkey
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1686,7 +1688,7 @@ def test_inline_draw_cancel_after_unexpected_error_logs_it(monkeypatch, caplog):
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
 
@@ -1726,7 +1728,7 @@ def test_inline_draw_send_failure_overrides_earlier_provider_error(monkeypatch, 
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1764,7 +1766,7 @@ def test_inline_draw_same_type_send_failure_is_not_deduplicated(monkeypatch, cap
             raise TypeError("send bug")
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1853,7 +1855,7 @@ def test_inline_draw_logs_multiple_unexpected_errors_before_success(monkeypatch,
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1907,7 +1909,7 @@ def test_inline_draw_timeout_with_successful_fallback_logs_no_error(monkeypatch,
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1935,7 +1937,7 @@ def test_inline_draw_timeout_with_unexpected_cause_logs_error(monkeypatch, caplo
             return SimpleNamespace()
 
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 2
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -2112,7 +2114,7 @@ def test_inline_draw_one_generation_at_a_time_per_user(monkeypatch):
             return SimpleNamespace()
 
     _one_image_provider(monkeypatch, slow_generate)
-    monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     refused = AsyncMock()
     monkeypatch.setattr(bot, "_safe_reply", refused)
@@ -2242,7 +2244,7 @@ def test_inline_draw_send_failure_keeps_the_draw_slot(monkeypatch):
         return True
 
     _one_image_provider(monkeypatch, ok)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock()))
     incoming = _FakeIncomingMessage(chat_id)
@@ -2274,7 +2276,7 @@ def test_inline_draw_queue_wait_is_bounded(monkeypatch):
             return SimpleNamespace()
 
     _one_image_provider(monkeypatch, slow_generate)
-    monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     monkeypatch.setattr(bot, "IMAGE_GLOBAL_CONCURRENCY", 1)
     monkeypatch.setattr(bot, "IMAGE_QUEUE_TIMEOUT_SEC", 0.05)
@@ -2730,7 +2732,7 @@ def test_draw_more_callback_regenerates_last_prompt(monkeypatch):
     monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "inline_draw", fake_inline)
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: False)
     query = _make_draw_more_query()
     asyncio.run(bot.handle_draw_more_callback(query))
@@ -2757,7 +2759,7 @@ def test_draw_more_callback_refuses_foreign_and_stale_taps(monkeypatch):
     monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "inline_draw", fake_inline)
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: False)
 
     foreign = _make_draw_more_query(user_id=999)
@@ -2799,7 +2801,7 @@ def test_draw_more_callback_refuses_rate_limited_tap(monkeypatch):
     monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
     monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "inline_draw", fake_inline)
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: True)
 
     query = _make_draw_more_query(user_id=456)
@@ -2870,7 +2872,7 @@ def test_draw_more_callback_rechecks_state_after_reset_while_waiting(monkeypatch
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda uid: rate_calls.append(uid) or False)
     monkeypatch.setattr(bot, "_reject_rate_limited_message", AsyncMock(return_value=False))
     monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     query = _make_draw_more_query(user_id=user_id, chat_id=chat_id)
     reset_message = _FakeIncomingMessage(chat_id)
     reset_message.from_user = SimpleNamespace(id=user_id)
@@ -3252,7 +3254,7 @@ def test_draw_command_rejects_exhausted_quota(rate_guard_setup, monkeypatch):
     asyncio.run(bot.cmd_draw(message))
 
     bot.inline_draw.assert_not_awaited()
-    bot._tg_call.assert_awaited_once()
+    lumen_transport._tg_call.assert_awaited_once()
 
 
 def test_mixed_commands_share_rate_quota_and_reject_before_work(rate_guard_setup, monkeypatch):
@@ -3277,7 +3279,7 @@ def test_mixed_commands_share_rate_quota_and_reject_before_work(rate_guard_setup
     )
     bot.inline_tts.assert_awaited_once_with(message, "привет")
     media.assert_not_awaited()
-    assert bot._tg_call.await_count == 3
+    assert lumen_transport._tg_call.await_count == 3
     assert len(lumen_limits.user_rate_limits[456]) == 2
 
 
@@ -3346,8 +3348,8 @@ def test_pick_question_sent_instead_of_ai_route(rate_guard_setup, monkeypatch):
     bot.inline_draw.assert_not_awaited()
     bot.inline_tts.assert_not_awaited()
     fake_route.assert_not_awaited()
-    assert bot._tg_call.await_count == 1
-    kwargs = bot._tg_call.await_args[1]
+    assert lumen_transport._tg_call.await_count == 1
+    kwargs = lumen_transport._tg_call.await_args[1]
     markup = kwargs.get("reply_markup")
     assert markup is not None
     assert len(markup.inline_keyboard) == 4
@@ -3949,21 +3951,21 @@ def test_lang_menu_lists_languages_alphabetically(monkeypatch):
         chat=SimpleNamespace(id=123, type=bot.ChatType.PRIVATE),
         reply=AsyncMock(),
     )
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
     monkeypatch.setattr(bot, "get_state", lambda chat_id: {"lang": "ru"})
     # /lang now uses the shared limit (a group spammer could loop the menu without
     # restriction), so
     # language order matters here, not the limit (the same technique as in the /start test).
     monkeypatch.setattr(bot, "_reject_rate_limited_message", AsyncMock(return_value=False))
     asyncio.run(bot.cmd_lang(message))
-    kwargs = bot._tg_call.await_args[1]
+    kwargs = lumen_transport._tg_call.await_args[1]
     markup = kwargs.get("reply_markup")
     codes = [cb.callback_data.split(":")[1] for row in markup.inline_keyboard for cb in row]
     assert codes == list(lumen_lang.SUPPORTED_LANGS)
     texts = [cb.text for row in markup.inline_keyboard for cb in row]
     assert texts == [lumen_lang.LANG_NAMES[c] for c in codes]
     # Put the current language in the header, not on a button (no checkmark needed in the UI, audit 11.11.2026).
-    title = bot._tg_call.await_args[0][1]
+    title = lumen_transport._tg_call.await_args[0][1]
     assert title == lumen_lang.t("ru", "lang_title", current="Русский")
 
 
@@ -4058,7 +4060,7 @@ def test_register_bot_profile_sets_three_fields_per_locale(monkeypatch):
     async def fake_tg_call(method, *args, call_timeout=None, retries=None, **kwargs):
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_profile_sleep", _no_sleep)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(**{m: _spy(m) for m in _PROFILE_ARG_BY_METHOD}))
     bot._profile_queue.clear()
@@ -4086,7 +4088,7 @@ def test_register_bot_profile_survives_dead_telegram(monkeypatch, caplog):
     # _tg_call returns None instead of raising when the proxy is unavailable. The profile
     # is not critical to startup, and the log must report the failure honestly.
     import logging
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(**{m: AsyncMock() for m in _PROFILE_ARG_BY_METHOD}))
     bot._profile_queue.clear()
     with caplog.at_level(logging.INFO, logger="bot"):
@@ -4097,7 +4099,7 @@ def test_register_bot_profile_survives_dead_telegram(monkeypatch, caplog):
 
 def test_register_bot_profile_survives_missing_method(monkeypatch):
     # Old aiogram without set_my_name would raise AttributeError during startup.
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=True))
     monkeypatch.setattr(bot, "bot", SimpleNamespace())
     bot._profile_queue.clear()
     assert asyncio.run(bot._register_bot_profile()) == 0
@@ -4138,7 +4140,7 @@ def test_inline_draw_sends_photo_via_tg_call(monkeypatch):
         return await method(*args, **kwargs)
 
     direct = AsyncMock()
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_pollinations)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=direct))
     try:
@@ -4171,7 +4173,7 @@ def test_inline_draw_send_failure_reports_service_error(monkeypatch):
         replied.append(text)
         return True
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_pollinations)
     monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock()))
@@ -4206,7 +4208,7 @@ def test_inline_draw_cancelled_accepted_send_keeps_reservation(monkeypatch):
 
     monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
     _one_image_provider(monkeypatch, ok)
-    monkeypatch.setattr(bot, "_tg_call", cancelled_send)
+    monkeypatch.setattr(lumen_transport, "_tg_call", cancelled_send)
     monkeypatch.setattr(bot, "_edit_message_quietly", AsyncMock(return_value=True))
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock()))
     try:
@@ -4235,7 +4237,7 @@ def test_inline_tts_sends_voice_via_tg_call(monkeypatch):
         return (b"fake-ogg", "speech.ogg", 5)
 
     direct = AsyncMock()
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=direct))
     try:
@@ -4270,7 +4272,7 @@ def test_inline_tts_cancelled_accepted_send_keeps_current_chunk(monkeypatch):
         return await method(*args, **kwargs)
 
     monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
-    monkeypatch.setattr(bot, "_tg_call", cancelled_send)
+    monkeypatch.setattr(lumen_transport, "_tg_call", cancelled_send)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
     try:
@@ -4309,7 +4311,7 @@ def test_inline_tts_cancelled_second_send_refunds_only_unstarted_chunks(monkeypa
         return await method(*args, **kwargs)
 
     monkeypatch.setattr(bot, "_refund_user_daily", lambda *args, **kwargs: refunds.append(kwargs))
-    monkeypatch.setattr(bot, "_tg_call", cancelled_second_send)
+    monkeypatch.setattr(lumen_transport, "_tg_call", cancelled_second_send)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda text, limit: ["one", "two", "three"])
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
@@ -4341,7 +4343,7 @@ def test_inline_tts_send_failure_replies_with_error(monkeypatch):
     async def fake_reply(message, text, **kwargs):
         replies.append(text)
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(bot, "_safe_reply", fake_reply)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock(return_value=SimpleNamespace())))
@@ -4385,9 +4387,9 @@ def _setup_selftest_fakes(monkeypatch, fail_heads=()):
     # The text head is Munito, and the probe is sent only when the provider is active.
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(bot, "selftest_llm_head", fake_head)
-    monkeypatch.setattr(bot, "_get_http_session", fake_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_session)
     monkeypatch.setattr(bot, "probe_url", fake_probe)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_commands, "_SELFTEST_LAST_RUN_MONOTONIC", 0.0)
     return calls, fake_tg_call
 
@@ -4553,7 +4555,7 @@ def test_cmd_stats_shows_quarantine(monkeypatch):
     # Quarantine is visible to the owner in /stats: otherwise bypassing a model would look like magic.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 888001)
     for _ in range(3):
-        bot._record_model_outcome("munito", "qs-model", bad=True)
+        lumen_router_config._record_model_outcome("munito", "qs-model", bad=True)
     incoming = _FakeIncomingMessage(999707)
     incoming.from_user = SimpleNamespace(id=888001)
     sent = {}
@@ -4562,7 +4564,7 @@ def test_cmd_stats_shows_quarantine(monkeypatch):
         sent["text"] = args[0] if args else kwargs.get("text", "")
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     asyncio.run(bot.cmd_stats(incoming))
     assert "Карантин моделей" in sent["text"]
     assert "qs-model" in sent["text"]
@@ -4585,7 +4587,7 @@ def _capture_replies(monkeypatch):
         sent["text"] = args[0] if args else kwargs.get("text", "")
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     return sent
 
 
@@ -4742,7 +4744,7 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=42)
     monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
-    monkeypatch.setattr(bot, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     try:
         asyncio.run(bot.cmd_reset(incoming))
         state = bot.chat_state[chat_id]
@@ -4772,7 +4774,7 @@ def test_banned_user_commands_send_nothing(monkeypatch):
         async def fake_tg_call(method, *args, **kwargs):
             calls.append(True)
             return SimpleNamespace()
-        monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+        monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
         monkeypatch.setattr(bot, "_safe_reply", AsyncMock(side_effect=lambda *a, **k: calls.append(True)))
         monkeypatch.setattr(bot, "_send_text", AsyncMock(side_effect=lambda *a, **k: calls.append(True)))
         cases = [
@@ -4820,7 +4822,7 @@ def test_help_command_opens_the_start_screen(rate_guard_setup):
         incoming.text = text
         asyncio.run(bot.cmd_start(incoming))
         # the fixture installs its own AsyncMock on every call; inspect its arguments
-        sent.append(bot._tg_call.await_args.args[1])
+        sent.append(lumen_transport._tg_call.await_args.args[1])
     assert sent[0] == sent[1] == bot._t(123, "start_text")
     asyncio.run(real_bot.session.close())
 
@@ -5098,7 +5100,7 @@ def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
         return sent_photo
 
     _one_image_provider(monkeypatch, ok)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", fake_bot)
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
@@ -5153,7 +5155,7 @@ def test_inline_draw_sends_photo_when_markup_editor_is_absent(monkeypatch):
         return sent_photo
 
     _one_image_provider(monkeypatch, ok)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", _SendOnlyBot())
     bot.chat_state[chat_id] = {"last_drawn_message_id": 999, "last_drawn_at": time.time()}
     incoming = _FakeIncomingMessage(chat_id)
@@ -5318,7 +5320,7 @@ def test_inline_draw_edit_leaves_the_generation_button_alone(monkeypatch):
 
     monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare",))
     monkeypatch.setattr(bot, "_cloudflare_edit_to_image", ok_edit)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", fake_bot)
     bot.chat_state[chat_id] = {
         "last_drawn_message_id": 4242, "last_drawn_at": time.time(),
@@ -5443,7 +5445,7 @@ def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
     incoming.from_user = SimpleNamespace(id=42)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(edit_message_reply_markup=editor))
     monkeypatch.setattr(bot, "_is_privileged_in_chat", AsyncMock(return_value=True))
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     try:
         asyncio.run(bot.cmd_reset(incoming))
         strips = [kw for fn, kw in calls if fn is editor]
@@ -5945,7 +5947,7 @@ def test_profile_pass_pauses_on_flood_control_and_resumes_later(monkeypatch):
         assert retries == 0, "профиль не должен ретраить flood control"
         return await method(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "_profile_sleep", _no_sleep)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(**{m: _flaky(m) for m in _PROFILE_ARG_BY_METHOD}))
 
@@ -6013,7 +6015,7 @@ def test_register_bot_profile_skips_fields_telegram_already_has(monkeypatch):
     async def passthrough_tg_call(method, *args, call_timeout=None, retries=None, **kwargs):
         return await method(**kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", passthrough_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", passthrough_tg_call)
     monkeypatch.setattr(bot, "_profile_sleep", _no_sleep)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(**methods))
     bot._profile_queue.clear()
@@ -6038,7 +6040,7 @@ def test_register_bot_profile_writes_everything_when_reads_are_unavailable(monke
     async def passthrough_tg_call(method, *args, call_timeout=None, retries=None, **kwargs):
         return await method(**kwargs)
 
-    monkeypatch.setattr(bot, "_tg_call", passthrough_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", passthrough_tg_call)
     monkeypatch.setattr(bot, "_profile_sleep", _no_sleep)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(
         **{m: _setter(m) for m in ("set_my_name", "set_my_short_description", "set_my_description")}))

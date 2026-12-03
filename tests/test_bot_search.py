@@ -20,6 +20,8 @@ import bot
 from lumen import message_core as lumen_message_core
 from tests.bot_test_helpers import _FakeStatus, _run_core_capturing_prompt
 from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
+from lumen import router_config as lumen_router_config
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
 
@@ -595,7 +597,7 @@ def _stream_turns(monkeypatch, turns):
 def _outgoing_texts():
     """Everything sent to Telegram: only _tg_call and _safe_reply lead to the transport."""
     out = []
-    for call in bot._tg_call.await_args_list:
+    for call in lumen_transport._tg_call.await_args_list:
         for value in list(call.args[1:]) + list(call.kwargs.values()):
             if isinstance(value, str):
                 out.append(value)
@@ -621,7 +623,7 @@ def _routing_penalty_spies(monkeypatch):
         if bad:
             marks.append("quarantine")
 
-    monkeypatch.setattr(bot, "_record_model_outcome", _outcome)
+    monkeypatch.setattr(lumen_router_config, "_record_model_outcome", _outcome)
     stats: list = []
     monkeypatch.setattr(bot, "_record_stats_event", lambda name: stats.append(name))
     return marks, stats

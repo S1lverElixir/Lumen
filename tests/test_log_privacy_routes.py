@@ -15,6 +15,7 @@ from google.genai import errors as genai_errors
 
 import bot
 from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport
 
 MARKER = "MARKER-PROMPT-ECHO-7c1f"
 LEAK_URL = "https://dl.example/f?token=sk-third-party-9"
@@ -96,7 +97,7 @@ def test_register_bot_profile_logs_class_not_exception_text(monkeypatch, caplog)
     async def dying_call(method, *args, **kwargs):
         raise HostileTgError()
 
-    monkeypatch.setattr(bot, "_tg_call", dying_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", dying_call)
     monkeypatch.setattr(bot, "_profile_sleep", lambda *_a, **_k: asyncio.sleep(0))
     monkeypatch.setattr(
         bot, "bot",

@@ -687,7 +687,7 @@ def test_quarantine_triggers_after_three_consecutive_bad_and_skips_model(caplog,
     head = lumen_router_config._MUNITO_ORDER[0]
     with caplog.at_level("WARNING", logger="bot"):
         for _ in range(3):
-            bot._record_model_outcome("munito", head, bad=True)
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
     assert bot._is_quarantined("munito", head) is True
     assert "[quarantine]" in caplog.text
     assert bot._quarantine_status() == [("munito", head, 3)]
@@ -705,11 +705,11 @@ def test_quarantine_needs_bad_answers_from_more_than_one_chat(monkeypatch):
     try:
         for _ in range(4):
             tokens.append(lumen_log_context._LOG_CHAT.set("chat=1"))
-            bot._record_model_outcome("munito", head, bad=True)
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
         assert bot._is_quarantined("munito", head) is False
         for chat in ("chat=2", "chat=3"):
             tokens.append(lumen_log_context._LOG_CHAT.set(chat))
-            bot._record_model_outcome("munito", head, bad=True)
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
         assert bot._is_quarantined("munito", head) is True
     finally:
         for token in reversed(tokens):
@@ -729,12 +729,12 @@ def test_quarantine_counts_one_person_across_their_chats(monkeypatch):
         for chat in ("chat=1", "chat=2"):
             tokens.append((lumen_log_context._LOG_CHAT, lumen_log_context._LOG_CHAT.set(chat)))
             tokens.append((lumen_log_context._LOG_USER, lumen_log_context._LOG_USER.set("user=7")))
-            bot._record_model_outcome("munito", head, bad=True)
-            bot._record_model_outcome("munito", head, bad=True)
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
         assert bot._is_quarantined("munito", head) is False
         # Another person in the same chat contributes a third time — the threshold is reached.
         tokens.append((lumen_log_context._LOG_USER, lumen_log_context._LOG_USER.set("user=8")))
-        bot._record_model_outcome("munito", head, bad=True)
+        lumen_router_config._record_model_outcome("munito", head, bad=True)
         assert bot._is_quarantined("munito", head) is True
     finally:
         for var, token in reversed(tokens):
@@ -746,10 +746,10 @@ def test_quarantine_never_empties_route_and_success_resets(caplog):
     # The last available model is not quarantined de facto: do not return an empty route.
     import bot
     for _ in range(5):
-        bot._record_model_outcome("munito", "only-model", bad=True)
+        lumen_router_config._record_model_outcome("munito", "only-model", bad=True)
     assert bot._is_quarantined("munito", "only-model") is True
     assert lumen_router_config._skip_exhausted("munito", ["only-model"]) == ["only-model"]
-    bot._record_model_outcome("munito", "only-model", bad=False)
+    lumen_router_config._record_model_outcome("munito", "only-model", bad=False)
     assert bot._is_quarantined("munito", "only-model") is False
     assert bot._quarantine_status() == []
 
@@ -759,7 +759,7 @@ def test_quarantine_resets_on_quota_day_change(monkeypatch):
     import bot
     monkeypatch.setattr(bot, "_current_quota_day", lambda: "2099-01-01")
     for _ in range(3):
-        bot._record_model_outcome("munito", "day-model", bad=True)
+        lumen_router_config._record_model_outcome("munito", "day-model", bad=True)
     assert bot._is_quarantined("munito", "day-model") is True
     monkeypatch.setattr(bot, "_current_quota_day", lambda: "2099-01-02")
     assert bot._is_quarantined("munito", "day-model") is False
@@ -771,9 +771,9 @@ def test_quarantine_threshold_reads_env(monkeypatch):
     import bot
     monkeypatch.setenv("MODEL_QUARANTINE_BAD_LIMIT", "2")
     assert lumen_router_config._quarantine_threshold() == 2
-    bot._record_model_outcome("munito", "env-model", bad=True)
+    lumen_router_config._record_model_outcome("munito", "env-model", bad=True)
     assert bot._is_quarantined("munito", "env-model") is False
-    bot._record_model_outcome("munito", "env-model", bad=True)
+    lumen_router_config._record_model_outcome("munito", "env-model", bad=True)
     assert bot._is_quarantined("munito", "env-model") is True
 
 
@@ -788,7 +788,7 @@ def test_quarantine_window_expires_and_stats_agree_with_routing(monkeypatch):
         for i in (1, 2, 3):
             token = lumen_log_context._LOG_CHAT.set(f"chat={i}")
             try:
-                bot._record_model_outcome("munito", "window-model", bad=True)
+                lumen_router_config._record_model_outcome("munito", "window-model", bad=True)
             finally:
                 lumen_log_context._LOG_CHAT.reset(token)
         assert bot._is_quarantined("munito", "window-model") is True

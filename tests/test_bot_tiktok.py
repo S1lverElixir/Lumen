@@ -29,6 +29,7 @@ from tests.bot_test_helpers import (
     _FakeTikwmApiSession,
     _run_send_tiktok_music,
 )
+from lumen import transport_calls as lumen_transport
 
 
 def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
@@ -720,14 +721,14 @@ def test_handle_tiktok_single_video_happy_path():
     async def fake_thumb(path, duration):
         return None
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
     original_download = bot._download_url_bin
     original_probe = bot._probe_video_dimensions
     original_thumb = bot._generate_video_thumbnail
     original_bot = bot.bot
 
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     bot._download_url_bin = fake_download_url_bin
     bot._probe_video_dimensions = fake_probe_dims
@@ -741,7 +742,7 @@ def test_handle_tiktok_single_video_happy_path():
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
         bot._download_url_bin = original_download
         bot._probe_video_dimensions = original_probe
@@ -779,7 +780,7 @@ def test_handle_tiktok_normalizes_malformed_containers_before_dispatch(monkeypat
     async def fake_thumb(path, duration):
         return None
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(bot, "_resolve_tiktok_short", fake_resolve)
     monkeypatch.setattr(bot, "_download_url_bin", fake_download_url_bin)
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
@@ -844,13 +845,13 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
             current_concurrent -= 1
         return 0, 0, 0, None
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
     original_download = bot._download_url_bin
     original_probe_and_thumb = bot._probe_and_thumbnail_from_bytes
     original_bot = bot.bot
 
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     bot._download_url_bin = fake_download_url_bin
     bot._probe_and_thumbnail_from_bytes = fake_probe_and_thumbnail
@@ -866,7 +867,7 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
         bot._download_url_bin = original_download
         bot._probe_and_thumbnail_from_bytes = original_probe_and_thumb
@@ -918,7 +919,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
             current_concurrent -= 1
         return b"\xff\xd8\xff\xe0fake jpeg bytes"  # not ftyp -> ordinary photo, not a video slide
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
     original_download = bot._download_url_bin
     original_bot = bot.bot
@@ -931,7 +932,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
         async def __aexit__(self, *exc):
             return False
 
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     bot._download_url_bin = fake_download_url_bin
     bot.bot = fake_bot
@@ -947,7 +948,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
         bot._download_url_bin = original_download
         bot.bot = original_bot
@@ -968,9 +969,9 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
     async def fake_resolve(session, url):
         return url
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     try:
         # handle_tiktok catches the exception itself and edits the status message —
@@ -985,7 +986,7 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
         bot.chat_state.pop(999421, None)
 
@@ -1012,9 +1013,9 @@ def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(cap
     async def fake_resolve(session, url):
         return url
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
@@ -1025,7 +1026,7 @@ def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(cap
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
 
 
@@ -1899,7 +1900,7 @@ def test_single_video_status_deleted_after_music():
         events.append("delete")
         return True
 
-    original_get_session = bot._get_http_session
+    original_get_session = lumen_transport._get_http_session
     original_resolve = bot._resolve_tiktok_short
     original_download = bot._download_url_bin
     original_probe = bot._probe_video_dimensions
@@ -1907,7 +1908,7 @@ def test_single_video_status_deleted_after_music():
     original_bot = bot.bot
     original_delete = bot._delete_message_quietly
     original_music = lumen_tiktok_flow._send_tiktok_music
-    bot._get_http_session = fake_get_http_session
+    lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
     bot._download_url_bin = fake_download_url_bin
     bot._probe_video_dimensions = fake_probe_dims
@@ -1923,7 +1924,7 @@ def test_single_video_status_deleted_after_music():
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
+        lumen_transport._get_http_session = original_get_session
         bot._resolve_tiktok_short = original_resolve
         bot._download_url_bin = original_download
         bot._probe_video_dimensions = original_probe
@@ -1959,7 +1960,7 @@ def test_single_video_send_goes_through_tg_call(monkeypatch):
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
     monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", _DirectBot())
     incoming = _FakeIncomingMessage(999456)
     incoming.message_id = 1
