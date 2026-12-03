@@ -2550,7 +2550,7 @@ once per minute. Successful probes are counted against quota."""
         summary.append(f"gemini={'ok' if ok else 'FAIL'}/{elapsed:.1f}s")
     # The search layer has no probe of its own: the switches and remaining daily
     # call budget — this line shows whether the cycle is active after a restart.
-    import lumen_agent
+    from lumen import lumen_agent as lumen_agent
     import lumen_read_page
     import lumen_search
     rows.append(

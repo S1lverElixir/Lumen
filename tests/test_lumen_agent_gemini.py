@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import bot
 from google.genai import types
 import lumen_agent_gemini
-from lumen_agent import WEB_SEARCH_TOOL
+from lumen.lumen_agent import WEB_SEARCH_TOOL
 from lumen_search import format_snippets_for_prompt, web_search_max_results
 
 
