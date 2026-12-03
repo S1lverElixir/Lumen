@@ -27,7 +27,7 @@ from aiogram.types import (
     Message,
 )
 
-from lumen.lumen_images import (
+from lumen.images import (
     IMAGE_PROMPT_MAX_CHARS,
     ImageBudgetExhaustedError,
     ImageModerationError,
