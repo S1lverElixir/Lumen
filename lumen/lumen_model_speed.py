@@ -7,7 +7,7 @@ from __future__ import annotations
 
 # Key provider:model_id, from lumen_typing_pace, to avoid creating a second
 # formatter.
-from lumen_typing_pace import speed_key
+from lumen.lumen_typing_pace import speed_key
 
 # The same stability/adaptation tradeoff as in typing_pace.
 _EMA_ALPHA = 0.3

@@ -139,7 +139,7 @@ def _bot_global_state_guard():
     import bot as _bot_module
     import lumen.lumen_chat_state as _chat_state_module
     import lumen.lumen_commands as _commands_module
-    import lumen_typing_pace as _pace_module
+    import lumen.lumen_typing_pace as _pace_module
     chat_state_snapshot = copy.deepcopy(_bot_module.chat_state)
     quota_snapshot = copy.deepcopy(_bot_module.GLOBAL_QUOTA)
     migration_pending_snapshot = set(_chat_state_module._legacy_migration_pending_ids)
