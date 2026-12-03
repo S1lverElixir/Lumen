@@ -26,7 +26,7 @@ from aiogram.exceptions import (
 )
 
 from lumen.lumen_errors import _error_status
-from lumen_telegram_transport import (
+from lumen.lumen_telegram_transport import (
     IPv4AiohttpSession,
     _looks_like_proxy_garbage,
     close_telegram_session as _lumen_close_telegram_session,
