@@ -18,7 +18,7 @@ import pytest
 import bot
 from lumen import admin as lumen_admin
 import lumen.chat_state as lcs
-import lumen.lumen_quotas as lq
+import lumen.quotas as lq
 from sentry_sdk.utils import exceptions_from_error_tuple
 
 
@@ -838,7 +838,7 @@ def test_tg_call_timeouts_and_disconnects_trip_the_breaker(monkeypatch):
 def test_user_daily_record_after_rollover_charges_the_new_day():
     # A reservation of yesterday must not "consume" today's counter: it claimed the slot,
     # wrote nothing, and its refund was blocked by the day check.
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777510
     bot.GLOBAL_QUOTA.setdefault("user_daily", {}).pop(str(uid), None)
@@ -860,7 +860,7 @@ def test_user_daily_record_after_rollover_charges_the_new_day():
 
 def test_quota_day_change_breaks_the_check_throttle(monkeypatch):
     import time as _time
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777511
     saved_day = lq.GLOBAL_QUOTA.get("quota_day")
@@ -1093,7 +1093,7 @@ def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch
     # Декремент токена до проверки снимка: резерв считался погашенным, счётчик - списанным
     # навсегда (review 30.11.2026, V2).
     import copy
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777520
     saved = copy.deepcopy(_r6b_quota_state(lq))
@@ -1112,7 +1112,7 @@ def test_record_user_daily_settles_the_day_before_the_reservation_branch():
     # совпадал с GLOBAL_QUOTA, gemini/tts писались в новый день, а total не списывался
     # вообще (review 30.11.2026, V3).
     import copy
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777521
     saved = copy.deepcopy(_r6b_quota_state(lq))
@@ -1219,7 +1219,7 @@ def test_stats_event_survives_between_two_lazy_day_checks(monkeypatch):
     # Пин, а не регрессия: событие, записанное между двумя ленивыми обращениями к
     # _stats_entry в течение одного дня, обязано выжить. Троттл здесь не участвует (день тот
     # же); окно смены дня закрыто отдельным тестом ниже (review 30.11.2026, V2, круг 8).
-    from lumen import lumen_quotas as lumen_quotas
+    from lumen import quotas as lumen_quotas
     snapshot = {k: bot.GLOBAL_QUOTA.get(k) for k in ("quota_day", "stats", "user_daily")}
     throttle = (lumen_quotas._last_quota_check_monotonic, lumen_quotas._quota_rollover_due_mono)
     monkeypatch.setattr(bot, "mark_quota_dirty", lambda *a, **k: None)
@@ -1745,7 +1745,7 @@ def test_gemini_tts_sync_create_double_falls_back_to_generate_content():
 
 def test_negative_reservation_cannot_grant_daily_quota(monkeypatch):
     import copy
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777521
     saved = copy.deepcopy(_r6b_quota_state(lq))
@@ -1767,7 +1767,7 @@ def test_negative_reservation_cannot_grant_daily_quota(monkeypatch):
 
 def test_refused_reservation_does_not_create_a_daily_entry(monkeypatch):
     import copy
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777522
     saved = copy.deepcopy(_r6b_quota_state(lq))
@@ -1787,7 +1787,7 @@ def test_refused_reservation_does_not_create_a_daily_entry(monkeypatch):
 
 def test_reserved_tts_unit_is_charged_once(monkeypatch):
     import copy
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777524
     saved = copy.deepcopy(_r6b_quota_state(lq))
@@ -1814,7 +1814,7 @@ def test_reserved_tts_unit_is_charged_once(monkeypatch):
 
 def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatch):
     import time
-    from lumen import lumen_quotas as lumen_quotas
+    from lumen import quotas as lumen_quotas
 
     snapshot = {k: bot.GLOBAL_QUOTA.get(k) for k in ("quota_day", "stats", "user_daily")}
     throttle = (lumen_quotas._last_quota_check_monotonic, lumen_quotas._quota_rollover_due_mono)
@@ -1852,7 +1852,7 @@ def test_unsettled_day_still_charges_stats_and_daily_counters(monkeypatch):
     # событие и списание уходили в запись без даты и первый же ролловер обнулял их, а
     # /stats показывал нули при реально отправленных ответах.
     import time
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777531
     snapshot = {k: bot.GLOBAL_QUOTA.get(k) for k in ("quota_day", "stats", "user_daily")}
@@ -2132,7 +2132,7 @@ def test_relay_flattened_disconnect_timeout_and_connect_keep_their_kinds(monkeyp
 
 def test_release_without_a_reservation_does_not_raise_and_refunds_nothing(monkeypatch):
     import copy
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 777551
     saved = copy.deepcopy(_r6b_quota_state(lq))
@@ -3719,7 +3719,7 @@ def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
     # peek отдаёт словарь без нормализации _user_daily_entry, и голый int() бросал ValueError
     # из _reserve_user_daily ещё до try в обработчике чата (круг 17, панель D; конвенция
     # файла — «each conversion is wrapped in try/except»).
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 999888601
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
@@ -3738,7 +3738,7 @@ def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
 def test_refund_user_daily_survives_garbage_counters(monkeypatch):
     # Тот же голый int() во _refund_user_daily: отложенный возврат слота падал в callback,
     # и счётчик оставался списанным до полуночи за ответ, которого не было.
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 999888602
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
@@ -3761,7 +3761,7 @@ def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
     # откатывается на _QUOTA_CHECK_THROTTLE_SEC; раньше эта ветка не была покрыта тестами.
     import time as _time
 
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", _time.monotonic() - 1e6)
     monkeypatch.setattr(lq, "_quota_rollover_due_mono", _time.monotonic() - 1e6)
@@ -3776,7 +3776,7 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
     # Покрытие круга 18 (панель D): предыдущий тест проверял только что токен выжил, но не что
     # отложенный возврат приземлился ровно один раз, когда запись вернулась. Иначе слот сожжён
     # до полуночи за ответ, которого не было.
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 999888603
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
@@ -3888,7 +3888,7 @@ def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
     # Круг 18 (панель Q): int(float("inf")) бросает OverflowError, которого не было в
     # except-кортеже читателей счётчиков, а сырой отрицательный peek превращал tts/draw в минус
     # и выдавал около 10000 лишних попыток за день.
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 999888701
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)

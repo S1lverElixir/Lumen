@@ -552,7 +552,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
 def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
     # R2-14 review: a capacity refusal is not a personal-limit refusal.
     from lumen import commands as lumen_commands
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     incoming = _FakeIncomingMessage(999987)
     incoming.message_id = 12351
