@@ -190,7 +190,7 @@ def _bot_global_state_guard():
     # следующий тест (review 30.11.2026).
     import lumen.model_speed as _speed_module
     import lumen.search as _search_module
-    import lumen.lumen_tiktok as _tiktok_module
+    import lumen.tiktok as _tiktok_module
     pace_gate_ts_snapshot = dict(_pace_module._edit_gate_ts)
     pace_gate_interval_snapshot = dict(_pace_module._edit_gate_interval)
     latency_ema_snapshot = dict(_speed_module._latency_ema)
@@ -402,7 +402,7 @@ def _instant_typing_pace():
 @pytest.fixture(autouse=True)
 def _instant_tikwm_throttle():
     """The same technique and reason as _instant_typing_pace above, but for throttling TikWM API requests (see _tikwm_throttle/_fetch_tikwm_media_data in lumen_tiktok.py, added while debugging TikWM 403 errors on August 11, 2026). _tikwm_last_request_ts persists for the whole process; without a reset between tests, accumulated state would make EVERY subsequent TikTok test actually wait up to _TIKWM_MIN_INTERVAL_SEC seconds to no benefit."""
-    import lumen.lumen_tiktok as _tiktok_module
+    import lumen.tiktok as _tiktok_module
     original_sleep = _tiktok_module._sleep
     original_last_ts = _tiktok_module._tikwm_last_request_ts
 

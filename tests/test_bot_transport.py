@@ -354,7 +354,7 @@ def test_get_http_session_connector_ipv4_limit_and_public_resolver(monkeypatch):
     # and the test will turn red even with healthy prod.
     import aiohttp
     import socket
-    from lumen.lumen_tiktok import _PublicOnlyResolver
+    from lumen.tiktok import _PublicOnlyResolver
     from lumen import lumen_transport_calls as lumen_transport_calls
     monkeypatch.setattr(bot, "_http_session", None)
     captured = {}

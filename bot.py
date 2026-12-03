@@ -1962,7 +1962,7 @@ from lumen.routes import (
 #
 # Downloader mechanics — in lumen_tiktok.py, orchestration — in lumen_tiktok_flow.py.
 # The names below are needed as `bot.X` by existing tests, so they are here too.
-from lumen.lumen_tiktok import (
+from lumen.tiktok import (
     _original_sound_label,
     _chunk_tiktok_media_items,
     _looks_like_video_bytes,
