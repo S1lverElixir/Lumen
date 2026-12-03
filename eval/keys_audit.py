@@ -14,7 +14,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="repla
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-from lumen import lumen_lang as lumen_lang
+from lumen import lang as lumen_lang
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CALL_RE = re.compile(r"(?:_t|_lang_t|\bt)\(\s*[^,()]*,\s*\"([a-z0-9_]+)\"")

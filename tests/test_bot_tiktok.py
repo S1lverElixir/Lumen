@@ -1583,7 +1583,7 @@ def test_slideshow_status_uses_localized_key():
     # Check exact equality with the string in the chat language, not "the word appears somewhere"
     # slideshow": the previous check with an or-chain passed on any of the three
     # variants and actually tested only the English default (audit 26.09.2026).
-    from lumen.lumen_lang import t as lang_t
+    from lumen.lang import t as lang_t
     chat_id = 999451
     try:
         text = bot._t(chat_id, "tiktok_dl_slideshow", shown=35, total=40)

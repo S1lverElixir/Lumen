@@ -1202,7 +1202,7 @@ def test_cmd_start_mentions_every_current_command_and_not_removed_ones(monkeypat
     assert "/imgmodel" not in text
     # Onboarding: live examples instead of a bare wall of text (chat 1 defaults to en).
     assert "Try right now" in text
-    from lumen.lumen_lang import t as _lang_t_direct
+    from lumen.lang import t as _lang_t_direct
     assert "Попробуй прямо сейчас" in _lang_t_direct("ru", "start_text")
 
 
@@ -1227,7 +1227,7 @@ def test_cmd_start_group_notice_only_in_groups(monkeypatch, chat_type, is_group)
     try:
         asyncio.run(bot.cmd_start(_FakeStartMessage()))
         text = captured["text"]
-        from lumen.lumen_lang import t as _lang_t_direct
+        from lumen.lang import t as _lang_t_direct
         notice = _lang_t_direct("en", "group_history_notice")
         if is_group:
             assert notice in text
@@ -3617,7 +3617,7 @@ def test_pick_callback_stranger_cannot_reissue_expired_pick(monkeypatch):
         assert len(bot._pending_picks) == 1, "у чужого тапа не должно появляться записей"
         assert "oldtok99" in bot._pending_picks, "запись владельца остаётся нетронутой"
         # A reply uses the language of the record itself (here lang="ru"), not the chat language.
-        from lumen.lumen_lang import t as _lang_t
+        from lumen.lang import t as _lang_t
         expected = _lang_t("ru", "pick_not_yours")
         assert any(text == expected for text, _ in q.answered), (q.answered, expected)
         fake_core.assert_not_awaited()
@@ -3695,7 +3695,7 @@ def test_expired_picks_purged_on_new_pick(rate_guard_setup, monkeypatch):
 def test_start_text_examples_cover_every_language():
     # The greeting must have the same composition in every language, not just
     # in en/ru (audit 28.10.2026).
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     assert set(lumen_lang._START_EXAMPLES) == set(lumen_lang.SUPPORTED_LANGS)
     for lang in lumen_lang.SUPPORTED_LANGS:
         examples = lumen_lang._START_EXAMPLES[lang]
@@ -3707,7 +3707,7 @@ def test_pick_templates_have_no_foreign_cyrillic_letters():
     # 29.10.2026 audit: a Cyrillic letter resembling Latin "p" slipped into the Persian genre template.
     # Check RTL languages, where there should be no Cyrillic.
     import re
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for lang in ("ar", "fa", "ur"):
         for scenario, rec in lumen_lang.PICK_TABLE[lang].items():
             text = " ".join([str(rec.get("q") or ""), str(rec.get("tpl") or ""), *map(str, rec.get("opts") or [])])
@@ -3715,7 +3715,7 @@ def test_pick_templates_have_no_foreign_cyrillic_letters():
 
 
 def test_lang_table_covers_all_keys_in_all_languages():
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     assert tuple(lumen_lang.SUPPORTED_LANGS) == tuple(sorted(lumen_lang.SUPPORTED_LANGS))
     assert set(lumen_lang.LANG_NAMES) == set(lumen_lang.SUPPORTED_LANGS)
     # A byte-for-byte duplicate of English is not a translation: remove such a
@@ -3794,7 +3794,7 @@ def test_user_facing_strings_name_no_provider_or_model():
     # Regression: internals in user text (“model providers”,
     # "Bot API", "TikWM", "search quota") — exactly what the audit removed
     # manually in all 25 packs. Without the test, a leak would return with any new key.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key in lumen_lang.STRINGS:
         if not _is_user_facing(key):
             continue
@@ -3832,7 +3832,7 @@ _DENY_LEAK_WORDS = [
 
 
 def test_service_command_deny_reveals_no_internals():
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key in _DENY_KEYS:
         en = _string_value(lumen_lang, key, "en")
         for lang in lumen_lang.SUPPORTED_LANGS:
@@ -3848,7 +3848,7 @@ def test_tiktok_processing_phase_matches_the_live_status_family():
     # Review 11.11.2026: this key lives in the spinner just like status_* and
     # progress_*, but downloading TikTok had no ellipsis — in one block
     # of phases activity looked different in all 25 languages.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for lang in lumen_lang.SUPPORTED_LANGS:
         v = (lumen_lang.LANG_PACKS.get(lang, {}).get("tiktok_processing")
              or lumen_lang.STRINGS["tiktok_processing"][lang])
@@ -3860,7 +3860,7 @@ def test_status_and_progress_punctuation_is_consistent():
     # Regression: "Listening." with a period and phases without an ellipsis break the appearance of the status
     # of the Claude block. Live media/search phases are outside the rule: lumen_status gives them
     # ahead of "✓" as a completed stage; an ellipsis would end up in the checkmark line.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     live = {"status_listening", "status_generating_image", "status_voicing",
             "status_taking_longer", "progress_thinking", "progress_retry"}
     for key in lumen_lang.STRINGS:
@@ -3877,7 +3877,7 @@ def test_placeholders_match_across_all_languages():
     # Regression: a {hours} missing from one pack is silently swallowed — t() eats
     # KeyError, and the user sees a truncated sentence. The set of typographic
     # brackets are now compared across all 25 languages for every key.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key in lumen_lang.STRINGS:
         found = {lang: frozenset(re.findall(r"\{([a-z_]+)\}", _string_value(lumen_lang, key, lang)))
                  for lang in lumen_lang.SUPPORTED_LANGS}
@@ -3890,7 +3890,7 @@ def test_timed_one_forms_keep_placeholders_and_supported_langs():
     # Singular forms (smoke 11.11.2026) live outside STRINGS; the shared
     # the placeholder test does not see them: a lost {sec} or someone else's language code
     # would silently return a truncated line when sec == 1.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key, forms in lumen_lang._TIMED_ONE_FORMS.items():
         assert key in lumen_lang.STRINGS, key
         for lang, one in forms.items():
@@ -3902,7 +3902,7 @@ def test_timed_one_forms_keep_placeholders_and_supported_langs():
 def test_cmd_descriptions_are_short_and_filled():
     # Regression: an empty cmd_desc breaks setMyCommands for the language, while a long or
     # with a period inflates the command list — readability matters more than Telegram's limit of 256.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key in lumen_lang.STRINGS:
         if not key.startswith("cmd_desc_"):
             continue
@@ -3942,7 +3942,7 @@ def test_lang_callback_ignores_foreign_callbacks():
 
 
 def test_lang_menu_lists_languages_alphabetically(monkeypatch):
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     message = SimpleNamespace(
         chat=SimpleNamespace(id=123, type=bot.ChatType.PRIVATE),
         reply=AsyncMock(),
@@ -3997,7 +3997,7 @@ def test_profile_strings_fit_telegram_limits():
     # What we guard: the hard limits of setMyName/setMyShortDescription/
     # setMyDescription. If exceeded, Telegram returns 400, and "About" silently
     # remains the old one — no other test reads the profile line.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key, cap in _PROFILE_LIMITS.items():
         for lang in lumen_lang.SUPPORTED_LANGS:
             text = lumen_lang.t(lang, key)
@@ -4010,7 +4010,7 @@ def test_profile_strings_fit_telegram_limits():
 def test_profile_texts_never_name_a_provider_or_model():
     # Same requirement as for error texts, but for the profile: everyone who
     # opens the bot, even before /start.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     for key in _PROFILE_LIMITS:
         for lang in lumen_lang.SUPPORTED_LANGS:
             text = lumen_lang.t(lang, key).lower()
@@ -4021,7 +4021,7 @@ def test_profile_texts_never_name_a_provider_or_model():
 def test_profile_locales_are_iso_639_1_codes():
     # Production setMyCommands incident with "fil": Bot API accepts only two-letter
     # codes, while a three-letter language_code would cause 400 on all three profile calls.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     assert len(set(bot.PROFILE_LANGS)) == len(bot.PROFILE_LANGS)
     assert bot.DEFAULT_LANG in bot.PROFILE_LANGS
     for code in bot.PROFILE_LANGS:
@@ -4044,7 +4044,7 @@ def test_register_bot_profile_sets_three_fields_per_locale(monkeypatch):
     # Without these calls, "About" lives only in BotFather and diverges from
     # lumen_lang (10.11.2026).
     from collections import Counter
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     calls = []
 
     def _spy(method_name):
@@ -4106,7 +4106,7 @@ def test_ru_system_messages_use_informal_ty():
     # style bug
     # (audit 11.11.2026: "Try/Send" prompts leaked into TikTok hints).
     import re
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     too_big = lumen_lang.STRINGS["tiktok_too_big"]["ru"]
     assert "попробуй скачать" in too_big
     no_sep = lumen_lang.STRINGS["tiktok_sound_no_separate"]["ru"]
@@ -5968,7 +5968,7 @@ def _profile_value(kwargs: dict) -> str:
 def test_profile_payloads_sends_the_shared_name_only_once():
     # A localized field with the same text as the default language, Telegram
     # will show it from the default; a separate entry only consumes the method limit.
-    from lumen import lumen_lang as lumen_lang
+    from lumen import lang as lumen_lang
     payloads = bot._profile_payloads()
     names = [kw for method, kw in payloads if method == "set_my_name"]
     assert len(names) == 1 and "language_code" not in names[0]
