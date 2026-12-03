@@ -296,7 +296,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
 
     # Gemini fallback: the same loop if the Munito head is unavailable (absent from the route,
     # disabled or selected a cap) and the loop is allowed by a Space variable.
-    from lumen_agent_gemini import gemini_agent_enabled, run_search_turn as _gemini_search_turn
+    from lumen.lumen_agent_gemini import gemini_agent_enabled, run_search_turn as _gemini_search_turn
     _gemini_head = next((m for p, m in route if p == "gemini"), None)
     if gemini_agent_enabled() and _gemini_head is not None and head is None and max_searches > 0:
         try:
