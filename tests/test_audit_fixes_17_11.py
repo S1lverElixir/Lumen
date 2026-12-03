@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import bot
-import lumen.lumen_chat_state as lcs
+import lumen.chat_state as lcs
 from lumen import lumen_commands as lumen_commands
 from lumen import lumen_errors as lumen_errors
 from lumen import lumen_images as lumen_images
@@ -1666,7 +1666,7 @@ def test_media_relay_prefers_big_and_skips_small_body_host():
 def test_group_memory_prompts_bind_facts_and_lines_to_authors():
     # Структурный инвариант группы: фон и адресат различимы в тексте, а память чата обязана
     # подписывать владельца факта (02.12.2026, скриншоты из группы).
-    from lumen import lumen_chat_state as lumen_chat_state
+    from lumen import chat_state as lumen_chat_state
     from lumen import system_prompt as system_prompt
     summary_rules = lumen_chat_state._SUMMARY_SYSTEM
     assert "@username" in summary_rules

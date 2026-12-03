@@ -633,7 +633,7 @@ def _message_ts(message: Any) -> float:
 
 def _queue_passive_history(history: list[dict[str, Any]], state: dict[str, Any]) -> None:
     """Queue passive overflow for a later active summary without calling a provider."""
-    from lumen.lumen_chat_state import HISTORY_SUMMARIZE_KEEP, MAX_MEMORY_PENDING, MAX_TOTAL_MEMORY_MESSAGES
+    from lumen.chat_state import HISTORY_SUMMARIZE_KEEP, MAX_MEMORY_PENDING, MAX_TOTAL_MEMORY_MESSAGES
 
     if len(history) <= MAX_TOTAL_MEMORY_MESSAGES:
         return

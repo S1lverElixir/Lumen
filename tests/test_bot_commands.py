@@ -9,7 +9,7 @@ import logging
 import re
 import bot
 import contextlib
-from lumen import lumen_chat_state as lumen_chat_state
+from lumen import chat_state as lumen_chat_state
 from lumen import lumen_commands as lumen_commands
 from lumen import lumen_images as lumen_images
 from lumen import lumen_limits as lumen_limits
@@ -250,7 +250,7 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
     # it silently becomes stale when a command is refactored, and zeros in it cannot be distinguished from
     # "counters are not counted." Regression: counters exist in GLOBAL_QUOTA, but the command
     # does not show them. Old tests check only models and active chats.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id = 999810
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=777001)
@@ -298,7 +298,7 @@ def test_cmd_stats_webhook_error_and_failure_paths(monkeypatch):
     # What this protects: webhook lines on a Telegram error and when the API is unreachable —
     # without a test, a getWebhookInfo failure would crash the entire command with an exception.
     # Regression: an unawaited await in a command. The old tests do not touch the webhook.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id = 999809
     sent = {}
 
@@ -344,7 +344,7 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
     # Protects truncation of a long /stats: a broken tag would cause a 400 during sending when
     # parse_mode=HTML. Regression — a naive character slice. The old length test on
     # a short output will not catch it.
-    import lumen.lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     chat_id = 999808
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=777001)
