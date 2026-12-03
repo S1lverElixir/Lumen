@@ -5,7 +5,7 @@ import lumen.admin as la
 import lumen.chat_state as lcs
 import lumen.memory as lm
 import lumen.message_core as lmc
-import lumen.lumen_state_storage as lss
+import lumen.state_storage as lss
 
 CID = 991919001
 

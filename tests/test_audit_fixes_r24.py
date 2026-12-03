@@ -360,7 +360,7 @@ def test_v2_restore_still_normalizes_roles():
     # Круг 28 (критик V3): проверка по живому состоянию, а не по шпиону: снимок строит
     # настоящий сериализатор писателя, валидатор не подменён, исключения не глотаются.
     import lumen.chat_state as cs
-    from lumen.lumen_state_storage import _serialize_chat_state
+    from lumen.state_storage import _serialize_chat_state
 
     snapshot = _serialize_chat_state({"history": [
         {"role": "user", "content": "вопрос", "media": [], "ts": 1.0},
