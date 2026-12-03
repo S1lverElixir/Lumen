@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 import aiohttp
 
 from lumen.lumen_router_config import GEMINI_MODELS, _looks_like_freshness_query
-import lumen_search_terms
+from lumen import lumen_search_terms as lumen_search_terms
 
 log = logging.getLogger("bot")
 
