@@ -15,7 +15,7 @@ import logging
 from lumen import chat_state as lumen_chat_state
 from lumen import limits as lumen_limits
 from lumen import media_flow as lumen_media_flow
-import lumen.lumen_quotas as lq
+import lumen.quotas as lq
 import pathlib
 import sentry_sdk
 import sys
@@ -5913,7 +5913,7 @@ def test_user_daily_reservation_forces_quota_day_rollover(monkeypatch):
 
 def test_previous_day_user_daily_refund_does_not_reduce_new_reservation(monkeypatch):
     # A late failure from yesterday must not refund today's usage for the same user.
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     uid = 999888774
     current = {"day": "2000-01-01"}
@@ -8172,7 +8172,7 @@ def test_replacement_journal_kind_is_backward_compatible_and_fail_closed(replace
 
 
 def test_quota_validator_accepts_full_daily_user_capacity():
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
 
     raw = {
         "quota_day": "2026-11-26",

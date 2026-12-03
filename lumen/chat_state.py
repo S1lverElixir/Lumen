@@ -51,7 +51,7 @@ from lumen.lumen_state_storage import (
 # GLOBAL_QUOTA is only mutated, never rebound — re-export shares the object (audit F-02, 09.11.2026).
 # __all__ is explicit so pyflakes sees imports used for the public API rather
 # than reporting them as unused.
-from lumen.lumen_quotas import (
+from lumen.quotas import (
     GLOBAL_QUOTA,
     USER_DAILY_KEY,
     _QUOTA_CHECK_THROTTLE_SEC,
@@ -1697,7 +1697,7 @@ async def _flush_dirty_state_once() -> None:
                 _index_dirty = True
         await _persist_migration_progress(saved_ids)
         if _quota_dirty:
-            import lumen.lumen_quotas as lq
+            import lumen.quotas as lq
             if _quota_load_failed and not await lq.recover_global_quota_async():
                 # The remote quota is newer than empty memory: do not overwrite it; the queue stays alive.
                 log.warning('[quota] Skip quota save: startup load failed, keeping remote data intact.')

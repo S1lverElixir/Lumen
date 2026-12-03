@@ -17,7 +17,7 @@ from lumen import commands as lumen_commands
 from lumen import errors as lumen_errors
 from lumen import images as lumen_images
 from lumen import model_speed as lumen_model_speed
-import lumen.lumen_quotas as lq
+import lumen.quotas as lq
 from lumen import lumen_router_config as lumen_router_config
 from lumen import lumen_routes as lumen_routes
 import lumen.lumen_state_storage as lss
@@ -1222,7 +1222,7 @@ def test_authority_uses_domain_boundaries():
 
 
 def test_first_quota_day_reset_is_not_throttled_on_fresh_runner(monkeypatch):
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
     original = lq._last_quota_check_monotonic
     try:
         lq._last_quota_check_monotonic = 0.0
@@ -1250,7 +1250,7 @@ def test_rank_does_not_fall_back_to_stale_items():
 
 
 def test_lru_eviction_keeps_spent_and_bonus_entries(monkeypatch):
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 3)
     bucket = {
         "111": {"total": 30, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0},
@@ -1537,7 +1537,7 @@ def test_dsp_cache_is_capped(monkeypatch):
 
 
 def test_corrupt_neurons_fall_back_to_used(monkeypatch):
-    import lumen.lumen_quotas as lq
+    import lumen.quotas as lq
     bot.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {"cf": {"used": 2, "neurons": "bad"}}
     total = lq._image_neurons_total()
     assert total == 2 * lq.IMAGE_UNIT_NEURONS
