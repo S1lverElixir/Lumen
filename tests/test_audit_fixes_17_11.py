@@ -1376,7 +1376,7 @@ def test_failed_read_does_not_spend_user_quota(monkeypatch):
 
 
 def test_stream_history_answer_is_scrubbed():
-    import lumen_streaming as ls
+    import lumen.lumen_streaming as ls
     cleaned = ls._history_safe_answer("User Safety: safe\n\nОтвет")
     assert "User Safety" not in cleaned
     assert "Ответ" in cleaned
