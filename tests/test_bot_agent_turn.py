@@ -800,7 +800,7 @@ def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "кто сейчас канцлер Германии?"
     monkeypatch.setattr(bot, "MUNITO_API_KEY", "")
-    import lumen_agent_gemini
+    from lumen import lumen_agent_gemini as lumen_agent_gemini
     monkeypatch.setattr(lumen_agent_gemini, "gemini_agent_enabled", lambda: True)
     seen = {}
 
