@@ -1909,7 +1909,7 @@ __all__ += ["ImageProviderError", "ImageRateLimitedError", "ImageBudgetExhausted
 
 # Pure media utilities belong in lumen_media.py; the network part remains here
 # (it needs a session, BOT_TOKEN, and bot.get_file).
-from lumen.lumen_media import (
+from lumen.media import (
     _sanitize_mime_type,
     _mime_suffix,
     _msg_media_source,
