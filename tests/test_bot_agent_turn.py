@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 import bot
-from lumen import lumen_agent as lumen_agent
+from lumen import agent as lumen_agent
 from tests.bot_test_helpers import _FakeStatus
 
 

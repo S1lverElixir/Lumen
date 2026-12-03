@@ -55,7 +55,7 @@ from lumen.lumen_media import (
     _msg_media_source,
     _youtube_summary_prompt,
 )
-from lumen.lumen_agent import evidence_trace
+from lumen.agent import evidence_trace
 from lumen.lumen_router_config import (
     _build_route,
     _effort_auto_on,
@@ -242,7 +242,7 @@ phrase is made: it searches for small talk, and a model refusal is a normal outc
 at least one slot, otherwise deciding whether to search is impossible in principle.
 Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     import bot
-    from lumen import lumen_agent as lumen_agent
+    from lumen import agent as lumen_agent
     from lumen.lumen_router_config import agent_max_searches
 
     if not web_search_is_enabled():

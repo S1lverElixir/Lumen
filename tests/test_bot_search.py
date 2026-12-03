@@ -430,7 +430,7 @@ def test_zone2_respects_agent_max_searches_zero_kill_switch(rate_guard_setup, mo
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "Без проверки не скажу", False
 
-    monkeypatch.setattr("lumen.lumen_agent.run_search_turn", spy_turn)
+    monkeypatch.setattr("lumen.agent.run_search_turn", spy_turn)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     assert not turn_calls, "килл-свитч AGENT_MAX_SEARCHES=0 обязан глушить и зону 2"
@@ -498,7 +498,7 @@ def test_zone2_substantive_message_searches_via_agent_turn(rate_guard_setup, mon
     # The test environment has no Munito key, so the route is built without it:
     # for zone 2, replace the head; otherwise, the loop is silently skipped (head=None).
     monkeypatch.setattr("lumen.lumen_message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
-    monkeypatch.setattr("lumen.lumen_agent.run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen.agent.run_search_turn", fake_turn)
     monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -535,7 +535,7 @@ def test_zone2_model_decline_is_normal_no_no_search_note(rate_guard_setup, monke
         return "Терминал Starlink стоит около $349", False
 
     monkeypatch.setattr("lumen.lumen_message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
-    monkeypatch.setattr("lumen.lumen_agent.run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen.agent.run_search_turn", fake_turn)
     monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -564,7 +564,7 @@ def test_zone2_chatter_skips_agent_turn(rate_guard_setup, monkeypatch):
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "Всегда пожалуйста", False
 
-    monkeypatch.setattr("lumen.lumen_agent.run_search_turn", record_turn)
+    monkeypatch.setattr("lumen.agent.run_search_turn", record_turn)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     assert calls == [], "болтовня не должна звать планирующий агент-цикл"
