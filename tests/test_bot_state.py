@@ -242,7 +242,7 @@ def test_interrupted_flag_survives_snapshot_roundtrip(monkeypatch):
 
 def test_storage_write_and_read_local_file_roundtrip(tmp_path):
     # USE_UPSTASH=False (the default in tests) means the local file must be used
-    assert bot.USE_UPSTASH is False
+    assert lumen_config.USE_UPSTASH is False
     target = tmp_path / "state.json"
     lumen_chat_state._storage_write_text("lumen:test", target, '{"a": 1}')
     assert target.exists()
@@ -250,7 +250,7 @@ def test_storage_write_and_read_local_file_roundtrip(tmp_path):
 
 
 def test_storage_read_text_missing_local_file_returns_none(tmp_path):
-    assert bot.USE_UPSTASH is False
+    assert lumen_config.USE_UPSTASH is False
     missing = tmp_path / "does_not_exist.json"
     assert lumen_chat_state._storage_read_text("lumen:test", missing) is None
 
@@ -259,8 +259,8 @@ def test_upstash_set_sends_correct_request_and_auth_header():
     # There is no real Upstash account — we mock urlopen to verify that MY code
     # builds the correct request (URL, method, authorization header), not a real service
     #     response.
-    bot.UPSTASH_REDIS_REST_URL = "https://fake-instance.upstash.io"
-    bot.UPSTASH_REDIS_REST_TOKEN = "fake-token"
+    lumen_config.UPSTASH_REDIS_REST_URL = "https://fake-instance.upstash.io"
+    lumen_config.UPSTASH_REDIS_REST_TOKEN = "fake-token"
     try:
         fake_resp = MagicMock()
         fake_resp.read.return_value = b'{"result":"OK"}'
@@ -274,13 +274,13 @@ def test_upstash_set_sends_correct_request_and_auth_header():
             assert sent_request.get_header("Authorization") == "Bearer fake-token"
             assert sent_request.get_method() == "POST"
     finally:
-        bot.UPSTASH_REDIS_REST_URL = ""
-        bot.UPSTASH_REDIS_REST_TOKEN = ""
+        lumen_config.UPSTASH_REDIS_REST_URL = ""
+        lumen_config.UPSTASH_REDIS_REST_TOKEN = ""
 
 
 def test_upstash_get_parses_result_field():
-    bot.UPSTASH_REDIS_REST_URL = "https://fake-instance.upstash.io"
-    bot.UPSTASH_REDIS_REST_TOKEN = "fake-token"
+    lumen_config.UPSTASH_REDIS_REST_URL = "https://fake-instance.upstash.io"
+    lumen_config.UPSTASH_REDIS_REST_TOKEN = "fake-token"
     try:
         fake_resp = MagicMock()
         fake_resp.read.return_value = b'{"result": "{\\"x\\": 1}"}'
@@ -289,8 +289,8 @@ def test_upstash_get_parses_result_field():
         with patch("bot._urllib_request.urlopen", return_value=fake_resp):
             assert bot._upstash_get("lumen:test") == '{"x": 1}'
     finally:
-        bot.UPSTASH_REDIS_REST_URL = ""
-        bot.UPSTASH_REDIS_REST_TOKEN = ""
+        lumen_config.UPSTASH_REDIS_REST_URL = ""
+        lumen_config.UPSTASH_REDIS_REST_TOKEN = ""
 
 
 def test_upstash_delete_hits_del_endpoint():
@@ -1928,8 +1928,8 @@ def test_sentry_scrub_secrets_redacts_webhook_admin_and_upstash_tokens():
     # only BOT_TOKEN/GEMINI_API_KEY and the text provider key (at that time
     # OpenRouter) — WEBHOOK_SECRET/ADMIN_PANEL_KEY/UPSTASH_REDIS_REST_TOKEN
     # would leak into Sentry as-is.
-    original_upstash = bot.UPSTASH_REDIS_REST_TOKEN
-    bot.UPSTASH_REDIS_REST_TOKEN = "secret-upstash-token-xyz"
+    original_upstash = lumen_config.UPSTASH_REDIS_REST_TOKEN
+    lumen_config.UPSTASH_REDIS_REST_TOKEN = "secret-upstash-token-xyz"
     try:
         event = {"message": f"leak {lumen_config.WEBHOOK_SECRET} {lumen_config.ADMIN_PANEL_KEY} secret-upstash-token-xyz"}
         payload = json.dumps(bot._sentry_scrub_secrets(event, {}))
@@ -1937,7 +1937,7 @@ def test_sentry_scrub_secrets_redacts_webhook_admin_and_upstash_tokens():
         assert lumen_config.ADMIN_PANEL_KEY not in payload
         assert "secret-upstash-token-xyz" not in payload
     finally:
-        bot.UPSTASH_REDIS_REST_TOKEN = original_upstash
+        lumen_config.UPSTASH_REDIS_REST_TOKEN = original_upstash
 
 
 def test_sentry_scrub_secrets_redacts_free_form_text_without_secrets():
