@@ -35,7 +35,7 @@ from lumen.lumen_tiktok import (
     _fetch_dsp_track_metadata,
     _log_safe_url,
 )
-from lumen.lumen_status import StatusMessage
+from lumen.status import StatusMessage
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
