@@ -7,7 +7,7 @@ import asyncio
 import bot
 from aiogram.types import InputMediaPhoto
 import functools
-import lumen_tiktok
+from lumen import lumen_tiktok as lumen_tiktok
 import pytest
 import socket
 import threading
@@ -404,7 +404,7 @@ def test_send_tiktok_music_generic_original_sound_with_only_video_author_suffix(
 
 def test_tiktok_dsp_song_id_extracts_from_hydration_json():
     # TikTok hides tt2dsp.SongId in the page JSON; iTunes returns the track from it.
-    from lumen_tiktok import _extract_tt2dsp_song_id
+    from lumen.lumen_tiktok import _extract_tt2dsp_song_id
     html = (
         '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
         '{"__DEFAULT_SCOPE__":{"music":{"tt2dsp":{"tt_to_dsp_song_infos":[{"SongId":"1651938613"}]}}}}'
@@ -418,7 +418,7 @@ def test_fetch_dsp_track_metadata_resolves_real_title_artist_cover(caplog):
     # Prod 28.10.2026: TikWM called a commercial sound "original sound - handle".
     # The TikTok tt2dsp -> iTunes Lookup chain yields "Dont Sleep (Interlude)" / Philos.
     import logging
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
 
     class _Resp:
         def __init__(self, status, body):
@@ -539,7 +539,7 @@ def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
 
 def test_log_safe_url_strips_user_query():
     # Prod 29.10.2026: INFO logs received the full user URL through ?url=.
-    from lumen_tiktok import _log_safe_url
+    from lumen.lumen_tiktok import _log_safe_url
     assert _log_safe_url("https://www.tikwm.com/api/?url=https%3A//vt.tiktok.com/secret&hd=1") == "https://www.tikwm.com/<path>"
 
 
@@ -563,7 +563,7 @@ def test_tiktok_candidate_rejection_does_not_log_signed_url(caplog):
     ("https://[2001:4860:4860::8888]/private?token=SECRET", "https://[2001:4860:4860::8888]/<path>"),
 ])
 def test_log_safe_url_strips_private_components(url, expected):
-    from lumen_tiktok import _log_safe_url
+    from lumen.lumen_tiktok import _log_safe_url
     assert _log_safe_url(url) == expected
 
 
@@ -571,7 +571,7 @@ def test_tiktok_dsp_no_song_id_does_not_disable_future_lookups():
     # Prod 29.10.2026: a valid page without tt2dsp (the original audio) caused
     # a shared five-minute cooldown and deprived subsequent licensed tracks
     # metadata. Cooldown applies only when the page was not returned at all.
-    import lumen_tiktok as lt
+    import lumen.lumen_tiktok as lt
 
     class _Resp:
         status = 200
@@ -1089,7 +1089,7 @@ def test_fetch_tikwm_media_data_no_retry_round_on_permanent_tikwm_error_code():
 def test_fetch_tikwm_media_data_throttles_between_requests():
     # Regression for the purpose of the fix itself: if the "previous TikWM request" was just made,
     # the next one must wait (rather than fire immediately, as before).
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
     responses = [
         _FakeTikwmApiResponse(status=403, body_bytes=b"Forbidden"),
         _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "w"}}),
@@ -2239,7 +2239,7 @@ def test_fetch_tikwm_media_data_skips_huge_content_length():
 
 def test_fetch_tikwm_media_data_json_capped_below_video_limit():
     # JSON is capped at its own megabyte, not the general 75 MB video limit.
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
     from tests.bot_test_helpers import _FakeTikwmApiResponse, _FakeTikwmApiSession
     assert lumen_tiktok.TIKWM_JSON_MAX_BYTES <= 2 * 1024 * 1024
     big = b'{"code": 0, "data": {}, "pad": "' + b"x" * (lumen_tiktok.TIKWM_JSON_MAX_BYTES + 100) + b'"}'
@@ -2626,7 +2626,7 @@ class _SlideshowCapBot:
 
 def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
     # The slide cap is the remainder of the total budget before downloading, not after.
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
     seen_caps = {}
 
     async def fake_download(session, url, headers=None, cap_bytes=None):
@@ -2880,7 +2880,7 @@ def test_slideshow_of_video_files_falls_back_to_single_video(monkeypatch):
 
 def test_itunes_transient_failure_is_not_cached(monkeypatch):
     # Check of the 16.11.2026 changes: one iTunes timeout cached None forever.
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
     original_cache = dict(lumen_tiktok._DSP_TRACK_CACHE)
     lumen_tiktok._DSP_TRACK_CACHE.clear()
 
@@ -2903,7 +2903,7 @@ def test_itunes_transient_failure_is_not_cached(monkeypatch):
 
 def test_itunes_server_error_is_transient(monkeypatch):
     # Verification of fixes 16.11.2026: 500/429 responses from iTunes cached None forever.
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
 
     class _Resp:
         status = 500

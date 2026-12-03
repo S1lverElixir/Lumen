@@ -252,7 +252,7 @@ def test_legacy_history_drop_is_visible_at_info_level(caplog):
 
 # ── X1: TikTok DSP-парсер и размер кандидата ────────────────────────────────────────────
 def test_itunes_non_object_result_does_not_crash(caplog):
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
 
     body = json.dumps({"results": ["строка-вместо-объекта"]})
     resp = _FakeResp(status=200, headers={"Content-Type": "application/json"}, text=body,
@@ -267,7 +267,7 @@ def test_itunes_non_object_result_does_not_crash(caplog):
 
 
 def test_tiktok_candidate_size_overflow_and_negative_are_clamped():
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
 
     cands = lumen_tiktok._tiktok_video_candidates({
         "play": "https://example.com/a.mp4", "size": float("inf"),
@@ -329,7 +329,7 @@ def test_ca_particle_leaves_no_dangling_separator():
 
 
 def test_tiktok_huge_int_size_is_capped():
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
 
     cands = lumen_tiktok._tiktok_video_candidates({
         "play": "https://example.com/a.mp4", "size": 10 ** 400,
