@@ -58,7 +58,7 @@ from lumen_typing_pace import (
     arm_edit_gate as _pace_arm_edit_gate,
     take_edit_slot as _pace_take_edit_slot,
 )
-from lumen_status import _spinner_glyph
+from lumen.lumen_status import _spinner_glyph
 from lumen.lumen_rich import NO_LINK_PREVIEW, _rich_html_with_limit
 
 log = logging.getLogger("bot")
