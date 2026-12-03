@@ -19,6 +19,8 @@ from tests.bot_test_helpers import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
+from lumen import routes as lumen_routes
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -44,17 +46,17 @@ def test_next_fallback_model(tried, chain, expected):
 
 
 def test_error_status_reads_status_code_attribute():
-    assert bot._error_status(_FakeExc("x", status_code=429), "x") == 429
+    assert lumen_errors._error_status(_FakeExc("x", status_code=429), "x") == 429
 
 
 def test_error_status_extracts_three_digit_code_from_text():
     exc = _FakeExc("Error 503: unavailable")
-    assert bot._error_status(exc, "Error 503: unavailable") == 503
+    assert lumen_errors._error_status(exc, "Error 503: unavailable") == 503
 
 
 def test_error_status_returns_none_when_no_code_found():
     exc = _FakeExc("no numbers here")
-    assert bot._error_status(exc, "no numbers here") is None
+    assert lumen_errors._error_status(exc, "no numbers here") is None
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -66,7 +68,7 @@ def test_error_status_returns_none_when_no_code_found():
 ])
 def test_error_status_matches_status_templates(text, expected):
     # Guard for A8-04: explicit HTTP/status patterns must still be recognized.
-    assert bot._error_status(_FakeExc(text), text) == expected
+    assert lumen_errors._error_status(_FakeExc(text), text) == expected
 
 
 @pytest.mark.parametrize("text", [
@@ -77,7 +79,7 @@ def test_error_status_matches_status_templates(text, expected):
 ])
 def test_error_status_ignores_bare_numbers(text):
     # Regression A8-04: a bare number without a template is not a status ("429 tokens" produced a false 429).
-    assert bot._error_status(_FakeExc(text), text) is None
+    assert lumen_errors._error_status(_FakeExc(text), text) is None
 
 
 def test_gemini_error_msg_rate_limit():
@@ -89,7 +91,7 @@ def test_gemini_error_msg_rate_limit():
     exc = _FakeStatusExc("rate limit exceeded", status_code=429)
     msg = bot._gemini_error_msg(exc, "gemini-3.5-flash")
     assert "/model" not in msg and "/provider" not in msg
-    assert msg == bot._model_error_text("rate_limit")
+    assert msg == lumen_errors._model_error_text("rate_limit")
 
 
 def test_user_mime_label_never_becomes_markup():
@@ -119,7 +121,7 @@ def test_gemini_error_msg_all_models_exhausted():
     # REGRESSION (tech-debt audit): this previously checked '/provider'; the command
     # removed, with no actual way to switch manually to the reserve provider
     # no longer exists, so offering it in the error text was a mistake.
-    exc = bot.GeminiAllModelsExhaustedError(["gemini-3.5-flash", "gemini-2.5-flash"])
+    exc = lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.5-flash", "gemini-2.5-flash"])
     msg = bot._gemini_error_msg(exc, "gemini-3.5-flash")
     assert "/provider" not in msg
     assert "limit" in msg.lower()
@@ -133,14 +135,14 @@ def test_or_error_msg_rate_limit():
     exc = _FakeStatusExc("rate limit exceeded", status_code=429)
     msg = bot._or_error_msg(exc)
     assert "/provider" not in msg and "резервн" not in msg.lower()
-    assert msg == bot._model_error_text("rate_limit")
+    assert msg == lumen_errors._model_error_text("rate_limit")
 
 
 def test_or_error_msg_unavailable():
     exc = _FakeStatusExc("model not found", status_code=404)
     msg = bot._or_error_msg(exc)
     assert "/provider" not in msg and "резервн" not in msg.lower()
-    assert msg == bot._model_error_text("unavailable")
+    assert msg == lumen_errors._model_error_text("unavailable")
 
 
 def test_model_error_text_shared_between_providers():
@@ -157,12 +159,12 @@ def test_user_facing_error_texts_hide_models_and_stay_informal():
     # mention “models” in the plural and address the person as “you” — see
     # IDENTITY and ADDRESS in system_prompt.py.
     for key in ("rate_limit", "paid", "forbidden", "unavailable"):
-        msg = bot._model_error_text(key)
+        msg = lumen_errors._model_error_text(key)
         assert "модел" not in msg.lower()
     assert "модел" not in bot._MODEL_ERROR_FALLBACK_MSG.lower()
     budget_msg = bot._route_error_reply_text(bot.RouteBudgetExceededError([]), "gemini-3.8-flash", youtube_url_to_analyze=None)
     assert "модел" not in budget_msg.lower()
-    quota_msg = bot._gemini_error_msg(bot.GeminiAllModelsExhaustedError(["gemini-3.8-flash"]), "gemini-3.8-flash")
+    quota_msg = bot._gemini_error_msg(lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.8-flash"]), "gemini-3.8-flash")
     assert "модел" not in quota_msg.lower()
 
 
@@ -245,7 +247,7 @@ def test_run_route_falls_back_to_second_provider_when_first_fully_fails():
     chat_id = 999301
 
     async def failing_munito_text(*args, **kwargs):
-        raise bot.MunitoAPIError("всё сломано", status_code=500)
+        raise lumen_routes.MunitoAPIError("всё сломано", status_code=500)
 
     async def fake_ask_gemini(cid, prompt, media=None, youtube_url=None, model_chain=None, deadline=None, provenance=None, **kwargs):
         return "Ответ от Gemini (резерв)"
@@ -270,7 +272,7 @@ def test_run_route_raises_when_both_providers_fail():
 
     async def failing_munito_text(*args, **kwargs):
         tried.append("munito")
-        raise bot.MunitoAPIError("сломано", status_code=500)
+        raise lumen_routes.MunitoAPIError("сломано", status_code=500)
 
     async def failing_gemini(*args, **kwargs):
         tried.append("gemini")
@@ -563,7 +565,7 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
     async def fake_request(payload, deadline):
         seen[payload["model"]] = payload
         if payload["model"] == gemma:
-            raise bot.MunitoAPIError("HTTP 400 'reasoning_effort' is not supported", status_code=400)
+            raise lumen_routes.MunitoAPIError("HTTP 400 'reasoning_effort' is not supported", status_code=400)
         return {"choices": [{"message": {"content": "живой ответ"}}]}
 
     try:
@@ -876,7 +878,7 @@ def test_run_route_deletes_orphaned_placeholder_when_whole_route_fails():
         return None, placeholder
 
     async def failing_munito_text(*args, **kwargs):
-        raise bot.MunitoAPIError("всё сломано", status_code=500)
+        raise lumen_routes.MunitoAPIError("всё сломано", status_code=500)
 
     original_stream = bot._try_munito_streaming
     original_munito_text = bot.ask_munito_text
@@ -884,7 +886,7 @@ def test_run_route_deletes_orphaned_placeholder_when_whole_route_fails():
     bot.ask_munito_text = failing_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("munito", "deepseek-ai/deepseek-v4-flash")]
-        with pytest.raises(bot.MunitoAPIError):
+        with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert placeholder.deleted is True
     finally:
@@ -994,7 +996,7 @@ def test_chat_completion_chain_cools_down_model_on_429():
     # streaming, otherwise _is_quota_exhausted does not see it and the model is hammered again.
     # Munito limits are windowed, so use cooldown rather than a daily mark.
     from lumen import routes as lumen_routes
-    exc_cls = bot.MunitoAPIError
+    exc_cls = lumen_routes.MunitoAPIError
 
     async def boom_429(payload, deadline):
         raise exc_cls("HTTP 429 rate limit", status_code=429)
@@ -1023,7 +1025,7 @@ def test_chat_completion_chain_cools_down_model_on_unavailable():
     # code where "unavailable" left no marks. Production 05.11.2026: Munito had the same 503
     # "no free capacity" on the free tier.
     from lumen import routes as lumen_routes
-    exc_cls = bot.MunitoAPIError
+    exc_cls = lumen_routes.MunitoAPIError
 
     async def boom_503(payload, deadline):
         raise exc_cls("model is currently unavailable", status_code=503)
@@ -1091,7 +1093,7 @@ def test_ask_gemini_raises_all_models_exhausted_when_entire_chain_429s():
     original_client = bot.client
     bot.client = fake_client
     try:
-        with pytest.raises(bot.GeminiAllModelsExhaustedError) as exc_info:
+        with pytest.raises(lumen_errors.GeminiAllModelsExhaustedError) as exc_info:
             asyncio.run(bot.ask_gemini(chat_id, "Привет", model_chain=["gemini-3.6-flash", "gemini-2.5-flash"]))
         assert set(exc_info.value.exhausted_models) == {"gemini-3.6-flash", "gemini-2.5-flash"}
     finally:
@@ -1210,7 +1212,7 @@ def test_chain_switches_model_on_provider_error(status_code, message):
     # of the model: exactly one attempt per model, regardless of error classification.
     async def fake_request(payload, deadline):
         if payload["model"] == "probe/model-a":
-            raise bot.MunitoAPIError(message, status_code=status_code)
+            raise lumen_routes.MunitoAPIError(message, status_code=status_code)
         return {"choices": [{"message": {"content": "ответ от model-b"}}]}
 
     messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
@@ -1229,10 +1231,10 @@ def test_chain_whole_failure_raises_last_model_error():
     # fallback, not the head. Regression: returning the first error would show 'model
     # unavailable" when the fallback was alive and failed for another reason.
     async def fake_request(payload, deadline):
-        raise bot.MunitoAPIError(f"сбой {payload['model']}", status_code=500)
+        raise lumen_routes.MunitoAPIError(f"сбой {payload['model']}", status_code=500)
 
     messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
-    with pytest.raises(bot.MunitoAPIError, match="сбой probe/model-b"):
+    with pytest.raises(lumen_routes.MunitoAPIError, match="сбой probe/model-b"):
         asyncio.run(lumen_routes._chat_completion_chain(
             messages, ["probe/model-a", "probe/model-b"], "probe/model-a",
             request_fn=fake_request, provider="munito",
@@ -1301,7 +1303,7 @@ def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
 
 
 def test_route_error_reply_text_youtube_takes_priority_over_exception_type():
-    exc = bot.MunitoAPIError("boom", status_code=500)
+    exc = lumen_routes.MunitoAPIError("boom", status_code=500)
     text = bot._route_error_reply_text(exc, "gemini-3.6-flash", youtube_url_to_analyze="https://youtu.be/x")
     assert "video" in text.lower()
     text_ru = bot._route_error_reply_text(exc, "gemini-3.6-flash", youtube_url_to_analyze="https://youtu.be/x", lang="ru")
@@ -1309,14 +1311,14 @@ def test_route_error_reply_text_youtube_takes_priority_over_exception_type():
 
 
 def test_route_error_reply_text_maps_known_exception_types():
-    quota_exc = bot.GeminiAllModelsExhaustedError(["gemini-3.6-flash"])
+    quota_exc = lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.6-flash"])
     assert bot._route_error_reply_text(quota_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == bot._gemini_error_msg(quota_exc, "gemini-3.6-flash")
 
     budget_exc = bot.RouteBudgetExceededError(["gemini-3.6-flash"])
     assert "overloaded" in bot._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None).lower()
     assert "перегруж" in bot._route_error_reply_text(budget_exc, "gemini-3.6-flash", youtube_url_to_analyze=None, lang="ru").lower()
 
-    munito_exc = bot.MunitoAPIError("boom", status_code=500)
+    munito_exc = lumen_routes.MunitoAPIError("boom", status_code=500)
     assert bot._route_error_reply_text(munito_exc, "gemini-3.6-flash", youtube_url_to_analyze=None) == bot._or_error_msg(munito_exc, "munito")
 
     other_exc = RuntimeError("что-то сломалось")
@@ -1336,7 +1338,7 @@ def test_provider_request_scrubs_api_key_from_network_exception_message(monkeypa
 
     monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", fake_key)
-    with pytest.raises(bot.MunitoAPIError) as exc_info:
+    with pytest.raises(lumen_routes.MunitoAPIError) as exc_info:
         asyncio.run(bot._munito_request("chat/completions", "POST", json_body={"model": "x"}))
     assert fake_key not in str(exc_info.value)
     assert "<KEY>" in str(exc_info.value)
@@ -1404,7 +1406,7 @@ def test_ask_munito_text_falls_back_to_next_model_and_is_dispatched(monkeypatch)
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         seen.append(json_body["model"])
         if json_body["model"] == "m1":
-            raise bot.MunitoAPIError("no free capacity", status_code=503)
+            raise lumen_routes.MunitoAPIError("no free capacity", status_code=503)
         return {"choices": [{"message": {"content": "ok"}}]}
 
     stream_probe = AsyncMock(return_value=(None, None))
@@ -1449,10 +1451,10 @@ def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
     # not expose the API response
     # raw to the user (it may contain anything, including external data).
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
-    with pytest.raises(bot.MunitoAPIError):
+    with pytest.raises(lumen_routes.MunitoAPIError):
         asyncio.run(bot._munito_request("chat/completions", "POST", json_body={"model": "x"}))
     text = bot._route_error_reply_text(
-        bot.MunitoAPIError("Free tier capacity exhausted", status_code=503),
+        lumen_routes.MunitoAPIError("Free tier capacity exhausted", status_code=503),
         "deepseek-ai/deepseek-v4.1-flash-1017", youtube_url_to_analyze=None, lang="en",
     )
     assert "Free tier capacity exhausted" not in text
@@ -1470,7 +1472,7 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise bot.MunitoAPIError("boom", status_code=500)
+            raise lumen_routes.MunitoAPIError("boom", status_code=500)
         return {"choices": [{"message": {"content": "ok"}}]}
 
     monkeypatch.setattr(bot, "_munito_request", fake_munito_request)
@@ -1918,12 +1920,12 @@ def test_run_route_failure_records_no_user_daily():
     incoming.from_user = SimpleNamespace(id=777012)
 
     async def failing_ask(*args, **kwargs):
-        raise bot.MunitoAPIError("сломано", status_code=500)
+        raise lumen_routes.MunitoAPIError("сломано", status_code=500)
 
     original = bot.ask_munito_text
     bot.ask_munito_text = failing_ask
     try:
-        with pytest.raises(bot.MunitoAPIError):
+        with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(bot._run_route(
                 chat_id, "привет", [("munito", "probe/m1")], incoming, allow_stream=False,
             ))
@@ -1943,7 +1945,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
 
     async def fake_ask_munito(cid, prompt, model_chain, deadline=None, **kwargs):
         calls.append(("munito", list(model_chain)))
-        raise bot.MunitoAPIError("no free capacity", status_code=503)
+        raise lumen_routes.MunitoAPIError("no free capacity", status_code=503)
 
     async def fake_ask_gemini(cid, prompt, media=None, youtube_url=None, model_chain=None,
                               deadline=None, provenance=None, **kwargs):
@@ -2054,7 +2056,7 @@ def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup
     message = rate_guard_setup()
     message.text = "привет"
     monkeypatch.setattr(bot, "get_state", lambda cid: {"history": [], "ctx": []})
-    monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=bot.MunitoAPIError(marker, status_code=503)))
+    monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=lumen_routes.MunitoAPIError(marker, status_code=503)))
     with caplog.at_level(logging.ERROR, logger="bot"):
         asyncio.run(bot._handle_message_core(message))
     errors = [record for record in caplog.records if "Chat AI processing failed" in record.message]
@@ -2076,7 +2078,7 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
     incoming.from_user = SimpleNamespace(id=777013)
 
     async def failing_munito(*args, **kwargs):
-        raise bot.MunitoAPIError("503 no free capacity", status_code=503)
+        raise lumen_routes.MunitoAPIError("503 no free capacity", status_code=503)
 
     async def ok_gemini(*args, **kwargs):
         return "ok"
@@ -2342,7 +2344,7 @@ def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setu
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
         bot._safe_reply.assert_awaited_once()
-        assert bot._safe_reply.await_args.args[1] == bot._model_error_text(
+        assert bot._safe_reply.await_args.args[1] == lumen_errors._model_error_text(
             "fallback", bot._chat_lang(message.chat.id),
         )
     finally:
@@ -2547,7 +2549,7 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
 
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-munito-key-longer-than-8")
     monkeypatch.setattr(bot, "_get_http_session", fake_session)
-    with pytest.raises(bot.MunitoAPIError) as info:
+    with pytest.raises(lumen_routes.MunitoAPIError) as info:
         asyncio.run(bot._munito_request("chat/completions", "POST", json_body={}))
     assert info.value.status_code == 429
     assert bot._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"

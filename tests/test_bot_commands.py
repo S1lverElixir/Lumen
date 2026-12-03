@@ -22,6 +22,7 @@ from tests.bot_test_helpers import (
     _make_pick_query,
 )
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
 
 
 @pytest.fixture(autouse=True)
@@ -2084,7 +2085,7 @@ def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypa
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(id=uid)
     assert asyncio.run(bot.inline_draw(incoming, "нарисуй кота")) is False
-    assert replies == [bot._model_error_text("fallback", bot._chat_lang(chat_id))]
+    assert replies == [lumen_errors._model_error_text("fallback", bot._chat_lang(chat_id))]
     assert bot._user_daily_peek(uid) is None
 
 

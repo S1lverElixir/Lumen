@@ -22,6 +22,7 @@ from tests.bot_test_helpers import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import routes as lumen_routes
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -382,7 +383,7 @@ def test_munito_stream_pieces_raises_on_http_error_status():
         async def collect():
             async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
                 pass
-        with pytest.raises(bot.MunitoAPIError):
+        with pytest.raises(lumen_routes.MunitoAPIError):
             asyncio.run(collect())
     finally:
         bot._get_http_session = original_get_session
@@ -425,7 +426,7 @@ def test_munito_stream_pieces_caps_http_error_body_read():
         async def collect():
             async for _ in bot._munito_stream_pieces("deepseek-ai/deepseek-v4.1-flash-1017", []):
                 pass
-        with pytest.raises(bot.MunitoAPIError) as exc:
+        with pytest.raises(lumen_routes.MunitoAPIError) as exc:
             asyncio.run(collect())
         assert seen == [65536]
         assert len(str(exc.value)) < 400
@@ -465,7 +466,7 @@ def test_munito_stream_pieces_raises_on_midstream_error_chunk():
             async for piece in agen:
                 collected.append(piece)
 
-        with pytest.raises(bot.MunitoAPIError) as exc_info:
+        with pytest.raises(lumen_routes.MunitoAPIError) as exc_info:
             asyncio.run(collect_partial())
         assert collected == ["Начало"]
         assert exc_info.value.status_code == 502
@@ -487,7 +488,7 @@ def test_munito_stream_pieces_without_key_fails_fast(monkeypatch):
         async for _ in bot._munito_stream_pieces("m", []):
             pass
 
-    with pytest.raises(bot.MunitoAPIError):
+    with pytest.raises(lumen_routes.MunitoAPIError):
         asyncio.run(collect())
 
 
@@ -585,7 +586,7 @@ def test_sse_pieces_hanging_post_entry_times_out(deadline_mode, monkeypatch):
     async def collect():
         async for _ in lumen_streaming._sse_pieces(
             session, "http://example.test/chat", {}, {},
-            err_cls=bot.MunitoAPIError, provider_label="Munito", deadline=deadline,
+            err_cls=lumen_routes.MunitoAPIError, provider_label="Munito", deadline=deadline,
         ):
             pass
 
@@ -742,7 +743,7 @@ def test_streaming_starts_model_request_before_placeholder():
 
 def _streaming_rate_limit_quotas(chat_id, model_id, error_text):
     async def pieces_429():
-        raise bot.MunitoAPIError(error_text, status_code=429)
+        raise lumen_routes.MunitoAPIError(error_text, status_code=429)
         yield ""
     incoming = _FakeIncomingMessage(chat_id)
     try:

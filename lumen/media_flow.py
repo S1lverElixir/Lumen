@@ -16,6 +16,7 @@ from lumen.media import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import errors as lumen_errors
 
 log = logging.getLogger("bot")
 
@@ -64,12 +65,12 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
                 # aiogram кладёт описание ноды в message. Статус остаётся различим по имени
                 # класса (в aiogram 3.34 это TelegramNotFound, а не TelegramNotFoundError),
                 # а пауза - по retry_after=N (круг 26, панель PB).
-                retry_msg = bot._exc_struct_label(exc)
+                retry_msg = lumen_errors._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
                 await asyncio.sleep(0.5)
     # RuntimeError уезжает вверх по стеку в _exc_for_log, который печатает str():
     # текст в него закладывать нельзя, только класс и число.
-    exc_str = bot._exc_struct_label(last_exc) if last_exc is not None else "unknown"
+    exc_str = lumen_errors._exc_struct_label(last_exc) if last_exc is not None else "unknown"
     # Круг 26 (критик C3): префикс «Network error» врал, когда причина не в сети (пустой
     # file_path). Класс настоящей причины остаётся в структурной метке.
     raise RuntimeError(f"Download failed in download_telegram_file_bytes: {exc_str}") from None
@@ -270,5 +271,5 @@ async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
         # An honest refusal higher up the stack, not a silent None.
         raise
     except Exception as exc:
-        log.warning("[media] Download media failed for file_id %s: %s", file_id, bot._exc_struct_label(exc))
+        log.warning("[media] Download media failed for file_id %s: %s", file_id, lumen_errors._exc_struct_label(exc))
         return None
