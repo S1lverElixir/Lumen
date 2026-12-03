@@ -159,7 +159,7 @@ async def _resolve_edit_references(
 
     src = _msg_media_source(message)
     if src is not None and _is_image(src):
-        res = await bot._download_message_attachment(src)
+        res = await _download_message_attachment(src)
         if res:
             data, mime, _ = res
             if (mime or "").startswith("image/"):

@@ -80,7 +80,7 @@ def test_revert_resends_previous_photo_without_provider(revert_env, monkeypatch)
 
     monkeypatch.setattr(lumen_images, "_cloudflare_text_to_image", fake_provider)
     monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_provider)
-    assert asyncio.run(bot.revert_draw_version(message, state)) is True
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is True
     assert provider_calls == []
     photos = [kw for kw in sent if "photo" in kw]
     assert len(photos) == 1
@@ -110,7 +110,7 @@ def test_revert_state_survives_cancellation_during_keyboard_strip(revert_env, mo
 
     monkeypatch.setattr(lumen_transport, "_tg_call", cancelling_tg_call)
     try:
-        asyncio.run(bot.revert_draw_version(message, state))
+        asyncio.run(lumen_commands.revert_draw_version(message, state))
         raised = False
     except _aio.CancelledError:
         raised = True
@@ -138,7 +138,7 @@ def test_revert_unknown_delivery_does_not_commit_state(revert_env, monkeypatch):
         return SimpleNamespace()
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert state["draw_versions"] == before_v
     assert list(state.get("draw_redo") or []) == before_r
     assert state.get("last_drawn_message_id") == 99
@@ -146,8 +146,8 @@ def test_revert_unknown_delivery_does_not_commit_state(revert_env, monkeypatch):
 def test_redo_returns_the_undone_version(revert_env):
     message, sent = revert_env
     state = _versions_state(3)
-    asyncio.run(bot.revert_draw_version(message, state))
-    assert asyncio.run(bot.revert_draw_version(message, state, redo=True)) is True
+    asyncio.run(lumen_commands.revert_draw_version(message, state))
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state, redo=True)) is True
     photos = [kw["photo"] for kw in sent if "photo" in kw]
     assert photos == ["fid1", "fid2"]
     assert state["draw_redo"] == []
@@ -156,7 +156,7 @@ def test_redo_returns_the_undone_version(revert_env):
 def test_revert_without_history_is_a_localized_refusal(revert_env):
     message, sent = revert_env
     state = _versions_state(1)
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert [kw for kw in sent if "photo" in kw] == []
     lumen_rich._safe_reply.assert_awaited_once()
     assert lumen_rich._safe_reply.await_args.args[1] == lumen_chat_state._t(999500, "draw_no_versions")
@@ -165,7 +165,7 @@ def test_revert_without_history_is_a_localized_refusal(revert_env):
 def test_revert_of_someone_elses_picture_is_refused(revert_env):
     message, sent = revert_env
     state = _versions_state(3, user=777)
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert [kw for kw in sent if "photo" in kw] == []
     assert lumen_rich._safe_reply.await_args.args[1] == lumen_chat_state._t(999500, "pick_not_yours")
 
@@ -180,7 +180,7 @@ def test_failed_resend_keeps_the_version_lists(revert_env, monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     state = _versions_state(3)
     before = [v["file_id"] for v in state["draw_versions"]]
-    assert asyncio.run(bot.revert_draw_version(message, state)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert [v["file_id"] for v in state["draw_versions"]] == before
     assert state.get("draw_redo") in (None, [])
 
@@ -372,7 +372,7 @@ def test_core_routes_revert_instead_of_drawing(rate_guard_setup, monkeypatch):
         reverted.append(redo)
         return True
 
-    monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
+    monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     asyncio.run(bot._handle_message_core(message))
     assert reverted == [False]
     lumen_commands.inline_draw.assert_not_awaited()
@@ -389,7 +389,7 @@ def test_core_routes_redo(rate_guard_setup, monkeypatch):
         reverted.append(redo)
         return True
 
-    monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
+    monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     asyncio.run(bot._handle_message_core(message))
     assert reverted == [True]
 
@@ -436,7 +436,7 @@ def test_revert_keeps_author_of_the_restored_version(revert_env, monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
     state = _versions_state(3, user=456)
     state["last_drawn_user"] = 777
-    asyncio.run(bot.revert_draw_version(message, state))
+    asyncio.run(lumen_commands.revert_draw_version(message, state))
     assert state["last_drawn_user"] == 456
 
 
@@ -445,7 +445,7 @@ def test_redo_without_undo_stack_answers_no_versions(revert_env):
     # history baskets or crash; the person hears an honest answer (review 10.11.2026).
     message, sent = revert_env
     state = _versions_state(2)
-    assert asyncio.run(bot.revert_draw_version(message, state, redo=True)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state, redo=True)) is False
     assert not sent
     # Specifically the "no versions" key, not an adjacent refusal (review 17.11.2026).
     assert lumen_rich._safe_reply.await_args.args[1] == lumen_chat_state._t(999500, "draw_no_versions")
@@ -459,11 +459,11 @@ def test_failed_redo_send_keeps_the_lists(revert_env, monkeypatch):
         return None
 
     state = _versions_state(3)
-    assert asyncio.run(bot.revert_draw_version(message, state)) is True
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is True
     monkeypatch.setattr(lumen_transport, "_tg_call", failing_tg_call)
     before_versions = [v["file_id"] for v in state["draw_versions"]]
     before_redo = [v["file_id"] for v in state["draw_redo"]]
-    assert asyncio.run(bot.revert_draw_version(message, state, redo=True)) is False
+    assert asyncio.run(lumen_commands.revert_draw_version(message, state, redo=True)) is False
     assert [v["file_id"] for v in state["draw_versions"]] == before_versions
     assert [v["file_id"] for v in state["draw_redo"]] == before_redo
 
@@ -474,10 +474,10 @@ def test_revert_consumes_no_daily_slot(revert_env, monkeypatch):
     message, _sent = revert_env
     state = _versions_state(3)
     calls = []
-    monkeypatch.setattr(bot, "_reserve_user_daily", lambda *a, **k: calls.append("reserve"))
+    monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *a, **k: calls.append("reserve"))
     monkeypatch.setattr(bot, "_image_budget_exhausted", lambda: calls.append("budget") or False)
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("456", None)
-    asyncio.run(bot.revert_draw_version(message, state))
+    asyncio.run(lumen_commands.revert_draw_version(message, state))
     assert calls == []
     assert "456" not in lumen_quotas.GLOBAL_QUOTA.get("user_daily", {})
 
@@ -496,7 +496,7 @@ def test_revert_with_trailing_words_goes_to_text(rate_guard_setup, monkeypatch):
         reverted.append(redo)
         return True
 
-    monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
+    monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -515,7 +515,7 @@ def test_revert_without_versions_does_not_swallow_the_message(rate_guard_setup, 
         reverted.append(redo)
         return True
 
-    monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
+    monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -534,7 +534,7 @@ def test_core_revert_does_not_also_run_the_text_route(rate_guard_setup, monkeypa
     async def fake_revert(msg, st, *, redo=False):
         return True
 
-    monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
+    monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -555,7 +555,7 @@ def test_revert_after_politeness_still_reverts(rate_guard_setup, monkeypatch):
             reverted.append(redo)
             return True
 
-        monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
+        monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
         run_route = AsyncMock(return_value=("ok", False))
         monkeypatch.setattr(lumen_routes, "_run_route", run_route)
         asyncio.run(bot._handle_message_core(message))

@@ -49,7 +49,7 @@ def test_inline_tts_records_quota_usage_on_success():
     bot.bot = _FakeVoiceBot()
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         entry = lumen_quotas.GLOBAL_QUOTA["gemini"].get(TTS_HEAD)
         assert entry is not None
         assert entry["used"] >= 1
@@ -87,7 +87,7 @@ def test_inline_tts_marks_quota_exhausted_on_daily_quota():
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_FALLBACK, None)
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         assert calls == [TTS_HEAD, TTS_FALLBACK]
         exhausted = lumen_quotas.GLOBAL_QUOTA["gemini"].get(TTS_HEAD)
         assert exhausted is not None and exhausted.get("exhausted_at") is not None
@@ -131,7 +131,7 @@ def test_inline_tts_burst_rate_limit_only_cools_down():
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_HEAD, None)
     lumen_quotas.GLOBAL_QUOTA["gemini"].pop(TTS_FALLBACK, None)
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         assert calls == [TTS_HEAD, TTS_FALLBACK]
         entry = lumen_quotas.GLOBAL_QUOTA["gemini"].get(TTS_HEAD)
         assert entry is not None and entry.get("exhausted_at") is None
@@ -339,7 +339,7 @@ def test_inline_tts_sends_long_text_in_parts():
     counting = _CountingVoiceBot()
     bot.bot = counting
     try:
-        asyncio.run(bot.inline_tts(incoming, text))
+        asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert len(counting.voices) == 2
         assert counting.voices[0].get("reply_to_message_id") == 12348
         assert counting.voices[1].get("reply_to_message_id") is None
@@ -362,7 +362,7 @@ def test_inline_tts_refuses_beyond_parts_cap_without_sending():
     counting = _CountingVoiceBot()
     bot.bot = counting
     try:
-        asyncio.run(bot.inline_tts(incoming, text))
+        asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert counting.voices == []
         assert len(incoming.sent) >= 1  # the tts_too_long text was sent
     finally:
@@ -391,7 +391,7 @@ def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
     original_bot = bot.bot
     bot.bot = _FakeVoiceBot()
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         shown = [text for msg in incoming.sent for text, _ in msg.edits]
         assert shown, "пользователь должен увидеть ошибку, а не тишину"
     finally:
@@ -434,7 +434,7 @@ def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
     incoming.message_id = 12351
     lumen_chat_state.get_state(999987)["lang"] = "ru"
     try:
-        asyncio.run(bot.inline_tts(incoming, "x" * 900))
+        asyncio.run(lumen_commands.inline_tts(incoming, "x" * 900))
         assert voice_bot.voice_count == 1
         assert "сокращ" in sent.get("text", "")
     finally:
@@ -466,7 +466,7 @@ def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
     incoming.message_id = 12353
     lumen_chat_state.chat_state.pop(999989, None)
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         assert sent.get("text") == lumen_chat_state._t(999989, "tts_err_generic")
         assert int((lumen_quotas._user_daily_peek(999989) or {}).get("total") or 0) == 0
     finally:
@@ -511,7 +511,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
     lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         assert voice_bot.calls == 1
         assert refunds == []
         assert notices == []
@@ -546,7 +546,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
 
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         assert len(replies) == 1 and "Daily voicing limit" in replies[0]
         # A refusal is not counted: the counter does not increase.
         assert bot._user_daily_entry(777013)["tts"] == 1
@@ -579,7 +579,7 @@ def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
 
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fail_synth)
-    asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+    asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
     assert replies == [lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(incoming.chat.id))]
     assert lumen_quotas._user_daily_peek(777012) is None
 
@@ -599,7 +599,7 @@ def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
     synth = AsyncMock(return_value=(b"audio", "speech.ogg", 1))
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
     monkeypatch.setattr(bot, "bot", _FakeVoiceBot())
-    asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+    asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
     assert synth.await_count == 1
     entry = lumen_quotas._user_daily_peek(777011)
     assert entry is not None
@@ -622,7 +622,7 @@ def test_inline_tts_records_user_daily_on_success(monkeypatch):
     monkeypatch.setattr(bot, "client", fake_client)
     monkeypatch.setattr(bot, "bot", _FakeVoiceBot())
     try:
-        asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "Привет, мир"))
         entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777014")
         assert entry is not None
         assert entry["total"] == 1 and entry["tts"] == 1 and entry["gemini"] == 0
@@ -650,7 +650,7 @@ def test_inline_tts_charges_each_synthesized_chunk():
     counting = _CountingVoiceBot()
     bot.bot = counting
     try:
-        asyncio.run(bot.inline_tts(incoming, text))
+        asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert len(counting.voices) == 2
         entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("777015")
         assert entry is not None
@@ -689,7 +689,7 @@ def test_inline_tts_refuses_when_chunks_would_exceed_limit(monkeypatch):
 
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
-        asyncio.run(bot.inline_tts(incoming, text))
+        asyncio.run(lumen_commands.inline_tts(incoming, text))
         assert len(replies) == 1
         assert bot._user_daily_entry(777016)["tts"] == 4
     finally:

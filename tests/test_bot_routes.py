@@ -2262,7 +2262,7 @@ def test_text_model_failure_refunds_reservation(rate_guard_setup, monkeypatch):
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
-        replacement = bot._reserve_user_daily(uid, total=1)
+        replacement = lumen_quotas._reserve_user_daily(uid, total=1)
         assert replacement is not None
         lumen_quotas._refund_user_daily(uid, reservation=replacement, total=1)
     finally:
@@ -2297,7 +2297,7 @@ def test_text_cancellation_refunds_reservation(rate_guard_setup, monkeypatch):
         asyncio.run(scenario())
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
-        replacement = bot._reserve_user_daily(uid, total=1)
+        replacement = lumen_quotas._reserve_user_daily(uid, total=1)
         assert replacement is not None
         lumen_quotas._refund_user_daily(uid, reservation=replacement, total=1)
     finally:
@@ -2319,7 +2319,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
 
     model = AsyncMock()
     search = AsyncMock()
-    monkeypatch.setattr(bot, "_reserve_user_daily", deny_reservation)
+    monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", deny_reservation)
     monkeypatch.setattr(lumen_routes, "_run_route", model)
     monkeypatch.setattr("lumen.message_core._gather_web_evidence", search)
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", search)
@@ -2342,7 +2342,7 @@ def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setu
     message = rate_guard_setup()
     message.text = "привет"
     monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
-    monkeypatch.setattr(bot, "_reserve_user_daily", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *args, **kwargs: None)
     monkeypatch.setattr(bot, "_user_daily_admission_blocked", lambda _uid: True)
     model = AsyncMock()
     monkeypatch.setattr(lumen_routes, "_run_route", model)

@@ -1006,7 +1006,7 @@ async def _refuse_no_create(message: Message, chat_id: int, key: str) -> None:
 
 async def _reject_rate_limited_message(message: Message) -> bool:
     import bot
-    if not bot._check_and_register_rate_limit(bot._rate_limit_key_for_message(message)):
+    if not lumen_limits._check_and_register_rate_limit(bot._rate_limit_key_for_message(message)):
         return False
     # Response without creating a chat: ordinary _t through _chat_lang would create a record even
     # the rejected message. The language of an existing chat is picked up the same way.
@@ -1023,14 +1023,13 @@ async def _resolve_incoming_media(
     """Whose media: 1) attachment, 2) reply, 3) words. The attachment is read directly into
 bytes (without a temporary file); the rest goes through _fetch_media in memory."""
     from lumen import media_flow as lumen_media_flow
-    import bot
     asking_user_id = message.from_user.id if message.from_user else None
     media_src = _msg_media_source(message)
     med_name = ""
     media_tuple = None
 
     if media_src:
-        res = await bot._download_message_attachment(media_src)
+        res = await lumen_media_flow._download_message_attachment(media_src)
         if res:
             media_bytes, media_mime, med_name = res
             lumen_media_flow._save_media_to_history(media_src, state, asking_user_id)
@@ -1285,7 +1284,7 @@ async def _handle_message_core(
                 _rv_body, _rv_trigger, message, reply_fallback=False,
             )
             if _is_bare_trigger_request(_rv_rest):
-                await bot.revert_draw_version(
+                await lumen_commands.revert_draw_version(
                     message, state, redo=bool(_redo_hit and not _revert_hit),
                 )
                 return
@@ -1378,14 +1377,14 @@ async def _handle_message_core(
     if matched_tts_trigger:
         tts_content = _strip_trigger_content(_prompt_text, matched_tts_trigger, message)
         if tts_content:
-            await bot.inline_tts(message, tts_content)
+            await lumen_commands.inline_tts(message, tts_content)
             return
 
     # Image editing: a verb + a real reference. Without an image, the text goes
     # an ordinary model (“change the world” is not drawing), so the trigger here is soft.
     if matched_edit_trigger and not is_continuation and not (_new_artifact and not _explicit_media):
         try:
-            reference = await bot._resolve_edit_references(
+            reference = await lumen_media_flow._resolve_edit_references(
                 message, state,
                 is_private=is_private,
                 implicit=matched_edit_trigger in EDIT_TRIGGER_IMPLICIT,
@@ -1432,7 +1431,7 @@ async def _handle_message_core(
             # turned into generation from scratch (parity review 10.11.2026).
             if _explicit_media:
                 try:
-                    _anaphora_refs = await bot._resolve_edit_references(
+                    _anaphora_refs = await lumen_media_flow._resolve_edit_references(
                         message, state, is_private=is_private, implicit=False,
                     )
                 except lumen_media_flow._MediaTooLargeError as exc:
@@ -1460,7 +1459,7 @@ async def _handle_message_core(
             _style_refs = None
             if _wants_style_reference(_prompt_text) and _explicit_media:
                 try:
-                    _style_refs = await bot._resolve_edit_references(
+                    _style_refs = await lumen_media_flow._resolve_edit_references(
                         message, state, is_private=is_private, implicit=False,
                     ) or None
                 except lumen_media_flow._MediaTooLargeError as exc:
@@ -1692,7 +1691,7 @@ async def _handle_message_core(
     if not wants_tiktok:
         from lumen.quotas import _bind_user_daily_reservation, _release_user_daily_reservation
 
-        daily_reservation = bot._reserve_user_daily(uid, total=1)
+        daily_reservation = lumen_quotas._reserve_user_daily(uid, total=1)
         if daily_reservation is None:
             if bot._user_daily_admission_blocked(uid):
                 lumen_quotas._record_stats_event("daily_limit_denials")

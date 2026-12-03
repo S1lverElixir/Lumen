@@ -33,6 +33,7 @@ from lumen import chat_state as lumen_chat_state
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import streaming as lumen_streaming
+from lumen import tiktok as lumen_tiktok
 
 
 @pytest.fixture(autouse=True)
@@ -372,7 +373,7 @@ def _tts_incoming(chat_id):
 
 
 def _spy_daily_reserve(monkeypatch, calls):
-    orig_reserve = bot._reserve_user_daily
+    orig_reserve = lumen_quotas._reserve_user_daily
     orig_refund = lumen_quotas._refund_user_daily
 
     def reserve(*args, **kwargs):
@@ -383,7 +384,7 @@ def _spy_daily_reserve(monkeypatch, calls):
         calls.append(("ref", kwargs.get("total"), kwargs.get("tts")))
         return orig_refund(*args, **kwargs)
 
-    monkeypatch.setattr(bot, "_reserve_user_daily", reserve)
+    monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", reserve)
     monkeypatch.setattr(lumen_quotas, "_refund_user_daily", refund)
 
 
@@ -403,7 +404,7 @@ def test_inline_tts_cancel_during_synthesis_refunds_slots(monkeypatch):
         await asyncio.Event().wait()
 
     async def scenario():
-        task = asyncio.create_task(bot.inline_tts(incoming, "hello world"))
+        task = asyncio.create_task(lumen_commands.inline_tts(incoming, "hello world"))
         await asyncio.wait_for(started.wait(), 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -432,7 +433,7 @@ def test_inline_tts_cancel_during_status_refunds_slots(monkeypatch):
         await asyncio.Event().wait()
 
     async def scenario():
-        task = asyncio.create_task(bot.inline_tts(incoming, "hello world"))
+        task = asyncio.create_task(lumen_commands.inline_tts(incoming, "hello world"))
         await asyncio.wait_for(started.wait(), 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -470,7 +471,7 @@ def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(mo
             sends.append("group")
             return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(998351)
     incoming.message_id = 7
@@ -507,7 +508,7 @@ def test_music_cancellation_in_finally_propagates(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_media_download_slot", lambda: _Slot())
     monkeypatch.setattr(ltf, "_fetch_dsp_track_metadata", hang)
     incoming = _FakeIncomingMessage(998361)
@@ -697,7 +698,7 @@ def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
         return None
 
     async def scenario():
-        task = asyncio.create_task(bot.inline_tts(incoming, "hello world"))
+        task = asyncio.create_task(lumen_commands.inline_tts(incoming, "hello world"))
         await asyncio.wait_for(started.wait(), 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -1143,7 +1144,7 @@ def test_lang_callback_is_rate_limited(monkeypatch):
     answers = []
     writes = []
     monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: False)
-    monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda key: True)
     monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda *a, **k: writes.append(1))
     query = SimpleNamespace(
         data="lang:en",

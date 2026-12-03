@@ -131,6 +131,7 @@ async def _fit_audio_thumbnail(cover_bytes: bytes) -> bytes | None:
     return cover_bytes
 
 async def _send_tiktok_music(session, media_data: dict, message: Message, author: str, headers: dict) -> None:
+    from lumen import tiktok as lumen_tiktok
     import bot
     # TikWM returns external JSON: a corrupted field must not break MP3 delivery.
     # Copies go to DSP search, so it too sees only safe types.
@@ -158,7 +159,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               # The cap is Telegram's sending limit, not the default 75 MB: a track larger
               # send_audio will not accept it at all, and downloading, ffprobe, and a temporary file
               # would already have burned silently (the same fix as for video — audit 01.11.2026).
-              music_bytes = await bot._download_url_bin(
+              music_bytes = await lumen_tiktok._download_url_bin(
                   session, music_url, headers=headers,
                   cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
               )
@@ -258,7 +259,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          if cover_url:
               try:
                    async with bot._media_download_slot():
-                        cover_bytes = await bot._download_url_bin(session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024)
+                        cover_bytes = await lumen_tiktok._download_url_bin(session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024)
               except Exception as e:
                    log.warning("[tiktok] failed to download cover image (error=%s)", type(e).__name__)
 
@@ -449,6 +450,7 @@ async def _try_send_tiktok_slideshow(
                    _budget_cond.notify_all()
 
          async def _download_slide_bounded(slide_url: str) -> bytes | None:
+              from lumen import tiktok as lumen_tiktok
               reservation = await _reserve_budget()
               if reservation is None:
                    return None
@@ -456,7 +458,7 @@ async def _try_send_tiktok_slideshow(
               try:
                    async with bot._tiktok_slide_download_semaphore:
                         async with bot._media_download_slot():
-                             data = await bot._download_url_bin(
+                             data = await lumen_tiktok._download_url_bin(
                                   session, slide_url, headers=headers,
                                   cap_bytes=reservation,
                              )
@@ -614,6 +616,7 @@ async def _send_tiktok_single_video(
     author: str, headers: dict,
 ) -> None:
     """Try HD quality, then normal, then watermarked; a quota overflow means trying the next option, not giving up."""
+    from lumen import tiktok as lumen_tiktok
     from lumen import chat_state as lumen_chat_state
     import bot
     # Quality order HD → regular → watermarked (previously without HD); EntityTooLarge → next option.
@@ -640,7 +643,7 @@ async def _send_tiktok_single_video(
               await _status_set(status, status_msg)
 
               async with bot._media_download_slot():
-                   video_bytes = await bot._download_url_bin(
+                   video_bytes = await lumen_tiktok._download_url_bin(
                        session, candidate["url"], headers=headers,
                        # A video over the send limit will not go out anyway — cut it with the cap
                        # being sent, not the general 75MB (audit A7-5: 50-75MB were downloaded for nothing).
