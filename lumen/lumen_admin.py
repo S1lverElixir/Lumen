@@ -431,7 +431,7 @@ def _validate_export_snapshot(payload: Any) -> bool:
             return False
         if not _validate_chat_snapshot(snapshot, expected_version=CHAT_STATE_SCHEMA_VERSION):
             return False
-    from lumen_quotas import _validate_global_quota
+    from lumen.lumen_quotas import _validate_global_quota
     return _validate_global_quota(payload["global_quota"])
 
 

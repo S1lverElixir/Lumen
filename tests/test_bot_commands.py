@@ -2058,7 +2058,7 @@ def test_inline_draw_user_draw_limit_refuses(monkeypatch):
 
 
 def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypatch):
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
 
     chat_id = 999440
     uid = 777040
@@ -6049,7 +6049,7 @@ def test_image_budget_counts_neurons_not_only_pictures():
     # budget while remaining “one of 80.” The budget is counted in Neuron; the items remain
     # for /stats and the person's limit. An old snapshot without weight does not zero the budget.
     import json as _json
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
 
     real_quota = _json.loads(_json.dumps(bot.GLOBAL_QUOTA))
     real_limit = bot.IMAGE_DAILY_NEURONS
@@ -6082,7 +6082,7 @@ def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
     # concurrent drawings passed `_image_budget_exhausted` together and
     # exceeded the ceiling; an aborted request must return the fallback.
     import json as _json
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
 
     real_quota = _json.loads(_json.dumps(bot.GLOBAL_QUOTA))
     real_limit = bot.IMAGE_DAILY_NEURONS
@@ -6110,7 +6110,7 @@ def test_inline_draw_holds_neuron_reserve_during_provider_call(monkeypatch):
     # Review I22 (26.11.2026): the reserve must stay alive while the provider request is in flight.
     # The pool was tested separately, but the wiring in inline_draw was not; rolling back reserve-
     # of the block passed the gate unnoticed. Here we observe pending inside the call.
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
     chat_id = 999439
     seen = []
 

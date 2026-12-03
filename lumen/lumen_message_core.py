@@ -1673,7 +1673,7 @@ async def _handle_message_core(
     daily_reservation = None
     answer_count_token = None
     if not wants_tiktok:
-        from lumen_quotas import _bind_user_daily_reservation, _release_user_daily_reservation
+        from lumen.lumen_quotas import _bind_user_daily_reservation, _release_user_daily_reservation
 
         daily_reservation = bot._reserve_user_daily(uid, total=1)
         if daily_reservation is None:

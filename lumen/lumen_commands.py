@@ -1394,7 +1394,7 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     # the old order (summary before refusal), while a false “yes” rolls back only
     # retelling that inline_draw will build itself when the skip value is set.
     import bot
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
     uid = bot._user_key_for_message(message)
     if uid is None or bot._is_owner(uid):
         return False
@@ -1877,7 +1877,7 @@ def _refund_tts_left(uid, reservation, keep: int) -> None:
 
 async def inline_tts(message: Message, text: str) -> None:
     import bot
-    import lumen_quotas as lq
+    import lumen.lumen_quotas as lq
     chunks = _split_tts_chunks(text, bot.TTS_MAX_CHARS)
     if not chunks:
         return
