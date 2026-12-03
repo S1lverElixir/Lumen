@@ -1239,7 +1239,7 @@ async def inline_draw(
                     # Versions for "bring back the previous option": file_id is already with Telegram,
                     # restoring does not download a file or call a provider (parity 10.11.2026).
                     if _drawn_source is not None:
-                        from lumen_media import _media_file_id_and_mime
+                        from lumen.lumen_media import _media_file_id_and_mime
                         _vfid, _vmime, _ = _media_file_id_and_mime(_drawn_source)
                         if _vfid:
                             _versions = _state.setdefault("draw_versions", [])

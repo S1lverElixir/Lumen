@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from lumen_media import _media_file_id_and_mime
+from lumen.lumen_media import _media_file_id_and_mime
 from lumen_message_parse import _mime_matches_media_category
 
 # Per-chat memory cap: background and requests together. 200 is roughly a day of live

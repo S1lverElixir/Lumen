@@ -20,7 +20,7 @@ from google.genai import types
 from lumen.lumen_errors import _is_empty_like
 from lumen.lumen_formatting import _split_text_chunks, _strip_provider_artifacts
 from lumen.lumen_lang import DEFAULT_LANG
-from lumen_media import _is_gemini_supported_mime
+from lumen.lumen_media import _is_gemini_supported_mime
 from lumen_message_parse import _clean_history_entry, _history_user_text
 import lumen_memory
 from lumen_model_speed import (
@@ -476,7 +476,7 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     via the existing path (audio sent directly to Gemini). The timeout is the remaining
     route budget, not the full limit; otherwise voice notes would hold the lock past the budget."""
     import bot
-    from lumen_media import _mime_suffix
+    from lumen.lumen_media import _mime_suffix
     if not bot.GROQ_API_KEY or not audio_bytes:
         return None
     if len(audio_bytes) > bot.VOICE_TRANSCRIBE_MAX_BYTES:

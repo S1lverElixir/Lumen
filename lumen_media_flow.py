@@ -9,7 +9,7 @@ from collections import deque
 from typing import Any
 
 from lumen.lumen_chat_state import MAX_MEDIA_BUCKETS_PER_CHAT, MAX_MEDIA_RECENT_IDS
-from lumen_media import (
+from lumen.lumen_media import (
     _sanitize_mime_type,
     _media_file_id_and_mime,
     _mime_suffix,
@@ -143,7 +143,7 @@ async def _resolve_edit_references(
     "combine this with this" works with klein as multi-image (measurement 10.11.2026)."""
     import bot
     import lumen_memory
-    from lumen_media import _media_file_id_and_mime, _msg_media_source
+    from lumen.lumen_media import _media_file_id_and_mime, _msg_media_source
 
     def _is_image(src: Any) -> bool:
         _, mime, _ = _media_file_id_and_mime(src)
