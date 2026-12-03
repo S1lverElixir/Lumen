@@ -25,7 +25,7 @@ from lumen.lumen_formatting import _md_to_html, _split_text_chunks, _strip_provi
 from lumen.lumen_lang import t as _lang_t
 from lumen.lumen_message_parse import _history_user_text
 from lumen import lumen_memory as lumen_memory
-from lumen_model_speed import (
+from lumen.lumen_model_speed import (
     speed_key as _model_speed_key,
     record_response as _record_model_latency,
     first_chunk_limit_sec as _model_first_chunk_limit,

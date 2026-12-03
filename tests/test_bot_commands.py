@@ -4500,7 +4500,7 @@ def test_cmd_selftest_reports_failed_head(monkeypatch):
 
 def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monkeypatch):
     # Honest accounting: a successful probe goes to the very front of the text route and adds +1 to the quota.
-    import lumen_model_speed
+    from lumen import lumen_model_speed as lumen_model_speed
     import lumen_routes
     from lumen_router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
@@ -4827,7 +4827,7 @@ def test_help_command_opens_the_start_screen(rate_guard_setup):
 def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(monkeypatch):
     # Gemini probe: the outcome resets the quarantine counter, but the quota and latency EMA
     # do not move: this is a service ping, not an answer to the user.
-    import lumen_model_speed
+    from lumen import lumen_model_speed as lumen_model_speed
     import lumen_routes
     from lumen_router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]

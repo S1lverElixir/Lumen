@@ -16,7 +16,7 @@ import lumen.lumen_chat_state as lcs
 from lumen import lumen_commands as lumen_commands
 from lumen import lumen_errors as lumen_errors
 from lumen import lumen_images as lumen_images
-import lumen_model_speed
+from lumen import lumen_model_speed as lumen_model_speed
 import lumen_quotas as lq
 import lumen_router_config
 import lumen_routes
@@ -654,7 +654,7 @@ def test_unavailable_and_invalid_model_still_cool_down(status, text):
 
 
 def test_heavy_route_still_demotes_slow_grounded_head():
-    import lumen_model_speed
+    from lumen import lumen_model_speed as lumen_model_speed
     lumen_model_speed._latency_ema.clear()
     try:
         lumen_model_speed.record_response(
