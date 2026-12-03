@@ -22,6 +22,7 @@ from lumen.message_parse import (
     _match_trigger_with_fillers,
 )
 from lumen import config as lumen_config
+from lumen import rich as lumen_rich
 
 DRAW_INTENTS = [
     # A wrapper before the verb does not change the meaning of the request.
@@ -301,8 +302,8 @@ def test_anaphoric_draw_without_context_asks_for_description(rate_guard_setup, m
     message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это", "NONE")
     asyncio.run(bot._handle_message_core(message))
     bot.inline_draw.assert_not_awaited()
-    bot._safe_reply.assert_awaited_once()
-    assert "/draw" in bot._safe_reply.await_args.args[1]
+    lumen_rich._safe_reply.assert_awaited_once()
+    assert "/draw" in lumen_rich._safe_reply.await_args.args[1]
 
 
 def test_scene_request_without_artifact_word_draws_resolved_text(rate_guard_setup, monkeypatch):

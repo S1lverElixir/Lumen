@@ -38,6 +38,7 @@ from lumen.tiktok import (
 from lumen.status import StatusMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
@@ -65,11 +66,10 @@ def _status_message(status: "StatusMessage | Message | None"):
 
 async def _status_set(status: "StatusMessage | Message | None", text: str) -> None:
     """Change the status phrase without stopping the animation: a literal for the actor, an ordinary edit for a bare message (tests and the legacy path)."""
-    import bot
     if isinstance(status, StatusMessage):
         await status.set_action(text)
     elif status is not None:
-        await bot._edit_message_quietly(status, text)
+        await lumen_rich._edit_message_quietly(status, text)
 
 
 async def _status_stop(status: "StatusMessage | Message | None") -> None:
@@ -78,11 +78,10 @@ async def _status_stop(status: "StatusMessage | Message | None") -> None:
 
 
 async def _status_delete(status: "StatusMessage | Message | None") -> None:
-    import bot
     if isinstance(status, StatusMessage):
         await status.delete()
     else:
-        await bot._delete_message_quietly(status)
+        await lumen_rich._delete_message_quietly(status)
 
 log = logging.getLogger("bot")
 
@@ -347,7 +346,7 @@ async def handle_tiktok_sound(message: Message, status: Message | None) -> None:
     with the bot's current infrastructure. Tell the user immediately rather than attempting a
     network request guaranteed to lead nowhere."""
     import bot
-    if bot.is_guest_message(message):
+    if lumen_rich.is_guest_message(message):
          await bot._answer_guest_text(message, bot._t(message.chat.id, "tiktok_sound_recognized"))
          return
     raise TikTokUserFacingError(
@@ -600,7 +599,7 @@ async def _try_send_tiktok_slideshow(
                    # Fewer frames arrived than the status promised. The same localized
                    # a counter template without animation: silently showing 5 of 12 —
                    # looks like "the bot ate half the post" (audit 01.11.2026).
-                   await bot._safe_reply(message, bot._t(
+                   await lumen_rich._safe_reply(message, bot._t(
                        message.chat.id, "tiktok_dl_slideshow",
                        shown=len(media_items), total=len(images),
                    ))
@@ -709,7 +708,7 @@ async def _send_tiktok_single_video(
 
 async def handle_tiktok(message: Message, url: str) -> None:
     import bot
-    if bot.is_guest_message(message):
+    if lumen_rich.is_guest_message(message):
          # Do not send a file to a guest (answerGuestQuery is text-only): invite them to a private chat instead of using a stub.
          await bot._answer_guest_text(message, bot._t(message.chat.id, "tiktok_guest_dm_hint"))
          return
@@ -775,7 +774,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
                # Raw exceptions get generic text (the same logic as in the other handlers).
               err_text = bot._t(message.chat.id, "tiktok_generic_fail")
           await _status_stop(status)
-          edited = await bot._edit_message_quietly(_status_message(status), err_text)
+          edited = await lumen_rich._edit_message_quietly(_status_message(status), err_text)
           if not edited:
                # status may have been deleted — duplicate it with a reply, or the user sees nothing.
-              await bot._safe_reply(message, err_text)
+              await lumen_rich._safe_reply(message, err_text)

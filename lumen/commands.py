@@ -58,6 +58,7 @@ from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 log = logging.getLogger("bot")
 
@@ -857,7 +858,7 @@ async def inline_draw(
     if not bot._is_owner(uid) and bot._image_budget_exhausted():
         log.info("[draw] Refused: global daily image budget exhausted (chat=%s).", cid)
         bot._record_stats_event("daily_limit_denials")
-        await bot._safe_reply(message, bot._t(cid, "draw_day_over", limit=bot.IMAGE_DAILY_LIMIT))
+        await lumen_rich._safe_reply(message, bot._t(cid, "draw_day_over", limit=bot.IMAGE_DAILY_LIMIT))
         return False
     # User daily limits: overall and a separate one for images. The reserve is atomic and
     # BEFORE the first await — checking at the start and charging after generation allowed
@@ -867,7 +868,7 @@ async def inline_draw(
         if bot._user_daily_admission_blocked(uid):
             log.info("[draw] Refused: daily quota admission blocked (chat=%s, uid=%s).", cid, uid)
             bot._record_stats_event("daily_limit_denials")
-            await bot._safe_reply(
+            await lumen_rich._safe_reply(
                 message,
                 lumen_errors._model_error_text("fallback", bot._chat_lang(cid)),
             )
@@ -877,13 +878,13 @@ async def inline_draw(
         hours, mins = bot._user_daily_reset_in()
         bot._record_stats_event("daily_limit_denials")
         if bot._user_daily_total_exhausted(uid, _draw_entry):
-            await bot._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, bot._t(
                 cid, "user_daily_total",
                 used=(_draw_entry or {}).get("total", 0), limit=bot._user_daily_limit(uid, "total", _draw_entry),
                 hours=hours, mins=mins,
             ))
         else:
-            await bot._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, bot._t(
                 cid, "user_daily_draw",
                 used=(_draw_entry or {}).get("draw", 0), limit=bot._user_daily_limit(uid, "draw", _draw_entry),
             ))
@@ -894,7 +895,7 @@ async def inline_draw(
     if uid is not None and uid in _draw_inflight:
         log.info("[draw] Refused: generation already in flight (chat=%s, uid=%s).", cid, uid)
         bot._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
-        await bot._safe_reply(message, bot._t(cid, "draw_err_overloaded"))
+        await lumen_rich._safe_reply(message, bot._t(cid, "draw_err_overloaded"))
         return False
     if uid is not None:
         _draw_inflight.add(uid)
@@ -1058,7 +1059,7 @@ async def inline_draw(
                     if status_obj is not None:
                         await status_obj.set_action_key("status_taking_longer")
                     else:
-                        await bot._edit_message_quietly(status, bot._t(cid, "status_taking_longer"))
+                        await lumen_rich._edit_message_quietly(status, bot._t(cid, "status_taking_longer"))
                 attempt_started = time.monotonic()
                 text = prepared_prompt
                 # sana requires ASCII: if preparation fails and
@@ -1153,7 +1154,7 @@ async def inline_draw(
             if status_obj is not None:
                 await status_obj.delete()
             else:
-                await bot._delete_message_quietly(status)
+                await lumen_rich._delete_message_quietly(status)
             # Through _tg_call: breaker gate, timeout, and RetryAfter instead of direct send_photo.
             # _tg_call returns None instead of raising, while the external except expects an exception;
             # turn a missing result into a service error here.
@@ -1373,8 +1374,8 @@ async def inline_draw(
         try:
             if status_obj is not None:
                 await status_obj.stop()
-            if not await bot._edit_message_quietly(status, user_err):
-                await bot._safe_reply(message, user_err)
+            if not await lumen_rich._edit_message_quietly(status, user_err):
+                await lumen_rich._safe_reply(message, user_err)
         except Exception as notice_exc:
             # A notification failure itself had no right to escape from the handler
             # errors: the slot was already returned, while the generator would fail out of nowhere
@@ -1462,17 +1463,17 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     undone = list(state.get("draw_redo") or [])
     owner = state.get("last_drawn_user")
     if owner is not None and uid is not None and owner != uid and not bot._is_owner(uid):
-        await bot._safe_reply(message, bot._t(cid, "pick_not_yours"))
+        await lumen_rich._safe_reply(message, bot._t(cid, "pick_not_yours"))
         return False
     if redo:
         if not undone:
-            await bot._safe_reply(message, bot._t(cid, "draw_no_versions"))
+            await lumen_rich._safe_reply(message, bot._t(cid, "draw_no_versions"))
             return False
         target = undone.pop()
         versions.append(target)
     else:
         if len(versions) < 2:
-            await bot._safe_reply(message, bot._t(cid, "draw_no_versions"))
+            await lumen_rich._safe_reply(message, bot._t(cid, "draw_no_versions"))
             return False
         undone.append(versions.pop())
         target = versions[-1]
@@ -1481,7 +1482,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     target_user = target.get("user") if isinstance(target, dict) else None
     if (target_user is not None and uid is not None and target_user != uid
             and not bot._is_owner(uid)):
-        await bot._safe_reply(message, bot._t(cid, "pick_not_yours"))
+        await lumen_rich._safe_reply(message, bot._t(cid, "pick_not_yours"))
         return False
     _prev_drawn = state.get("last_drawn_message_id")
     markup = InlineKeyboardMarkup(inline_keyboard=[[
@@ -1505,7 +1506,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             # Отказ определён: без ответа человек видел тишину и повторял команду
             # (review 30.11.2026, панель 2). Неизвестный исход молчит, чтобы не
             # dublровать доставку.
-            await bot._safe_reply(message, bot._t(cid, "draw_err_generic"))
+            await lumen_rich._safe_reply(message, bot._t(cid, "draw_err_generic"))
         return False
     # R3-03 (audit 26.11.2026): state is written immediately after a confirmed
     # send path. Previously the version/anchor was assigned after the old keyboard was consumed,
@@ -1642,7 +1643,7 @@ async def cmd_draw(message: Message) -> None:
     text = message.text or message.caption or ""
     prompt = text.partition(" ")[2].strip()
     if not prompt:
-        await bot._safe_reply(message, bot._t(message.chat.id, "draw_empty"))
+        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "draw_empty"))
         return
     if await bot._reject_rate_limited_message(message):
         return
@@ -1655,7 +1656,7 @@ async def cmd_draw(message: Message) -> None:
                     is_private=message.chat.type == ChatType.PRIVATE, implicit=False,
                 ) or None
             except bot._MediaTooLargeError as exc:
-                await bot._safe_reply(message, bot._t(
+                await lumen_rich._safe_reply(message, bot._t(
                     message.chat.id, "media_too_big",
                     limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
                 ))
@@ -1883,7 +1884,7 @@ async def inline_tts(message: Message, text: str) -> None:
     if not chunks:
         return
     if len(chunks) > TTS_MAX_PARTS:
-        await bot._safe_reply(
+        await lumen_rich._safe_reply(
             message,
             bot._t(message.chat.id, "tts_too_long", limit=bot.TTS_MAX_CHARS * TTS_MAX_PARTS, length=len(text)),
         )
@@ -1900,7 +1901,7 @@ async def inline_tts(message: Message, text: str) -> None:
     if not _tts_reservation:
         if bot._user_daily_admission_blocked(uid):
             bot._record_stats_event("daily_limit_denials")
-            await bot._safe_reply(
+            await lumen_rich._safe_reply(
                 message,
                 lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
             )
@@ -1914,7 +1915,7 @@ async def inline_tts(message: Message, text: str) -> None:
             hours, mins = bot._user_daily_reset_in()
             # Daily /stats counter: a limit refusal means there will be no speech.
             bot._record_stats_event("daily_limit_denials")
-            await bot._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, bot._t(
                 message.chat.id, "user_daily_total",
                 used=(_tts_entry or {}).get("total", 0), limit=bot._user_daily_limit(uid, "total", _tts_entry),
                 hours=hours, mins=mins,
@@ -1922,13 +1923,13 @@ async def inline_tts(message: Message, text: str) -> None:
             return
         if bot._user_daily_tts_exhausted(uid, _tts_entry) or _tts_over_tts:
             bot._record_stats_event("daily_limit_denials")
-            await bot._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, bot._t(
                 message.chat.id, "user_daily_tts",
                 used=(_tts_entry or {}).get("tts", 0), limit=bot._user_daily_limit(uid, "tts", _tts_entry),
             ))
             return
         bot._record_stats_event("daily_limit_denials")
-        await bot._safe_reply(
+        await lumen_rich._safe_reply(
             message,
             lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
         )
@@ -2006,8 +2007,8 @@ async def inline_tts(message: Message, text: str) -> None:
         #     it with a reply.
         if status_obj is not None:
             await status_obj.stop()
-        if not await bot._edit_message_quietly(status, user_err):
-            await bot._safe_reply(message, user_err)
+        if not await lumen_rich._edit_message_quietly(status, user_err):
+            await lumen_rich._safe_reply(message, user_err)
         return
     delivered = 0
     send_failed = False
@@ -2017,7 +2018,7 @@ async def inline_tts(message: Message, text: str) -> None:
         if status_obj is not None:
             await status_obj.delete()
         else:
-            await bot._delete_message_quietly(status)
+            await lumen_rich._delete_message_quietly(status)
         for i, (final_audio, final_filename, voice_duration) in enumerate(voices):
             # Through _tg_call: breaker gate, timeout, and RetryAfter instead of direct
             # send_voice.
@@ -2057,7 +2058,7 @@ async def inline_tts(message: Message, text: str) -> None:
             # доставлен он мог быть или не быть. Озвучить «усечение» здесь значит соврать,
             # поэтому молчим, как до фикса (review 30.11.2026).
             if send_failed or delivered < len(voices) or shortened:
-                await bot._safe_reply(
+                await lumen_rich._safe_reply(
                     message,
                     bot._t(
                         message.chat.id,
@@ -2094,7 +2095,7 @@ async def inline_tts(message: Message, text: str) -> None:
     bot._record_stats_event("answers_sent")
     if shortened:
         # Trimming by the common deadline — state plainly that only the beginning was voiced.
-        await bot._safe_reply(message, bot._t(message.chat.id, "tts_shortened"))
+        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "tts_shortened"))
 
 async def cmd_tts(message: Message) -> None:
     import bot
@@ -2102,7 +2103,7 @@ async def cmd_tts(message: Message) -> None:
         return
     text = message.text.partition(" ")[2].strip() if message.text else ""
     if not text:
-        await bot._safe_reply(message, bot._t(message.chat.id, "tts_empty"))
+        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "tts_empty"))
         return
     if await bot._reject_rate_limited_message(message):
         return

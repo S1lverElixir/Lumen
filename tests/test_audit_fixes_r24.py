@@ -412,7 +412,7 @@ def test_guest_rejections_answer_through_guest_query(monkeypatch):
         raise AssertionError("гостю нельзя отвечать в чат")
 
     monkeypatch.setattr(bot, "telegram_api_call", fake_api)
-    monkeypatch.setattr(bot, "_answer_sender", lambda message: forbidden_sender)
+    monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: forbidden_sender)
     monkeypatch.setattr(bot, "_check_and_register_rate_limit", lambda key: True)
     monkeypatch.setattr(bot, "_rate_limit_key_for_message", lambda message: 777)
 
@@ -447,8 +447,8 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
     except BaseException as exc:  # noqa: BLE001
         got.append(exc)
     assert not got, f"exception escaped the handler: {[type(e).__name__ for e in got]}"
-    assert bot._safe_reply.await_args is not None, "user got no answer at all"
-    assert bot._safe_reply.await_args.args[1] == bot._t(
+    assert lumen_rich._safe_reply.await_args is not None, "user got no answer at all"
+    assert lumen_rich._safe_reply.await_args.args[1] == bot._t(
         123, "media_too_big", limit_mb=20
     )
     bot.inline_draw.assert_not_awaited()

@@ -15,6 +15,7 @@ from tests.bot_test_helpers import (
     _FakeVoiceBot,
     _fake_tts_response,
 )
+from lumen import rich as lumen_rich
 
 
 def test_inline_tts_records_quota_usage_on_success():
@@ -422,7 +423,7 @@ def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
 
     monkeypatch.setattr(bot, "TTS_TOTAL_BUDGET_SEC", 0.3)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", flaky_synth)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     voice_bot = _CountingVoiceBot()
     monkeypatch.setattr(bot, "bot", voice_bot)
     incoming = _FakeIncomingMessage(999987)
@@ -455,7 +456,7 @@ def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
         sent["text"] = text
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(bot, "bot", _SilentVoiceBot())
     incoming = _FakeIncomingMessage(999989)
     incoming.message_id = 12353
@@ -494,7 +495,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
 
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(bot, "_refund_user_daily", lambda *a, **kw: refunds.append((a, kw)))
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
@@ -539,7 +540,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
     async def fake_safe_reply(msg, text, **kwargs):
         replies.append(text)
 
-    monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
         asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
         assert len(replies) == 1 and "Daily voicing limit" in replies[0]
@@ -572,7 +573,7 @@ def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
     async def fail_synth(_text):
         raise AssertionError("synthesis must not run when the daily bucket is full")
 
-    monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fail_synth)
     asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
     assert replies == [lumen_errors._model_error_text("fallback", bot._chat_lang(incoming.chat.id))]
@@ -682,7 +683,7 @@ def test_inline_tts_refuses_when_chunks_would_exceed_limit(monkeypatch):
     async def fake_safe_reply(msg, reply_text, **kwargs):
         replies.append(reply_text)
 
-    monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
         asyncio.run(bot.inline_tts(incoming, text))
         assert len(replies) == 1

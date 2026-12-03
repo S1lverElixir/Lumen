@@ -14,6 +14,7 @@ from lumen.rich import NO_LINK_PREVIEW
 from lumen.typing_pace import take_edit_slot
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 # Claude indicator: three dots in a triangle, rotating around the center.
 # Single glyphs instead of ASCII art do not spread apart on a proportional
@@ -51,9 +52,8 @@ sec < 1: a quick answer without reasoning gets no activity line
 
 async def _send_status_message(reply_to: Message, text: str) -> Message | None:
     """Send status so cancellation does not lose a message already accepted by Telegram."""
-    import bot
     send_task = asyncio.create_task(lumen_transport._tg_call(
-        bot._answer_sender(reply_to), text, parse_mode=None,
+        lumen_rich._answer_sender(reply_to), text, parse_mode=None,
         link_preview_options=NO_LINK_PREVIEW,
         call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
     ))
@@ -67,7 +67,7 @@ async def _send_status_message(reply_to: Message, text: str) -> Message | None:
             sent = await send_task
         if sent is not None:
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await bot._delete_message_quietly(sent)
+                await lumen_rich._delete_message_quietly(sent)
         raise
 
 
@@ -380,9 +380,8 @@ class StatusMessage:
         """Stops the animation and removes the message (route failure, cancellation)."""
         if self._deleted:
             return
-        import bot
         await self.stop()
-        deleted = await bot._delete_message_quietly(self.message)
+        deleted = await lumen_rich._delete_message_quietly(self.message)
         # A failed Telegram delete is not completion: external cleanup must
         # be allowed to retry, otherwise a temporary failure will leave an empty bubble.
         if deleted:

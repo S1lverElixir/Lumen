@@ -41,6 +41,7 @@ from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 # Trim the long voice transcript from the top — otherwise, the downstream route hits model limits.
 _TRANSCRIPT_MAX_CHARS = 4000
@@ -1147,9 +1148,9 @@ async def _run_route(
                             )
                             reused = edited is not None
                     else:
-                        reused = await bot._edit_message_quietly(reusable_placeholder, ans)
+                        reused = await lumen_rich._edit_message_quietly(reusable_placeholder, ans)
                 if not reused:
-                    await bot._delete_message_quietly(reusable_placeholder)
+                    await lumen_rich._delete_message_quietly(reusable_placeholder)
                 reusable_placeholder = None
                 if reused:
                     # An empty response (stopped before the first chunk) does not consume a slot:
@@ -1177,7 +1178,7 @@ async def _run_route(
                 status = None
             if reusable_placeholder is not None:
                 try:
-                    await bot._delete_message_quietly(reusable_placeholder)
+                    await lumen_rich._delete_message_quietly(reusable_placeholder)
                 except Exception:
                     pass
                 reusable_placeholder = None
@@ -1214,7 +1215,7 @@ async def _run_route(
         # Remove an unclaimed status before raising; otherwise "Thinking..." stays in the chat forever.
         await status.delete()
     elif reusable_placeholder is not None:
-        await bot._delete_message_quietly(reusable_placeholder)
+        await lumen_rich._delete_message_quietly(reusable_placeholder)
 
     # Daily /stats counter: the route is exhausted; there will be no response.
     bot._record_stats_event("all_failed")

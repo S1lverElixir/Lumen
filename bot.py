@@ -2076,7 +2076,7 @@ async def _handle_message(message: Message) -> None:
 
     chat_id = message.chat.id if message.chat else 0
     is_private = message.chat.type == ChatType.PRIVATE if message.chat else True
-    is_guest = is_guest_message(message)
+    is_guest = lumen_rich.is_guest_message(message)
     mentioned = message_mentions_bot(message)
     # 'Lumen, ...' is also an address: without this, such a question would go through quiet background
     # and did not get an honest "busy" reply in a busy chat (wake-word 18.11.2026).
@@ -2123,6 +2123,7 @@ from lumen.message_core import (
     _handle_message_core,
     _process_raw_update,
 )
+from lumen import rich as lumen_rich
 
 # setWebhook: attempts with exponential backoff starting from a base (audit D4, 30.09.2026).
 SETWEBHOOK_MAX_ATTEMPTS = 5

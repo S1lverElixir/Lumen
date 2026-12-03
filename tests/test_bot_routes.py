@@ -22,6 +22,7 @@ from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -2175,8 +2176,8 @@ def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeyp
         assert len(calls) == 1
         entry = bot._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 1
-        bot._safe_reply.assert_awaited_once()
-        assert "Daily message limit" in bot._safe_reply.await_args.args[1]
+        lumen_rich._safe_reply.assert_awaited_once()
+        assert "Daily message limit" in lumen_rich._safe_reply.await_args.args[1]
     finally:
         bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
         bot.chat_state.pop(123, None)
@@ -2324,8 +2325,8 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
         assert reserve_calls == [(uid, 1)]
         model.assert_not_awaited()
         search.assert_not_awaited()
-        bot._safe_reply.assert_awaited_once()
-        assert "Daily message limit" in bot._safe_reply.await_args.args[1]
+        lumen_rich._safe_reply.assert_awaited_once()
+        assert "Daily message limit" in lumen_rich._safe_reply.await_args.args[1]
         after = bot._stats_entry()
         assert after["messages_received"] == before["messages_received"]
         assert after["daily_limit_denials"] == before["daily_limit_denials"] + 1
@@ -2344,8 +2345,8 @@ def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setu
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
-        bot._safe_reply.assert_awaited_once()
-        assert bot._safe_reply.await_args.args[1] == lumen_errors._model_error_text(
+        lumen_rich._safe_reply.assert_awaited_once()
+        assert lumen_rich._safe_reply.await_args.args[1] == lumen_errors._model_error_text(
             "fallback", bot._chat_lang(message.chat.id),
         )
     finally:
@@ -2368,7 +2369,7 @@ def test_text_reservation_without_running_task_skips_paid_work(rate_guard_setup,
         model.assert_not_awaited()
         entry = bot._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
-        bot._safe_reply.assert_awaited_once()
+        lumen_rich._safe_reply.assert_awaited_once()
     finally:
         bot.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
         bot.chat_state.pop(123, None)
@@ -2418,7 +2419,7 @@ def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
     fake_route.assert_not_awaited()
     after = bot._stats_entry()
     assert after["daily_limit_denials"] - before.get("daily_limit_denials", 0) == 1
-    bot._safe_reply.assert_awaited_once()
+    lumen_rich._safe_reply.assert_awaited_once()
     bot.chat_state.pop(123, None)
 
 

@@ -91,6 +91,7 @@ from lumen import limits as lumen_limits
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 log = logging.getLogger("bot")
 
@@ -498,7 +499,7 @@ message."""
     return bot._should_only_record_passively(
         main_msg, main_msg.text or main_msg.caption or "",
         is_private=False,
-        is_guest=bot.is_guest_message(main_msg),
+        is_guest=lumen_rich.is_guest_message(main_msg),
         mentioned=(
             bot.message_mentions_bot(main_msg)
             or bot.group_wake_request(main_msg.text or main_msg.caption or "")[0]
@@ -589,7 +590,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     if skipped or too_big:
         # Honest marker: analysis covers only part of the album (review 17.11.2026).
         with contextlib.suppress(Exception):
-            await bot._safe_reply(main_msg, bot._t(main_msg.chat.id, "album_partial"))
+            await lumen_rich._safe_reply(main_msg, bot._t(main_msg.chat.id, "album_partial"))
     # The rate limit was already charged in _process_media_group_buffers_locked: charging twice
     # an album must not take a slot (audit 28.10.2026).
     await bot._handle_message_core(
@@ -963,7 +964,7 @@ async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | N
     # and no text.
     log.info("[quota] daily message limit reached (used=%s, limit=%s, reset in %dh%dm) — refused before the model",
              (entry or {}).get("total", 0), bot._user_daily_limit(uid, "total", entry), hours, mins)
-    await bot._safe_reply(message, bot._t_no_create(
+    await lumen_rich._safe_reply(message, bot._t_no_create(
         message.chat.id, "user_daily_total",
         used=(entry or {}).get("total", 0), limit=bot._user_daily_limit(uid, "total", entry),
         hours=hours, mins=mins,
@@ -979,7 +980,7 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
     bot._record_stats_event("daily_limit_denials")
     log.info("[quota] daily heavy-model limit reached (used=%s, limit=%s) — refused before the model",
              (entry or {}).get("gemini", 0), bot._user_daily_limit(uid, "gemini", entry))
-    await bot._safe_reply(message, bot._t_no_create(
+    await lumen_rich._safe_reply(message, bot._t_no_create(
         message.chat.id, "user_daily_gemini",
         used=(entry or {}).get("gemini", 0), limit=bot._user_daily_limit(uid, "gemini", entry),
     ))
@@ -990,10 +991,10 @@ async def _refuse_no_create(message: Message, chat_id: int, key: str) -> None:
     """Отказ без создания записи чата: гостю - через answerGuestQuery, остальным - обычным sendMessage."""
     import bot
     text = bot._t_no_create(chat_id, key)
-    if bot.is_guest_message(message):
+    if lumen_rich.is_guest_message(message):
         await bot._answer_guest_text(message, text)
     else:
-        await lumen_transport._tg_call(bot._answer_sender(message), text)
+        await lumen_transport._tg_call(lumen_rich._answer_sender(message), text)
 
 
 async def _reject_rate_limited_message(message: Message) -> bool:
@@ -1161,7 +1162,7 @@ async def _handle_message_core(
     import bot
     t = message.text or message.caption or ""
     is_private = message.chat.type == ChatType.PRIVATE
-    is_guest = bot.is_guest_message(message)
+    is_guest = lumen_rich.is_guest_message(message)
     mentioned = bot.message_mentions_bot(message)
     # Wake word ("Lumen, ...") in groups: forwarded messages and third-person discussions
     # do not count it as an address (owner's request 18.11.2026).
@@ -1239,7 +1240,7 @@ async def _handle_message_core(
         # Injection: reply without an LLM. Do not log the text, only its length (audit M5, 10.2026).
         log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
         lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
-        await bot._safe_reply(message, bot._t(message.chat.id, "injection_probe_reply"))
+        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "injection_probe_reply"))
         return
 
     lower_prompt = clean_prompt.lower().strip()
@@ -1379,7 +1380,7 @@ async def _handle_message_core(
         except bot._MediaTooLargeError as exc:
             # The file exceeds the download cap: show an honest refusal, otherwise the exception went
             # the global handler, and the person saw no answer (review 10.11.2026).
-            await bot._safe_reply(message, bot._t(
+            await lumen_rich._safe_reply(message, bot._t(
                 message.chat.id, "media_too_big",
                 limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
             ))
@@ -1425,7 +1426,7 @@ async def _handle_message_core(
                     # Круг 27 (панель C, находка C-1): на ветке стиля (:1311) это исключение
                     # ловился, а здесь нет - прикреплённый файл выше капа превращал
                     # «нарисуй это» в молчание (исключение уходило в @dp.errors).
-                    await bot._safe_reply(message, bot._t(
+                    await lumen_rich._safe_reply(message, bot._t(
                         message.chat.id, "media_too_big",
                         limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
                     ))
@@ -1438,7 +1439,7 @@ async def _handle_message_core(
             )
             _from_resolver = bool(prompt_content)
             if not prompt_content:
-                await bot._safe_reply(message, bot._t(message.chat.id, "draw_empty"))
+                await lumen_rich._safe_reply(message, bot._t(message.chat.id, "draw_empty"))
                 return
         if prompt_content:
             # "Draw X in the style of this photo": transfer the style from the attached photo
@@ -1450,7 +1451,7 @@ async def _handle_message_core(
                         message, state, is_private=is_private, implicit=False,
                     ) or None
                 except bot._MediaTooLargeError as exc:
-                    await bot._safe_reply(message, bot._t(
+                    await lumen_rich._safe_reply(message, bot._t(
                         message.chat.id, "media_too_big",
                         limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
                     ))
@@ -1544,13 +1545,13 @@ async def _handle_message_core(
         # The network/proxy did not return the file: the exception escaped the handler,
         # the user was left without an answer (audit 27.10.2026).
         log.warning("[media] Attachment download failed, replying with a fallback: %s", _exc_for_log(exc))
-        await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+        await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
         return
 
     if media_too_big_mb and media_tuple is None:
         # The caption must not lead to an answer "as if the file was read": honestly
         # refuse, even if the text is non-empty (audit 28.10.2026).
-        await bot._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
+        await lumen_rich._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
         return
 
     # Voice/audio: cheap transcription first; the resulting text then follows the common route by
@@ -1568,7 +1569,7 @@ async def _handle_message_core(
                 # The voice transcript is appended after the first prefilter (audit A3-1).
                 log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
                 lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
-                await bot._safe_reply(message, bot._t(message.chat.id, "injection_probe_reply"))
+                await lumen_rich._safe_reply(message, bot._t(message.chat.id, "injection_probe_reply"))
                 return
 
     # A captionless photo after 'I'll send it now, what suits me?': the model must
@@ -1598,9 +1599,9 @@ async def _handle_message_core(
               # The attachment existed, but could not be downloaded or recognized — say so
               #     honestly instead of playing "Listening" into the void.
               if media_too_big_mb:
-                   await bot._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
+                   await lumen_rich._safe_reply(message, bot._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
               else:
-                   await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+                   await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
               return
          if mentioned:
               await lumen_transport._tg_call(message.reply, bot._t(message.chat.id, "status_listening"))
@@ -1682,7 +1683,7 @@ async def _handle_message_core(
         if daily_reservation is None:
             if bot._user_daily_admission_blocked(uid):
                 bot._record_stats_event("daily_limit_denials")
-                await bot._safe_reply(
+                await lumen_rich._safe_reply(
                     message,
                     lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)),
                 )
@@ -1691,7 +1692,7 @@ async def _handle_message_core(
             return
         if not _bind_user_daily_reservation(uid, daily_reservation):
             _release_user_daily_reservation(uid, daily_reservation)
-            await bot._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
+            await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", bot._chat_lang(message.chat.id)))
             return
         # Direct or nested core calls do not pass through handle_message's reset.
         answer_count_token = bot._ANSWER_COUNTED.set(False)
@@ -1820,7 +1821,7 @@ async def _handle_message_core(
                 if status is not None:
                     with contextlib.suppress(Exception):
                         await status.stop()
-                    await bot._edit_message_quietly(
+                    await lumen_rich._edit_message_quietly(
                         status.message, bot._t(message.chat.id, "stream_note_stopped").strip())
                 bot.mark_state_dirty(message.chat.id)
                 return
@@ -2159,7 +2160,7 @@ async def _handle_message_core(
                 # The stream already returned a response, but the bubble is gone: the mark was otherwise lost
                 # (review 17.11.2026).
                 with contextlib.suppress(Exception):
-                    await bot._safe_reply(message, note_text)
+                    await lumen_rich._safe_reply(message, note_text)
             if reply_already_sent and status is not None:
                 # The answer is already in the status bubble (streaming or reuse), so
                 # write the marker there too, together with the collapsed activity block.
@@ -2173,14 +2174,14 @@ async def _handle_message_core(
                     if edited is None:
                         await lumen_transport._tg_call(status.message.edit_text, plain_text, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW)
                 else:
-                    await bot._edit_message_quietly(status.message, ans)
+                    await lumen_rich._edit_message_quietly(status.message, ans)
         # The answer hit the provider's output cap: without a truncation marker, the cutoff came
         # as a finished answer (backup corpus 05.11.2026), and "continue" was not offered.
         _cut_by_cap = provenance.get("finish_reason") == "length"
         if _cut_by_cap and not reply_already_sent:
             ans = ans + bot._t(message.chat.id, "stream_note_interrupted")
         if not reply_already_sent:
-            await bot._safe_reply(message, ans)
+            await lumen_rich._safe_reply(message, ans)
         # A partial stream also counts as "successful" to the caller, but its marker
         # "continue" must survive this block (audit 27.10.2026).
         # A deliberate stop also means "can continue", but auto-continuation does not
@@ -2262,7 +2263,7 @@ async def _handle_message_core(
             # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
             # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).
             notice = bot._t(message.chat.id, "model_err_fallback")
-        await bot._safe_reply(message, notice)
+        await lumen_rich._safe_reply(message, notice)
     finally:
         # Круг 13 (панель message-core): флаг остановки снимается только на успешном пути, а на
         # сбоящей ветке оставался в состоянии — следующий полный ответ помечался interrupted,

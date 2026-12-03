@@ -16,6 +16,7 @@ from lumen.status import StatusMessage, discard_status_start
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 async def _passthrough(method, *args, **kwargs):
@@ -203,7 +204,7 @@ def test_status_delete_is_idempotent_across_route_and_handler_cleanup(monkeypatc
         deleted.append(msg)
         return True
 
-    monkeypatch.setattr(bot, "_delete_message_quietly", count_delete)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", count_delete)
 
     async def scenario():
         status = await StatusMessage.start(incoming, "en", "progress_searching")
@@ -227,7 +228,7 @@ def test_discard_status_start_waits_for_inflight_send(monkeypatch):
         deleted.append(msg)
         return True
 
-    monkeypatch.setattr(bot, "_delete_message_quietly", count_delete)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", count_delete)
     status = StatusMessage(incoming, "en")
 
     async def scenario():
@@ -275,7 +276,7 @@ def test_status_start_cancellation_deletes_already_sent_message(monkeypatch):
             return sent
 
         monkeypatch.setattr(lumen_transport, "_tg_call", blocked_send)
-        monkeypatch.setattr(bot, "_delete_message_quietly", count_delete)
+        monkeypatch.setattr(lumen_rich, "_delete_message_quietly", count_delete)
         task = asyncio.create_task(StatusMessage.start(incoming, "en", "progress_searching"))
         await started.wait()
         task.cancel()
@@ -309,7 +310,7 @@ def test_status_delete_can_retry_after_cancellation(monkeypatch):
         deleted.append(msg)
         return True
 
-    monkeypatch.setattr(bot, "_delete_message_quietly", flaky_delete)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", flaky_delete)
 
     async def scenario():
         status = await StatusMessage.start(incoming, "en", "progress_searching")
@@ -337,7 +338,7 @@ def test_status_delete_retries_after_telegram_failure(monkeypatch):
         attempts += 1
         return attempts > 1
 
-    monkeypatch.setattr(bot, "_delete_message_quietly", flaky_delete)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", flaky_delete)
 
     async def scenario():
         status = await StatusMessage.start(incoming, "en", "progress_searching")

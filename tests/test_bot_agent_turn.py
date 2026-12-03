@@ -19,6 +19,7 @@ import bot
 from lumen import agent as lumen_agent
 from tests.bot_test_helpers import _FakeStatus
 from lumen import config as lumen_config
+from lumen import rich as lumen_rich
 
 
 def _run_core(message, monkeypatch, *, captured=None):
@@ -534,7 +535,7 @@ def test_guest_does_not_get_the_bubble(rate_guard_setup, monkeypatch):
     # Silence for guests: their answer goes through answerGuestQuery, where no edits are made.
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"
-    monkeypatch.setattr(bot, "is_guest_message", lambda msg: True)
+    monkeypatch.setattr(lumen_rich, "is_guest_message", lambda msg: True)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     started: list[str] = []
 

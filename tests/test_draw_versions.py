@@ -15,6 +15,7 @@ import pytest
 
 import bot
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 def _photo_message(mid=10):
@@ -50,7 +51,7 @@ def revert_env(monkeypatch):
     monkeypatch.setattr(bot, "bot", SimpleNamespace(
         send_photo=AsyncMock(), edit_message_reply_markup=AsyncMock(),
     ))
-    monkeypatch.setattr(bot, "_safe_reply", AsyncMock())
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(bot, "_save_media_to_history", lambda *a, **k: None)
     monkeypatch.setattr(bot, "mark_state_dirty", lambda cid: None)
     message = SimpleNamespace(
@@ -149,8 +150,8 @@ def test_revert_without_history_is_a_localized_refusal(revert_env):
     state = _versions_state(1)
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
     assert [kw for kw in sent if "photo" in kw] == []
-    bot._safe_reply.assert_awaited_once()
-    assert bot._safe_reply.await_args.args[1] == bot._t(999500, "draw_no_versions")
+    lumen_rich._safe_reply.assert_awaited_once()
+    assert lumen_rich._safe_reply.await_args.args[1] == bot._t(999500, "draw_no_versions")
 
 
 def test_revert_of_someone_elses_picture_is_refused(revert_env):
@@ -158,7 +159,7 @@ def test_revert_of_someone_elses_picture_is_refused(revert_env):
     state = _versions_state(3, user=777)
     assert asyncio.run(bot.revert_draw_version(message, state)) is False
     assert [kw for kw in sent if "photo" in kw] == []
-    assert bot._safe_reply.await_args.args[1] == bot._t(999500, "pick_not_yours")
+    assert lumen_rich._safe_reply.await_args.args[1] == bot._t(999500, "pick_not_yours")
 
 
 def test_failed_resend_keeps_the_version_lists(revert_env, monkeypatch):
@@ -439,7 +440,7 @@ def test_redo_without_undo_stack_answers_no_versions(revert_env):
     assert asyncio.run(bot.revert_draw_version(message, state, redo=True)) is False
     assert not sent
     # Specifically the "no versions" key, not an adjacent refusal (review 17.11.2026).
-    assert bot._safe_reply.await_args.args[1] == bot._t(999500, "draw_no_versions")
+    assert lumen_rich._safe_reply.await_args.args[1] == bot._t(999500, "draw_no_versions")
 
 
 def test_failed_redo_send_keeps_the_lists(revert_env, monkeypatch):

@@ -30,6 +30,7 @@ from tests.bot_test_helpers import (
     _run_send_tiktok_music,
 )
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
@@ -1906,7 +1907,7 @@ def test_single_video_status_deleted_after_music():
     original_probe = bot._probe_video_dimensions
     original_thumb = bot._generate_video_thumbnail
     original_bot = bot.bot
-    original_delete = bot._delete_message_quietly
+    original_delete = lumen_rich._delete_message_quietly
     original_music = lumen_tiktok_flow._send_tiktok_music
     lumen_transport._get_http_session = fake_get_http_session
     bot._resolve_tiktok_short = fake_resolve
@@ -1914,7 +1915,7 @@ def test_single_video_status_deleted_after_music():
     bot._probe_video_dimensions = fake_probe_dims
     bot._generate_video_thumbnail = fake_thumb
     bot.bot = fake_bot
-    bot._delete_message_quietly = rec_delete
+    lumen_rich._delete_message_quietly = rec_delete
     lumen_tiktok_flow._send_tiktok_music = rec_music
     try:
         asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
@@ -1930,7 +1931,7 @@ def test_single_video_status_deleted_after_music():
         bot._probe_video_dimensions = original_probe
         bot._generate_video_thumbnail = original_thumb
         bot.bot = original_bot
-        bot._delete_message_quietly = original_delete
+        lumen_rich._delete_message_quietly = original_delete
         lumen_tiktok_flow._send_tiktok_music = original_music
 
 
@@ -2548,9 +2549,9 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
         return True
 
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     monkeypatch.setattr(bot, "bot", _PhotoBot())
     incoming = _FakeIncomingMessage(999990)
     incoming.message_id = 12
@@ -2597,8 +2598,8 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
 
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", 1500)
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     monkeypatch.setattr(bot, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999985)
     incoming.message_id = 7
@@ -2639,8 +2640,8 @@ def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
 
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", 1500)
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     monkeypatch.setattr(bot, "bot", _SlideshowCapBot())
     incoming = _FakeIncomingMessage(999984)
     incoming.message_id = 7
@@ -2689,8 +2690,8 @@ def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch)
 
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", 10 * 1024)
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     monkeypatch.setattr(bot, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 7
@@ -2765,8 +2766,8 @@ def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
 
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
     monkeypatch.setattr(bot, "_probe_and_thumbnail_from_bytes", fake_probe)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     monkeypatch.setattr(bot, "bot", _VideoBot())
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 8
@@ -2793,8 +2794,8 @@ def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
         return True
 
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     incoming = _FakeIncomingMessage(999987)
     incoming.message_id = 9
     media_data = {"images": ["http://x/1.jpg"]}
@@ -2835,9 +2836,9 @@ def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
 
     monkeypatch.setattr(lumen_tiktok_flow, "_TG_PHOTO_MAX_BYTES", 1000)
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     monkeypatch.setattr(bot, "bot", telegram_bot)
     incoming = _FakeIncomingMessage(999988)
     incoming.message_id = 10
@@ -2865,8 +2866,8 @@ def test_slideshow_of_video_files_falls_back_to_single_video(monkeypatch):
         return True
 
     monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     incoming = _FakeIncomingMessage(999989)
     incoming.message_id = 11
     media_data = {"images": ["http://x/1.mp4", "http://x/2.mp4"], "play": "http://x/p.mp4"}

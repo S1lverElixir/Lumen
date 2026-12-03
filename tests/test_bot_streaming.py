@@ -24,6 +24,7 @@ from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import routes as lumen_routes
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 def test_stream_wait_caps_chunk_timeout_by_remaining_budget():
@@ -982,7 +983,7 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
         replied.append(text)
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_safe_reply", record_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", record_reply)
 
     async def pieces():
         for _ in range(4):
@@ -1292,8 +1293,8 @@ def test_run_streaming_reply_reuses_given_placeholder():
     async def must_not_send(*args, **kwargs):
         raise AssertionError("новый пузырёк не нужен: передан готовый")
 
-    original_sender = bot._answer_sender
-    bot._answer_sender = must_not_send
+    original_sender = lumen_rich._answer_sender
+    lumen_rich._answer_sender = must_not_send
     try:
         answer, placeholder = asyncio.run(bot._run_streaming_reply(
             chat_id, "Привет", incoming, provider="munito", model_id="probe-m",
@@ -1303,7 +1304,7 @@ def test_run_streaming_reply_reuses_given_placeholder():
         assert incoming.sent == []
         assert reused.edits
     finally:
-        bot._answer_sender = original_sender
+        lumen_rich._answer_sender = original_sender
         bot.chat_state.pop(chat_id, None)
 
 
@@ -1523,7 +1524,7 @@ def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
         return msg
 
     monkeypatch.setattr(lumen_transport, "_tg_call", capture_tg_call)
-    assert asyncio.run(bot._edit_message_quietly(msg, "https://developer.mozilla.org/ru/")) is True
+    assert asyncio.run(lumen_rich._edit_message_quietly(msg, "https://developer.mozilla.org/ru/")) is True
     assert edit_calls[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
     bot.chat_state.pop(999117, None)
 
@@ -1595,7 +1596,7 @@ def test_rich_send_used_for_final_answer_with_table():
     original_bot = bot.bot
     bot.bot = _FakeRichBot()
     try:
-        asyncio.run(bot._safe_reply(incoming, "| A | B |\n|---|---|\n| 1 | 2 |"))
+        asyncio.run(lumen_rich._safe_reply(incoming, "| A | B |\n|---|---|\n| 1 | 2 |"))
         assert len(bot.bot.rich_sent) == 1
         assert bot.bot.rich_sent[0]["rich_message"].html.startswith("<table bordered>")
         assert incoming.sent == []
@@ -1616,7 +1617,7 @@ def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
     rows = "\n".join(f"| row{i} | a{i} | b{i} | c{i} |" for i in range(40))
     text = "x" * 1000 + "\n| key | a | b | c |\n|---|---|---|---|\n" + rows
     try:
-        asyncio.run(bot._safe_reply(incoming, text))
+        asyncio.run(lumen_rich._safe_reply(incoming, text))
         assert len(bot.bot.rich_sent) == 1
         html = bot.bot.rich_sent[0]["rich_message"].html
         assert html.count("<table bordered compact>") == 1
@@ -1633,7 +1634,7 @@ def test_rich_failure_falls_back_to_legacy_html():
     original_bot = bot.bot
     bot.bot = _FakeRichFailingBot()
     try:
-        asyncio.run(bot._safe_reply(incoming, "**жирный** текст"))
+        asyncio.run(lumen_rich._safe_reply(incoming, "**жирный** текст"))
         assert len(incoming.sent) == 1
         assert incoming.sent[0].edits == []
     finally:
@@ -1668,7 +1669,7 @@ def test_send_text_unknown_rich_delivery_skips_legacy(monkeypatch):
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     incoming = _FakeIncomingMessage(999409)
-    asyncio.run(bot._safe_reply(incoming, "**жирный** текст"))
+    asyncio.run(lumen_rich._safe_reply(incoming, "**жирный** текст"))
     assert len(calls) == 1
     assert "rich_message" in calls[0]
     assert incoming.sent == []
@@ -1703,7 +1704,7 @@ def test_edit_message_quietly_unknown_rich_delivery_skips_legacy(monkeypatch):
 
     monkeypatch.setattr(lumen_transport, "_tg_call", unknown_tg_call)
     msg = _FakeRichMessage()
-    assert asyncio.run(bot._edit_message_quietly(msg, "**жирный**")) is True
+    assert asyncio.run(lumen_rich._edit_message_quietly(msg, "**жирный**")) is True
     assert len(calls) == 1
     assert "rich_message" in calls[0]
     assert msg.edits == []
@@ -1716,7 +1717,7 @@ def test_rich_disabled_flag_uses_legacy_path(monkeypatch):
     bot.bot = _FakeRichBot()
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     try:
-        asyncio.run(bot._safe_reply(incoming, "**жирный** текст"))
+        asyncio.run(lumen_rich._safe_reply(incoming, "**жирный** текст"))
         assert bot.bot.rich_sent == []
         assert len(incoming.sent) == 1
     finally:
@@ -1730,7 +1731,7 @@ def test_rich_edit_used_for_final_message_edit():
     original_bot = bot.bot
     bot.bot = _FakeRichBot()
     try:
-        assert asyncio.run(bot._edit_message_quietly(msg, "## Заголовок")) is True
+        assert asyncio.run(lumen_rich._edit_message_quietly(msg, "## Заголовок")) is True
         assert len(bot.bot.rich_edited) == 1
         assert bot.bot.rich_edited[0]["rich_message"].html == "<h3>Заголовок</h3>"
         assert bot.bot.rich_edited[0]["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
@@ -1744,7 +1745,7 @@ def test_rich_edit_falls_back_to_legacy_on_failure():
     original_bot = bot.bot
     bot.bot = _FakeRichFailingBot()
     try:
-        assert asyncio.run(bot._edit_message_quietly(msg, "**жирный**")) is True
+        assert asyncio.run(lumen_rich._edit_message_quietly(msg, "**жирный**")) is True
         assert msg.edits and msg.edits[0][0] == "<b>жирный</b>"
     finally:
         bot.bot = original_bot
@@ -1778,7 +1779,7 @@ def test_not_modified_edit_is_success_without_plain_retry(monkeypatch, rich):
         msg = SimpleNamespace(chat=Chat(id=777, type="private"), message_id=42,
                               edit_text=bot.bot.edit_text)
     try:
-        assert asyncio.run(bot._edit_message_quietly(msg, "**жирный**")) is True
+        assert asyncio.run(lumen_rich._edit_message_quietly(msg, "**жирный**")) is True
         assert len(calls) == 1
         assert calls[0].get("parse_mode") == (None if rich else "HTML")
     finally:
@@ -1855,7 +1856,7 @@ def test_streaming_falls_back_to_reply_when_edits_die(monkeypatch):
 
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_message=send_message))
     monkeypatch.setattr(lumen_transport, "_tg_call", _failing_edits_tg_call)
-    monkeypatch.setattr(bot, "_safe_reply", _recorder_fallback)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", _recorder_fallback)
     try:
         answer, _ = asyncio.run(bot._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="dead:edit",
