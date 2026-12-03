@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from aiogram.enums import ChatType, ParseMode
 from aiogram.types import Message, Update
 
-from lumen_message_parse import (
+from lumen.lumen_message_parse import (
     DRAW_TRIGGER_PREFIXES,
     EDIT_TRIGGER_IMPLICIT,
     EDIT_TRIGGER_PREFIXES,
