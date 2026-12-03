@@ -36,7 +36,7 @@ jobs:
 
       # тот же самый гейт, что и раньше гонялся вручную (см. README) —
       # явный список плюс glob по каталогам, чтобы ловить кросс-файловые проблемы
-      - run: pyflakes bot.py lumen_*.py system_prompt.py tests/*.py
+      - run: pyflakes bot.py lumen/*.py tests/*.py
 
       - run: pytest -q
 
