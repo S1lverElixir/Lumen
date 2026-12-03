@@ -240,7 +240,7 @@ def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     monkeypatch.setattr(lumen_routes, "_chat_completion_chain", fake_chain)
     monkeypatch.setattr(lumen_router_config, "_MUNITO_ORDER", ["probe/order-head", "probe/second"])
     if mode == "text":
-        asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=[]))
+        asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=[]))
     else:
         asyncio.run(bot.ask_munito_multimodal(chat_id, "привет", (b"fake", "image/jpeg"), "photo.jpg", model_chain=[]))
     assert calls[0] == ["probe/order-head"]
@@ -258,17 +258,17 @@ def test_run_route_falls_back_to_second_provider_when_first_fully_fails():
     async def fake_ask_gemini(cid, prompt, media=None, youtube_url=None, model_chain=None, deadline=None, provenance=None, **kwargs):
         return "Ответ от Gemini (резерв)"
 
-    original_munito_text = bot.ask_munito_text
+    original_munito_text = lumen_routes.ask_munito_text
     original_ask_gemini = bot.ask_gemini
-    bot.ask_munito_text = failing_munito_text
+    lumen_routes.ask_munito_text = failing_munito_text
     bot.ask_gemini = fake_ask_gemini
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("gemini", "gemini-3.1-flash-lite")]
-        ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=False))
+        ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=False))
         assert ans == "Ответ от Gemini (резерв)"
         assert sent is False
     finally:
-        bot.ask_munito_text = original_munito_text
+        lumen_routes.ask_munito_text = original_munito_text
         bot.ask_gemini = original_ask_gemini
 
 
@@ -284,19 +284,19 @@ def test_run_route_raises_when_both_providers_fail():
         tried.append("gemini")
         raise RuntimeError("тоже сломано")
 
-    original_munito_text = bot.ask_munito_text
+    original_munito_text = lumen_routes.ask_munito_text
     original_ask_gemini = bot.ask_gemini
-    bot.ask_munito_text = failing_munito_text
+    lumen_routes.ask_munito_text = failing_munito_text
     bot.ask_gemini = failing_gemini
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("gemini", "gemini-3.1-flash-lite")]
         # The last route error is raised; its text is mapped for the user
         # _route_error_reply_text, so the last provider is what matters.
         with pytest.raises(RuntimeError, match="тоже сломано"):
-            asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=False))
+            asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=False))
         assert tried == ["munito", "gemini"]
     finally:
-        bot.ask_munito_text = original_munito_text
+        lumen_routes.ask_munito_text = original_munito_text
         bot.ask_gemini = original_ask_gemini
 
 
@@ -321,7 +321,7 @@ def test_shared_history_between_gemini_and_munito(monkeypatch):
 
     try:
         asyncio.run(bot.ask_gemini(chat_id, "Первый вопрос (через Gemini)"))
-        asyncio.run(bot.ask_munito_text(chat_id, "Второй вопрос (через Munito)", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
+        asyncio.run(lumen_routes.ask_munito_text(chat_id, "Второй вопрос (через Munito)", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
 
         history = lumen_chat_state.chat_state[chat_id]["history"]
         contents = [h["content"] for h in history]
@@ -470,13 +470,13 @@ def test_run_route_reorders_slow_head_down(monkeypatch):
         seen.append(list(model_chain))
         return "ok"
 
-    monkeypatch.setattr(bot, "ask_munito_text", fake_ask)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_ask)
     lumen_model_speed._latency_ema.clear()
     lumen_model_speed.record_response(
         lumen_model_speed.speed_key("munito", "slow-model"), total_sec=100.0)
     incoming = _FakeIncomingMessage(999303)
     try:
-        ans, sent = asyncio.run(bot._run_route(
+        ans, sent = asyncio.run(lumen_routes._run_route(
             999303, "Привет", [("munito", "slow-model"), ("munito", "deepseek-ai/deepseek-v4-flash")], incoming))
         assert (ans, sent) == ("ok", False)
         assert seen[0][0] == "deepseek-ai/deepseek-v4-flash"
@@ -527,7 +527,7 @@ def test_munito_provenance_names_model_and_truncation(monkeypatch):
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     prov: dict = {}
     try:
-        answer = asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1"], provenance=prov))
+        answer = asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=["probe/m1"], provenance=prov))
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
     assert answer == "текст до потолка"
@@ -737,18 +737,18 @@ def test_run_route_streams_munito_when_route_head_is_munito():
     async def must_not_be_called(*args, **kwargs):
         raise AssertionError("ask_munito_text не должен вызываться, если стрим уже сработал")
 
-    original_stream = bot._try_munito_streaming
-    original_munito_text = bot.ask_munito_text
-    bot._try_munito_streaming = fake_munito_stream
-    bot.ask_munito_text = must_not_be_called
+    original_stream = lumen_streaming._try_munito_streaming
+    original_munito_text = lumen_routes.ask_munito_text
+    lumen_streaming._try_munito_streaming = fake_munito_stream
+    lumen_routes.ask_munito_text = must_not_be_called
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("gemini", "gemini-3.5-flash-lite")]
-        ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
+        ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert ans == "Стримленный ответ от Munito"
         assert sent is True
     finally:
-        bot._try_munito_streaming = original_stream
-        bot.ask_munito_text = original_munito_text
+        lumen_streaming._try_munito_streaming = original_stream
+        lumen_routes.ask_munito_text = original_munito_text
 
 
 def test_run_route_streams_fallback_model_after_head_stream_failure(monkeypatch):
@@ -769,12 +769,12 @@ def test_run_route_streams_fallback_model_after_head_stream_failure(monkeypatch)
         raise AssertionError("обычный вызов не нужен: резервный стрим сработал")
 
     monkeypatch.setattr(bot, "_try_gemini_streaming", fake_stream)
-    monkeypatch.setattr(bot, "_try_munito_streaming", fake_stream)
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream)
     monkeypatch.setattr(bot, "ask_gemini", must_not_be_called)
-    monkeypatch.setattr(bot, "ask_munito_text", must_not_be_called)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", must_not_be_called)
     try:
         route = [("gemini", "gemini-3.8-flash"), ("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
-        ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
+        ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert ans == "Ответ со стрима резерва"
         assert sent is True
         assert [model for model, _, _ in calls] == ["gemini-3.8-flash", "deepseek-ai/deepseek-v4.1-flash-1017"]
@@ -798,13 +798,13 @@ def test_run_route_falls_back_from_failed_munito_stream_to_non_streaming():
         calls.append(model_chain)
         return "Ответ без стрима"
 
-    original_stream = bot._try_munito_streaming
-    original_munito_text = bot.ask_munito_text
-    bot._try_munito_streaming = fake_munito_stream_fail
-    bot.ask_munito_text = fake_munito_text
+    original_stream = lumen_streaming._try_munito_streaming
+    original_munito_text = lumen_routes.ask_munito_text
+    lumen_streaming._try_munito_streaming = fake_munito_stream_fail
+    lumen_routes.ask_munito_text = fake_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("munito", "deepseek-ai/deepseek-v4-flash")]
-        ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
+        ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert ans == "Ответ без стрима"
         assert sent is False
         # An ordinary call traverses the entire block: a model whose stream failed earlier
@@ -812,8 +812,8 @@ def test_run_route_falls_back_from_failed_munito_stream_to_non_streaming():
         # would leave the chat with no response at all (audit 28.10.2026).
         assert calls[0] == ["deepseek-ai/deepseek-v4.1-flash-1017", "deepseek-ai/deepseek-v4-flash"]
     finally:
-        bot._try_munito_streaming = original_stream
-        bot.ask_munito_text = original_munito_text
+        lumen_streaming._try_munito_streaming = original_stream
+        lumen_routes.ask_munito_text = original_munito_text
 
 
 def test_run_route_reuses_stream_placeholder_when_fallback_succeeds():
@@ -831,13 +831,13 @@ def test_run_route_reuses_stream_placeholder_when_fallback_succeeds():
     async def fake_munito_text(cid, prompt, model_chain, deadline=None, **kwargs):
         return "Ответ от резервной модели"
 
-    original_stream = bot._try_munito_streaming
-    original_munito_text = bot.ask_munito_text
-    bot._try_munito_streaming = fake_munito_stream_fail_with_placeholder
-    bot.ask_munito_text = fake_munito_text
+    original_stream = lumen_streaming._try_munito_streaming
+    original_munito_text = lumen_routes.ask_munito_text
+    lumen_streaming._try_munito_streaming = fake_munito_stream_fail_with_placeholder
+    lumen_routes.ask_munito_text = fake_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("munito", "deepseek-ai/deepseek-v4-flash")]
-        ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
+        ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert ans == "Ответ от резервной модели"
         # sent=True means the answer has already been "delivered" by editing the placeholder,
         # rather than through a separate new _safe_reply in _handle_message_core.
@@ -845,8 +845,8 @@ def test_run_route_reuses_stream_placeholder_when_fallback_succeeds():
         assert placeholder.deleted is False
         assert placeholder.edits[-1][0] == "Ответ от резервной модели"
     finally:
-        bot._try_munito_streaming = original_stream
-        bot.ask_munito_text = original_munito_text
+        lumen_streaming._try_munito_streaming = original_stream
+        lumen_routes.ask_munito_text = original_munito_text
 
 
 def test_run_route_reuse_has_no_thought_block_in_private_chat(monkeypatch):
@@ -863,11 +863,11 @@ def test_run_route_reuse_has_no_thought_block_in_private_chat(monkeypatch):
         await asyncio.sleep(1.05)
         return "Ответ от резервной модели"
 
-    monkeypatch.setattr(bot, "_try_munito_streaming", fake_stream_fail)
-    monkeypatch.setattr(bot, "ask_munito_text", fake_text)
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream_fail)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_text)
     route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"),
              ("munito", "deepseek-ai/deepseek-v4-flash")]
-    ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=incoming, allow_stream=True))
+    ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=incoming, allow_stream=True))
     assert ans == "Ответ от резервной модели"
     assert sent is True
     final_text = placeholder.edits[-1][0]
@@ -886,18 +886,18 @@ def test_run_route_deletes_orphaned_placeholder_when_whole_route_fails():
     async def failing_munito_text(*args, **kwargs):
         raise lumen_routes.MunitoAPIError("всё сломано", status_code=500)
 
-    original_stream = bot._try_munito_streaming
-    original_munito_text = bot.ask_munito_text
-    bot._try_munito_streaming = fake_munito_stream_fail_with_placeholder
-    bot.ask_munito_text = failing_munito_text
+    original_stream = lumen_streaming._try_munito_streaming
+    original_munito_text = lumen_routes.ask_munito_text
+    lumen_streaming._try_munito_streaming = fake_munito_stream_fail_with_placeholder
+    lumen_routes.ask_munito_text = failing_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("munito", "deepseek-ai/deepseek-v4-flash")]
         with pytest.raises(lumen_routes.MunitoAPIError):
-            asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
+            asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert placeholder.deleted is True
     finally:
-        bot._try_munito_streaming = original_stream
-        bot.ask_munito_text = original_munito_text
+        lumen_streaming._try_munito_streaming = original_stream
+        lumen_routes.ask_munito_text = original_munito_text
 
 
 def test_build_gemini_call_config_with_system_instruction_model_unaffected():
@@ -1393,7 +1393,7 @@ def test_ask_munito_text_success_records_munito_quota(monkeypatch):
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     recorded = {}
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, **kw: recorded.setdefault("v", (provider, model)))
-    answer = asyncio.run(bot.ask_munito_text(chat_id, "Столица Австралии?", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
+    answer = asyncio.run(lumen_routes.ask_munito_text(chat_id, "Столица Австралии?", model_chain=["deepseek-ai/deepseek-v4.1-flash-1017"]))
     assert answer == "Канберра."
     assert recorded["v"] == ("munito", "deepseek-ai/deepseek-v4.1-flash-1017")
 
@@ -1418,9 +1418,9 @@ def test_ask_munito_text_falls_back_to_next_model_and_is_dispatched(monkeypatch)
     stream_probe = AsyncMock(return_value=(None, None))
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_try_munito_streaming", stream_probe)
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", stream_probe)
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, **kw: None)
-    answer, _ = asyncio.run(bot._run_route(
+    answer, _ = asyncio.run(lumen_routes._run_route(
         chat_id, "привет", [("munito", "m1"), ("munito", "m2")], message=None, allow_stream=True,
     ))
     assert answer == "ok"
@@ -1445,10 +1445,10 @@ def test_ask_munito_text_sends_reasoning_effort_and_omits_it_when_unset(monkeypa
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "low")
-    asyncio.run(bot.ask_munito_text(999704, "привет", model_chain=["m1"]))
+    asyncio.run(lumen_routes.ask_munito_text(999704, "привет", model_chain=["m1"]))
     assert bodies[0]["reasoning_effort"] == "low"
     monkeypatch.setenv("MUNITO_REASONING_EFFORT", "")
-    asyncio.run(bot.ask_munito_text(999705, "привет", model_chain=["m1"]))
+    asyncio.run(lumen_routes.ask_munito_text(999705, "привет", model_chain=["m1"]))
     assert "reasoning_effort" not in bodies[1]
 
 
@@ -1486,7 +1486,7 @@ def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda provider, model, service=False: None)
     before_a = bot._stats_entry().get("model_attempts", 0)
     before_f = bot._stats_entry().get("model_failures", 0)
-    assert asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/a", "probe/b"])) == "ok"
+    assert asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=["probe/a", "probe/b"])) == "ok"
     assert bot._stats_entry().get("model_attempts", 0) - before_a == 2
     assert bot._stats_entry().get("model_failures", 0) - before_f == 1
 
@@ -1506,7 +1506,7 @@ def test_shared_chain_raises_budget_error_without_second_attempt(monkeypatch):
     monkeypatch.setattr(lumen_routes, "_munito_request", slow_request)
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     with pytest.raises(lumen_routes.RouteBudgetExceededError):
-        asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1", "probe/m2"], deadline=time.monotonic() + 0.2))
+        asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=["probe/m1", "probe/m2"], deadline=time.monotonic() + 0.2))
     assert seen == ["probe/m1"]
 
 
@@ -1726,7 +1726,7 @@ def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
         for i in range(205)
     ]
     try:
-        asyncio.run(bot.ask_munito_text(chat_id, "новый вопрос", model_chain=["probe/m1"]))
+        asyncio.run(lumen_routes.ask_munito_text(chat_id, "новый вопрос", model_chain=["probe/m1"]))
         state = lumen_chat_state.chat_state[chat_id]
         history = state["history"]
         assert len(history) == bot.HISTORY_SUMMARIZE_KEEP
@@ -1858,7 +1858,7 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
     chat_id = 999813 if mode == "text" else 999814
     try:
         if mode == "text":
-            asyncio.run(bot.ask_munito_text(chat_id, prompt, model_chain=["probe/m1"]))
+            asyncio.run(lumen_routes.ask_munito_text(chat_id, prompt, model_chain=["probe/m1"]))
         else:
             asyncio.run(bot.ask_munito_multimodal(
                 chat_id, prompt, (b"pic", "image/jpeg"), "a.jpg", model_chain=["probe/m1"]))
@@ -1877,12 +1877,12 @@ def test_run_route_cleans_placeholder_on_cancel(monkeypatch):
     async def cancelled_ask(*args, **kwargs):
         raise asyncio.CancelledError()
 
-    monkeypatch.setattr(bot, "_try_munito_streaming", failed_stream)
-    monkeypatch.setattr(bot, "ask_munito_text", cancelled_ask)
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", failed_stream)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", cancelled_ask)
     incoming = _FakeIncomingMessage(999970)
     try:
         with pytest.raises(asyncio.CancelledError):
-            asyncio.run(bot._run_route(
+            asyncio.run(lumen_routes._run_route(
                 999970, "привет",
                 [("munito", "probe/m1"), ("munito", "probe/m2")],
                 incoming, allow_stream=True,
@@ -1906,7 +1906,7 @@ def test_run_route_records_user_daily_on_gemini_success():
     original = bot.ask_gemini
     bot.ask_gemini = fake_ask_gemini
     try:
-        ans, sent = asyncio.run(bot._run_route(
+        ans, sent = asyncio.run(lumen_routes._run_route(
             chat_id, "привет", [("gemini", "gemini-3.8-flash")], incoming, allow_stream=False,
         ))
         assert ans == "Ответ от Gemini" and sent is False
@@ -1928,16 +1928,16 @@ def test_run_route_failure_records_no_user_daily():
     async def failing_ask(*args, **kwargs):
         raise lumen_routes.MunitoAPIError("сломано", status_code=500)
 
-    original = bot.ask_munito_text
-    bot.ask_munito_text = failing_ask
+    original = lumen_routes.ask_munito_text
+    lumen_routes.ask_munito_text = failing_ask
     try:
         with pytest.raises(lumen_routes.MunitoAPIError):
-            asyncio.run(bot._run_route(
+            asyncio.run(lumen_routes._run_route(
                 chat_id, "привет", [("munito", "probe/m1")], incoming, allow_stream=False,
             ))
         assert "777012" not in lumen_quotas.GLOBAL_QUOTA.get("user_daily", {})
     finally:
-        bot.ask_munito_text = original
+        lumen_routes.ask_munito_text = original
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -1961,7 +1961,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
         raise RuntimeError("модель недоступна")
 
     monkeypatch.setattr(bot, "ask_gemini", fake_ask_gemini)
-    monkeypatch.setattr(bot, "ask_munito_text", fake_ask_munito)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_ask_munito)
     route = [
         ("munito", "probe/head"),
         ("gemini", "gemini-3.8-flash"),
@@ -1970,7 +1970,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
     ]
     lumen_model_speed._latency_ema.clear()
     try:
-        ans, sent = asyncio.run(bot._run_route(999310, "привет", route, message=None, allow_stream=False))
+        ans, sent = asyncio.run(lumen_routes._run_route(999310, "привет", route, message=None, allow_stream=False))
         assert ans == "резерв Gemini" and sent is False
         assert calls == [
             ("munito", ["probe/head"]),
@@ -1996,10 +1996,10 @@ def test_run_route_munito_answer_does_not_spend_gemini_user_limit():
     async def fake_ask_munito(cid, prompt, model_chain, deadline=None, **kwargs):
         return "Ответ Munito"
 
-    original = bot.ask_munito_text
-    bot.ask_munito_text = fake_ask_munito
+    original = lumen_routes.ask_munito_text
+    lumen_routes.ask_munito_text = fake_ask_munito
     try:
-        ans, _ = asyncio.run(bot._run_route(
+        ans, _ = asyncio.run(lumen_routes._run_route(
             chat_id, "привет", [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")], incoming,
             allow_stream=False, provenance={},
         ))
@@ -2008,7 +2008,7 @@ def test_run_route_munito_answer_does_not_spend_gemini_user_limit():
         assert entry is not None
         assert entry["total"] == 1 and entry["gemini"] == 0
     finally:
-        bot.ask_munito_text = original
+        lumen_routes.ask_munito_text = original
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("777013", None)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -2026,7 +2026,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": deque()})
     # Streaming in tests without network: suppress attempts, then use the regular text path.
     monkeypatch.setattr(bot, "_try_gemini_streaming", AsyncMock(return_value=(None, None)))
-    monkeypatch.setattr(bot, "_try_munito_streaming", AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", AsyncMock(return_value=(None, None)))
 
     async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
         return {"choices": [{"message": {"content": "Привет! Как сам?"}}]}
@@ -2062,7 +2062,7 @@ def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup
     message = rate_guard_setup()
     message.text = "привет"
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": []})
-    monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=lumen_routes.MunitoAPIError(marker, status_code=503)))
+    monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(side_effect=lumen_routes.MunitoAPIError(marker, status_code=503)))
     with caplog.at_level(logging.ERROR, logger="bot"):
         asyncio.run(bot._handle_message_core(message))
     errors = [record for record in caplog.records if "Chat AI processing failed" in record.message]
@@ -2094,9 +2094,9 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
 
     route = [("munito", "probe/m1"), ("gemini", "gemini-3.8-flash")]
     before = dict(bot._stats_entry())
-    monkeypatch.setattr(bot, "ask_munito_text", failing_munito)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", failing_munito)
     monkeypatch.setattr(bot, "ask_gemini", ok_gemini)
-    ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, incoming, allow_stream=False))
+    ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, incoming, allow_stream=False))
     assert ans == "ok" and sent is False
     mid = dict(bot._stats_entry())
     assert mid["fallbacks"] - before.get("fallbacks", 0) == 1
@@ -2106,7 +2106,7 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
     monkeypatch.setattr(bot, "ask_gemini", failing_gemini)
     # The last block's error propagates upward: _route_error_reply_text maps it.
     with pytest.raises(RuntimeError, match="и резерв сломан"):
-        asyncio.run(bot._run_route(chat_id, "привет", route, incoming, allow_stream=False))
+        asyncio.run(lumen_routes._run_route(chat_id, "привет", route, incoming, allow_stream=False))
     after = bot._stats_entry()
     assert after["fallbacks"] - mid.get("fallbacks", 0) == 1
     assert after["all_failed"] - mid.get("all_failed", 0) == 1
@@ -2124,7 +2124,7 @@ def test_answers_are_counted_once_per_update(monkeypatch):
     chat_id = 999308
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=777014)
-    monkeypatch.setattr(bot, "ask_munito_text", AsyncMock(return_value="ok"))
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", AsyncMock(return_value="ok"))
     route = [("munito", "probe/m1")]
     saved_stats = dict(lumen_quotas.GLOBAL_QUOTA.get("stats") or {})
 
@@ -2133,8 +2133,8 @@ def test_answers_are_counted_once_per_update(monkeypatch):
         # of the handler, rather than in a separate asyncio.run.
         token = lumen_streaming._ANSWER_COUNTED.set(False)
         try:
-            await bot._run_route(chat_id, "раз", route, incoming)
-            await bot._run_route(chat_id, "два", route, incoming)
+            await lumen_routes._run_route(chat_id, "раз", route, incoming)
+            await lumen_routes._run_route(chat_id, "два", route, incoming)
         finally:
             lumen_streaming._ANSWER_COUNTED.reset(token)
 
@@ -2168,7 +2168,7 @@ def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeyp
             bot._record_user_daily(uid)
             return "ok", True
 
-        monkeypatch.setattr(bot, "_run_route", fake_route)
+        monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
         await asyncio.gather(
             bot._handle_message_core(first, skip_rate_limit=True),
             bot._handle_message_core(second, skip_rate_limit=True),
@@ -2202,7 +2202,7 @@ def test_text_success_consumes_reserved_total_and_gemini_once(rate_guard_setup, 
         bot._record_user_daily(uid, gemini=True)
         return "ok", True
 
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
@@ -2228,7 +2228,7 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
             bot._record_user_daily(uid)
         return "ok", True
 
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     token = lumen_streaming._ANSWER_COUNTED.set(True)
     try:
@@ -2256,7 +2256,7 @@ def test_text_model_failure_refunds_reservation(rate_guard_setup, monkeypatch):
     async def fail_route(*args, **kwargs):
         raise RuntimeError("probe model failure")
 
-    monkeypatch.setattr(bot, "_run_route", fail_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
@@ -2285,7 +2285,7 @@ def test_text_cancellation_refunds_reservation(rate_guard_setup, monkeypatch):
             started.set()
             await asyncio.Future()
 
-        monkeypatch.setattr(bot, "_run_route", wait_forever)
+        monkeypatch.setattr(lumen_routes, "_run_route", wait_forever)
         task = asyncio.create_task(bot._handle_message_core(message, skip_rate_limit=True))
         await started.wait()
         task.cancel()
@@ -2320,7 +2320,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
     model = AsyncMock()
     search = AsyncMock()
     monkeypatch.setattr(bot, "_reserve_user_daily", deny_reservation)
-    monkeypatch.setattr(bot, "_run_route", model)
+    monkeypatch.setattr(lumen_routes, "_run_route", model)
     monkeypatch.setattr("lumen.message_core._gather_web_evidence", search)
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", search)
     before = dict(bot._stats_entry())
@@ -2345,7 +2345,7 @@ def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setu
     monkeypatch.setattr(bot, "_reserve_user_daily", lambda *args, **kwargs: None)
     monkeypatch.setattr(bot, "_user_daily_admission_blocked", lambda _uid: True)
     model = AsyncMock()
-    monkeypatch.setattr(bot, "_run_route", model)
+    monkeypatch.setattr(lumen_routes, "_run_route", model)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
@@ -2366,7 +2366,7 @@ def test_text_reservation_without_running_task_skips_paid_work(rate_guard_setup,
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
     monkeypatch.setattr("lumen.quotas._bind_user_daily_reservation", lambda *args: False)
     model = AsyncMock()
-    monkeypatch.setattr(bot, "_run_route", model)
+    monkeypatch.setattr(lumen_routes, "_run_route", model)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
@@ -2394,7 +2394,7 @@ def test_text_early_return_after_reservation_refunds(rate_guard_setup, monkeypat
     monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: True)
     monkeypatch.setattr(lumen_streaming, "_consume_stream_stop", lambda chat_id: None)
     model = AsyncMock()
-    monkeypatch.setattr(bot, "_run_route", model)
+    monkeypatch.setattr(lumen_routes, "_run_route", model)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
         asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
@@ -2418,7 +2418,7 @@ def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
     entry["total"] = lumen_quotas._user_daily_limit(uid, "total")
     before = dict(bot._stats_entry())
     fake_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     asyncio.run(bot._handle_message_core(message))
     fake_route.assert_not_awaited()
     after = bot._stats_entry()
@@ -2481,7 +2481,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     try:
         with caplog.at_level(logging.INFO, logger="bot"):
-            asyncio.run(bot.ask_munito_text(chat_id, "привет", model_chain=["probe/m1"]))
+            asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=["probe/m1"]))
         usage_lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[usage]")]
         assert len(usage_lines) == 1
         line = usage_lines[0]
@@ -2505,11 +2505,11 @@ def test_run_route_empty_stream_after_stop_does_not_spend_slot(monkeypatch):
     def fake_record(user_key, gemini=False):
         recorded.append((user_key, gemini))
 
-    monkeypatch.setattr(bot, "_try_munito_streaming", fake_stream)
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream)
     monkeypatch.setattr(bot, "_record_user_daily", fake_record)
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
-        ans, sent = asyncio.run(bot._run_route(chat_id, "привет", route, message=None, allow_stream=True))
+        ans, sent = asyncio.run(lumen_routes._run_route(chat_id, "привет", route, message=None, allow_stream=True))
         assert ans == ""
         assert recorded == []
     finally:

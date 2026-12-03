@@ -1967,7 +1967,7 @@ async def _handle_message_core(
         search_requested = False
         stream_bubble: Any = None
         try:
-            ans, reply_already_sent = await bot._run_route(
+            ans, reply_already_sent = await lumen_routes._run_route(
                 message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                 media=gemini_media_list, media_filename=med_name,
                 youtube_url=youtube_url_to_analyze, allow_stream=allow_stream,
@@ -2062,7 +2062,7 @@ async def _handle_message_core(
             try:
                 # Streaming is needed on the second pass: the person expects live typing, not
                 # a dead bubble (allow_stream from the first pass has nothing to do with it).
-                ans, reply_already_sent = await bot._run_route(
+                ans, reply_already_sent = await lumen_routes._run_route(
                     message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                     media=gemini_media_list, media_filename=med_name,
                     youtube_url=youtube_url_to_analyze, allow_stream=not is_guest,
@@ -2106,7 +2106,7 @@ async def _handle_message_core(
                 turn_reference += format_snippets_for_prompt(retry_snippets) + evidence_trace([clean_prompt])
                 snippets_injected = True
                 try:
-                    ans, reply_already_sent = await bot._run_route(
+                    ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                         media=gemini_media_list, media_filename=med_name,
                         youtube_url=youtube_url_to_analyze, allow_stream=False,
@@ -2142,7 +2142,7 @@ async def _handle_message_core(
                 log.info("[stream] Answer cut mid-stream, continuing once (left=%s).",
                          "none" if _left_sec is None else round(_left_sec, 1))
                 try:
-                    ans, reply_already_sent = await bot._run_route(
+                    ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, continued_prompt, route, message,
                         allow_stream=True, deadline=route_deadline,
                         provenance=provenance, history_text=continued_prompt,

@@ -10,6 +10,7 @@ from lumen import agent_gemini as lumen_agent_gemini
 from lumen.agent import WEB_SEARCH_TOOL
 from lumen.search import format_snippets_for_prompt, web_search_max_results
 from lumen import streaming as lumen_streaming
+from lumen import routes as lumen_routes
 
 
 def _fake_client(replies, *, expected_model="gemini-3.8-flash"):
@@ -95,7 +96,7 @@ def test_gemini_loop_executes_a_search_and_returns_evidence(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
 
     async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
         # The model query goes to the search as-is; the answer-side context must be
@@ -142,7 +143,7 @@ def test_gemini_second_planning_call_carries_the_tool_history(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
 
     async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
         return [{"title": f"result for {text}", "url": f"https://e.com/{text}", "snippet": text}]
@@ -193,7 +194,7 @@ def test_gemini_empty_call_does_not_consume_the_search_budget(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
 
     async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
         assert text == "курс доллара"
@@ -224,7 +225,7 @@ def test_gemini_duplicate_query_is_searched_once(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     calls: list[str] = []
 
     async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
@@ -252,7 +253,7 @@ def test_gemini_deduplicates_before_budget_slice(monkeypatch):
     client, state = _fake_client(replies)
     build, _builds, _seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     calls: list[str] = []
 
     async def fetch(text, **kwargs):
@@ -281,7 +282,7 @@ def test_gemini_stop_after_planning_skips_search(monkeypatch):
     build, _builds, _seed = _contents_builder()
     monkeypatch.setattr(bot, "client", SimpleNamespace(
         aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))))
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
     calls: list[str] = []
 
@@ -309,7 +310,7 @@ def test_gemini_unknown_tool_name_never_executes_as_search(monkeypatch):
     client, _state = _fake_client(replies)
     build, _builds, _seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     calls: list[str] = []
 
     async def fetch(text, **kwargs):
@@ -337,7 +338,7 @@ def test_gemini_status_preamble_and_user_stop(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     stopped = {"now": False}
     monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
 
@@ -379,7 +380,7 @@ def test_gemini_expired_deadline_skips_model_calls(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     result = asyncio.run(lumen_agent_gemini.run_search_turn(
         chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
         effort="medium", max_searches=1, deadline=0.0,
@@ -399,7 +400,7 @@ def test_gemini_contents_failure_degrades_before_model_calls(monkeypatch):
         raise RuntimeError("state unavailable")
 
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", broken_build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", broken_build)
     result = asyncio.run(lumen_agent_gemini.run_search_turn(
         chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
         effort="medium", max_searches=1,
@@ -420,7 +421,7 @@ def test_gemini_loop_stops_at_the_step_cap(monkeypatch):
     client, state = _fake_client(replies)
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
 
     async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
         return [{"title": text, "url": f"https://e.com/{text}", "snippet": text}]
@@ -441,7 +442,7 @@ def test_gemini_loop_degrades_on_a_failed_call(monkeypatch):
     client, state = _fake_client([RuntimeError("boom")])
     build, builds, seed = _contents_builder()
     monkeypatch.setattr(bot, "client", client)
-    monkeypatch.setattr(bot, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
     result = asyncio.run(lumen_agent_gemini.run_search_turn(
         chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
         effort="medium", max_searches=1,
