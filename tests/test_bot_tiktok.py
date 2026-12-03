@@ -2707,7 +2707,7 @@ def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch)
 def test_group_tiktok_link_passive_only_when_mention_required(monkeypatch):
     # Audit H2: group TikTok without addressing the bot is downloaded by default;
     # TIKTOK_GROUP_REQUIRE_MENTION=1 leaves only the background entry.
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
     msg = SimpleNamespace()
     text = "смотри https://www.tiktok.com/@user/video/123"
     monkeypatch.setattr(bot, "TIKTOK_GROUP_REQUIRE_MENTION", False)

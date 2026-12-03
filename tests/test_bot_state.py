@@ -99,7 +99,7 @@ def test_ensure_prompt_text_matches_media_kind_and_chat_language():
 def test_media_prompt_lang_prefers_saved_language_then_telegram_client():
     # Audit 28.10.2026: without /lang, language came only from the Telegram client—
     # the user's choice must take precedence over the interface language.
-    from lumen.lumen_message_core import _media_prompt_lang
+    from lumen.message_core import _media_prompt_lang
     msg = SimpleNamespace(from_user=SimpleNamespace(language_code="uk-UA"))
     assert _media_prompt_lang(msg, {"lang": "be"}) == "be"
     assert _media_prompt_lang(msg, {}) == "uk"
@@ -3527,7 +3527,7 @@ def _continue_state():
 
 
 def test_continue_after_interrupt_matches_only_bare_request():
-    from lumen.lumen_message_core import _continue_after_interrupt
+    from lumen.message_core import _continue_after_interrupt
     state = _continue_state()
     for text in ("продолжи", "Продолжи!", "продолжай", "дальше", "continue", "Продолжи, пожалуйста"):
         out = _continue_after_interrupt(state, text)
@@ -3538,7 +3538,7 @@ def test_continue_after_interrupt_matches_only_bare_request():
 
 
 def test_continue_after_interrupt_needs_flag_and_pair():
-    from lumen.lumen_message_core import _continue_after_interrupt
+    from lumen.message_core import _continue_after_interrupt
     assert _continue_after_interrupt({"history": []}, "продолжи") is None
     no_flag = _continue_state()
     no_flag.pop("interrupted")
@@ -5226,7 +5226,7 @@ def test_module_alias_for_prod_entry():
 
 def test_guest_update_holds_per_chat_lock(monkeypatch):
     # Audit A4-02: the guest path ran without a per-chat lock — parallel updates mutated history/ctx.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     events = []
     fake_msg = SimpleNamespace(chat=SimpleNamespace(id=123), guest_query_id=None)
 
@@ -5262,7 +5262,7 @@ def test_guest_update_holds_per_chat_lock(monkeypatch):
 def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
     # The guest path bypassed the ban gate in handle_message: a banned guest
     # received answers, quota, and context.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     monkeypatch.setattr(bot, "OWNER_ID", 108001)
     bot._ban_user(608001)
     events = []
@@ -5334,7 +5334,7 @@ def _album_message(chat_id, *, caption=None, file_id=None, private=True):
 
 def test_album_main_message_is_captioned_photo(monkeypatch):
     # Audit A4-07: a caption not on the first photo was lost — messages[0] was treated as the main one.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
 
     seen = {}
 
@@ -5359,7 +5359,7 @@ def test_album_main_message_is_captioned_photo(monkeypatch):
 
 def test_passive_album_keeps_all_files_in_recent_media():
     # Audit A4-08: files 2..10 of a passive album were lost — “what is in the second photo” could not find them.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     chat_id = 999961
     try:
         asyncio.run(lumen_message_core._process_media_group_buffers_locked([
@@ -5591,7 +5591,7 @@ def test_resolve_incoming_media_uses_attachment_bytes_without_disk(monkeypatch):
 
 def test_strip_trigger_content_with_prefix_and_reply_fallback():
     # Audit A4-16: a shared helper for draw/tts triggers instead of two copies.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     msg = _FakeIncomingMessage(1)
     msg.reply_to_message = SimpleNamespace(text="закат над морем", caption=None)
     assert lumen_message_core._strip_trigger_content("нарисуй: кота", "нарисуй", msg) == "кота"
@@ -5602,7 +5602,7 @@ def test_strip_trigger_content_with_prefix_and_reply_fallback():
 def test_album_logs_skipped_files(monkeypatch, caplog):
     # Audit A6-9: failed slides silently dropped out, and analysis used only part of the files.
     import logging
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
 
     async def flaky_fetch(fid, mime):
         return (b"bytes", mime) if fid == "fid1" else None
@@ -5636,7 +5636,7 @@ def test_album_extras_exclude_main_message_not_position():
     # What it protects: the composition of an album's extra_media. Regression: the old code took
     # messages[1:10], and with a caption on the second photo it lost the first file, while the main
     # sent the message again as an additional one (audit 27.10.2026).
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     first = _album_message(999981, caption="опиши", file_id="fid-a")
     main = _album_message(999982, file_id="fid-b")
     third = _album_message(999983, file_id="fid-c")
@@ -5808,7 +5808,7 @@ def test_download_retry_warning_redacts_bot_token(monkeypatch, caplog):
 
 def test_album_skips_files_over_running_total(monkeypatch):
     # Audit D1/A4-04: total cap on extra album files.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     monkeypatch.setattr(lumen_message_core, "_ALBUM_EXTRA_MAX_BYTES", 100)
 
     async def big_fetch(fid, mime):
@@ -5838,7 +5838,7 @@ def test_album_skips_files_over_running_total(monkeypatch):
 
 def test_album_downloads_bounded_concurrency(monkeypatch):
     # Audit D1/A6-2: in-flight album downloads are bounded by a semaphore.
-    from lumen import lumen_message_core as lumen_message_core
+    from lumen import message_core as lumen_message_core
     live = {"cur": 0, "max": 0}
 
     async def slow_fetch(fid, mime):
@@ -6416,7 +6416,7 @@ def test_core_falls_back_without_gemini_and_marks_no_search(rate_guard_setup, mo
     async def fake_safe_reply(msg, text, **kwargs):
         replies.append(text)
 
-    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_route)
     monkeypatch.setattr(bot, "_safe_reply", fake_safe_reply)
     try:
@@ -6783,7 +6783,7 @@ def test_daily_refusals_do_not_create_chat_state(monkeypatch):
     # rate-limit выполнен через _t_no_create, а дневные отказы звали bot._t и
     # заводили запись на каждый новый чат: пользователь с исчерпанной квотой
     # раздувал state и вытеснял живые чаты из LRU (регресс 26.09.2026).
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
 
     replies = []
 
@@ -6813,7 +6813,7 @@ def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
     # Prod 11.11.2026: the smoke chat received a refusal, and the Space logs contained no line
     # — "the bot did not answer" and "the bot refused due to the limit" could not be distinguished. We log
     # counters only: no person identifiers or text in the line.
-    import lumen.lumen_message_core as core
+    import lumen.message_core as core
 
     def _calls(records, tag):
         return [r.getMessage() for r in records if tag in r.getMessage()]
@@ -7094,7 +7094,7 @@ def test_index_recovery_throttles_only_after_a_real_attempt():
 def test_group_without_mention_is_passive_for_plain_text_only(monkeypatch):
     # Completeness critique 16.11.2026: the “group without mention” class was checked
     # only for albums, but the rule is broader: background, except for button selection and TikTok.
-    import lumen.lumen_message_core as M
+    import lumen.message_core as M
     msg = SimpleNamespace(_pick_resolved=False)
     passive = lambda text, **kw: M._should_only_record_passively(
         msg, text, **{"is_private": False, "is_guest": False, "mentioned": False, **kw})
@@ -8628,7 +8628,7 @@ def test_relay_probe_never_follows_redirects(monkeypatch):
 def test_tagged_prompt_puts_the_request_last_in_a_group():
     # 02.12.2026: после вопроса шли поисковые сниппеты, и последние токены, которые читала
     # модель, были чужим веб-текстом — ответ уезжал в предыдущую тему треда.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     state = {"history": [], "user_names": {}}
     message = SimpleNamespace(
         chat=SimpleNamespace(id=-1001, type="supergroup"),
@@ -8641,7 +8641,7 @@ def test_tagged_prompt_puts_the_request_last_in_a_group():
 
 def test_tagged_prompt_roster_names_the_speakers():
     # В группе бот звал собеседника чужим ником: ростер даёт ему список, кто вообще говорит.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     now = time.time()
     state = {
         "user_names": {},
@@ -8677,7 +8677,7 @@ def test_tagged_prompt_stays_plain_in_a_private_chat():
 
 
 def test_prompt_with_reference_puts_request_after_the_evidence():
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     request = "[@m1st (M)] сколько стоит мешок"
     out = bot._prompt_with_reference(request, "\n\n[Context: today is 02.12.2026]\n\n[Web search results]")
     assert out.endswith(request)
@@ -8702,7 +8702,7 @@ def test_history_user_text_cuts_the_reference_block():
 
 def test_previous_user_text_skips_group_background():
     # Планировщик поиска брал тему из чужой болтовни — запрос уходил не туда, куда тегнули.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     state = {"history": [
         {"role": "user", "content": "мой вопрос про ласты и клей", "sender": "@m1st",
          "sender_id": 1, "addressed": True},
@@ -8774,7 +8774,7 @@ def test_resolve_nick_stays_silent_when_a_nickname_is_ambiguous():
 def test_group_reply_to_another_message_keeps_both_anchors():
     # Якорь не должен перечёркивать явную цитату: если человек отвечает реплаем на чужую
     # реплику, тема — именно эта цитата (02.12.2026).
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     prev_username = bot.BOT_USERNAME
     bot.BOT_USERNAME = "LumenAI_bot"
     try:
@@ -8795,7 +8795,7 @@ def test_group_reply_to_another_message_keeps_both_anchors():
     assert prompt.rstrip().splitlines()[-1] == "[@SilverElixir] а вот это?"
 def test_prompt_request_last_zero_restores_the_previous_layout():
     # Флаг отката обязан вернуть и старый состав блока запроса, иначе он не откат.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     state = {"history": [{"role": "user", "content": "привет", "sender": "@The_6JluH4ik (Блинчик)",
                           "sender_id": 9, "ts": time.time(), "addressed": False}], "user_names": {}}
     bot._note_sender(state, 9, "The_6JluH4ik", "Блинчик")
@@ -8826,7 +8826,7 @@ def test_history_user_text_ignores_a_pasted_sentinel():
 
 def test_history_meta_group_flag_follows_chat_type():
     # Канал и неизвестный тип чата не должны получать групповой адресат в истории.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     assert mc._is_group_chat(SimpleNamespace(chat=SimpleNamespace(id=-1005, type="channel"))) is False
     assert mc._is_group_chat(SimpleNamespace(chat=SimpleNamespace(id=-1005, type="supergroup"))) is True
     assert mc._is_group_chat(SimpleNamespace(chat=SimpleNamespace(id=5, type="private"))) is False
@@ -8841,7 +8841,7 @@ def test_note_sender_suffix_grows_when_short_ids_match():
     assert second == "M1st#33332222"
 def test_participant_roster_is_bounded_and_deduplicated():
     # Ростер не должен разрастаться: имена берутся из хвоста, уникальны, просящий первый.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     now = time.time()
     hist = [{"role": "user", "content": "реплика " + str(i), "sender": "@u" + str(i),
              "sender_id": 100 + i, "ts": now, "addressed": False} for i in range(12)]
@@ -8866,7 +8866,7 @@ _REFERENCE_END_MARK_LINE = "[End of reference material. The request is the text 
 def test_tagged_prompt_neutralizes_a_forged_label_in_the_message():
     # Третье ревью 02.12.2026: тело собственного сообщения шло в промпт сырым, и с новой
     # позиции-ядра (последняя строка) можно было подставить чужую метку автора.
-    import lumen.lumen_message_core as mc
+    import lumen.message_core as mc
     state = {"history": [], "user_names": {}}
     msg = SimpleNamespace(
         chat=SimpleNamespace(id=-1008, type="supergroup"),

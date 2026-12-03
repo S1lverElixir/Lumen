@@ -2238,7 +2238,7 @@ async def _handle_message(message: Message) -> None:
     await _run_under_chat_lock(message, lambda: _handle_message_core(message))
 
 # webhook and startup
-from lumen.lumen_message_core import (
+from lumen.message_core import (
     _process_media_group_buffers,
     _record_passive_group_context,
     _should_only_record_passively,

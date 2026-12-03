@@ -128,7 +128,7 @@ def test_media_stage_becomes_done_and_thinking_timer(monkeypatch):
 
 def test_initial_status_never_calls_audio_or_documents_a_video():
     # Voice notes and PDFs previously showed 'Watching video', a false stage.
-    from lumen.lumen_message_core import _initial_status
+    from lumen.message_core import _initial_status
     assert _initial_status(False, False, "image/jpeg", False) == ("progress_viewing_image", False)
     assert _initial_status(False, False, "video/mp4", False) == ("progress_watching_video", False)
     assert _initial_status(False, False, "audio/ogg", False) == ("progress_thinking", True)
