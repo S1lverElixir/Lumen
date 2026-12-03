@@ -32,6 +32,7 @@ from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
+from lumen import message_core as lumen_message_core
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -2658,7 +2659,7 @@ def test_chat_error_reply_survives_a_cancelled_exception_sanitizer(rate_guard_se
     monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(side_effect=ValueError("route exploded")))
     monkeypatch.setattr(lumen_rich, "_safe_reply", record_reply)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
     finally:
         lumen_chat_state.chat_state.pop(123, None)
     assert replies, "пользователь остался без сервисного ответа"
@@ -2758,7 +2759,7 @@ def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, mon
     monkeypatch.setattr(bot, '_run_route', AsyncMock(side_effect=exc))
     monkeypatch.setattr(lumen_rich, '_safe_reply', record_reply)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
     finally:
         lumen_chat_state.chat_state.pop(123, None)
     assert replies, 'человек остался без сервисного ответа'
@@ -2776,7 +2777,7 @@ def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup
     monkeypatch.setattr(bot, '_run_route', AsyncMock(side_effect=ValueError('route exploded')))
     monkeypatch.setattr(lumen_rich, '_safe_reply', AsyncMock())
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
     finally:
         lumen_chat_state.chat_state.pop(123, None)
     assert 'stopped_by_user' not in state, 'флаг пережил сбойный ход'

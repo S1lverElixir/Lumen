@@ -8,6 +8,7 @@ from tests.bot_test_helpers import _FakeAdminRequest
 from lumen import config as lumen_config
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
+from lumen import message_core as lumen_message_core
 
 
 def _enable_trace(monkeypatch, tmp_path):
@@ -94,7 +95,7 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
         chat=SimpleNamespace(id=777002, type=ChatType.GROUP),
         from_user=SimpleNamespace(id=456), reply_to_message=None,
     )
-    asyncio.run(bot._handle_message_core(msg))
+    asyncio.run(lumen_message_core._handle_message_core(msg))
     entries = lumen_devtrace.read_tail(10)
     assert entries and entries[-1]["kind"] == "passive"
     assert "фоновый" in entries[-1]["text"]

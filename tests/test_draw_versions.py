@@ -24,6 +24,7 @@ from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
 from lumen import routes as lumen_routes
+from lumen import message_core as lumen_message_core
 
 
 def _photo_message(mid=10):
@@ -373,7 +374,7 @@ def test_core_routes_revert_instead_of_drawing(rate_guard_setup, monkeypatch):
         return True
 
     monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert reverted == [False]
     lumen_commands.inline_draw.assert_not_awaited()
 
@@ -390,7 +391,7 @@ def test_core_routes_redo(rate_guard_setup, monkeypatch):
         return True
 
     monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert reverted == [True]
 
 
@@ -499,7 +500,7 @@ def test_revert_with_trailing_words_goes_to_text(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert reverted == []
     run_route.assert_awaited()
 
@@ -518,7 +519,7 @@ def test_revert_without_versions_does_not_swallow_the_message(rate_guard_setup, 
     monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert reverted == []
     run_route.assert_awaited()
 
@@ -537,7 +538,7 @@ def test_core_revert_does_not_also_run_the_text_route(rate_guard_setup, monkeypa
     monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     run_route.assert_not_awaited()
 
 
@@ -558,6 +559,6 @@ def test_revert_after_politeness_still_reverts(rate_guard_setup, monkeypatch):
         monkeypatch.setattr(lumen_commands, "revert_draw_version", fake_revert)
         run_route = AsyncMock(return_value=("ok", False))
         monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert reverted == [False], text
         run_route.assert_not_awaited()

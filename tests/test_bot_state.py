@@ -2659,7 +2659,7 @@ def test_process_media_group_buffers_skips_download_when_rate_limited(monkeypatc
 
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     bot._mg_buffers["mgskip"] = [msg, msg_extra]
     try:
         asyncio.run(bot._process_media_group_buffers("mgskip"))
@@ -2686,7 +2686,7 @@ def test_process_media_group_buffers_refused_when_chat_has_too_many_waiters(monk
     monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", acquired)
     monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: None)
     monkeypatch.setattr(lumen_transport, "_tg_call", refused)
-    monkeypatch.setattr(bot, "_handle_message_core", AsyncMock())
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", AsyncMock())
     bot._mg_buffers["mgcap"] = [msg]
     bot._chat_lock_waiters[chat_id] = bot._MAX_CHAT_LOCK_WAITERS
     try:
@@ -2733,7 +2733,7 @@ def test_process_media_group_buffers_checks_daily_total_before_downloading(monke
 
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     monkeypatch.setattr(lumen_quotas, "_user_key_for_message", lambda message: user_id)
     monkeypatch.setattr(lumen_quotas, "_user_daily_peek", lambda uid: {"total": 999})
     monkeypatch.setattr(bot, "_user_daily_total_exhausted", lambda uid, entry: True)
@@ -2786,7 +2786,7 @@ def test_process_media_group_buffers_spends_exactly_one_rate_limit_slot(monkeypa
         return None
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     bot.user_rate_limits.pop(user_id, None)
     bot._mg_buffers["mgoneslot"] = msgs
     try:
@@ -2831,9 +2831,9 @@ def test_process_media_group_buffers_ignores_passive_group_album(monkeypatch):  
 
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", fake_rate_limit)
     monkeypatch.setattr(bot, "_should_only_record_passively", lambda *a, **k: True)
-    monkeypatch.setattr(bot, "_record_passive_group_context", AsyncMock())
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", AsyncMock())
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     bot._mg_buffers["mgpassive"] = [msg, msg_extra]
     try:
         asyncio.run(bot._process_media_group_buffers("mgpassive"))
@@ -2870,9 +2870,9 @@ def test_process_media_group_buffers_records_extra_photos_to_recent_media(monkey
     async def fake_handle_core(message, extra_media=None, **kwargs):
         pass  # the primary photo (index 0) is preserved by _resolve_incoming_media — not the focus of this test
 
-    original_fetch, original_core = lumen_media_flow._fetch_media, bot._handle_message_core
+    original_fetch, original_core = lumen_media_flow._fetch_media, lumen_message_core._handle_message_core
     lumen_media_flow._fetch_media = fake_fetch_media
-    bot._handle_message_core = fake_handle_core
+    lumen_message_core._handle_message_core = fake_handle_core
     bot._mg_buffers["mg1"] = [msg_main, msg_extra]
     try:
         asyncio.run(bot._process_media_group_buffers("mg1"))
@@ -2881,7 +2881,7 @@ def test_process_media_group_buffers_records_extra_photos_to_recent_media(monkey
         assert "file_B" in file_ids
     finally:
         lumen_media_flow._fetch_media = original_fetch
-        bot._handle_message_core = original_core
+        lumen_message_core._handle_message_core = original_core
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -2924,9 +2924,9 @@ def test_process_media_group_buffers_holds_chat_lock(monkeypatch):
     async def fake_handle_core(message, extra_media=None, **kwargs):
         held_during_core["held"] = rec_lock.held
 
-    original_fetch, original_core, original_acquire = lumen_media_flow._fetch_media, bot._handle_message_core, lumen_chat_state.acquire_chat_lock
+    original_fetch, original_core, original_acquire = lumen_media_flow._fetch_media, lumen_message_core._handle_message_core, lumen_chat_state.acquire_chat_lock
     lumen_media_flow._fetch_media = lambda file_id, mime: asyncio.sleep(0, result=(b"x", "image/jpeg"))
-    bot._handle_message_core = fake_handle_core
+    lumen_message_core._handle_message_core = fake_handle_core
 
     async def fake_acquire(chat_id, timeout):
         await rec_lock.acquire()
@@ -2939,7 +2939,7 @@ def test_process_media_group_buffers_holds_chat_lock(monkeypatch):
         assert held_during_core.get("held") is True
     finally:
         lumen_media_flow._fetch_media = original_fetch
-        bot._handle_message_core = original_core
+        lumen_message_core._handle_message_core = original_core
         lumen_chat_state.acquire_chat_lock = original_acquire
         lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -3498,9 +3498,9 @@ def test_process_media_group_buffers_fetches_extras_in_parallel_keeping_order(mo
     async def fake_handle_core(message, extra_media=None, **kwargs):
         captured["extra"] = extra_media
 
-    original_fetch, original_core = lumen_media_flow._fetch_media, bot._handle_message_core
+    original_fetch, original_core = lumen_media_flow._fetch_media, lumen_message_core._handle_message_core
     lumen_media_flow._fetch_media = fake_fetch_media
-    bot._handle_message_core = fake_handle_core
+    lumen_message_core._handle_message_core = fake_handle_core
     bot._mg_buffers["mg2"] = msgs
     try:
         asyncio.run(bot._process_media_group_buffers("mg2"))
@@ -3509,7 +3509,7 @@ def test_process_media_group_buffers_fetches_extras_in_parallel_keeping_order(mo
         assert [b for b, _ in captured["extra"]] == [b"file_1", b"file_2", b"file_3", b"file_4"]
     finally:
         lumen_media_flow._fetch_media = original_fetch
-        bot._handle_message_core = original_core
+        lumen_message_core._handle_message_core = original_core
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -3588,7 +3588,7 @@ def test_stream_interrupted_survives_successful_answer(rate_guard_setup, monkeyp
         return "Фотосинтез — это", True
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert state.get("interrupted") is True
     assert "stream_interrupted" not in state
     lumen_chat_state.chat_state.pop(123, None)
@@ -3615,7 +3615,7 @@ def test_output_cap_answer_marked_incomplete(rate_guard_setup, monkeypatch):
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert sent and sent[0].startswith("Фотосинтез — это")
     assert sent[0].endswith(lumen_chat_state._t(123, "stream_note_interrupted").strip())
     assert state.get("interrupted") is True
@@ -3633,8 +3633,8 @@ def test_attachment_download_failure_replies_with_fallback(rate_guard_setup, mon
     async def failing_resolve(*args, **kwargs):
         raise RuntimeError("network is down")
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", failing_resolve)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", failing_resolve)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_rich._safe_reply.assert_awaited_once()
     reply_text = lumen_rich._safe_reply.await_args[0][1]
     assert reply_text == lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id))
@@ -3656,9 +3656,9 @@ def test_oversized_attachment_with_caption_refuses_instead_of_answering(rate_gua
         route_calls.append(1)
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", too_big)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", too_big)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert route_calls == []
     lumen_rich._safe_reply.assert_awaited_once()
     assert lumen_rich._safe_reply.await_args[0][1] == lumen_chat_state._t(123, "media_too_big", limit_mb=20)
@@ -3684,11 +3684,11 @@ def test_voice_message_transcribed_into_normal_routing(rate_guard_setup, monkeyp
         captured["media"] = kwargs.get("media")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert "текст из войса" in captured["prompt"]
     assert captured["media"] is None
     lumen_chat_state.chat_state.pop(123, None)
@@ -3714,11 +3714,11 @@ def test_voice_transcript_injection_probe_blocked_after_transcription(rate_guard
     async def fake_safe_reply(message, text, **kwargs):
         replied.append(text)
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert route_called == []
     assert replied == [lumen_chat_state._t(123, "injection_probe_reply")]
     lumen_chat_state.chat_state.pop(123, None)
@@ -3741,11 +3741,11 @@ def test_voice_message_falls_back_to_gemini_audio_on_transcribe_failure(rate_gua
         captured["media"] = kwargs.get("media")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured["media"] == [(b"ogg-bytes", "audio/ogg")]
     lumen_chat_state.chat_state.pop(123, None)
 
@@ -3764,10 +3764,10 @@ def test_mixed_album_with_video_slide_routes_to_gemini(rate_guard_setup, monkeyp
         captured["media"] = kwargs.get("media")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
-    asyncio.run(bot._handle_message_core(
+    asyncio.run(lumen_message_core._handle_message_core(
         message, extra_media=[(b"vid", "video/mp4")],
     ))
     assert captured["route"][0][0] == "gemini"
@@ -3788,9 +3788,9 @@ def test_unfetchable_attachment_gets_honest_error_not_silence(rate_guard_setup, 
     async def fake_safe_reply(message, text, **kwargs):
         replied.append(text)
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert len(replied) == 1
     assert "Слушаю" not in replied[0]
     lumen_chat_state.chat_state.pop(123, None)
@@ -3811,10 +3811,10 @@ def test_sticker_without_text_keeps_old_listening_behavior(rate_guard_setup, mon
         called.append(args[0] if args else "")
         return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "message_mentions_bot", lambda message: True)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     # The default chat language is English; compare it with the key verbatim.
     assert called == [lumen_chat_state._t(123, "status_listening")]
     lumen_chat_state.chat_state.pop(123, None)
@@ -3848,7 +3848,7 @@ def test_passive_group_context_survives_missing_from_user():
     # A channel post without from_user must not crash the background record (external audit).
     state = {"history": [], "memory_summary": "", "memory_pending": [], "recent_media_ids": {}}
     message = SimpleNamespace(chat=SimpleNamespace(id=777), from_user=None, text="привет всем")
-    asyncio.run(bot._record_passive_group_context(message, state, "привет всем"))
+    asyncio.run(lumen_message_core._record_passive_group_context(message, state, "привет всем"))
     entry = state["history"][-1]
     assert entry["role"] == "user" and entry["content"] == "привет всем"
     assert entry["addressed"] is False
@@ -3870,7 +3870,7 @@ def test_passive_message_below_total_limit_keeps_addressed_history(monkeypatch):
         text="background", date=None,
     )
     try:
-        asyncio.run(bot._record_passive_group_context(message, state, "background"))
+        asyncio.run(lumen_message_core._record_passive_group_context(message, state, "background"))
         assert len(state["history"]) == bot.HISTORY_SUMMARIZE_KEEP + 1
         assert state["history"][0]["content"] == "A0"
         assert state["memory_pending"] == []
@@ -3908,7 +3908,7 @@ def test_passive_overflow_queues_without_summary_or_quota(monkeypatch):
         text="new fact", date=SimpleNamespace(timestamp=lambda: 123.0), photo=[photo],
     )
     try:
-        asyncio.run(bot._record_passive_group_context(message, state, "new fact", [extra]))
+        asyncio.run(lumen_message_core._record_passive_group_context(message, state, "new fact", [extra]))
         trim.assert_not_awaited()
         summarize.assert_not_awaited()
         record_quota.assert_not_awaited()
@@ -3957,7 +3957,7 @@ def test_passive_pending_drops_oldest_only_at_cap(monkeypatch, pending_count, ex
         text="new fact", date=None,
     )
     try:
-        asyncio.run(bot._record_passive_group_context(message, state, "new fact"))
+        asyncio.run(lumen_message_core._record_passive_group_context(message, state, "new fact"))
         trim.assert_not_awaited()
         assert len(state["history"]) == bot.HISTORY_SUMMARIZE_KEEP
         assert len(state["memory_pending"]) == lumen_chat_state.MAX_MEMORY_PENDING
@@ -3991,7 +3991,7 @@ def test_active_trim_summarizes_queued_passive_facts(monkeypatch):
         text="New background note", date=None,
     )
     try:
-        asyncio.run(bot._record_passive_group_context(message, state, "New background note"))
+        asyncio.run(lumen_message_core._record_passive_group_context(message, state, "New background note"))
         summarize.assert_not_awaited()
         assert [item["content"] for item in state["memory_pending"][:2]] == [
             "Alice moved to Berlin", "The launch is Friday",
@@ -4034,7 +4034,7 @@ def test_typing_starts_before_media_download(rate_guard_setup, monkeypatch):
         seen["typing_before_download"] = fake_bot.send_chat_action.await_count
         return "", None
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", resolve)
     _run_core_capturing_prompt(message, monkeypatch)
     assert seen.get("typing_before_download") == 1
 
@@ -4058,7 +4058,7 @@ def test_message_core_does_not_wait_for_typing_before_model(rate_guard_setup, mo
 
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_chat_action=slow_typing))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert order == ["route", "typing"]
 
 
@@ -4069,7 +4069,7 @@ def test_media_question_with_attached_file_gets_no_file_notice(rate_guard_setup,
     async def fake_resolve(message, state, clean_prompt, *, is_private):
         return "", (b"fake-bytes", "image/jpeg")
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     prompt = _run_core_capturing_prompt(message, monkeypatch)
     assert "[Служебная пометка" not in prompt
 
@@ -4850,7 +4850,7 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
     bot.user_rate_limits.pop(chat_id, None)
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
-            asyncio.run(bot._handle_message_core(incoming))
+            asyncio.run(lumen_message_core._handle_message_core(incoming))
         levels = [r.levelname for r in caplog.records if "Chat AI processing" in r.getMessage()]
         assert levels == ["WARNING"]
         assert "CANARY" not in caplog.text
@@ -4880,7 +4880,7 @@ def test_handle_message_core_user_facing_input_logs_warning_not_exception(monkey
     bot.user_rate_limits.pop(chat_id, None)
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
-            asyncio.run(bot._handle_message_core(incoming))
+            asyncio.run(lumen_message_core._handle_message_core(incoming))
         levels = [r.levelname for r in caplog.records if "Chat AI processing" in r.getMessage()]
         assert levels == ["WARNING"]
         assert "CANARY" not in caplog.text
@@ -4908,7 +4908,7 @@ def test_resolve_incoming_media_priority_2_reply_attachment_wins_over_priority_3
         lumen_media_flow._fetch_media = fake_fetch_media
         try:
             med_name, media_tuple = asyncio.run(
-                bot._resolve_incoming_media(msg, state, "что на фото", is_private=True)
+                lumen_message_core._resolve_incoming_media(msg, state, "что на фото", is_private=True)
             )
             assert media_tuple == (b"bytes-for-reply_file_id", "image/png")
             assert med_name == ""  # media from a reply has no filename of its own
@@ -4939,7 +4939,7 @@ def test_resolve_incoming_media_priority_3_only_with_explicit_media_reference_wo
         lumen_media_flow._fetch_media = fake_fetch_media
         try:
             _, media_tuple = asyncio.run(
-                bot._resolve_incoming_media(msg, state, "расскажи про эту компанию", is_private=True)
+                lumen_message_core._resolve_incoming_media(msg, state, "расскажи про эту компанию", is_private=True)
             )
             assert media_tuple is None
             assert called == []
@@ -4969,7 +4969,7 @@ def test_resolve_incoming_media_sticker_request_ignores_unrelated_recent_photo()
         lumen_media_flow._fetch_media = fake_fetch_media
         try:
             _, media_tuple = asyncio.run(
-                bot._resolve_incoming_media(msg, state, "покажи стикер", is_private=True)
+                lumen_message_core._resolve_incoming_media(msg, state, "покажи стикер", is_private=True)
             )
             # An honest "not found" — not a description of a random photo as a sticker.
             assert media_tuple is None
@@ -4997,7 +4997,7 @@ def test_resolve_incoming_media_sticker_request_finds_older_sticker_past_newer_p
         lumen_media_flow._fetch_media = fake_fetch_media
         try:
             _, media_tuple = asyncio.run(
-                bot._resolve_incoming_media(msg, state, "покажи стикер", is_private=True)
+                lumen_message_core._resolve_incoming_media(msg, state, "покажи стикер", is_private=True)
             )
             assert media_tuple == (b"bytes-for-sticker_id", "image/webp")
         finally:
@@ -5077,8 +5077,8 @@ def test_passive_group_message_does_not_consume_quota(rate_guard_setup, monkeypa
     message.chat.type = bot.ChatType.GROUP
     message.text = "обычный разговор"
     record = AsyncMock()
-    monkeypatch.setattr(bot, "_record_passive_group_context", record)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", record)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     record.assert_awaited_once()
     assert lumen_limits.user_rate_limits == {}
     lumen_transport._tg_call.assert_not_awaited()
@@ -5092,9 +5092,9 @@ def test_group_wake_word_activates_like_a_mention(rate_guard_setup, monkeypatch)
     message.text = "Люмен, сколько будет 2+2?"
     record = AsyncMock()
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_record_passive_group_context", record)
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", record)
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     record.assert_not_awaited()
     assert run_route.await_count >= 1
     prompt = run_route.await_args.args[1]
@@ -5107,9 +5107,9 @@ def test_group_talking_about_lumen_stays_passive(rate_guard_setup, monkeypatch):
     message.text = "люмен это бот, он живёт в телеграме"
     record = AsyncMock()
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_record_passive_group_context", record)
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", record)
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     record.assert_awaited_once()
     run_route.assert_not_awaited()
 
@@ -5121,9 +5121,9 @@ def test_group_forwarded_wake_word_does_not_trigger(rate_guard_setup, monkeypatc
     message.forward_origin = object()
     record = AsyncMock()
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_record_passive_group_context", record)
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", record)
     monkeypatch.setattr(lumen_routes, "_run_route", run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     record.assert_awaited_once()
     run_route.assert_not_awaited()
 
@@ -5264,7 +5264,7 @@ def test_guest_update_holds_per_chat_lock(monkeypatch):
 
     monkeypatch.setattr(lumen_message_core, "Message", _StubMessage)
     monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(bot._process_raw_update({"guest_message": {"message_id": 1}}))
     assert events == [("lock_for", 123), "acquire", "core", "release"]
 
@@ -5294,7 +5294,7 @@ def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
 
     monkeypatch.setattr(lumen_message_core, "Message", _StubMessage)
     monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(bot._process_raw_update({"guest_message": {"message_id": 2, "guest_query_id": "g1"}}))
     assert events == []
 
@@ -5316,10 +5316,10 @@ def test_voice_transcription_shares_route_deadline(rate_guard_setup, monkeypatch
         seen["route_deadline"] = kwargs.get("deadline")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert seen["transcribe_deadline"] is not None
     assert seen["route_deadline"] == seen["transcribe_deadline"]
     lumen_chat_state.chat_state.pop(123, None)
@@ -5355,7 +5355,7 @@ def test_album_main_message_is_captioned_photo(monkeypatch):
         return False
 
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", allow_all)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     chat_id = 999960
     try:
         asyncio.run(lumen_message_core._process_media_group_buffers_locked([
@@ -5415,10 +5415,10 @@ def test_photo_without_caption_uses_pending_instruction(rate_guard_setup, monkey
         captured["meta"] = kwargs.get("history_meta")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert "что мне больше идёт?" in captured["prompt"]
         assert "do not describe" in captured["prompt"]
         assert captured["history_text"] == ""
@@ -5446,10 +5446,10 @@ def test_photo_with_caption_keeps_caption_in_history(rate_guard_setup, monkeypat
         captured["history_text"] = kwargs.get("history_text")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert "что на этом фото?" in captured["prompt"]
         assert captured["history_text"] == "что на этом фото?"
     finally:
@@ -5473,10 +5473,10 @@ def test_photo_without_caption_or_request_describes_it(rate_guard_setup, monkeyp
         captured["history_text"] = kwargs.get("history_text")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert "Describe in detail what is shown in this image" in captured["prompt"]
         assert captured["history_text"] == ""
     finally:
@@ -5502,7 +5502,7 @@ def test_resolve_incoming_media_finds_photo_in_shared_history(monkeypatch):
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     try:
-        _name, media = asyncio.run(bot._resolve_incoming_media(
+        _name, media = asyncio.run(lumen_message_core._resolve_incoming_media(
             message, state, "покажи фото", is_private=True,
         ))
         assert media == (b"img", "image/jpeg")
@@ -5530,7 +5530,7 @@ def test_resolve_incoming_media_saves_reply_attachment_to_history():
         lumen_media_flow._fetch_media = fake_fetch_media
         try:
             _, media_tuple = asyncio.run(
-                bot._resolve_incoming_media(msg, state, "что там", is_private=True)
+                lumen_message_core._resolve_incoming_media(msg, state, "что там", is_private=True)
             )
             assert media_tuple == (b"bytes", "image/png")
             assert ("reply_fid", "image/png") in list(state["recent_media_ids"]["555"])
@@ -5562,7 +5562,7 @@ def test_resolve_incoming_media_reply_to_foreign_photo_lands_in_owner_bucket():
         lumen_media_flow._fetch_media = fake_fetch_media
         try:
             _, media_tuple = asyncio.run(
-                bot._resolve_incoming_media(msg, state, "что там", is_private=False)
+                lumen_message_core._resolve_incoming_media(msg, state, "что там", is_private=False)
             )
             assert media_tuple == (b"bytes", "image/png")
             assert ("reply_fid", "image/png") in list(state["recent_media_ids"].get("77", []))
@@ -5590,7 +5590,7 @@ def test_resolve_incoming_media_uses_attachment_bytes_without_disk(monkeypatch):
         msg.photo = [SimpleNamespace(file_id="fid", mime_type="image/jpeg")]
         msg.from_user = SimpleNamespace(id=555)
         med_name, media_tuple = asyncio.run(
-            bot._resolve_incoming_media(msg, state, "что на фото", is_private=True)
+            lumen_message_core._resolve_incoming_media(msg, state, "что на фото", is_private=True)
         )
         assert media_tuple == (b"\xff\xd8fake", "image/jpeg")
         assert med_name == "pic.jpg"
@@ -5627,7 +5627,7 @@ def test_album_logs_skipped_files(monkeypatch, caplog):
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", flaky_fetch)
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", allow_all)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     chat_id = 999964
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
@@ -5783,7 +5783,7 @@ def test_oversize_attachment_gets_honest_refusal(monkeypatch):
     msg.photo = [SimpleNamespace(file_id="big", mime_type="video/mp4")]
     msg.from_user = SimpleNamespace(id=555)
     try:
-        asyncio.run(bot._handle_message_core(msg))
+        asyncio.run(lumen_message_core._handle_message_core(msg))
         assert "20" in sent.get("text", "") and "большой" in sent["text"]
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -5833,7 +5833,7 @@ def test_album_skips_files_over_running_total(monkeypatch):
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", big_fetch)
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", allow_all)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     chat_id = 999983
     try:
         asyncio.run(lumen_message_core._process_media_group_buffers_locked(
@@ -5869,7 +5869,7 @@ def test_album_downloads_bounded_concurrency(monkeypatch):
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", slow_fetch)
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", allow_all)
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     chat_id = 999984
     try:
         asyncio.run(lumen_message_core._process_media_group_buffers_locked(
@@ -6359,7 +6359,7 @@ def test_core_refuses_when_user_daily_total_exhausted(rate_guard_setup, monkeypa
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert len(replies) == 1 and "Daily message limit" in replies[0]
         # A refusal does not count: the counter did not increase.
         assert bot._user_daily_entry(456)["total"] == 1
@@ -6393,7 +6393,7 @@ def test_core_serves_tiktok_link_when_user_daily_total_exhausted(rate_guard_setu
     monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert called == ["https://www.tiktok.com/@user/video/1234567890"]
         assert not replies, "отказ по дневному лимиту не должен догонять ссылку на TikTok"
         assert bot._user_daily_entry(456)["total"] == 1
@@ -6429,7 +6429,7 @@ def test_core_falls_back_without_gemini_and_marks_no_search(rate_guard_setup, mo
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert captured["route"] and all(p != "gemini" for p, _ in captured["route"])
         assert captured["allow_stream"] is False
         assert len(replies) == 1
@@ -6457,7 +6457,7 @@ def test_core_refuses_youtube_when_gemini_exhausted(rate_guard_setup, monkeypatc
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert len(replies) == 1 and "Daily limit for complex requests" in replies[0]
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
@@ -6490,7 +6490,7 @@ def test_core_refuses_video_before_download_when_gemini_exhausted(rate_guard_set
     monkeypatch.setattr(lumen_media_flow, "_download_message_attachment", fail_download)
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fail_download)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert len(replies) == 1 and "Daily limit for complex requests" in replies[0]
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
@@ -6510,7 +6510,7 @@ def test_combined_memory_keeps_background_next_to_addressed():
                 from_user=SimpleNamespace(id=7, username="m1st", first_name="M"),
                 text=f"фон {i}", date=None,
             )
-            asyncio.run(bot._record_passive_group_context(message, state, f"фон {i}"))
+            asyncio.run(lumen_message_core._record_passive_group_context(message, state, f"фон {i}"))
         assert len(state["history"]) == lumen_chat_state.MAX_TOTAL_MEMORY_MESSAGES
         tail = state["history"][-50:]
         assert all(entry.get("addressed") is False for entry in tail)
@@ -6554,11 +6554,11 @@ def test_passive_context_caps_single_line_not_total():
                                    from_user=SimpleNamespace(id=8, username="u", first_name="U"),
                                    text="x", date=None)
 
-        asyncio.run(bot._record_passive_group_context(_msg(), state, "я" * 5000))
+        asyncio.run(lumen_message_core._record_passive_group_context(_msg(), state, "я" * 5000))
         assert len(state["history"]) == 1
         assert len(state["history"][0]["content"]) <= 500
         for _ in range(50):
-            asyncio.run(bot._record_passive_group_context(_msg(), state, "x" * 400))
+            asyncio.run(lumen_message_core._record_passive_group_context(_msg(), state, "x" * 400))
         assert len(state["history"]) == 51
         assert all(len(entry["content"]) <= 500 for entry in state["history"])
     finally:
@@ -6718,7 +6718,7 @@ def test_successful_auto_continuation_does_not_mark_answer_interrupted(rate_guar
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert len(calls) == 2, [c[:60] for c in calls]
     assert not state.get("interrupted"), state.get("interrupted")
@@ -6753,7 +6753,7 @@ def test_cut_stream_is_continued_automatically_once(rate_guard_setup, monkeypatc
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert len(calls) == 2, [c[:60] for c in calls]
     assert "места обрыва" in calls[1], calls[1][:120]
@@ -6782,7 +6782,7 @@ def test_answer_cut_by_output_cap_is_continued_too(rate_guard_setup, monkeypatch
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert len(calls) == 2, [c[:60] for c in calls]
     assert "места обрыва" in calls[1]

@@ -484,7 +484,7 @@ def test_tts_trigger_this_with_reply_voices_replied_message(rate_guard_setup):
     message = rate_guard_setup()
     message.text = "озвучь это"
     message.reply_to_message = SimpleNamespace(text="текст из реплая", caption=None)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_tts.assert_awaited_once_with(message, "текст из реплая")
 
 
@@ -1168,7 +1168,7 @@ def test_draw_trigger_this_with_reply_draws_replied_message(rate_guard_setup):
     message = rate_guard_setup()
     message.text = "нарисуй это"
     message.reply_to_message = SimpleNamespace(text="закат над морем", caption=None)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_awaited_once_with(
         message, "закат над морем", reference=None, prepared_prompt="закат над морем",
     )
@@ -2522,7 +2522,7 @@ def test_edit_trigger_with_reply_photo_routes_to_edit(rate_guard_setup, monkeypa
 
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     message.text = "измени фон на синий"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_awaited_once_with(message, "измени фон на синий", reference=reference)
 
 
@@ -2539,7 +2539,7 @@ def test_edit_word_without_image_goes_to_llm(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", no_reference)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     message.text = "измени мир к лучшему"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
 
 
@@ -2745,7 +2745,7 @@ def test_draw_more_callback_regenerates_last_prompt(monkeypatch):
         captured.append((prompt, reference))
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
-    monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: False)
@@ -2772,7 +2772,7 @@ def test_draw_more_callback_refuses_foreign_and_stale_taps(monkeypatch):
         called.append(prompt)
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
-    monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: False)
@@ -2814,7 +2814,7 @@ def test_draw_more_callback_refuses_rate_limited_tap(monkeypatch):
         called.append(prompt)
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
-    monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: True)
@@ -2837,7 +2837,7 @@ def test_draw_more_callback_answers_when_chat_lock_refuses(monkeypatch):
     async def refuse_lock(message, run):
         return None
 
-    monkeypatch.setattr(bot, "_run_under_chat_lock", refuse_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", refuse_lock)
     monkeypatch.setattr(lumen_commands, "inline_draw", generated)
     monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", register_rate)
     query = _make_draw_more_query()
@@ -3069,7 +3069,7 @@ def test_repeat_variant_redraws_last_prompt(rate_guard_setup, monkeypatch):
     }
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     message.text = "ещё вариант"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_awaited_once_with(message, "красное яблоко на белом столе 16:9")
 
 
@@ -3108,7 +3108,7 @@ def test_weak_verb_with_variants_is_generation_not_edit(rate_guard_setup, monkey
 
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "сделай 2 варианта кота"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured == {"prompt": "кота", "variants": 2, "reference": None}
 
 
@@ -3141,7 +3141,7 @@ def test_style_reference_uses_edit_with_photo(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "нарисуй горы в стиле этого фото"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured == {"prompt": "горы в стиле этого фото", "variants": 1, "reference": refs}
 
 
@@ -3161,7 +3161,7 @@ def test_style_reference_without_photo_generates_plain(rate_guard_setup, monkeyp
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "нарисуй горы в стиле этого фото"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured["reference"] is None
     assert resolve_calls == []
 
@@ -3205,7 +3205,7 @@ def test_draw_trigger_passes_variant_count(rate_guard_setup, monkeypatch):
 
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "нарисуй 2 варианта кота"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured == {"prompt": "кота", "variants": 2, "reference": None}
 
 
@@ -3220,7 +3220,7 @@ def test_draw_more_words_with_new_subject_generate_it(rate_guard_setup, monkeypa
     }
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     message.text = "нарисуй ещё кота"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_awaited_once_with(
         message, "ещё кота", reference=None, prepared_prompt="ещё кота",
     )
@@ -3236,7 +3236,7 @@ def test_edit_reference_too_large_replies_media_too_big(rate_guard_setup, monkey
 
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", too_big)
     message.text = "измени фон на ночной"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_rich._safe_reply.assert_awaited()
     assert lumen_rich._safe_reply.await_args.args[1] == lumen_chat_state._t(123, "media_too_big", limit_mb=20)
     lumen_commands.inline_draw.assert_not_awaited()
@@ -3257,7 +3257,7 @@ def test_repeat_variant_without_fresh_draw_goes_to_llm(rate_guard_setup, monkeyp
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     message.text = "ещё раз"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
 
 
@@ -3275,7 +3275,7 @@ def test_draw_command_rejects_exhausted_quota(rate_guard_setup, monkeypatch):
 def test_mixed_commands_share_rate_quota_and_reject_before_work(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     media = AsyncMock()
-    monkeypatch.setattr(bot, "_resolve_incoming_media", media)
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", media)
 
     async def run():
         message.text = "/draw кот"
@@ -3286,7 +3286,7 @@ def test_mixed_commands_share_rate_quota_and_reject_before_work(rate_guard_setup
         message.text = "/draw собака"
         await bot.cmd_draw(message)
         message.text = "обычный вопрос"
-        await bot._handle_message_core(message)
+        await lumen_message_core._handle_message_core(message)
 
     asyncio.run(run())
     lumen_commands.inline_draw.assert_awaited_once_with(
@@ -3316,7 +3316,7 @@ def test_blank_commands_do_not_consume_quota(rate_guard_setup, command):
 def test_natural_language_trigger_consumes_one_slot(rate_guard_setup, text, handler, content):
     message = rate_guard_setup()
     message.text = text
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     if handler == "inline_draw":
         getattr(lumen_commands, handler).assert_awaited_once_with(
             message, content, reference=None, prepared_prompt=content,
@@ -3359,7 +3359,7 @@ def test_pick_question_sent_instead_of_ai_route(rate_guard_setup, monkeypatch):
     message.text = "посоветуй фильм"
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
     lumen_commands.inline_tts.assert_not_awaited()
     fake_route.assert_not_awaited()
@@ -3377,7 +3377,7 @@ def test_pick_disabled_flag_goes_to_ai_route(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(bot, "PICK_BUTTONS_ENABLED", False)
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     fake_route.assert_awaited_once()
 
 
@@ -3389,7 +3389,7 @@ def test_pick_resolved_flag_goes_to_ai_route(rate_guard_setup, monkeypatch):
     message._pick_resolved = True
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     fake_route.assert_awaited_once()
 
 
@@ -3402,7 +3402,7 @@ def test_pick_callback_happy_path_runs_augmented_request(monkeypatch):
     }
     q = _make_pick_query("pick:ab12cd34:2")
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         asyncio.run(bot.handle_pick_callback(q))
         assert q.answered and q.answered[0] == (None, False)
@@ -3429,7 +3429,7 @@ def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
     }
     q = _make_pick_query("pick:bb12cd34:2")
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     monkeypatch.setattr(bot, "CHAT_LOCK_TIMEOUT_SEC", 0.2)
 
     async def scenario():
@@ -3477,7 +3477,7 @@ def test_pick_callback_double_tap_runs_core_once(monkeypatch):
 
     q1.answer = slow_answer
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
 
     async def scenario():
         t1 = asyncio.create_task(bot.handle_pick_callback(q1))
@@ -3506,7 +3506,7 @@ def test_pick_callback_happy_path_english_template(monkeypatch):
     }
     q = _make_pick_query("pick:en12cd34:2")
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         asyncio.run(bot.handle_pick_callback(q))
         assert len(q.message.edits) == 1
@@ -3521,7 +3521,7 @@ def test_pick_callback_happy_path_english_template(monkeypatch):
 def test_pick_callback_second_tap_reports_expired(monkeypatch):
     q = _make_pick_query("pick:deadbeef:0")
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(bot.handle_pick_callback(q))
     assert any("aren't active" in (text or "").lower() or "не активны" in (text or "").lower() for text, _ in q.answered)
     fake_core.assert_not_awaited()
@@ -3535,7 +3535,7 @@ def test_pick_callback_wrong_user_rejected(monkeypatch):
     }
     q = _make_pick_query("pick:cc33dd44:0", user_id=999)
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         asyncio.run(bot.handle_pick_callback(q))
         assert any(alert is True for _, alert in q.answered)
@@ -3555,7 +3555,7 @@ def test_pick_callback_foreign_tap_does_not_burn_token(monkeypatch):
         "lang": "ru",
     }
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         q_foreign = _make_pick_query("pick:dd44ee55:0", user_id=999)
         asyncio.run(bot.handle_pick_callback(q_foreign))
@@ -3594,7 +3594,7 @@ def test_pick_callback_expired_known_token_reissues_buttons_once(monkeypatch):
     }
     q = _make_pick_query("pick:oldtok12:1")
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         asyncio.run(bot.handle_pick_callback(q))
         assert len(q.message.edits) == 1
@@ -3629,7 +3629,7 @@ def test_pick_callback_stranger_cannot_reissue_expired_pick(monkeypatch):
     # user_id=999 is not the record owner (the owner is 111).
     q = _make_pick_query("pick:oldtok99:1", user_id=999)
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         asyncio.run(bot.handle_pick_callback(q))
         assert q.message.edits == [], "чужим нельзя перевыпускать кнопки"
@@ -3654,7 +3654,7 @@ def test_pick_callback_ownerless_record_confined_to_its_chat(monkeypatch):
         "lang": "ru",
     }
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
         q_other = _make_pick_query("pick:ownrless1:0")
         q_other.message.chat = SimpleNamespace(id=999, type=bot.ChatType.PRIVATE)
@@ -3704,7 +3704,7 @@ def test_expired_picks_purged_on_new_pick(rate_guard_setup, monkeypatch):
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         assert "old" not in bot._pending_picks
         assert len(bot._pending_picks) == 1
     finally:
@@ -4655,7 +4655,7 @@ def test_handle_message_ignores_banned_user(monkeypatch):
     monkeypatch.setattr(lumen_config, "OWNER_ID", 104001)
     bot._ban_user(605001)
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
 
     def _msg(chat_type, text="привет"):
         return SimpleNamespace(
@@ -4692,7 +4692,7 @@ def test_pick_callback_ignores_banned_user(monkeypatch):
     monkeypatch.setattr(lumen_config, "OWNER_ID", 106001)
     bot._ban_user(607001)
     fake_core = AsyncMock()
-    monkeypatch.setattr(bot, "_handle_message_core", fake_core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     answered = []
 
     async def fake_answer(*args, **kwargs):
@@ -4933,7 +4933,7 @@ def test_tts_trigger_right_after_generation_is_audio_not_edit(rate_guard_setup, 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     message.text = "сделай голосовое: привет"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_tts.assert_awaited_once()
     lumen_commands.inline_draw.assert_not_awaited()
     assert "привет" in lumen_commands.inline_tts.await_args.args[1]
@@ -4959,7 +4959,7 @@ def test_variants_inside_edit_window_stay_generation(rate_guard_setup, monkeypat
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", fake_resolve)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "сделай 2 варианта кота"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured == {"prompt": "кота", "variants": 2, "reference": None}
     assert ref_calls == []
 
@@ -4977,7 +4977,7 @@ def test_repeat_trigger_with_new_subject_draws_the_subject(rate_guard_setup, mon
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "ещё вариант кота в шляпе"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured == {"prompt": "кота в шляпе", "variants": 1}
     lumen_commands.inline_draw.assert_not_awaited()
 
@@ -5252,7 +5252,7 @@ def test_repeat_trigger_without_draw_context_stays_text(rate_guard_setup, monkey
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(return_value=("ok", False)))
     message.text = "другой вариант перевода письма"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert variants_calls == []
     lumen_commands.inline_draw.assert_not_awaited()
     assert lumen_routes._run_route.await_count == 1, "запрос должен дойти до текстового маршрута"
@@ -5275,7 +5275,7 @@ def test_repeat_trigger_reply_to_text_message_does_not_paint_the_reply(rate_guar
         text="Вот ваш перевод письма.", caption=None, photo=None, document=None,
         from_user=SimpleNamespace(id=456),
     )
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert variants_calls == [], "текст реплая не уезжает в промпт"
     # Repeats the last generation, not someone else's caption.
     lumen_commands.inline_draw.assert_awaited_once_with(message, "красное яблоко")
@@ -5301,7 +5301,7 @@ def test_edit_variants_request_keeps_the_reference(rate_guard_setup, monkeypatch
         photo=[SimpleNamespace(file_id="p", mime_type="image/jpeg")], text=None, caption=None,
         from_user=SimpleNamespace(id=456),
     )
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured["variants"] == 3
     assert captured["reference"] == refs, "правка остаётся правкой по тому же референсу"
     assert "3 варианта" not in captured["prompt"], "фраза количества не едет модели"
@@ -5379,7 +5379,7 @@ def test_repeat_trigger_without_letters_repeats_stored_prompt(rate_guard_setup, 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     message.text = "ещё вариант..."
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert variants_calls == [], "хвост без букв не становится промптом"
     lumen_commands.inline_draw.assert_awaited_once_with(message, "красное яблоко")
 
@@ -5401,7 +5401,7 @@ def test_repeat_trigger_with_stale_draw_context_stays_text(rate_guard_setup, mon
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
     monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(return_value=("ok", False)))
     message.text = "другой вариант перевода письма"
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert variants_calls == []
     lumen_commands.inline_draw.assert_not_awaited()
     assert lumen_routes._run_route.await_count == 1, "устаревший контекст — это текст"
@@ -5528,12 +5528,12 @@ def test_cmd_draw_runs_under_chat_lock(monkeypatch):
     incoming.from_user = SimpleNamespace(id=777067)
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", ok_variants)
-    monkeypatch.setattr(bot, "_run_under_chat_lock", free_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", free_lock)
     asyncio.run(bot.cmd_draw(incoming))
     assert calls == ["кот"], "генерация стартует только из-под лока"
 
     calls.clear()
-    monkeypatch.setattr(bot, "_run_under_chat_lock", busy_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", busy_lock)
     asyncio.run(bot.cmd_draw(incoming))
     assert calls == [], "занятый чат не должен запускать генерацию в обход лока"
 

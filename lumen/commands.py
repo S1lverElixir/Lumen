@@ -1547,6 +1547,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
 async def handle_draw_more_callback(query: CallbackQuery) -> None:
     """“Another option” button: repeats the last generation with the same description.
     Another person's tap spends neither their slot nor the provider budget."""
+    from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
@@ -1637,7 +1638,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
     # Under the same chat lock and cap as regular /draw (the same protection used
     # by the picker buttons).
     try:
-        await bot._run_under_chat_lock(ns, _dispatch)
+        await lumen_message_core._run_under_chat_lock(ns, _dispatch)
     finally:
         # A lock refusal never enters _dispatch; still dismiss Telegram's spinner.
         if not answered:
@@ -1647,7 +1648,6 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
 async def cmd_draw(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    import bot
     if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
         return
     # A photo caption is also a command: "/draw make it blue" in a reply/caption means an edit.
@@ -1690,7 +1690,7 @@ async def cmd_draw(message: Message) -> None:
     # read the same old button anchor, so both generations removed the keyboard
     # from one photo, and two live "Another option" buttons remained under the chat
     # (review 10.11.2026).
-    await bot._run_under_chat_lock(message, _dispatch)
+    await lumen_message_core._run_under_chat_lock(message, _dispatch)
 
 
 
@@ -2300,8 +2300,8 @@ def chat_locked(handler):
     """A slash command that touches a chat goes through the same lock: a waiter cap,
     an honest "busy" response, and the message deadline (review 17.11.2026)."""
     async def _run(message):
-        import bot
-        await bot._run_under_chat_lock(message, lambda: handler(message))
+        from lumen import message_core as lumen_message_core
+        await lumen_message_core._run_under_chat_lock(message, lambda: handler(message))
     _run.__name__ = getattr(handler, "__name__", "locked_handler")
     return _run
 
@@ -2842,6 +2842,7 @@ async def _send_pick_question(message: Message, scenario: str, original_text: st
 
 async def handle_pick_callback(query: CallbackQuery) -> None:
     """Clarification buttons: reject those from other chats, reissue known stale ones once, append the choice to the query and run the normal path (_handle_message_core)."""
+    from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
     import bot
     if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
@@ -2966,6 +2967,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
         # the chat acquired the lock; otherwise a lock refusal left the chat with a dead button.
         # Review 26.11.2026: get and pop are separated by awaits — without a guard, two taps
         # one button would enter the core twice (duplicate answer and charge).
+        from lumen import message_core as lumen_message_core
         if bot._pending_picks.pop(token, None) is None:
             return None
         with contextlib.suppress(Exception):
@@ -2976,8 +2978,8 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
                 parse_mode=None, call_timeout=15.0,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
             )
-        return await bot._handle_message_core(ns)
+        return await lumen_message_core._handle_message_core(ns)
 
     # One helper for every path: it also sets _MSG_DEADLINE and the waiter cap,
     # which were not present here (run-2 audit: the pick path held the lock without a message budget).
-    await bot._run_under_chat_lock(ns, _pick_admitted)
+    await lumen_message_core._run_under_chat_lock(ns, _pick_admitted)

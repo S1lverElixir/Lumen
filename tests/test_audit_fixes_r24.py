@@ -446,7 +446,7 @@ def test_draw_this_with_oversized_attachment_replies_instead_of_silence(rate_gua
     monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", too_big)
     got: list[BaseException] = []
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
     except BaseException as exc:  # noqa: BLE001
         got.append(exc)
     assert not got, f"exception escaped the handler: {[type(e).__name__ for e in got]}"

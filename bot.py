@@ -1097,6 +1097,7 @@ LUMEN_PROXY_SECRET = lumen_config.LUMEN_PROXY_SECRET
 
 # Transport chain lives in lumen_transport_calls.py (B2.2a); here only re-exports.
 from lumen import transport_calls as lumen_transport_calls
+from lumen import message_core as lumen_message_core
 from lumen.transport_calls import (
     _normalize_telegram_base_url,
     TELEGRAM_API_BASE_URL,
@@ -1697,6 +1698,8 @@ __all__ += [
     "_msg_remaining_sec",
     "_deadline_within_message",
 ]
+# B2.4: message-core handlers live in lumen_message_core.py; hub names remain readable for tests.
+__all__ += ["_run_under_chat_lock", "_handle_message_core"]
 # B2.2a: the proxy chain moved to lumen_transport_calls.py; hub names remain readable for tests.
 # Needed only by regression tests as `bot._looks_like_resolved_tiktok_url`
 # (see the explanation of __all__ by the first block at the start of the file).
@@ -1962,12 +1965,12 @@ async def _handle_message(message: Message) -> None:
     # (production 18.11.2026: "Day by day" in the middle of an answer received an
     #     addressed "busy" reply).
     if not is_private and not is_guest and not mentioned:
-        await _run_under_chat_lock(message, lambda: _handle_message_core(message), background=True)
+        await lumen_message_core._run_under_chat_lock(message, lambda: lumen_message_core._handle_message_core(message), background=True)
         return
 
     # The lock, waiter cap, and message deadline belong in the shared helper so this path,
     # album and guest diverged in their protections (audit 28.10.2026 + 01.11.2026).
-    await _run_under_chat_lock(message, lambda: _handle_message_core(message))
+    await lumen_message_core._run_under_chat_lock(message, lambda: lumen_message_core._handle_message_core(message))
 
 # webhook and startup
 from lumen.message_core import (
