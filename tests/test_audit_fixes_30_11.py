@@ -682,7 +682,7 @@ def test_inline_draw_caption_follows_the_sent_prompt_not_the_user_text(monkeypat
 
 def test_inline_draw_long_description_is_clipped_and_announced(monkeypatch):
     from lumen import lumen_commands as lumen_commands
-    import lumen_images
+    from lumen import lumen_images as lumen_images
 
     uid, chat_id = 777507, 999907
     captured = {}
@@ -711,7 +711,7 @@ def test_prepare_draw_prompt_leaves_clipping_to_the_sender(monkeypatch):
     # it never sends; now the cap is applied once, in inline_draw.
     import time
     from lumen import lumen_commands as lumen_commands
-    import lumen_images
+    from lumen import lumen_images as lumen_images
 
     long_answer = "word " * 400
 
@@ -3982,7 +3982,7 @@ def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
 def test_cloudflare_error_status_is_structural_not_text():
     # Круг 22 (панель M + критики r22M2/r22V2): тело «upstream status 503» при честном
     # HTTP 200 читалось как статус, и провайдер парковался на ложном 503.
-    import lumen_images as li
+    import lumen.lumen_images as li
 
     body = {"success": False, "errors": [{"message": "upstream status 503"}]}
     try:
