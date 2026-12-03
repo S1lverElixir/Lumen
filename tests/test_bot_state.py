@@ -5154,7 +5154,7 @@ def test_current_log_secrets_reads_env_before_module_globals(monkeypatch):
 
 
 def test_normalize_lang_fallbacks_to_english():
-    import lumen_lang
+    from lumen import lumen_lang as lumen_lang
     assert lumen_lang.normalize_lang(None) == "en"
     assert lumen_lang.normalize_lang("") == "en"
     assert lumen_lang.normalize_lang("xx") == "en"

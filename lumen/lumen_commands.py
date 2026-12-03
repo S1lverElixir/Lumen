@@ -34,7 +34,7 @@ from lumen.lumen_images import (
     ImageRateLimitedError,
     image_filename,
 )
-from lumen_lang import SUPPORTED_LANGS, LANG_NAMES, normalize_lang, pick_texts, t as _lang_t
+from lumen.lumen_lang import SUPPORTED_LANGS, LANG_NAMES, normalize_lang, pick_texts, t as _lang_t
 from lumen_message_parse import (
     EDIT_TRIGGER_PREFIXES,
     _match_trigger_prefix,
