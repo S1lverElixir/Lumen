@@ -1937,7 +1937,7 @@ from lumen_security import (
 
 # LLM routing lives in lumen_routes.py (P2): this is only a re-export
 # names, so `bot.X` in tests and `_handle_message_core` do not change.
-from lumen_routes import (
+from lumen.lumen_routes import (
     MunitoAPIError,
     _munito_request,
     _or_extract_text,

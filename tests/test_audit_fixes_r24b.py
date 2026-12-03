@@ -153,7 +153,7 @@ def test_tg_log_text_has_no_dangling_colon():
 def test_routes_provider_status_is_structured_only():
     # Поведение покрыто test_exc_struct_status_*; здесь держим сам выбор seams на живом
     # сайте фолбэка, где число из текста провайдера раньше печаталось как HTTP-статус.
-    with open(REPO / "lumen_routes.py", encoding="utf-8") as fh:
+    with open(REPO / "lumen/lumen_routes.py", encoding="utf-8") as fh:
         src = fh.read()
     assert "_exc_status = bot._exc_struct_status(exc)" in src
     assert "_exc_status = bot._exception_http_status(exc)" not in src

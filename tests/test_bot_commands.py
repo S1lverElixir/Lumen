@@ -4448,7 +4448,7 @@ def test_cmd_selftest_first_run_after_boot_not_throttled(monkeypatch):
 
 def test_selftest_short_error_redacts_org_id():
     # Prod 05.10.2026: Groq error text carried an organization ID — internal details even in a private chat.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     err = lumen_routes._selftest_short_error(RuntimeError(
         "Request too large for model `qwen/qwen3.8-27b` in organization `org_01m321tq18eqksff96hz17m7es` service tier"))
     assert "org_01m321tq18eqksff96hz17m7es" not in err
@@ -4501,7 +4501,7 @@ def test_cmd_selftest_reports_failed_head(monkeypatch):
 def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monkeypatch):
     # Honest accounting: a successful probe goes to the very front of the text route and adds +1 to the quota.
     from lumen import lumen_model_speed as lumen_model_speed
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     from lumen.lumen_router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
     seen = {}
@@ -4532,7 +4532,7 @@ def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monke
 
 def test_selftest_llm_head_munito_error_returns_false_without_quota(monkeypatch):
     # Failure does not consume quota (as in ask_*); otherwise an error would cost as much as an answer.
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     from lumen.lumen_router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
 
@@ -4828,7 +4828,7 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
     # Gemini probe: the outcome resets the quarantine counter, but the quota and latency EMA
     # do not move: this is a service ping, not an answer to the user.
     from lumen import lumen_model_speed as lumen_model_speed
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     from lumen.lumen_router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]
 
@@ -4864,7 +4864,7 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
 def test_selftest_llm_head_gemini_empty_feeds_quarantine(monkeypatch):
     # An empty Gemini probe is also a bad outcome, as in the chain.
     from lumen import lumen_router_config as lumen_router_config
-    import lumen_routes
+    from lumen import lumen_routes as lumen_routes
     from lumen.lumen_router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]
 
