@@ -22,6 +22,7 @@ from tests.bot_test_helpers import _FakeStatus, _run_core_capturing_prompt
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import router_config as lumen_router_config
+from lumen import rich as lumen_rich
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
 
@@ -73,7 +74,7 @@ def test_past_chat_reference_does_not_run_external_search(rate_guard_setup, monk
     assert calls == []
     # Check the marker against the actual key text, not a made-up substring:
     # "without live web search" does not exist in any language pack.
-    assert bot._t(123, "fallback_no_live_search") not in bot._safe_reply.await_args[0][1]
+    assert bot._t(123, "fallback_no_live_search") not in lumen_rich._safe_reply.await_args[0][1]
     bot.chat_state.pop(123, None)
 
 
@@ -144,7 +145,7 @@ def test_empty_fallback_search_marks_reply_without_live_search(rate_guard_setup,
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "Answering without the web" in sent_text
     bot.chat_state.pop(123, None)
 
@@ -165,7 +166,7 @@ def test_disabled_search_marks_reply_without_live_search(rate_guard_setup, monke
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "Answering without the web" in sent_text
     bot.chat_state.pop(123, None)
 
@@ -277,7 +278,7 @@ def test_empty_external_search_with_grounded_answer_has_no_note(rate_guard_setup
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert sent_text == "свежий ответ"
     bot.chat_state.pop(123, None)
 
@@ -306,7 +307,7 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
     asyncio.run(bot._handle_message_core(message))
     assert "https://example.com/daily" in captured["prompt"]
     assert captured["allow_stream"] is True
-    sent_text = bot._safe_reply.await_args[0][1]
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "without web search" not in sent_text
     # The neighboring "without live search" note is a separate key (review 17.11.2026).
     assert bot._t(123, "fallback_no_live_search") not in sent_text
@@ -331,7 +332,7 @@ def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, mo
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert sent_text.startswith("Answering without web search")
     assert captured["allow_stream"] is False
     bot.chat_state.pop(123, None)
@@ -343,7 +344,7 @@ def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "привет"
     message.guest_query_id = "g1"
-    monkeypatch.setattr(bot, "is_guest_message", lambda m: True)
+    monkeypatch.setattr(lumen_rich, "is_guest_message", lambda m: True)
     captured: dict = {}
 
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
@@ -601,7 +602,7 @@ def _outgoing_texts():
         for value in list(call.args[1:]) + list(call.kwargs.values()):
             if isinstance(value, str):
                 out.append(value)
-    for call in bot._safe_reply.await_args_list:
+    for call in lumen_rich._safe_reply.await_args_list:
         for value in call.args[1:]:
             if isinstance(value, str):
                 out.append(value)

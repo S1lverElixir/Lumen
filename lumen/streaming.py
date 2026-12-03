@@ -66,6 +66,7 @@ from lumen import errors as lumen_errors
 from lumen import routes as lumen_routes
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 log = logging.getLogger("bot")
 
@@ -563,7 +564,7 @@ async def _run_streaming_reply(
             placeholder = status.message
         else:
             placeholder = await lumen_transport._tg_call(
-                bot._answer_sender(message), _spinner_glyph(0) + " " + bot._t(message.chat.id, "progress_thinking", sec=0),
+                lumen_rich._answer_sender(message), _spinner_glyph(0) + " " + bot._t(message.chat.id, "progress_thinking", sec=0),
                 parse_mode=None, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
             )
         if lumen_transport._tg_outcome_unknown(placeholder):
@@ -593,7 +594,7 @@ async def _run_streaming_reply(
             private = getattr(message.chat, "type", None) == ChatType.PRIVATE
             markup = _stop_reply_keyboard(message.chat.id) if private else _stop_markup
             return await lumen_transport._tg_call(
-                bot._answer_sender(message), bot._t(message.chat.id, "stop_button"), parse_mode=None,
+                lumen_rich._answer_sender(message), bot._t(message.chat.id, "stop_button"), parse_mode=None,
                 reply_markup=markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 retries=0, link_preview_options=NO_LINK_PREVIEW,
             )
@@ -982,7 +983,7 @@ async def _run_streaming_reply(
             # Edits died to a series of network failures: the message was removed in the middle of
             # stream: send the entire remainder as a new message (_send_text inside
             # splits it into parts itself), otherwise the user will not see it.
-            await bot._safe_reply(message, full_text.strip())
+            await lumen_rich._safe_reply(message, full_text.strip())
         elif len(final_chunks) == 1 and status is not None:
             # The activity block remains only where there were real stages
             # (search/media/link). Claude currently shows a simple answer without it.
@@ -1003,7 +1004,7 @@ async def _run_streaming_reply(
                             and (not lumen_limits.RICH_MESSAGES_ENABLED
                                  or _tg_len(_rich_html_with_limit(candidate)) <= lumen_limits.TG_MAX_LEN)):
                         body = candidate
-                await bot._edit_message_quietly(
+                await lumen_rich._edit_message_quietly(
                     sent_messages[-1], body, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW, **_markup_kwargs(sent_messages[-1]),
                 )
@@ -1040,7 +1041,7 @@ async def _run_streaming_reply(
                 body = final_text
                 if header_md and len(final_chunks) == 1:
                     body = header_md + "\n\n" + final_text
-                await bot._edit_message_quietly(
+                await lumen_rich._edit_message_quietly(
                     sent_messages[-1], body, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW, **_markup_kwargs(sent_messages[-1]),
                 )
@@ -1212,7 +1213,7 @@ async def _run_streaming_reply(
                 and bot.STOP_BUTTON_ENABLED):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 remove = await lumen_transport._tg_call(
-                    bot._answer_sender(message), "\u200b", parse_mode=None,
+                    lumen_rich._answer_sender(message), "\u200b", parse_mode=None,
                     reply_markup=ReplyKeyboardRemove(), call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     retries=1,
                 )

@@ -6,6 +6,7 @@ import bot
 from lumen import devtrace as lumen_devtrace
 from tests.bot_test_helpers import _FakeAdminRequest
 from lumen import config as lumen_config
+from lumen import rich as lumen_rich
 
 
 def _enable_trace(monkeypatch, tmp_path):
@@ -85,7 +86,7 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
     from aiogram.enums import ChatType
     _enable_trace(monkeypatch, tmp_path)
     monkeypatch.setattr(bot, "_should_only_record_passively", lambda *a, **k: True)
-    monkeypatch.setattr(bot, "is_guest_message", lambda m: False)
+    monkeypatch.setattr(lumen_rich, "is_guest_message", lambda m: False)
     monkeypatch.setattr(bot, "message_mentions_bot", lambda m: False)
     msg = SimpleNamespace(
         text="фоновый текст", caption=None,

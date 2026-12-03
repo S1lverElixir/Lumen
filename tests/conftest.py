@@ -116,6 +116,7 @@ bot.STOP_BUTTON_ENABLED = False
 from lumen import limits as lumen_limits
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 @pytest.fixture(autouse=True)
@@ -423,9 +424,9 @@ def rate_guard_setup(monkeypatch):
         monkeypatch.setattr(lumen_limits, "user_rate_limits", {})
         monkeypatch.setattr(lumen_limits, "RATE_LIMIT_MAX_REQUESTS", 2)
         monkeypatch.setattr(bot, "get_state", lambda chat_id: {})
-        monkeypatch.setattr(bot, "is_guest_message", lambda message: False)
+        monkeypatch.setattr(lumen_rich, "is_guest_message", lambda message: False)
         monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
-        monkeypatch.setattr(bot, "_safe_reply", AsyncMock())
+        monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
         monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
         monkeypatch.setattr(bot, "inline_draw", AsyncMock())
         monkeypatch.setattr(bot, "inline_tts", AsyncMock())

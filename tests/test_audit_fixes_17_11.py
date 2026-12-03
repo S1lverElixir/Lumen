@@ -27,6 +27,7 @@ from tests.bot_test_helpers import _FakeIncomingMessage
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 @pytest.fixture(autouse=True)
@@ -702,7 +703,7 @@ def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", synth)
     monkeypatch.setattr(lumen_transport, "_tg_call", hang_send)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_voice=AsyncMock()))
-    monkeypatch.setattr(bot, "_delete_message_quietly", AsyncMock())
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", AsyncMock())
     monkeypatch.setattr(lumen_status.StatusMessage, "start_action", AsyncMock(return_value=None))
     asyncio.run(scenario())
 
@@ -1425,7 +1426,7 @@ def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
     monkeypatch.setattr(bot, "_begin_stream_stop_scope", lambda cid, uid: begun.append(cid))
     monkeypatch.setattr(bot, "_msg_remaining_sec", lambda: None)
     monkeypatch.setattr(bot, "_t_no_create", lambda cid, key: key)
-    monkeypatch.setattr(bot, "_answer_sender", lambda message: AsyncMock())
+    monkeypatch.setattr(lumen_rich, "_answer_sender", lambda message: AsyncMock())
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     bot._chat_lock_waiters[555] = bot._MAX_CHAT_LOCK_WAITERS
     message = SimpleNamespace(chat=SimpleNamespace(id=555), from_user=SimpleNamespace(id=1))
@@ -1804,7 +1805,7 @@ def test_passive_album_is_background(monkeypatch):
     group = SimpleNamespace(chat=SimpleNamespace(id=1, type="supergroup"), text=None, caption="")
 
     monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
-    monkeypatch.setattr(bot, "is_guest_message", lambda message: False)
+    monkeypatch.setattr(lumen_rich, "is_guest_message", lambda message: False)
     assert mc._album_passes_to_background(group) is True
 
     monkeypatch.setattr(bot, "message_mentions_bot", lambda message: True)

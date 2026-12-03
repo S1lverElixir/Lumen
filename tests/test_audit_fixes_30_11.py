@@ -23,6 +23,7 @@ from sentry_sdk.utils import exceptions_from_error_tuple
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -515,7 +516,7 @@ def _tts_script(monkeypatch, results, nchunks, reply_mode="record"):
             raise asyncio.CancelledError()
         notices.append(text)
 
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
 
     class _ScriptedVoiceBot(_FakeVoiceBot):
         def __init__(self):
@@ -789,7 +790,7 @@ def test_inline_draw_send_exception_keeps_the_personal_slot(monkeypatch):
 
     gen = _draw_env(monkeypatch)
     incoming, saved_day = _draw_case(monkeypatch, uid, chat_id, 10, fake, raising_tg_call)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     try:
         asyncio.run(lumen_commands.inline_draw(
             incoming, "cat", prepared_prompt="a cat sitting on a mat",
@@ -1416,7 +1417,7 @@ def _r8_revert_env(monkeypatch, cid=999520):
         replies.append(text)
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(bot, "_save_media_to_history", lambda *a, **k: None)
     monkeypatch.setattr(bot, "mark_state_dirty", lambda cid_: None)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(
@@ -2648,7 +2649,7 @@ def test_chat_error_reply_survives_a_cancelled_exception_sanitizer(rate_guard_se
 
     monkeypatch.setattr(bot, "_safe_exception", hostile)
     monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=ValueError("route exploded")))
-    monkeypatch.setattr(bot, "_safe_reply", record_reply)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", record_reply)
     try:
         asyncio.run(bot._handle_message_core(message))
     finally:
@@ -2748,7 +2749,7 @@ def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, mon
         replies.append(text)
 
     monkeypatch.setattr(bot, '_run_route', AsyncMock(side_effect=exc))
-    monkeypatch.setattr(bot, '_safe_reply', record_reply)
+    monkeypatch.setattr(lumen_rich, '_safe_reply', record_reply)
     try:
         asyncio.run(bot._handle_message_core(message))
     finally:
@@ -2766,7 +2767,7 @@ def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup
     state = {'stopped_by_user': True}
     monkeypatch.setattr(bot, 'get_state', lambda chat_id: state)
     monkeypatch.setattr(bot, '_run_route', AsyncMock(side_effect=ValueError('route exploded')))
-    monkeypatch.setattr(bot, '_safe_reply', AsyncMock())
+    monkeypatch.setattr(lumen_rich, '_safe_reply', AsyncMock())
     try:
         asyncio.run(bot._handle_message_core(message))
     finally:
