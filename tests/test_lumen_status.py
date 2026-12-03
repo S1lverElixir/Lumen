@@ -376,7 +376,7 @@ def test_progress_strings_plural_and_zero_across_languages():
     # Smoke regression 11.11.2026: "Thought for 1 seconds" and a live
     # "Thinking... 0 seconds". Only en and zu decline; ru remains with
     # abbreviating “s”; compact packs are not touched by the test.
-    from lumen_lang import t
+    from lumen.lumen_lang import t
     assert t("en", "progress_thought_for", sec=1) == "Thought for 1 second"
     assert t("en", "progress_thought_for", sec=2) == "Thought for 2 seconds"
     assert t("en", "progress_thought_for", sec=5) == "Thought for 5 seconds"
@@ -509,7 +509,7 @@ def test_discard_status_start_deletes_unclaimed_status_once():
 def test_done_stage_phrase_is_past_tense_in_every_language():
     # Review 11.11.2026: the closed stage used the same key as the live one, and in 25
     # languages showed "✓ Viewing image" instead of the completed action.
-    import lumen_lang
+    from lumen import lumen_lang as lumen_lang
     pairs = {
         "progress_viewing_image": "progress_image_done",
         "progress_watching_video": "progress_video_done",
@@ -526,7 +526,7 @@ def test_done_stage_phrase_is_past_tense_in_every_language():
 def test_search_done_count_agrees_in_singular():
     # Review 11.11.2026: “1 resultados”, “1 trouvés”, “1 trovati” — the counter
     # is a noun, and singular is needed for inflected languages.
-    import lumen_lang
+    from lumen import lumen_lang as lumen_lang
     assert lumen_lang.t("es", "progress_search_done", count=1) == "Búsqueda en internet · 1 resultado"
     assert lumen_lang.t("fr", "progress_search_done", count=1) == "Recherche web · 1 trouvé"
     assert lumen_lang.t("it", "progress_search_done", count=1) == "Ricerca web · 1 trovato"

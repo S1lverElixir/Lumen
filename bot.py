@@ -57,7 +57,7 @@ from google.genai import types  # tests need it as bot.types (Content/Part assem
 # language of the bot system messages (see lumen_lang.py): fixed strings,
 # that the bot sends itself (/start, hints, errors, statuses). AI answers
 # do not touch it — the model answers in the interlocutor's language.
-from lumen_lang import (
+from lumen.lumen_lang import (
     DEFAULT_LANG,
     SUPPORTED_LANGS,
     t as _lang_t,

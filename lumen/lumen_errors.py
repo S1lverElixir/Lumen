@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from lumen_lang import DEFAULT_LANG, t as _lang_t
+from lumen.lumen_lang import DEFAULT_LANG, t as _lang_t
 from system_prompt import SYSTEM_PROMPT
 
 # OpenAI-compatible providers return a placeholder instead of an answer: choices is non-empty,

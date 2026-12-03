@@ -125,7 +125,7 @@ def _media_prompt_lang(message: Any, state: dict | None) -> str | None:
         return None
     # normalize_lang would return en even for unsupported sv-SE, imposing
     # English; we are checking the code base itself.
-    from lumen_lang import LANG_NAMES
+    from lumen.lumen_lang import LANG_NAMES
     base = str(code).strip().lower().replace("_", "-").split("-")[0]
     return base if base in LANG_NAMES else None
 

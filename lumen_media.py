@@ -173,7 +173,7 @@ def _media_prompt_language_suffix(lang: str | None) -> str:
     if not lang:
         return ""
     try:
-        from lumen_lang import LANG_NAMES, normalize_lang
+        from lumen.lumen_lang import LANG_NAMES, normalize_lang
         name = LANG_NAMES.get(normalize_lang(lang))
     except Exception:
         name = None
