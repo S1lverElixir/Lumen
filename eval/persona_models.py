@@ -39,7 +39,7 @@ OUT_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Lumen" / "p
 
 sys.path.insert(0, str(REPO))
 
-from lumen_errors import get_system_prompt  # noqa: E402
+from lumen.lumen_errors import get_system_prompt  # noqa: E402
 from lumen_router_config import _looks_like_heavy_query  # noqa: E402
 from lumen_security import _LATIN_LETTERS_RE, _polish_answer  # noqa: E402
 
