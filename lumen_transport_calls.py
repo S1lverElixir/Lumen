@@ -99,7 +99,7 @@ async def _rotate_telegram_proxy() -> bool:
 async def _get_http_session() -> aiohttp.ClientSession:
     import bot
     if bot._http_session is None or bot._http_session.closed:
-        from lumen_tiktok import _PublicOnlyResolver
+        from lumen.lumen_tiktok import _PublicOnlyResolver
         bot._http_session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=60),
             # limit 40 (24.07.2026): TikTok slideshows of up to 35 slides download concurrently via gather; with the old 16, some would wait in the queue. Other consumers use an order of magnitude fewer connections.

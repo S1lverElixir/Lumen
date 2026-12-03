@@ -441,7 +441,7 @@ def test_inline_tts_cancel_during_status_refunds_slots(monkeypatch):
 
 
 def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(monkeypatch):
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
 
     async def fake_download(session, url, headers=None, cap_bytes=None):
         return None
@@ -1341,7 +1341,7 @@ def test_normal_public_host_is_accepted():
 
 
 def test_log_safe_url_hides_the_account():
-    import lumen_tiktok
+    from lumen import lumen_tiktok as lumen_tiktok
     assert "@private_person" not in lumen_tiktok._log_safe_url(
         "https://www.tiktok.com/@private_person/video/1")
 
@@ -1527,7 +1527,7 @@ def test_channel_post_is_banned_by_sender_chat(monkeypatch):
 
 
 def test_dsp_cache_is_capped(monkeypatch):
-    import lumen_tiktok as lt
+    import lumen.lumen_tiktok as lt
     monkeypatch.setattr(lt, "_DSP_TRACK_CACHE_MAX", 2)
     lt._DSP_TRACK_CACHE.clear()
     for i in range(5):

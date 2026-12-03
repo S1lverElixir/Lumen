@@ -20,7 +20,7 @@ from aiogram.types import (
     Message,
 )
 
-from lumen_tiktok import (
+from lumen.lumen_tiktok import (
     TIKTOK_DOWNLOAD_MAX_BYTES,
     _original_sound_label,
     _GENERIC_ORIGINAL_SOUND_PHRASES,
