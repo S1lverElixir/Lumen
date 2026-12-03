@@ -828,7 +828,7 @@ def test_inline_tts_connect_timeout_logs_warning_not_error(rate_guard_setup, mon
 
 
 def test_tts_fallback_success_does_not_hide_unexpected_model_error(monkeypatch, caplog):
-    import lumen_tts
+    from lumen import lumen_tts as lumen_tts
     programming_error = ValueError("bad model response")
 
     async def create(**kwargs):
@@ -856,7 +856,7 @@ def test_tts_fallback_success_does_not_hide_unexpected_model_error(monkeypatch, 
 
 
 def test_tts_timeout_with_successful_fallback_logs_no_error(monkeypatch, caplog):
-    import lumen_tts
+    from lumen import lumen_tts as lumen_tts
 
     async def create(**kwargs):
         if kwargs["model"] == "first":
@@ -879,7 +879,7 @@ def test_tts_timeout_with_successful_fallback_logs_no_error(monkeypatch, caplog)
 
 
 def test_tts_timeout_with_unexpected_cause_logs_error(monkeypatch, caplog):
-    import lumen_tts
+    from lumen import lumen_tts as lumen_tts
     programming_error = ValueError("bad model response")
 
     async def create(**kwargs):
@@ -1089,7 +1089,7 @@ def test_inline_draw_shared_exception_object_logs_once(monkeypatch, caplog):
 
 
 def test_tts_logs_each_unexpected_model_error(monkeypatch, caplog):
-    import lumen_tts
+    from lumen import lumen_tts as lumen_tts
     first_error = ValueError("first bug")
     second_error = RuntimeError("second bug")
 
@@ -1119,7 +1119,7 @@ def test_tts_logs_each_unexpected_model_error(monkeypatch, caplog):
 
 
 def test_tts_unexpected_error_before_timeout_is_logged(monkeypatch, caplog):
-    import lumen_tts
+    from lumen import lumen_tts as lumen_tts
     programming_error = ValueError("bad model response")
 
     async def create(**kwargs):
