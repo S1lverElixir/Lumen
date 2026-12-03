@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Регресс круга 19: легаси-снапшоты v0/v1 с сырыми объектами провайдера."""
 import bot
-import lumen.lumen_admin as la
+import lumen.admin as la
 import lumen.lumen_chat_state as lcs
 import lumen.lumen_memory as lm
 import lumen.lumen_message_core as lmc

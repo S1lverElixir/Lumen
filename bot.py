@@ -1547,7 +1547,7 @@ def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
 # /diag, /export_state) lives in lumen_admin.py (P2): here only the names are re-exported,
 # so that `bot.X` in tests and main() do not change. Secrets are printed here below —
 # tests patch bot.WEBHOOK_SECRET/bot.ADMIN_PANEL_KEY directly.
-from lumen.lumen_admin import (
+from lumen.admin import (
     app,
     _check_bearer_token,
     _check_admin_key,
