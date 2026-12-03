@@ -14,7 +14,7 @@ import pytest
 from google.genai import errors as genai_errors
 
 import bot
-from lumen import lumen_routes as lumen_routes
+from lumen import routes as lumen_routes
 
 MARKER = "MARKER-PROMPT-ECHO-7c1f"
 LEAK_URL = "https://dl.example/f?token=sk-third-party-9"
