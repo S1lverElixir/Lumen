@@ -2004,7 +2004,7 @@ from lumen.lumen_tiktok_flow import (
 # Self-calibrating model latency estimate — see the lumen_model_speed.py docstring.
 # Only the test replacement name placeholder remains here; the measurement itself moved to
 # lumen_routes.py/lumen_streaming.py together with the calling code.
-from lumen.lumen_model_speed import (
+from lumen.model_speed import (
     first_chunk_limit_sec as _model_first_chunk_limit,
 )
 

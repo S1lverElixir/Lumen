@@ -23,7 +23,7 @@ from lumen.lang import DEFAULT_LANG
 from lumen.media import _is_gemini_supported_mime
 from lumen.message_parse import _clean_history_entry, _history_user_text
 from lumen import memory as lumen_memory
-from lumen.lumen_model_speed import (
+from lumen.model_speed import (
     speed_key as _model_speed_key,
     record_response as _record_model_latency,
     reorder_route as _speed_reorder_route,
