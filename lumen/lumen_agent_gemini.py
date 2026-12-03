@@ -17,7 +17,7 @@ from lumen.lumen_agent import (
     _parse_arguments,
     _safe_query_text,
 )
-from lumen_search import (fetch_web_snippets, format_snippets_for_prompt,
+from lumen.lumen_search import (fetch_web_snippets, format_snippets_for_prompt,
                          web_search_max_results, web_search_timeout_sec)
 
 log = logging.getLogger("bot")

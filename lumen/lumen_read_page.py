@@ -305,7 +305,7 @@ def url_is_readable(url: str) -> bool:
     The whole body is in try: parsed.port on \":99999\" raises ValueError, and the
     exception escaped the entire evidence phase (16.11.2026 audit)."""
     try:
-        from lumen_search import url_host_is_public
+        from lumen.lumen_search import url_host_is_public
         parsed = urlparse(url)
         if parsed.scheme != "https" or not parsed.hostname:
             return False

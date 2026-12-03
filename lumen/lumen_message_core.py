@@ -68,7 +68,7 @@ from lumen.lumen_router_config import (
     recent_corrections,
     search_planner_skipped,
 )
-from lumen_search import (
+from lumen.lumen_search import (
     _SearchRequested,
     search_daily_budget_left,
     answered_with_live_search,
@@ -389,7 +389,7 @@ it does not take a place in the people queue and exits silently if the lock is h
     if not bot._LOG_USER.get() and _sender is not None:
         utoken = bot._LOG_USER.set(f"user={getattr(_sender, 'id', 0)}")
     # Actor for per-user search limits: background calls inherit the task context.
-    import lumen_search as _lumen_search
+    import lumen.lumen_search as _lumen_search
     _actor_token = _lumen_search.set_search_actor(getattr(_sender, "id", None))
     try:
         remaining = bot._msg_remaining_sec()

@@ -10,7 +10,7 @@ import re
 import time
 from typing import Any
 
-from lumen_search import (
+from lumen.lumen_search import (
     fetch_web_snippets,
     format_snippets_for_prompt,
     web_search_max_results,
