@@ -613,7 +613,7 @@ def test_try_munito_streaming_happy_path_accumulates_and_finalizes(monkeypatch):
 
     incoming = _FakeIncomingMessage(chat_id)
     monkeypatch.setattr(bot, "_munito_stream_pieces", fake_stream_pieces)
-    answer, placeholder = asyncio.run(bot._try_munito_streaming(chat_id, "Привет!", incoming, "deepseek-ai/deepseek-v4.1-flash-1017"))
+    answer, placeholder = asyncio.run(lumen_streaming._try_munito_streaming(chat_id, "Привет!", incoming, "deepseek-ai/deepseek-v4.1-flash-1017"))
     assert answer == "Привет, как дела?"
     assert placeholder is None
     assert incoming.sent[0].edits[-1][1] == bot.ParseMode.HTML
@@ -1275,7 +1275,7 @@ def test_try_munito_streaming_returns_none_on_early_failure(monkeypatch):
 
     incoming = _FakeIncomingMessage(chat_id)
     monkeypatch.setattr(bot, "_munito_stream_pieces", fake_stream_pieces_raises)
-    answer, placeholder = asyncio.run(bot._try_munito_streaming(chat_id, "Привет!", incoming, "deepseek-ai/deepseek-v4.1-flash-1017"))
+    answer, placeholder = asyncio.run(lumen_streaming._try_munito_streaming(chat_id, "Привет!", incoming, "deepseek-ai/deepseek-v4.1-flash-1017"))
     assert answer is None
     assert placeholder is incoming.sent[0]
     assert incoming.sent[0].deleted is False

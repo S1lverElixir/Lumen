@@ -1265,7 +1265,7 @@ async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, 
     if not conf.get("stream", True):
         return None, None
     state = lumen_chat_state.get_state(chat_id)
-    contents = await bot._build_gemini_turn_contents(chat_id, user_text, history_meta=history_meta)
+    contents = await lumen_routes._build_gemini_turn_contents(chat_id, user_text, history_meta=history_meta)
     call_contents, gconfig = bot._build_gemini_call_config(
         model_id, contents, memory_summary=state.get("memory_summary") or "", effort=effort,
     )

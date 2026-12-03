@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import asyncio
 import bot
 from lumen import telegram_transport as lumen_telegram_transport
+from lumen import routes as lumen_routes
 
 
 class _FakeResolveResponse:
@@ -178,7 +179,7 @@ def _run_core_capturing_prompt(message, monkeypatch):
         await asyncio.sleep(0)
         return "ok", False
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     return captured.get("prompt", "")
 

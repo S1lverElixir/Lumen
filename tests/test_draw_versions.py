@@ -23,6 +23,7 @@ from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
+from lumen import routes as lumen_routes
 
 
 def _photo_message(mid=10):
@@ -497,7 +498,7 @@ def test_revert_with_trailing_words_goes_to_text(rate_guard_setup, monkeypatch):
 
     monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     assert reverted == []
     run_route.assert_awaited()
@@ -516,7 +517,7 @@ def test_revert_without_versions_does_not_swallow_the_message(rate_guard_setup, 
 
     monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     assert reverted == []
     run_route.assert_awaited()
@@ -535,7 +536,7 @@ def test_core_revert_does_not_also_run_the_text_route(rate_guard_setup, monkeypa
 
     monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     run_route.assert_not_awaited()
 
@@ -556,7 +557,7 @@ def test_revert_after_politeness_still_reverts(rate_guard_setup, monkeypatch):
 
         monkeypatch.setattr(bot, "revert_draw_version", fake_revert)
         run_route = AsyncMock(return_value=("ok", False))
-        monkeypatch.setattr(bot, "_run_route", run_route)
+        monkeypatch.setattr(lumen_routes, "_run_route", run_route)
         asyncio.run(bot._handle_message_core(message))
         assert reverted == [False], text
         run_route.assert_not_awaited()

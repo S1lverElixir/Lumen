@@ -80,6 +80,7 @@ async def run_search_turn(
 
     Graceful degradation is an invariant: any failure returns what was gathered
     with failed=True, and the call never causes the answer to the user to fail."""
+    from lumen import routes as lumen_routes
     from lumen import streaming as lumen_streaming
     import bot
 
@@ -89,7 +90,7 @@ async def run_search_turn(
     meta = dict(history_meta or {})
     meta["attach_past"] = False
     try:
-        contents = await bot._build_gemini_turn_contents(chat_id, user_prompt, history_meta=meta)
+        contents = await lumen_routes._build_gemini_turn_contents(chat_id, user_prompt, history_meta=meta)
     except Exception as exc:
         log.warning("[agent-gemini] contents build failed: %s", exc.__class__.__name__)
         result.failed = True

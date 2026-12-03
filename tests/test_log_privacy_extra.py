@@ -112,14 +112,14 @@ def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
     async def failing_munito_text(*args, **kwargs):
         raise lumen_routes.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
 
-    original = bot.ask_munito_text
-    bot.ask_munito_text = failing_munito_text
+    original = lumen_routes.ask_munito_text
+    lumen_routes.ask_munito_text = failing_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
         with pytest.raises(lumen_routes.MunitoAPIError):
-            asyncio.run(bot._run_route(999777, "привет", route, message=None, allow_stream=False))
+            asyncio.run(lumen_routes._run_route(999777, "привет", route, message=None, allow_stream=False))
     finally:
-        bot.ask_munito_text = original
+        lumen_routes.ask_munito_text = original
         lumen_chat_state.chat_state.pop(999777, None)
     lines = _lines(caplog, "failed completely")
     assert len(lines) == 1

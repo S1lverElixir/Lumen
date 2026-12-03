@@ -747,10 +747,10 @@ def test_run_route_budget_exhausted_before_first_attempt_raises_budget_error(mon
     async def fake_ask(*args, **kwargs):
         raise AssertionError("модель не должна зваться при истёкшем бюджете")
 
-    monkeypatch.setattr(bot, "ask_munito_text", fake_ask)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_ask)
     incoming = _FakeIncomingMessage(998381)
     with pytest.raises(lumen_routes.RouteBudgetExceededError):
-        asyncio.run(bot._run_route(
+        asyncio.run(lumen_routes._run_route(
             998381, "hi", [("munito", "probe/budget")], incoming,
             deadline=_time.monotonic() - 1.0,
         ))

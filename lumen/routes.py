@@ -713,7 +713,7 @@ async def ask_gemini(
           # YouTube is a file_uri with no download. Set mime_type explicitly to video/*:
           # the SDK does not infer it for shorts URLs ("Failed to determine mime type").
          extra_parts.append(types.Part.from_uri(file_uri=youtube_url, mime_type="video/*"))
-    contents = await bot._build_gemini_turn_contents(
+    contents = await _build_gemini_turn_contents(
         chat_id, user_text, extra_parts=extra_parts or None, history_meta=history_meta,
     )
 
@@ -1059,6 +1059,7 @@ async def _run_route(
         return provider_name == "munito"
 
     async def _try_stream(provider_name: str, model_id: str):
+        from lumen import streaming as lumen_streaming
         kwargs = dict(
             deadline=deadline, status=status, history_text=history_text,
             history_meta=history_meta,
@@ -1067,7 +1068,7 @@ async def _run_route(
         )
         if provider_name == "gemini":
             return await bot._try_gemini_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
-        return await bot._try_munito_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
+        return await lumen_streaming._try_munito_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
 
     is_video_or_audio = bool(media) and any(not (m[1] or "").startswith("image/") for m in media)
     last_exc: Exception | None = None
@@ -1122,7 +1123,7 @@ async def _run_route(
             elif provider == "munito" and media:
                 ans = await bot.ask_munito_multimodal(chat_id, ai_prompt, media, media_filename, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             elif provider == "munito":
-                ans = await bot.ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
+                ans = await ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             else:
                 # An explicit provider instead of “everything else = Munito”: a typo in the name
                 # silently gone to someone else's API with our key (review 05.11.2026).

@@ -3587,7 +3587,7 @@ def test_stream_interrupted_survives_successful_answer(rate_guard_setup, monkeyp
         state["stream_interrupted"] = True
         return "Фотосинтез — это", True
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     assert state.get("interrupted") is True
     assert "stream_interrupted" not in state
@@ -3613,7 +3613,7 @@ def test_output_cap_answer_marked_incomplete(rate_guard_setup, monkeypatch):
         sent.append(text)
         return True
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     asyncio.run(bot._handle_message_core(message))
     assert sent and sent[0].startswith("Фотосинтез — это")
@@ -3657,7 +3657,7 @@ def test_oversized_attachment_with_caption_refuses_instead_of_answering(rate_gua
         return "ok", False
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", too_big)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     assert route_calls == []
     lumen_rich._safe_reply.assert_awaited_once()
@@ -3686,7 +3686,7 @@ def test_voice_message_transcribed_into_normal_routing(rate_guard_setup, monkeyp
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     asyncio.run(bot._handle_message_core(message))
     assert "текст из войса" in captured["prompt"]
@@ -3716,7 +3716,7 @@ def test_voice_transcript_injection_probe_blocked_after_transcription(rate_guard
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     asyncio.run(bot._handle_message_core(message))
     assert route_called == []
@@ -3743,7 +3743,7 @@ def test_voice_message_falls_back_to_gemini_audio_on_transcribe_failure(rate_gua
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     asyncio.run(bot._handle_message_core(message))
     assert captured["media"] == [(b"ogg-bytes", "audio/ogg")]
@@ -3765,7 +3765,7 @@ def test_mixed_album_with_video_slide_routes_to_gemini(rate_guard_setup, monkeyp
         return "ok", False
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     asyncio.run(bot._handle_message_core(
         message, extra_media=[(b"vid", "video/mp4")],
@@ -4057,7 +4057,7 @@ def test_message_core_does_not_wait_for_typing_before_model(rate_guard_setup, mo
         return "ok", False
 
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_chat_action=slow_typing))
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     assert order == ["route", "typing"]
 
@@ -4843,9 +4843,9 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
     async def failing_run_route(*args, **kwargs):
         raise lumen_errors.GeminiAllModelsExhaustedError(["CANARY"])
 
-    original_run_route = bot._run_route
+    original_run_route = lumen_routes._run_route
     original_owner = lumen_config.OWNER_ID
-    bot._run_route = failing_run_route
+    lumen_routes._run_route = failing_run_route
     lumen_config.OWNER_ID = None  # without an owner alert, which is outside this test's focus
     bot.user_rate_limits.pop(chat_id, None)
     try:
@@ -4856,7 +4856,7 @@ def test_handle_message_core_known_route_outcome_logs_as_warning_not_exception(c
         assert "CANARY" not in caplog.text
         assert "GeminiAllModelsExhaustedError" in caplog.text
     finally:
-        bot._run_route = original_run_route
+        lumen_routes._run_route = original_run_route
         lumen_config.OWNER_ID = original_owner
         bot.user_rate_limits.pop(chat_id, None)
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -4875,7 +4875,7 @@ def test_handle_message_core_user_facing_input_logs_warning_not_exception(monkey
     async def failing_run_route(*args, **kwargs):
         raise bot.UserFacingInputError("unsupported attachment CANARY")
 
-    monkeypatch.setattr(bot, "_run_route", failing_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", failing_run_route)
     monkeypatch.setattr(lumen_config, "OWNER_ID", None)
     bot.user_rate_limits.pop(chat_id, None)
     try:
@@ -5093,7 +5093,7 @@ def test_group_wake_word_activates_like_a_mention(rate_guard_setup, monkeypatch)
     record = AsyncMock()
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(bot, "_record_passive_group_context", record)
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     record.assert_not_awaited()
     assert run_route.await_count >= 1
@@ -5108,7 +5108,7 @@ def test_group_talking_about_lumen_stays_passive(rate_guard_setup, monkeypatch):
     record = AsyncMock()
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(bot, "_record_passive_group_context", record)
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     record.assert_awaited_once()
     run_route.assert_not_awaited()
@@ -5122,7 +5122,7 @@ def test_group_forwarded_wake_word_does_not_trigger(rate_guard_setup, monkeypatc
     record = AsyncMock()
     run_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(bot, "_record_passive_group_context", record)
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     record.assert_awaited_once()
     run_route.assert_not_awaited()
@@ -5318,7 +5318,7 @@ def test_voice_transcription_shares_route_deadline(rate_guard_setup, monkeypatch
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
     monkeypatch.setattr(bot, "_transcribe_audio", fake_transcribe)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
     assert seen["transcribe_deadline"] is not None
     assert seen["route_deadline"] == seen["transcribe_deadline"]
@@ -5416,7 +5416,7 @@ def test_photo_without_caption_uses_pending_instruction(rate_guard_setup, monkey
         return "ok", False
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
         asyncio.run(bot._handle_message_core(message))
         assert "что мне больше идёт?" in captured["prompt"]
@@ -5447,7 +5447,7 @@ def test_photo_with_caption_keeps_caption_in_history(rate_guard_setup, monkeypat
         return "ok", False
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
         asyncio.run(bot._handle_message_core(message))
         assert "что на этом фото?" in captured["prompt"]
@@ -5474,7 +5474,7 @@ def test_photo_without_caption_or_request_describes_it(rate_guard_setup, monkeyp
         return "ok", False
 
     monkeypatch.setattr(bot, "_resolve_incoming_media", fake_resolve)
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
         asyncio.run(bot._handle_message_core(message))
         assert "Describe in detail what is shown in this image" in captured["prompt"]
@@ -6357,7 +6357,7 @@ def test_core_refuses_when_user_daily_total_exhausted(rate_guard_setup, monkeypa
         raise AssertionError("model must not be called for an exhausted user")
 
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    monkeypatch.setattr(bot, "_run_route", fail_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     try:
         asyncio.run(bot._handle_message_core(message))
         assert len(replies) == 1 and "Daily message limit" in replies[0]
@@ -6390,7 +6390,7 @@ def test_core_serves_tiktok_link_when_user_daily_total_exhausted(rate_guard_setu
         replies.append(text)
 
     monkeypatch.setattr(bot, "handle_tiktok", fake_tiktok)
-    monkeypatch.setattr(bot, "_run_route", fail_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
         asyncio.run(bot._handle_message_core(message))
@@ -6426,7 +6426,7 @@ def test_core_falls_back_without_gemini_and_marks_no_search(rate_guard_setup, mo
         replies.append(text)
 
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     try:
         asyncio.run(bot._handle_message_core(message))
@@ -6455,7 +6455,7 @@ def test_core_refuses_youtube_when_gemini_exhausted(rate_guard_setup, monkeypatc
         raise AssertionError("gemini-only request must not reach models")
 
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    monkeypatch.setattr(bot, "_run_route", fail_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     try:
         asyncio.run(bot._handle_message_core(message))
         assert len(replies) == 1 and "Daily limit for complex requests" in replies[0]
@@ -6486,7 +6486,7 @@ def test_core_refuses_video_before_download_when_gemini_exhausted(rate_guard_set
         raise AssertionError("gemini-only request must not reach models")
 
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    monkeypatch.setattr(bot, "_run_route", fail_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     monkeypatch.setattr(bot, "_download_message_attachment", fail_download)
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fail_download)
     try:
@@ -6715,7 +6715,7 @@ def test_successful_auto_continuation_does_not_mark_answer_interrupted(rate_guar
             state["interrupted"] = True
         return ("Первая часть ответа. " * 20 if len(calls) == 1 else "вторая часть"), True
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
     asyncio.run(bot._handle_message_core(message))
@@ -6750,7 +6750,7 @@ def test_cut_stream_is_continued_automatically_once(rate_guard_setup, monkeypatc
     async def fake_edit(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
     asyncio.run(bot._handle_message_core(message))
@@ -6779,7 +6779,7 @@ def test_answer_cut_by_output_cap_is_continued_too(rate_guard_setup, monkeypatch
             prov["finish_reason"] = "length"
         return ("План. " * 80, True) if len(calls) == 1 else ("продолжение плана", True)
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
     monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
     asyncio.run(bot._handle_message_core(message))

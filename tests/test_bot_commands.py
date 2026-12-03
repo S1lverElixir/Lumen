@@ -2529,7 +2529,7 @@ def test_edit_word_without_image_goes_to_llm(rate_guard_setup, monkeypatch):
         return "обычный ответ", False
 
     monkeypatch.setattr(bot, "_resolve_edit_references", no_reference)
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     message.text = "измени мир к лучшему"
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
@@ -3247,7 +3247,7 @@ def test_repeat_variant_without_fresh_draw_goes_to_llm(rate_guard_setup, monkeyp
     async def fake_route(*args, **kwargs):
         return "обычный ответ", False
 
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     message.text = "ещё раз"
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
@@ -3350,7 +3350,7 @@ def test_pick_question_sent_instead_of_ai_route(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "посоветуй фильм"
     fake_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
     bot.inline_tts.assert_not_awaited()
@@ -3368,7 +3368,7 @@ def test_pick_disabled_flag_goes_to_ai_route(rate_guard_setup, monkeypatch):
     message.text = "посоветуй фильм"
     monkeypatch.setattr(bot, "PICK_BUTTONS_ENABLED", False)
     fake_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     asyncio.run(bot._handle_message_core(message))
     fake_route.assert_awaited_once()
 
@@ -3380,7 +3380,7 @@ def test_pick_resolved_flag_goes_to_ai_route(rate_guard_setup, monkeypatch):
     message.text = "посоветуй фильм (жанр: Триллер)"
     message._pick_resolved = True
     fake_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     asyncio.run(bot._handle_message_core(message))
     fake_route.assert_awaited_once()
 
@@ -3694,7 +3694,7 @@ def test_expired_picks_purged_on_new_pick(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "посоветуй фильм"
     fake_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     try:
         asyncio.run(bot._handle_message_core(message))
         assert "old" not in bot._pending_picks
@@ -5242,12 +5242,12 @@ def test_repeat_trigger_without_draw_context_stays_text(rate_guard_setup, monkey
         variants_calls.append(prompt)
 
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
-    monkeypatch.setattr(bot, "_run_route", AsyncMock(return_value=("ok", False)))
+    monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(return_value=("ok", False)))
     message.text = "другой вариант перевода письма"
     asyncio.run(bot._handle_message_core(message))
     assert variants_calls == []
     lumen_commands.inline_draw.assert_not_awaited()
-    assert bot._run_route.await_count == 1, "запрос должен дойти до текстового маршрута"
+    assert lumen_routes._run_route.await_count == 1, "запрос должен дойти до текстового маршрута"
 
 
 def test_repeat_trigger_reply_to_text_message_does_not_paint_the_reply(rate_guard_setup, monkeypatch):
@@ -5391,12 +5391,12 @@ def test_repeat_trigger_with_stale_draw_context_stays_text(rate_guard_setup, mon
 
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_variants)
-    monkeypatch.setattr(bot, "_run_route", AsyncMock(return_value=("ok", False)))
+    monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(return_value=("ok", False)))
     message.text = "другой вариант перевода письма"
     asyncio.run(bot._handle_message_core(message))
     assert variants_calls == []
     lumen_commands.inline_draw.assert_not_awaited()
-    assert bot._run_route.await_count == 1, "устаревший контекст — это текст"
+    assert lumen_routes._run_route.await_count == 1, "устаревший контекст — это текст"
 
 
 def test_inline_draw_moderation_refusal_keeps_the_personal_slot(monkeypatch):

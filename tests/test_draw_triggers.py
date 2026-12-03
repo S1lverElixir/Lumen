@@ -330,7 +330,7 @@ def test_scene_request_strips_variants_phrase_from_resolved_text(rate_guard_setu
 def test_scene_request_answered_none_stays_text(rate_guard_setup, monkeypatch):
     message = _ctx_env(monkeypatch, rate_guard_setup, "хочу увидеть кота на луне", "NONE")
     run_route = AsyncMock(return_value=("ok", False))
-    monkeypatch.setattr(bot, "_run_route", run_route)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
     asyncio.run(bot._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
     # The branch was actually called (otherwise “we do not draw” is trivially true), and the message

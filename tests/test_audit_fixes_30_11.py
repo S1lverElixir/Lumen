@@ -2655,7 +2655,7 @@ def test_chat_error_reply_survives_a_cancelled_exception_sanitizer(rate_guard_se
         replies.append(text)
 
     monkeypatch.setattr(bot, "_safe_exception", hostile)
-    monkeypatch.setattr(bot, "_run_route", AsyncMock(side_effect=ValueError("route exploded")))
+    monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(side_effect=ValueError("route exploded")))
     monkeypatch.setattr(lumen_rich, "_safe_reply", record_reply)
     try:
         asyncio.run(bot._handle_message_core(message))
