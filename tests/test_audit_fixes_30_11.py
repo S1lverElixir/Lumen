@@ -1289,7 +1289,7 @@ def test_every_secret_env_var_is_registered_for_redaction():
     reader = re.compile(r"""(?:os\.getenv|os\.environ\.get|os\.environ\[)\s*\(?\s*['\"]([A-Z][A-Z0-9_]+)['\"]""")
     secret_like = re.compile(r"(_KEY|_TOKEN|_SECRET|_DSN|_SEED|PASSWORD)$")
     read = set()
-    for path in [root / "bot.py", root / "lumen/system_prompt.py", *sorted(root.glob("lumen_*.py"))]:
+    for path in [root / "bot.py", root / "lumen/system_prompt.py", *sorted(root.glob("lumen/*.py"))]:
         read |= set(reader.findall(path.read_text(encoding="utf-8")))
     unregistered = {name for name in read if secret_like.search(name)} - set(bot._SECRET_NAMES)
     assert not unregistered, "не маскируются: " + ", ".join(sorted(unregistered))
@@ -2340,7 +2340,7 @@ def test_sentry_chain_caps_agree_for_a_long_cause_chain():
     assert depth <= bot._EXCEPTION_CHAIN_LIMIT, depth
 
 def test_conftest_neutralizes_every_import_time_env_read():
-    """bot.py и lumen_*.py не читают окружение на импорте мимо tests/conftest.py.
+    """bot.py и lumen/*.py не читают окружение на импорте мимо tests/conftest.py.
 
     Круг 10 (критик F1): тест обязаны давать одинаковый результат в оболочке владельца и в CI.
     Переменные верхнего уровня (пути состояния, транспорт, лимиты) попадают в код до первой
@@ -2363,7 +2363,7 @@ def test_conftest_neutralizes_every_import_time_env_read():
                 and isinstance(base.value, ast.Name) and base.value.id == "os")
 
     names: set[str] = set()
-    for path in [root / "bot.py", *sorted(root.glob("lumen_*.py"))]:
+    for path in [root / "bot.py", *sorted(root.glob("lumen/*.py"))]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for stmt in tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
