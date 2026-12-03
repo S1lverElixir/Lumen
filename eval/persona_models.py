@@ -41,7 +41,7 @@ sys.path.insert(0, str(REPO))
 
 from lumen.errors import get_system_prompt  # noqa: E402
 from lumen.router_config import _looks_like_heavy_query  # noqa: E402
-from lumen.lumen_security import _LATIN_LETTERS_RE, _polish_answer  # noqa: E402
+from lumen.security import _LATIN_LETTERS_RE, _polish_answer  # noqa: E402
 
 # Munito: the same default as bot.MUNITO_BASE_URL (the value comes from the environment/.env).
 MUNITO_BASE_URL = "https://api.munito.ai/inference/v1"
@@ -497,7 +497,7 @@ def style_flags(question: dict, answer: str) -> list[str]:
     leak, an emoji garland, a list where prose was requested, or a dropped
     term). Question hints are in the style field; without them, general norms apply.
     Review 12.11.2026: the judge missed what is counted as a line here."""
-    from lumen.lumen_security import _leak_spans
+    from lumen.security import _leak_spans
 
     style = question.get("style") or {}
     text = answer or ""

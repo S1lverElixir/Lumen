@@ -1928,7 +1928,7 @@ from lumen.media import (
 # ─────────────────── protection against provider/model leaks and prompt injection ───────────────────
 # Leak/injection detectors are pure functions in lumen_security.py (import only what
 #     is used).
-from lumen.lumen_security import (
+from lumen.security import (
     _IDENTITY_LEAK_FALLBACK,
 )
 # (_INJECTION_PROBE_REPLY is no longer imported here: the response to provocations

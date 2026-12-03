@@ -82,7 +82,7 @@ from lumen.search import (
     web_search_max_results,
     web_search_timeout_sec,
 )
-from lumen.lumen_security import _looks_like_injection_probe
+from lumen.security import _looks_like_injection_probe
 from lumen.lumen_status import StatusMessage, discard_status_start
 from lumen.rich import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
