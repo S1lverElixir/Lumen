@@ -12,7 +12,7 @@ see _LEAK_LITERAL_STRINGS), but does not depend on bot.py — so it is tested di
 Run:
     pytest test_lumen_security.py -v
 """
-import lumen_security
+from lumen import lumen_security as lumen_security
 import pytest
 
 
@@ -678,7 +678,7 @@ def test_prose_emoji_keeps_the_norm_and_the_sentence_break():
     # Measurement 12.11.2026 on a question about an emoji greeting: total
     # cleanup left ZERO icons despite an explicit request and glued together
     # sentences where an emoji held the boundary. In prose, only extra ones are removed.
-    import lumen_security
+    from lumen import lumen_security as lumen_security
     prose = ("С днём рождения! Пусть год будет щедрым 🎉 Желаю, чтобы проблемы "
              "решались звонком 🚀 А планы срывались только в сторону хорошего 💪 "
              "Здоровья крепкого и сна сладкого 😴")
