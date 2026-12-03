@@ -32,9 +32,9 @@ import runpy
 runpy.run_path("tests/conftest.py")
 import bot
 import lumen.config as lumen_config
-assert bot.USE_UPSTASH is False
-assert bot.UPSTASH_REDIS_REST_URL == ""
-assert bot.UPSTASH_REDIS_REST_TOKEN == ""
+assert lumen_config.USE_UPSTASH is False
+assert lumen_config.UPSTASH_REDIS_REST_URL == ""
+assert lumen_config.UPSTASH_REDIS_REST_TOKEN == ""
 assert lumen_config.BOT_TOKEN == "test-token-not-real"
 assert lumen_config.GEMINI_API_KEY == "test-key-not-real"
 """

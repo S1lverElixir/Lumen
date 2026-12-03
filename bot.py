@@ -1181,6 +1181,13 @@ _http_session: aiohttp.ClientSession | None = None
 _chat_locks: dict[int, asyncio.Lock] = {}
 
 
+
+# B2.2b: Upstash names live in lumen/config.py; hub copies stay readable until B4.
+from lumen.config import (
+    UPSTASH_REDIS_REST_URL,
+    UPSTASH_REDIS_REST_TOKEN,
+    USE_UPSTASH,
+)
 # B2.2a: LUMEN_PROXY_SECRET lives in lumen/config.py; hub copy kept readable until B4.
 LUMEN_PROXY_SECRET = lumen_config.LUMEN_PROXY_SECRET
 
@@ -1361,16 +1368,9 @@ ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "guest_message
 # state and quota storage
 
 
-# Optional Upstash Redis storage (see README). When both values are set, write
-# there instead of the container disk; if unset, everything remains unchanged.
-UPSTASH_REDIS_REST_URL = os.getenv("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
-UPSTASH_REDIS_REST_TOKEN = os.getenv("UPSTASH_REDIS_REST_TOKEN", "").strip()
-USE_UPSTASH = bool(UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN)
-if bool(UPSTASH_REDIS_REST_URL) != bool(UPSTASH_REDIS_REST_TOKEN):
-    log.warning('[setup] Only one of UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN is set — both are required together, Upstash will not be used.')
 log.info(
     '[setup] Persistent storage: %s',
-    "Upstash Redis" if USE_UPSTASH else f"локальный файл в {_STATE_DIR} (см. README про эфемерность на HF Spaces)"
+    "Upstash Redis" if lumen_config.USE_UPSTASH else f"локальный файл в {_STATE_DIR} (см. README про эфемерность на HF Spaces)"
 )
 
 # Storage is in lumen_state_storage.py + lumen_chat_state.py.
@@ -1774,6 +1774,9 @@ __all__ += [
     "TELEGRAM_PROXY_COOLDOWN_SEC",
     "TELEGRAM_PROXY_TRIP_THRESHOLD",
     "_tg_proxy_breaker",
+    "UPSTASH_REDIS_REST_URL",
+    "UPSTASH_REDIS_REST_TOKEN",
+    "USE_UPSTASH",
     "LUMEN_PROXY_SECRET",
     "PROXY_AUTH_HEADER",
     "_TelegramProxyCircuitBreaker",

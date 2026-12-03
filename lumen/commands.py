@@ -87,8 +87,8 @@ async def cmd_start(message: Message) -> None:
 # bot._<provider>_text_to_image, while a copy taken once at import would show
 # replacement bypass (the same error class as bot.X in the A5-8 audit).
 def _image_provider_calls() -> dict[str, Any]:
-    import bot
-    return {name: getattr(bot, f"_{name}_text_to_image") for name in bot.image_provider_names()}
+    from lumen import images as lumen_images
+    return {name: getattr(lumen_images, f"_{name}_text_to_image") for name in lumen_images.image_provider_names()}
 
 
 def _provider_error_status(exc: Exception, txt: str) -> int | None:
@@ -2378,6 +2378,7 @@ async def cmd_logs(message: Message) -> None:
 
 async def cmd_stats(message: Message) -> None:
     """Statistics (hidden, owner only — data across all chats)."""
+    from lumen import images as lumen_images
     from lumen import transport_calls as lumen_transport_calls
     from lumen import chat_state as lumen_chat_state
     import bot
@@ -2450,7 +2451,7 @@ async def cmd_stats(message: Message) -> None:
         if _munito_active() else ""
     )
     _image_states = []
-    for _provider in bot.image_provider_names():
+    for _provider in lumen_images.image_provider_names():
         _blocked = bot._image_provider_block_reason(_provider)
         _state = {"budget": "бюджет выбран до завтра", "cooldown": "пауза после перегрузки"}.get(_blocked or "", "готов")
         _image_states.append(f"  • {_provider}: {_state}")
@@ -2792,7 +2793,7 @@ def _process_memory_text() -> str:
 def _storage_backend_text() -> str:
     """Storage backend and time of the last successful write for /stats."""
     import bot
-    backend = "Upstash" if bot.USE_UPSTASH else "локальный диск"
+    backend = "Upstash" if lumen_config.USE_UPSTASH else "локальный диск"
     ts = bot._last_storage_write_ts()
     try:
         ts_value = float(ts)

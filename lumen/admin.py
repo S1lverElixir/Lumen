@@ -337,7 +337,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
             "/ai/models/search?limit=1"
             if lumen_images.cloudflare_configured() else "https://api.cloudflare.com"
         ),
-        "upstash": bot.UPSTASH_REDIS_REST_URL if bot.USE_UPSTASH else "https://upstash.com",
+        "upstash": lumen_config.UPSTASH_REDIS_REST_URL if lumen_config.USE_UPSTASH else "https://upstash.com",
     }
     results: dict[str, Any] = {}
     session = await lumen_transport._get_http_session()

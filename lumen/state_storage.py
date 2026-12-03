@@ -34,8 +34,8 @@ ChatJournalEntry = tuple[str, str | None]
 @dataclass(frozen=True)
 class StorageConfig:
     """Snapshot of the storage backend configuration for ONE call — rebuilt by the caller
-    in bot.py on every call (see the module docstring), rather than cached here, so
-    replacing `bot.UPSTASH_REDIS_REST_URL`/`bot._CHATS_DIR` and the like in tests (or,
+    in lumen/chat_state.py on every call (see the module docstring), rather than cached here, so
+    replacing `lumen_config.UPSTASH_REDIS_REST_URL`/`chat_state._CHATS_DIR` and the like in tests (or,
     eventually, changing configuration without a restart) takes effect immediately,
     with no risk of stale cached values."""
     use_upstash: bool

@@ -22,6 +22,7 @@ from lumen import commands as lumen_commands
 from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
+from lumen import images as lumen_images
 
 
 def _photo_message(mid=10):
@@ -76,8 +77,8 @@ def test_revert_resends_previous_photo_without_provider(revert_env, monkeypatch)
         provider_calls.append(a)
         return b"img"
 
-    monkeypatch.setattr(bot, "_cloudflare_text_to_image", fake_provider)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_provider)
+    monkeypatch.setattr(lumen_images, "_cloudflare_text_to_image", fake_provider)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_provider)
     assert asyncio.run(bot.revert_draw_version(message, state)) is True
     assert provider_calls == []
     photos = [kw for kw in sent if "photo" in kw]
@@ -194,8 +195,8 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
     async def fake_provider(session, prompt, timeout_sec=None, **_):
         return b"\x89PNG fake bytes"
 
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("pollinations",))
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_provider)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("pollinations",))
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_provider)
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: False)
     sent = []
     if failure == "sentinel":
@@ -251,8 +252,8 @@ def test_generation_records_versions_and_caps_at_five(monkeypatch):
     async def fake_provider(session, prompt, timeout_sec=None, **_):
         return b"\x89PNG fake bytes"
 
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("pollinations",))
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_provider)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("pollinations",))
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_provider)
     # Check the version cap, not the quota: the owner is exempt, or the sixth drawing
     # would hit the daily limit, and the test would measure the wrong thing.
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
@@ -297,8 +298,8 @@ def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
     async def fake_provider(session, prompt, timeout_sec=None, **_):
         return b"\x89PNG fake bytes"
 
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("pollinations",))
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_provider)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("pollinations",))
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_provider)
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(
         send_photo=AsyncMock(), edit_message_reply_markup=AsyncMock(),

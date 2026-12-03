@@ -188,24 +188,20 @@ CHAT_REPLACEMENTS_FILE = _STATE_DIR / "chat_replacements.json"
 
 
 def _storage_config() -> StorageConfig:
-    import bot
     return StorageConfig(
-        use_upstash=bot.USE_UPSTASH, upstash_url=bot.UPSTASH_REDIS_REST_URL,
-        upstash_token=bot.UPSTASH_REDIS_REST_TOKEN, chats_dir=_CHATS_DIR,
+        use_upstash=lumen_config.USE_UPSTASH, upstash_url=lumen_config.UPSTASH_REDIS_REST_URL,
+        upstash_token=lumen_config.UPSTASH_REDIS_REST_TOKEN, chats_dir=_CHATS_DIR,
     )
 
 
 def _upstash_set(key: str, value: str) -> None:
-    import bot
-    _lumen_upstash_set(bot.UPSTASH_REDIS_REST_URL, bot.UPSTASH_REDIS_REST_TOKEN, key, value)
+    _lumen_upstash_set(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key, value)
 
 def _upstash_get(key: str) -> str | None:
-    import bot
-    return _lumen_upstash_get(bot.UPSTASH_REDIS_REST_URL, bot.UPSTASH_REDIS_REST_TOKEN, key)
+    return _lumen_upstash_get(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _upstash_delete(key: str) -> None:
-    import bot
-    _lumen_upstash_delete(bot.UPSTASH_REDIS_REST_URL, bot.UPSTASH_REDIS_REST_TOKEN, key)
+    _lumen_upstash_delete(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _storage_write_text(key: str, path: Path, text: str) -> None:
     import bot

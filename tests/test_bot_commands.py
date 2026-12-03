@@ -512,7 +512,7 @@ def test_draw_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypat
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", failing_generate)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", failing_generate)
     monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
     # The rate_guard_setup fixture silences AsyncMock pipelines — restore the real one.
     monkeypatch.setattr(lumen_commands, "inline_draw", bot.inline_draw)
@@ -1252,14 +1252,14 @@ def _one_image_provider(monkeypatch, call):
     """A chain with one provider: the list is read from the lumen_images
     configuration, but tests have no keys; relying on it would test the wrong
     thing."""
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("pollinations",))
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", call)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("pollinations",))
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", call)
 
 
 def _two_image_providers(monkeypatch, cloudflare, pollinations):
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare", "pollinations"))
-    monkeypatch.setattr(bot, "_cloudflare_text_to_image", cloudflare)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", pollinations)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare", "pollinations"))
+    monkeypatch.setattr(lumen_images, "_cloudflare_text_to_image", cloudflare)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", pollinations)
 
 
 def test_inline_draw_does_not_touch_chat_state(monkeypatch):
@@ -1300,7 +1300,7 @@ def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
         async def send_photo(self, **kwargs):
             return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_image)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_image)
     monkeypatch.setattr(lumen_limits, "DRAW_TOTAL_BUDGET_SEC", 120)
     monkeypatch.setattr(bot, "IMAGE_ATTEMPT_TIMEOUT_SEC", 7)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
@@ -1367,7 +1367,7 @@ def test_inline_draw_refuses_when_user_total_limit_exhausted(monkeypatch):
     async def fail_generate(session, prompt, timeout_sec=None, **_):
         raise AssertionError("generation must not run for an exhausted user")
 
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fail_generate)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fail_generate)
     replies = []
 
     async def fake_safe_reply(msg, text, **kwargs):
@@ -1398,7 +1398,7 @@ def test_inline_draw_records_user_daily_on_success(monkeypatch):
         async def send_photo(self, **kwargs):
             return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_generate)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_generate)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     try:
         asyncio.run(lumen_commands.inline_draw(incoming, "нарисуй кота"))
@@ -1852,10 +1852,10 @@ def test_inline_draw_logs_multiple_unexpected_errors_before_success(monkeypatch,
     async def generated(session, prompt, timeout_sec=None, **_):
         return b"\x89PNG fake bytes"
 
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare", "pollinations", "reserve"))
-    monkeypatch.setattr(bot, "_cloudflare_text_to_image", first)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", second)
-    monkeypatch.setattr(bot, "_reserve_text_to_image", generated, raising=False)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare", "pollinations", "reserve"))
+    monkeypatch.setattr(lumen_images, "_cloudflare_text_to_image", first)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", second)
+    monkeypatch.setattr(lumen_images, "_reserve_text_to_image", generated, raising=False)
 
     class _FakePhotoBot:
         async def send_photo(self, **kwargs):
@@ -2433,8 +2433,8 @@ def test_inline_draw_passes_aspect_size_to_cloudflare(monkeypatch):
         async def send_photo(self, **kwargs):
             return SimpleNamespace()
 
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare",))
-    monkeypatch.setattr(bot, "_cloudflare_text_to_image", cf)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare",))
+    monkeypatch.setattr(lumen_images, "_cloudflare_text_to_image", cf)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
@@ -2493,7 +2493,7 @@ def test_inline_draw_edit_uses_cloudflare_edit_with_reference(monkeypatch):
 
     monkeypatch.setattr(bot, "_translate_draw_prompt", must_not_translate)
     monkeypatch.setattr(bot, "_cloudflare_edit_to_image", fake_edit)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", must_not_generate)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", must_not_generate)
     monkeypatch.setattr(bot, "bot", _FakePhotoBot())
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
@@ -4147,7 +4147,7 @@ def test_inline_draw_sends_photo_via_tg_call(monkeypatch):
 
     direct = AsyncMock()
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_pollinations)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_pollinations)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=direct))
     try:
         asyncio.run(lumen_commands.inline_draw(incoming, "нарисуй кота"))
@@ -4180,7 +4180,7 @@ def test_inline_draw_send_failure_reports_service_error(monkeypatch):
         return True
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", fake_pollinations)
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", fake_pollinations)
     monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit_quietly)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock()))
     try:
@@ -5324,7 +5324,7 @@ def test_inline_draw_edit_leaves_the_generation_button_alone(monkeypatch):
         calls.append((func, kwargs))
         return sent_photo
 
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare",))
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare",))
     monkeypatch.setattr(bot, "_cloudflare_edit_to_image", ok_edit)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(bot, "bot", fake_bot)
@@ -5567,8 +5567,8 @@ def _draw_prep_env(monkeypatch, chat_id, reply=""):
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito)
     monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare",))
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("cloudflare",))
-    monkeypatch.setattr(bot, "_cloudflare_text_to_image", fake_cloudflare)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("cloudflare",))
+    monkeypatch.setattr(lumen_images, "_cloudflare_text_to_image", fake_cloudflare)
     monkeypatch.setattr(bot, "_cloudflare_edit_to_image", fake_cloudflare_edit)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_photo=AsyncMock()))
     incoming = _FakeIncomingMessage(chat_id)

@@ -31,6 +31,7 @@ from lumen import routes as lumen_routes
 from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
+from lumen import images as lumen_images
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -652,8 +653,8 @@ def _draw_env(monkeypatch):
         return b"\x89PNG fake bytes"
 
     gen.prompts = []
-    monkeypatch.setattr(bot, "image_provider_names", lambda: ("pollinations",))
-    monkeypatch.setattr(bot, "_pollinations_text_to_image", gen)
+    monkeypatch.setattr(lumen_images, "image_provider_names", lambda: ("pollinations",))
+    monkeypatch.setattr(lumen_images, "_pollinations_text_to_image", gen)
     return gen
 
 
