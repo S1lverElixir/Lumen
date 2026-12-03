@@ -502,7 +502,7 @@ def test_send_tiktok_music_diag_does_not_log_language_code(caplog):
 
 def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
     # If DSP metadata is found, it takes priority over TikWM fields.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
 
     incoming = _FakeIncomingMessage(999601)
     incoming.message_id = 1
@@ -1603,7 +1603,7 @@ def test_slideshow_status_uses_localized_key():
 
 def test_send_tiktok_music_passes_audio_duration():
     # Without an explicit duration, Telegram shows 0:00 — probing must reach send_audio.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
 
     incoming = _FakeIncomingMessage(999452)
     incoming.message_id = 1
@@ -1650,7 +1650,7 @@ def test_send_tiktok_music_passes_audio_duration():
 
 
 def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -1775,7 +1775,7 @@ def test_send_tiktok_music_named_track_keeping_artist_in_title():
 
 def test_send_tiktok_music_retries_without_thumbnail_on_failure():
     # Bold cover art makes send_audio fail entirely — retry without it; the track matters more than the image.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     incoming = _FakeIncomingMessage(999455)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -1822,7 +1822,7 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
     # The track may have been accepted before the JSON decode failed: retrying without
     # a thumbnail would create a second audio file. A definite None still allows that fallback.
     import json
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     incoming = _FakeIncomingMessage(999458)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -1860,7 +1860,7 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
 
 def test_single_video_status_deleted_after_music():
     # The status also stays visible while music downloads; it is removed only afterward, not before.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
 
     tikwm_json = {
         "code": 0,
@@ -1936,7 +1936,7 @@ def test_single_video_status_deleted_after_music():
 def test_single_video_send_goes_through_tg_call(monkeypatch):
     # Sends go through _tg_call (breaker/timeout/RetryAfter), not directly:
     # when Telegram is unavailable, direct send_video is not called at all.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     direct_calls = []
 
     class _DirectBot:
@@ -1975,7 +1975,7 @@ def test_single_video_send_goes_through_tg_call(monkeypatch):
 
 def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
     # Retrying after a failure would create a duplicate: one attempt, error propagated.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     attempts = []
 
     class _FlakyBot:
@@ -2014,7 +2014,7 @@ def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
     # HD may already have been delivered: unknown must not download and send the normal
     # version of the same video. A definite None still advances to the next quality.
     import json
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     attempts = []
     music_calls = []
 
@@ -2292,7 +2292,7 @@ def test_fetch_tikwm_media_data_does_not_log_error_body(caplog):
 
 def test_tikwm_proxy_fallback_tries_next_candidate_on_exception(monkeypatch):
     # Excluding the first candidate does not cancel the others.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
     calls = []
 
     async def flaky_fetch(session, resolved_url, headers, proxy_base_url=""):
@@ -2372,7 +2372,7 @@ def test_dsp_metadata_logs_only_decimal_ids(caplog, monkeypatch):
 
 def test_tikwm_proxy_failure_logs_safe_candidate_and_exception_type(caplog, monkeypatch):
     import logging
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
 
     marker = "PRIVATE-PROXY-URL"
     candidate = f"https://user:{marker}@example.com/path?token=SECRET"
@@ -2462,7 +2462,7 @@ def test_write_and_tag_mp3_sync_roundtrip(tmp_path):
     # F-160: checking only exists/size missed ID3 loss. A minimally valid frame
     # requires MPEG-1 Layer III: without it mutagen does not synchronize and tags
     # silently disappear.
-    from lumen_tiktok_flow import _write_and_tag_mp3_sync
+    from lumen.lumen_tiktok_flow import _write_and_tag_mp3_sync
     from mutagen.id3 import ID3
     import os
     frame = bytes([0xff, 0xfb, 0x90, 0x64]) + bytes((i % 251) + 1 for i in range(413))
@@ -2809,7 +2809,7 @@ def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
 def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
     # Check of the 16.11.2026 fixes: a slide above Telegram's limit was silently dropped,
     # and the "N of M" line did not appear.
-    import lumen_tiktok_flow
+    from lumen import lumen_tiktok_flow as lumen_tiktok_flow
 
     class _GroupBot:
         def __init__(self):
