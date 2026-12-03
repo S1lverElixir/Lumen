@@ -2542,7 +2542,7 @@ def test_draw_command_edits_photo_when_prompt_is_edit_verb(rate_guard_setup, mon
 
 def test_resolve_edit_reference_prefers_reply_photo_over_last_media(monkeypatch):
     # The replied-to image is more important than the “last photo”: the user explicitly named the image.
-    from lumen_media_flow import _resolve_edit_reference
+    from lumen.lumen_media_flow import _resolve_edit_reference
 
     reply_photo = SimpleNamespace(file_id="reply-fid", mime_type="image/jpeg")
     reply = SimpleNamespace(photo=None, document=reply_photo)
@@ -2578,7 +2578,7 @@ def _edit_ref_message(user_id=7):
 def test_resolve_edit_reference_finds_generated_image_in_bucket(monkeypatch):
     # Prod 10.11.2026: "edit" after /draw went to the text model because
     # the generated image lives only in recent_media_ids, not in the general log.
-    from lumen_media_flow import _resolve_edit_reference
+    from lumen.lumen_media_flow import _resolve_edit_reference
 
     state = {
         "recent_media_ids": {"7": [("gen-fid", "image/jpeg")]},
@@ -2599,7 +2599,7 @@ def test_resolve_edit_reference_finds_generated_image_in_bucket(monkeypatch):
 
 def test_resolve_edit_reference_strong_verb_needs_recent_photo(monkeypatch):
     # "Change the password" after an old photo is not an edit; a fresh photo is.
-    from lumen_media_flow import _resolve_edit_reference
+    from lumen.lumen_media_flow import _resolve_edit_reference
 
     async def fake_fetch(fid, mime):
         return b"img-bytes", "image/jpeg"
@@ -2624,7 +2624,7 @@ def test_resolve_edit_reference_strong_verb_needs_recent_photo(monkeypatch):
 def test_resolve_edit_reference_weak_verb_uses_fresh_generation_only(monkeypatch):
     # “add a star” without a reply — edit the fresh generation (production 10.11.2026),
     # but an old generation or someone else's photo does not become context.
-    from lumen_media_flow import _resolve_edit_reference
+    from lumen.lumen_media_flow import _resolve_edit_reference
 
     async def fake_fetch(fid, mime):
         return b"img-bytes", "image/jpeg"
@@ -3010,7 +3010,7 @@ def test_inline_draw_edit_passes_second_reference(monkeypatch):
 
 def test_resolve_edit_references_collects_attachment_and_reply(monkeypatch):
     # An attachment and a photo in a reply are two references; a duplicate of the same file does not count.
-    from lumen_media_flow import _resolve_edit_references
+    from lumen.lumen_media_flow import _resolve_edit_references
 
     attachment = SimpleNamespace(file_id="att-fid", mime_type="image/jpeg")
     reply_photo = SimpleNamespace(file_id="reply-fid", mime_type="image/jpeg")
@@ -5167,7 +5167,7 @@ def test_inline_draw_sends_photo_when_markup_editor_is_absent(monkeypatch):
 def test_reply_to_foreign_photo_lands_in_that_photos_owner_bucket(monkeypatch):
     # A reply to someone else's photo put the file in the responder's basket: the next "add
     # star" without a reply changed someone else's snapshot (10.11.2026 review).
-    from lumen_media_flow import _resolve_edit_references
+    from lumen.lumen_media_flow import _resolve_edit_references
 
     saved = []
     photo = SimpleNamespace(file_id="owner-fid", mime_type="image/jpeg")
@@ -5193,7 +5193,7 @@ def test_reply_to_foreign_photo_lands_in_that_photos_owner_bucket(monkeypatch):
 def test_resolve_edit_references_dedups_same_file_id(monkeypatch):
     # An attachment and a reply with the same file_id produce one reference; the seen_ids branch previously
     # was not executed in any test (review 10.11.2026).
-    from lumen_media_flow import _resolve_edit_references
+    from lumen.lumen_media_flow import _resolve_edit_references
 
     fid = "same-fid"
     photo = SimpleNamespace(file_id=fid, mime_type="image/jpeg")

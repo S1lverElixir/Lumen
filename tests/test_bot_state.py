@@ -14,7 +14,7 @@ import json
 import logging
 from lumen import lumen_chat_state as lumen_chat_state
 from lumen import lumen_limits as lumen_limits
-import lumen_media_flow
+from lumen import lumen_media_flow as lumen_media_flow
 import lumen_quotas as lq
 import pathlib
 import sentry_sdk
@@ -5703,7 +5703,7 @@ def test_acquire_chat_lock_retakes_after_registry_swap(monkeypatch):
 
 def test_download_refuses_oversize_by_declared_size(monkeypatch):
     # Audit D1/A6-1: declared size exceeds the cap — refuse before downloading.
-    import lumen_media_flow
+    from lumen import lumen_media_flow as lumen_media_flow
 
     async def fake_get_file(file_id):
         return SimpleNamespace(file_path="photos/x.jpg", file_size=10 ** 12)
@@ -5719,7 +5719,7 @@ def test_download_refuses_oversize_by_declared_size(monkeypatch):
 
 def test_download_aborts_mid_stream_over_cap(monkeypatch):
     # Audit D1/A6-1: a lying Content-Length — apply the streaming cap to actual bytes.
-    import lumen_media_flow
+    from lumen import lumen_media_flow as lumen_media_flow
     from tests.bot_test_helpers import _FakeDownloadContent
 
     async def fake_get_file(file_id):
