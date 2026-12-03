@@ -119,6 +119,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import commands as lumen_commands
 
 
 @pytest.fixture(autouse=True)
@@ -430,7 +431,7 @@ def rate_guard_setup(monkeypatch):
         monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
         monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
         monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
-        monkeypatch.setattr(bot, "inline_draw", AsyncMock())
+        monkeypatch.setattr(lumen_commands, "inline_draw", AsyncMock())
         monkeypatch.setattr(bot, "inline_tts", AsyncMock())
         return SimpleNamespace(
             # message_id есть у настоящего Telegram-сообщения: без него тесты путей

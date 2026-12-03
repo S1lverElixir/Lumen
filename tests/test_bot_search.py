@@ -25,6 +25,7 @@ from lumen import router_config as lumen_router_config
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import quotas as lumen_quotas
+from lumen import routes as lumen_routes
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
 
@@ -76,7 +77,7 @@ def test_past_chat_reference_does_not_run_external_search(rate_guard_setup, monk
     assert calls == []
     # Check the marker against the actual key text, not a made-up substring:
     # "without live web search" does not exist in any language pack.
-    assert bot._t(123, "fallback_no_live_search") not in lumen_rich._safe_reply.await_args[0][1]
+    assert lumen_chat_state._t(123, "fallback_no_live_search") not in lumen_rich._safe_reply.await_args[0][1]
     lumen_chat_state.chat_state.pop(123, None)
 
 
@@ -312,7 +313,7 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
     sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "without web search" not in sent_text
     # The neighboring "without live search" note is a separate key (review 17.11.2026).
-    assert bot._t(123, "fallback_no_live_search") not in sent_text
+    assert lumen_chat_state._t(123, "fallback_no_live_search") not in sent_text
     lumen_chat_state.chat_state.pop(123, None)
 
 
@@ -549,8 +550,8 @@ def test_zone2_model_decline_is_normal_no_no_search_note(rate_guard_setup, monke
     assert any("около $349" in t for t in texts), "ответ обязан доехать без поиска"
     # The marker is checked against the actual key text (review 16.11.2026: the previous
     # the assertion caught a substring absent from every language pack).
-    assert not any(bot._t(123, "fallback_no_live_search") in t for t in texts)
-    assert not any(bot._t(123, "fallback_no_search") in t for t in texts)
+    assert not any(lumen_chat_state._t(123, "fallback_no_live_search") in t for t in texts)
+    assert not any(lumen_chat_state._t(123, "fallback_no_search") in t for t in texts)
     lumen_chat_state.chat_state.pop(123, None)
 
 
@@ -615,7 +616,6 @@ def _routing_penalty_spies(monkeypatch):
     """Counters for everything that makes the model strike something from routing:
     a search request is not a refusal by the model, and none of these hooks
     should fire."""
-    from lumen import routes as lumen_routes
     marks: list = []
     monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda provider, model_id: marks.append("rate_limited"))
     monkeypatch.setattr(bot, "_mark_quota_exhausted", lambda provider, model_id: marks.append("quota_exhausted"))

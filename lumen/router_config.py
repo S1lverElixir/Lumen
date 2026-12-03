@@ -1,5 +1,5 @@
 """
-lumen_router_config.py — модели и выбор маршрута (Munito/Gemini) для одного сообщения.
+py — модели и выбор маршрута (Munito/Gemini) для одного сообщения.
 
 Конфигурация плюс функции решения (_build_route, эвристики тяжести и свежести, фильтры квот). Обращений к API отсюда нет, bot.py импортирует имена напрямую.
 """
@@ -71,7 +71,7 @@ def _check_unconfirmed_model_quotas() -> None:
     for mid, conf in GEMINI_MODELS.items():
         if conf.get("quota_unconfirmed"):
             log.warning(
-                "[setup] Real RPD limits and search/map grounding availability for model %s are NOT yet confirmed against the AI Studio dashboard (model was recently released) — the current search_grounding/map_grounding values in GEMINI_MODELS are a guess by analogy with a model of the same class. Check the dashboard and remove 'quota_unconfirmed' for this model in lumen_router_config.py, adjusting the config if needed.",
+                "[setup] Real RPD limits and search/map grounding availability for model %s are NOT yet confirmed against the AI Studio dashboard (model was recently released) — the current search_grounding/map_grounding values in GEMINI_MODELS are a guess by analogy with a model of the same class. Check the dashboard and remove 'quota_unconfirmed' for this model in py, adjusting the config if needed.",
                 mid,
             )
 

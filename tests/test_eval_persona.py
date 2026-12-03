@@ -11,6 +11,7 @@ Tests for the Gemma identity-exchange replica in eval/persona_models.py were rem
 
 import os
 from pathlib import Path
+from lumen import lang as lumen_lang
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -31,7 +32,6 @@ def test_multilingual_questions_cover_every_supported_language():
     # the language silently drops out of the check, while the owner considers it verified.
     import json
 
-    from lumen import lang as lumen_lang
 
     data = json.loads((REPO / "eval" / "persona_questions_multilingual.json").read_text(encoding="utf-8"))
     ids = sorted(q["id"] for q in data["questions"])

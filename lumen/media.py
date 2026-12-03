@@ -1,4 +1,4 @@
-"""lumen_media.py contains pure media utilities: MIME types, file_id, file suffixes,
+"""py contains pure media utilities: MIME types, file_id, file suffixes,
 a media source from a message, and prompt text for an attachment without a caption.
 
 The network part deliberately stays in lumen_media_flow.py

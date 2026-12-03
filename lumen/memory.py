@@ -1,4 +1,4 @@
-"""lumen_memory.py provides shared chat memory: author/media logs, formatting and past-photo selection."""
+"""py provides shared chat memory: author/media logs, formatting and past-photo selection."""
 from __future__ import annotations
 
 import os
@@ -111,12 +111,12 @@ def _media_marker(media: Any) -> str:
 
 def _plain_value(value: Any) -> str:
     """Text of one history field: v0/v1 stored raw provider objects instead of strings."""
+    from lumen import routes as lumen_routes
     if isinstance(value, str):
         return value.strip()
     if isinstance(value, (dict, list)):
         try:
-            import bot
-            return str(bot._or_extract_text(value)).strip()
+            return str(lumen_routes._or_extract_text(value)).strip()
         except Exception:
             return ""
     return ""

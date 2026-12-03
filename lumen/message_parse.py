@@ -1,4 +1,4 @@
-"""lumen_message_parse.py parses incoming messages: links, trigger phrases
+"""py parses incoming messages: links, trigger phrases
 /draw and /tts without a slash, reply markers, media references, and the
 \"no file\" marker. Pure functions and configuration, with no dependency on the
 bot runtime.
@@ -586,7 +586,7 @@ _NO_MEDIA_NOTE = (
     "Ничего не выдумывай.]"
 )
 
-# Marks that close the reference block built by bot._prompt_with_reference. History must keep
+# Marks that close the reference block built by lumen_message_core._prompt_with_reference. History must keep
 # the person's own question, so everything up to this sentinel is cut (group, 02.12.2026).
 _REFERENCE_END_MARK = "[End of reference material. The request is the text below.]"
 # Both marks must be present for the cut: one person can paste our own debug line into a message,

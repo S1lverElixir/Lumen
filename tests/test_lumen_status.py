@@ -18,6 +18,7 @@ from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
 from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
+from lumen import lang as lumen_lang
 
 
 async def _passthrough(method, *args, **kwargs):
@@ -513,7 +514,6 @@ def test_discard_status_start_deletes_unclaimed_status_once():
 def test_done_stage_phrase_is_past_tense_in_every_language():
     # Review 11.11.2026: the closed stage used the same key as the live one, and in 25
     # languages showed "✓ Viewing image" instead of the completed action.
-    from lumen import lang as lumen_lang
     pairs = {
         "progress_viewing_image": "progress_image_done",
         "progress_watching_video": "progress_video_done",

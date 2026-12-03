@@ -1,4 +1,4 @@
-"""lumen_routes.py handles LLM routing: Munito with fallback to Gemini, history,
+"""py handles LLM routing: Munito with fallback to Gemini, history,
 configs, and _run_route. Replaceable names are called through `bot.` in tests
 so monkeypatch sees them as before.
 """
@@ -92,7 +92,7 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
     (_transcribe_audio uses multipart form, not JSON)."""
     import bot
     if not lumen_config.MUNITO_API_KEY:
-        raise bot.MunitoAPIError("MUNITO_API_KEY is not set")
+        raise MunitoAPIError("MUNITO_API_KEY is not set")
     headers = {"Authorization": f"Bearer {lumen_config.MUNITO_API_KEY}"}
     if json_body is not None:
         headers["Content-Type"] = "application/json"
@@ -109,26 +109,25 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
                 except Exception:
                     payload = None
                 msg = _munito_error_message(payload) or f"HTTP {resp.status}"
-                raise bot.MunitoAPIError(msg, status_code=resp.status, payload=payload)
+                raise MunitoAPIError(msg, status_code=resp.status, payload=payload)
             return await resp.json(content_type=None)
-    except bot.MunitoAPIError:
+    except MunitoAPIError:
         raise
     except Exception as exc:
         exc_str = str(exc) or repr(exc) or exc.__class__.__name__
         if lumen_config.MUNITO_API_KEY:
             # Без капа по длине: ключ короче 9 символов раньше не красился вовсе.
             exc_str = exc_str.replace(lumen_config.MUNITO_API_KEY, "<KEY>")
-        raise bot.MunitoAPIError(f"Munito network error: {exc_str}") from exc
+        raise MunitoAPIError(f"Munito network error: {exc_str}") from exc
 
 
 def _or_extract_text(data: Any) -> str:
-    import bot
     if isinstance(data, str):
          return data.strip()
     if isinstance(data, dict):
-         return bot._or_extract_text(data.get("content") or data.get("text") or "")
+         return _or_extract_text(data.get("content") or data.get("text") or "")
     if isinstance(data, list) and data:
-         return "".join(bot._or_extract_text(i) for i in data)
+         return "".join(_or_extract_text(i) for i in data)
     return ""
 
 def _note_provenance(provenance: dict | None, provider: str, out: dict) -> None:
@@ -245,7 +244,7 @@ async def _chat_completion_chain(
     for model_trial in trial_models:
         if deadline is not None and time.monotonic() > deadline:
             log.warning('[%s] Route time budget exhausted before model %s. Tried: %s', label, model_trial, ", ".join(tried) or "none")
-            raise bot.RouteBudgetExceededError(tried)
+            raise RouteBudgetExceededError(tried)
         tried.append(model_trial)
         lumen_quotas._record_stats_event("model_attempts")
         system_text = bot.get_system_prompt(model_trial)
@@ -263,7 +262,7 @@ async def _chat_completion_chain(
             choices = resp.get("choices") or []
             answer = ""
             if choices:
-                answer = bot._or_extract_text(choices[0].get("message") or "")
+                answer = _or_extract_text(choices[0].get("message") or "")
             answer = _strip_provider_artifacts(answer)
             if _is_empty_like(answer):
                 # An empty response is a reason to try the next model (prod 17.09.2026: a user
@@ -294,7 +293,7 @@ async def _chat_completion_chain(
                 # would shift the model order for all chats (review 08.11.2026).
                 _record_model_latency(_model_speed_key(provider, model_trial), total_sec=time.monotonic() - attempt_start)
             return answer, model_trial
-        except bot.RouteBudgetExceededError:
+        except RouteBudgetExceededError:
             raise
         except Exception as exc:
             last_exc = exc
@@ -328,6 +327,7 @@ async def _chat_completion_chain(
 
 async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], *, deadline: float | None = None, history_text: str | None = None, provenance: dict | None = None, history_meta: dict[str, Any] | None = None, effort: str | None = None) -> str:
     """Text through Munito AI: one attempt per model, identity leak scrubbing, charged to the \"munito\" quota. Memory is a single log of up to 200 messages; past photos are attached as a separate message."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = lumen_chat_state.get_state(chat_id)
@@ -338,7 +338,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
     )
 
     async def _request(payload: dict, dl: float | None):
-        return await bot._munito_request("chat/completions", "POST", json_body=payload, deadline=dl)
+        return await _munito_request("chat/completions", "POST", json_body=payload, deadline=dl)
 
     _out: dict = {}
     answer, model_trial = await _chat_completion_chain(
@@ -363,6 +363,7 @@ async def ask_munito_multimodal(
     effort: str | None = None,
 ) -> str:
     """Images through Munito AI (vision verified by a live call on 05.11.2026): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = lumen_chat_state.get_state(chat_id)
@@ -387,7 +388,7 @@ async def ask_munito_multimodal(
     )
 
     async def _request(payload: dict, dl: float | None):
-        return await bot._munito_request("chat/completions", "POST", json_body=payload, deadline=dl)
+        return await _munito_request("chat/completions", "POST", json_body=payload, deadline=dl)
 
     _out: dict = {}
     answer, model_trial = await _chat_completion_chain(
@@ -432,7 +433,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             messages = [{"role": "system", "content": ""}, {"role": "user", "content": _SELFTEST_PING_TEXT}]
 
             async def _probe_request(payload: dict, dl: float | None):
-                return await bot._munito_request("chat/completions", "POST", json_body=payload, deadline=dl)
+                return await _munito_request("chat/completions", "POST", json_body=payload, deadline=dl)
 
             _ans, used = await _chat_completion_chain(
                 messages, [model], model, request_fn=_probe_request,
@@ -482,6 +483,7 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     than Gemini quota). Returns None on any failure; the caller silently continues
     via the existing path (audio sent directly to Gemini). The timeout is the remaining
     route budget, not the full limit; otherwise voice notes would hold the lock past the budget."""
+    from lumen import chat_state as lumen_chat_state
     import bot
     from lumen.media import _mime_suffix
     if not lumen_config.GROQ_API_KEY or not audio_bytes:
@@ -527,7 +529,6 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
     return text
 
 async def _gemini_history_contents(history: list[dict]) -> list[types.Content]:
-    import bot
     contents: list[types.Content] = []
     for item in history:
         entry = _clean_history_entry(item) if isinstance(item, dict) else None
@@ -537,7 +538,7 @@ async def _gemini_history_contents(history: list[dict]) -> list[types.Content]:
         cont = entry.get("content") or ""
         # Old records may have stored a provider structure instead of a string: parse
         # it.
-        txt = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))
+        txt = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(_or_extract_text(cont))
         if txt:
              contents.append(types.Content(role=r, parts=[types.Part.from_text(text=txt)]))
     return contents
@@ -692,6 +693,7 @@ async def ask_gemini(
     history_text: str | None = None, history_meta: dict[str, Any] | None = None,
     effort: str | None = None,
 ) -> str:
+    from lumen import chat_state as lumen_chat_state
     import bot
     state = lumen_chat_state.get_state(chat_id)
     chain = list(model_chain) if model_chain else list(GEMINI_DEFAULT_CHAIN)
@@ -705,7 +707,7 @@ async def ask_gemini(
              if _is_gemini_supported_mime(mime):
                  extra_parts.append(types.Part.from_bytes(data=b, mime_type=mime))
              else:
-                 raise bot.UserFacingInputError(bot._t(
+                 raise bot.UserFacingInputError(lumen_chat_state._t(
                      chat_id, "err_unsupported_attachment", mime=_user_mime_label(mime)))
     if youtube_url:
           # YouTube is a file_uri with no download. Set mime_type explicitly to video/*:
@@ -732,7 +734,7 @@ async def ask_gemini(
             raise RuntimeError("Exceeded the allowed number of Gemini API attempts.")
         if time.monotonic() > deadline:
             log.warning('[gemini] Route time budget exhausted. Tried: %s', ", ".join(sorted(tried_models)) or "none")
-            raise bot.RouteBudgetExceededError(sorted(tried_models))
+            raise RouteBudgetExceededError(sorted(tried_models))
         tried_models.add(curr_model_id)
         lumen_quotas._record_stats_event("model_attempts")
         call_contents, gconfig = bot._build_gemini_call_config(
@@ -841,6 +843,8 @@ async def _build_gemini_turn_contents(
     *, history_meta: dict[str, Any] | None = None,
 ) -> list[types.Content]:
     """Contents for one turn: memory with authors, past photos, and the current question."""
+    from lumen import media_flow as lumen_media_flow
+    from lumen import chat_state as lumen_chat_state
     import bot
     state = lumen_chat_state.get_state(chat_id)
     contents = await bot._gemini_history_contents(state.get("history") or [])
@@ -865,7 +869,7 @@ async def _build_gemini_turn_contents(
                 if not _is_gemini_supported_mime(ref["mime"]):
                     continue
                 try:
-                    fetched = await bot._fetch_media(ref["file_id"], ref["mime"])
+                    fetched = await lumen_media_flow._fetch_media(ref["file_id"], ref["mime"])
                 except Exception:
                     fetched = None
                 if not fetched:
@@ -888,6 +892,8 @@ async def _build_openai_turn_messages(
     """Messages for OpenAI-compatible chat/completions: memory, authors, and past photos.
 
 Past photos are attached as a separate user message rather than to the current question, so the model does not confuse them with the newly sent attachment."""
+    from lumen import chat_state as lumen_chat_state
+    from lumen import media_flow as lumen_media_flow
     import bot
     state = lumen_chat_state.get_state(chat_id)
     meta = history_meta if isinstance(history_meta, dict) else {}
@@ -910,7 +916,7 @@ Past photos are attached as a separate user message rather than to the current q
             for entry, ref in past:
                 parts.append({"type": "text", "text": f"Photo — {lumen_memory.format_entry(entry)}:"})
                 try:
-                    fetched = await bot._fetch_media(ref["file_id"], ref["mime"])
+                    fetched = await lumen_media_flow._fetch_media(ref["file_id"], ref["mime"])
                 except Exception:
                     fetched = None
                 if not fetched:
@@ -927,7 +933,7 @@ Past photos are attached as a separate user message rather than to the current q
             continue
         cont = entry.get("content")
         # Old records could store a provider structure: parse it like the Gemini branch.
-        text = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))
+        text = lumen_memory.format_entry(entry) if isinstance(cont, str) else lumen_memory.escape_prompt_brackets(_or_extract_text(cont))
         if not text:
             continue
         role = "assistant" if entry.get("role") == "assistant" else "user"
@@ -946,9 +952,9 @@ def _route_error_reply_text(exc: Exception, head_model: str, *, youtube_url_to_a
         return bot._lang_t(lang, "err_youtube_fail")
     if isinstance(exc, bot.GeminiAllModelsExhaustedError):
         return bot._gemini_error_msg(exc, head_model, lang)
-    if isinstance(exc, bot.RouteBudgetExceededError):
+    if isinstance(exc, RouteBudgetExceededError):
         return bot._lang_t(lang, "err_budget")
-    if isinstance(exc, bot.MunitoAPIError):
+    if isinstance(exc, MunitoAPIError):
         return bot._or_error_msg(exc, lang)
     return bot._gemini_error_msg(exc, head_model, lang)
 

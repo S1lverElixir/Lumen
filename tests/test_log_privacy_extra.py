@@ -157,7 +157,7 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
     async def failing_munito_request(path, method="GET", *, json_body=None, deadline=None):
         raise lumen_routes.MunitoAPIError("MUNITO-BODY-99", status_code=502)
 
-    monkeypatch.setattr(bot, "_munito_request", failing_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", failing_munito_request)
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
     monkeypatch.setattr(bot, "HISTORY_SUMMARY_BUDGET_SEC", 5.0)
     try:

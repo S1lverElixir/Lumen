@@ -310,7 +310,7 @@ def test_handle_tiktok_guest_gets_dm_hint_not_placeholder():
         assert len(answered) == 1
         assert "распознана" not in answered[0]
         # The default chat language is English: compare it with the key verbatim.
-        assert answered[0] == bot._t(999503, "tiktok_guest_dm_hint")
+        assert answered[0] == lumen_chat_state._t(999503, "tiktok_guest_dm_hint")
     finally:
         bot._answer_guest_text = original
         lumen_chat_state.chat_state.pop(999503, None)
@@ -981,7 +981,7 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
         asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/456"))
         # A9-1: the name promises a user-facing error — check that the text really
         # is shown to the user, rather than merely "not crashing".
-        expected = bot._t(999421, "tiktok_no_media")
+        expected = lumen_chat_state._t(999421, "tiktok_no_media")
         shown = [text for msg in incoming.sent for text, _ in msg.edits]
         assert shown and expected[:50] in shown[0]
         # Exactly one request to TikWM on the first mirror: extra calls are now visible (review 17.11.2026).
@@ -1589,7 +1589,7 @@ def test_slideshow_status_uses_localized_key():
     from lumen.lang import t as lang_t
     chat_id = 999451
     try:
-        text = bot._t(chat_id, "tiktok_dl_slideshow", shown=35, total=40)
+        text = lumen_chat_state._t(chat_id, "tiktok_dl_slideshow", shown=35, total=40)
         assert "35/40" in text
         assert text == lang_t(lumen_chat_state._chat_lang(chat_id), "tiktok_dl_slideshow", shown=35, total=40)
         for code in ("ru", "en", "be", "kk"):
@@ -1701,7 +1701,7 @@ def test_send_tiktok_music_normalizes_malformed_nested_objects(field, value):
     sent = _run_music_capturing_audio(media_data)
     assert sent.get("audio") is not None
     if field == "music_info":
-        assert sent["title"] == bot._t(999454, "tiktok_music")
+        assert sent["title"] == lumen_chat_state._t(999454, "tiktok_music")
         assert sent["performer"] == "Nick"
     else:
         assert sent["title"] == "Night Drive"
@@ -1723,7 +1723,7 @@ def test_send_tiktok_music_ignores_non_string_metadata(title, music_author, auth
         "author": {"nickname": ["Poster"], "unique_id": 42, "avatar": {"url": "bad"}},
     }, author=author)
     assert sent.get("audio") is not None
-    assert sent["title"] == bot._t(999454, "tiktok_music")
+    assert sent["title"] == lumen_chat_state._t(999454, "tiktok_music")
     assert sent["performer"] == (author if isinstance(author, str) else "")
     assert sent["thumbnail"] is None
 
@@ -2851,7 +2851,7 @@ def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
         assert result is True
         assert len(telegram_bot.groups) == 1 and len(telegram_bot.groups[0]) == 2
         # The exact counter, not just any digit 2 in the text (review 17.11.2026).
-        assert replies and replies[0] == bot._t(
+        assert replies and replies[0] == lumen_chat_state._t(
             999988, "tiktok_dl_slideshow", shown=2, total=3)
     finally:
         lumen_chat_state.chat_state.pop(999988, None)

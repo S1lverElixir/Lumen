@@ -746,7 +746,7 @@ def test_run_route_budget_exhausted_before_first_attempt_raises_budget_error(mon
 
     monkeypatch.setattr(bot, "ask_munito_text", fake_ask)
     incoming = _FakeIncomingMessage(998381)
-    with pytest.raises(bot.RouteBudgetExceededError):
+    with pytest.raises(lumen_routes.RouteBudgetExceededError):
         asyncio.run(bot._run_route(
             998381, "hi", [("munito", "probe/budget")], incoming,
             deadline=_time.monotonic() - 1.0,
@@ -1149,7 +1149,7 @@ def test_lang_callback_is_rate_limited(monkeypatch):
         answer=AsyncMock(side_effect=lambda text=None, **kw: answers.append(text)),
     )
     asyncio.run(lumen_commands.handle_lang_callback(query))
-    assert answers and answers[0] == bot._t(1, "rate_limited")
+    assert answers and answers[0] == lumen_chat_state._t(1, "rate_limited")
     assert writes == [], "язык не должен меняться при отказе по окну"
 
 

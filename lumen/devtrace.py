@@ -1,4 +1,4 @@
-"""lumen_devtrace.py — a line-by-line JSONL trace of requests and responses for debugging."""
+"""py — a line-by-line JSONL trace of requests and responses for debugging."""
 from __future__ import annotations
 
 import json
