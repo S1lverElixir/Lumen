@@ -7,6 +7,7 @@ import time as _time
 from lumen import read_page as lumen_read_page
 from lumen import log_context as lumen_log_context
 from lumen import transport_calls as lumen_transport
+from lumen import state_storage as lumen_state_storage
 
 
 def test_extract_text_drops_scripts_and_keeps_content():
@@ -452,14 +453,13 @@ def test_read_page_refunds_personal_reservation_on_cancellation(monkeypatch):
 
 
 def test_read_page_old_day_refund_cannot_touch_new_day(monkeypatch):
-    import bot
 
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     token = lumen_log_context._LOG_USER.set("user=rollover")
     try:
         reservation = lumen_read_page._take_read_page_slot()
         assert reservation is not None
-        monkeypatch.setattr(bot, "_current_quota_day", lambda: "2030-01-02")
+        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2030-01-02")
         lumen_read_page._finish_read_page_slot(reservation, success=True)
         assert lumen_read_page.read_page_calls_today() == 0
         assert lumen_read_page._user_reads_left() is True

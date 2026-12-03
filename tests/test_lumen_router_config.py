@@ -30,6 +30,7 @@ from datetime import date
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
 from lumen import quotas as lumen_quotas
+from lumen import state_storage as lumen_state_storage
 
 
 
@@ -752,11 +753,11 @@ def test_quarantine_never_empties_route_and_success_resets(caplog):
 def test_quarantine_resets_on_quota_day_change(monkeypatch):
     # Quarantine lasts only until the end of the quota day: a new day means a clean counter.
     import bot
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2099-01-01")
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2099-01-01")
     for _ in range(3):
         lumen_router_config._record_model_outcome("munito", "day-model", bad=True)
     assert bot._is_quarantined("munito", "day-model") is True
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2099-01-02")
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2099-01-02")
     assert bot._is_quarantined("munito", "day-model") is False
     assert bot._quarantine_status() == []
 
@@ -1039,7 +1040,7 @@ def test_munito_route_yields_to_gemini_when_daily_ceiling_is_reached(monkeypatch
     monkeypatch.setattr(lumen_router_config, "_MUNITO_DISABLED", False)
     saved = dict(lumen_quotas.GLOBAL_QUOTA.get("munito") or {})
     try:
-        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lumen_quotas.GLOBAL_QUOTA["munito"] = {
             model: {"used": int(bot.MUNITO_DAILY_LIMIT)} for model in lumen_router_config._MUNITO_ORDER
         }

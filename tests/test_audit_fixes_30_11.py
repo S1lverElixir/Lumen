@@ -29,6 +29,7 @@ from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import routes as lumen_routes
 from lumen import media_flow as lumen_media_flow
+from lumen import state_storage as lumen_state_storage
 
 
 def _values_order(exc: BaseException) -> list[str]:
@@ -544,7 +545,7 @@ def _tts_script(monkeypatch, results, nchunks, reply_mode="record"):
 def _daily_case(monkeypatch, uid, chat_id, message_id):
     from tests.bot_test_helpers import _FakeIncomingMessage
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop(str(uid), None)
     monkeypatch.setattr(
         bot, "_tg_proxy_breaker",
@@ -851,7 +852,7 @@ def test_user_daily_record_after_rollover_charges_the_new_day():
     uid = 777510
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop(str(uid), None)
     saved_day = lq.GLOBAL_QUOTA.get("quota_day")
-    lq.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lq.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     reservation = lq._UserDailyReservation(uid, "2020-01-01", 1, 0, 0)
     token = lq._user_daily_reservation.set(reservation)
     try:
@@ -875,7 +876,7 @@ def test_quota_day_change_breaks_the_check_throttle(monkeypatch):
     saved_ts = lq._last_quota_check_monotonic
     saved_due = lq._quota_rollover_due_mono
     saved_bucket = dict(lq.GLOBAL_QUOTA.get("user_daily", {}))
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2026-11-30")
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-11-30")
     monkeypatch.setattr(bot, "_quota_day_reset_in_sec", lambda: 43200.0)
     lq.GLOBAL_QUOTA["quota_day"] = "2026-11-29"
     lq.GLOBAL_QUOTA.setdefault("user_daily", {})[str(uid)] = {
@@ -1106,7 +1107,7 @@ def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch
     uid = 777520
     saved = copy.deepcopy(_r6b_quota_state(lq))
     monkeypatch.setattr(lq, "_user_daily_peek", lambda user_id: None)
-    reservation = lq._UserDailyReservation(uid, bot._current_quota_day(), 1, 1, 0)
+    reservation = lq._UserDailyReservation(uid, lumen_state_storage._current_quota_day(), 1, 1, 0)
     try:
         lq._refund_user_daily(uid, reservation=reservation, total=1, tts=1)
         assert reservation.total == 1
@@ -1232,7 +1233,7 @@ def test_stats_event_survives_between_two_lazy_day_checks(monkeypatch):
     throttle = (lumen_quotas._last_quota_check_monotonic, lumen_quotas._quota_rollover_due_mono)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     try:
-        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lumen_quotas.GLOBAL_QUOTA["stats"] = {field: 0 for field in lumen_quotas._STATS_FIELDS}
         now = __import__("time").monotonic()
         lumen_quotas._last_quota_check_monotonic = now
@@ -1760,7 +1761,7 @@ def test_negative_reservation_cannot_grant_daily_quota(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda u: False)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     try:
-        lq.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lq.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lq.GLOBAL_QUOTA["user_daily"] = {
             str(uid): {"total": 2, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}}
         token = lq._reserve_user_daily(uid, total=-2)
@@ -1783,7 +1784,7 @@ def test_refused_reservation_does_not_create_a_daily_entry(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
     try:
-        lq.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lq.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lq.GLOBAL_QUOTA["user_daily"] = {}
         assert lq._reserve_user_daily(uid, total=2) is None
         # Отказ не создаёт запись и не надувает day_users (инвариант _user_daily_peek).
@@ -1802,7 +1803,7 @@ def test_reserved_tts_unit_is_charged_once(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda u: False)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     try:
-        lq.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lq.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lq.GLOBAL_QUOTA["user_daily"] = {}
         token = lq._reserve_user_daily(uid, total=1, tts=1)
         assert token is not None
@@ -1829,7 +1830,7 @@ def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatc
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     # Круг 10, критик F6: сравнение двух живых вызовов — самопроверка, которая дрогает ровно
     # в полночь. День фиксируем, ожидаемое значение — литерал.
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2026-11-30")
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-11-30")
     try:
         lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
         lumen_quotas.GLOBAL_QUOTA["stats"] = {field: 7 for field in lumen_quotas._STATS_FIELDS}
@@ -1868,7 +1869,7 @@ def test_unsettled_day_still_charges_stats_and_daily_counters(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda u: False)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda *a, **k: None)
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2026-11-30")
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-11-30")
     try:
         now = time.monotonic()
         lq._last_quota_check_monotonic = now
@@ -2147,7 +2148,7 @@ def test_release_without_a_reservation_does_not_raise_and_refunds_nothing(monkey
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda u: False)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
     try:
-        lq.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lq.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lq.GLOBAL_QUOTA["user_daily"] = {
             str(uid): {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}}
         lq._user_daily_reservation.set(None)
@@ -2683,9 +2684,9 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
     monkeypatch.setattr(bot, "_flush_state_now", lambda: flushed_now.append("chats"))
     monkeypatch.setattr(bot, "save_global_quota", lambda: flushed_now.append("quota"))
     # Финальный сброс вызывается только при наличии грязных чатов (висячая бронь состояния).
-    orig_dirty = set(bot._dirty_chat_ids)
-    bot._dirty_chat_ids.clear()
-    bot._dirty_chat_ids.add(999001)
+    orig_dirty = set(lumen_chat_state._dirty_chat_ids)
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._dirty_chat_ids.add(999001)
 
     class _StoppedServer:
         should_exit = True
@@ -2714,8 +2715,8 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
         assert closed.await_count == 1, "сессии не закрыты: соединение и состояние остались висеть"
         assert flushed_now == ["chats", "quota"], "финальный сброс состояния пропущен"
     finally:
-        bot._dirty_chat_ids.clear()
-        bot._dirty_chat_ids.update(orig_dirty)
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._dirty_chat_ids.update(orig_dirty)
 
 
 def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, monkeypatch):
@@ -3731,7 +3732,7 @@ def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
 
     uid = 999888601
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
         str(uid): {"total": "три", "gemini": None, "tts": [1], "draw": {"a": 1}, "bonus": "x"},
     })
@@ -3750,7 +3751,7 @@ def test_refund_user_daily_survives_garbage_counters(monkeypatch):
 
     uid = 999888602
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {str(uid): {"total": 0}})
     reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
     assert reservation is not None
@@ -3774,7 +3775,7 @@ def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", _time.monotonic() - 1e6)
     monkeypatch.setattr(lq, "_quota_rollover_due_mono", _time.monotonic() - 1e6)
     monkeypatch.setattr(bot, "_quota_day_reset_in_sec", lambda: (_ for _ in ()).throw(RuntimeError("bad zone")))
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     before = _time.monotonic()
     lq._reset_quota_if_new_day()
     due = lq._quota_rollover_due_mono
@@ -3788,7 +3789,7 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
 
     uid = 999888603
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
     reservation = bot._reserve_user_daily(uid, total=1, tts=1, draw=1)
     assert reservation is not None
@@ -3900,7 +3901,7 @@ def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
 
     uid = 999888701
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
     bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": float("-inf"), "draw": -9999, "bonus": 0}
 
@@ -3924,7 +3925,7 @@ class _AdminReq:
 def test_chat_snapshot_writers_reject_non_finite(monkeypatch):
     captured = []
     monkeypatch.setattr(lcs, "_state_load_failed", False)
-    monkeypatch.setattr(bot, "_storage_write_text",
+    monkeypatch.setattr(lumen_chat_state, "_storage_write_text",
                         lambda key, path, payload: captured.append(payload) or True)
     assert lcs._save_chat_to_storage(777002, {"history": [], "last_drawn_at": float("nan"),
                                               "last_activity": 0.0}) is False
@@ -3978,7 +3979,7 @@ def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
     # /export_state просит ретрай, чтобы cron не закоммитил пустой снимок.
     raw = json.dumps({"gemini": {}, "user_daily": {"1": {"total": 1}}, "stats": {}})
     raw = raw.replace('"total": 1', '"total": Infinity')
-    monkeypatch.setattr(bot, "_storage_read_text", lambda key, path: raw)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: raw)
     assert lq.load_global_quota() is False
     assert lcs._quota_load_failed is True
     assert lq._reserve_user_daily(123456, total=1) is None
@@ -4096,7 +4097,7 @@ def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
     uid = 999888703
     monkeypatch.setattr(lq, "_last_quota_check_monotonic", -1e9)
     monkeypatch.setattr(lcs, "_quota_load_failed", False, raising=False)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 1)
     monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 1)

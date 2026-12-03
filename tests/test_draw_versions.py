@@ -20,6 +20,7 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import media_flow as lumen_media_flow
+from lumen import state_storage as lumen_state_storage
 
 
 def _photo_message(mid=10):
@@ -221,7 +222,7 @@ def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure)
             cooldown_sec=20.0, trip_threshold=5,
         ))
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {})[str(uid)] = {
         "total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0,
     }

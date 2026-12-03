@@ -98,9 +98,9 @@ def read_page_timeout_sec() -> float:
 
 
 def _roll_day() -> None:
-    import bot
+    from lumen import state_storage as lumen_state_storage
     global _READ_DAY, _READ_CALLS
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     if today != _READ_DAY:
         _READ_DAY, _READ_CALLS = today, 0
         _USER_READS.clear()

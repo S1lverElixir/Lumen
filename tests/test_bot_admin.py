@@ -1124,10 +1124,10 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _DeadServer())
     orig_bot, orig_client = bot.bot, bot.client
-    orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
+    orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
-    bot._dirty_chat_ids.clear()
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
     lumen_chat_state._index_dirty = False
     lumen_chat_state._quota_dirty = False
     try:
@@ -1137,10 +1137,10 @@ def test_main_exits_nonzero_when_server_dies_first(monkeypatch, caplog):
         assert "[serve] HTTP server failed" in caplog.text
     finally:
         bot.bot, bot.client = orig_bot, orig_client
-        bot._dirty_chat_ids.clear()
-        bot._dirty_chat_ids.update(orig_dirty)
-        bot._pending_chat_deletions.clear()
-        bot._pending_chat_deletions.update(orig_deletions)
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._dirty_chat_ids.update(orig_dirty)
+        lumen_chat_state._pending_chat_deletions.clear()
+        lumen_chat_state._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
 
@@ -1181,10 +1181,10 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _Server())
     orig_media = bot._media_base_url
     orig_bot, orig_client = bot.bot, bot.client
-    orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
+    orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
-    bot._dirty_chat_ids.clear()
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
     lumen_chat_state._index_dirty = False
     lumen_chat_state._quota_dirty = False
     try:
@@ -1216,10 +1216,10 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
         assert "CANARY" not in caplog.text
     finally:
         bot.bot, bot.client = orig_bot, orig_client
-        bot._dirty_chat_ids.clear()
-        bot._dirty_chat_ids.update(orig_dirty)
-        bot._pending_chat_deletions.clear()
-        bot._pending_chat_deletions.update(orig_deletions)
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._dirty_chat_ids.update(orig_dirty)
+        lumen_chat_state._pending_chat_deletions.clear()
+        lumen_chat_state._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
         bot._media_base_url = orig_media
@@ -1267,10 +1267,10 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _StoppedServer())
     orig_media = bot._media_base_url
     orig_bot, orig_client = bot.bot, bot.client
-    orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
+    orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
-    bot._dirty_chat_ids.clear()
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._pending_chat_deletions.clear()
     lumen_chat_state._index_dirty = False
     lumen_chat_state._quota_dirty = False
     try:
@@ -1294,10 +1294,10 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
         assert "late startup boom" not in caplog.text
     finally:
         bot.bot, bot.client = orig_bot, orig_client
-        bot._dirty_chat_ids.clear()
-        bot._dirty_chat_ids.update(orig_dirty)
-        bot._pending_chat_deletions.clear()
-        bot._pending_chat_deletions.update(orig_deletions)
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._dirty_chat_ids.update(orig_dirty)
+        lumen_chat_state._pending_chat_deletions.clear()
+        lumen_chat_state._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
         bot._media_base_url = orig_media
@@ -1335,12 +1335,12 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     monkeypatch.setattr(bot, "save_global_quota", lambda: emitted.append("quota"))
     orig_bot, orig_client = bot.bot, bot.client
     orig_ready = bot._state_ready
-    orig_dirty, orig_deletions = set(bot._dirty_chat_ids), set(bot._pending_chat_deletions)
+    orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
     orig_load_failed = lumen_chat_state._state_load_failed
-    bot._dirty_chat_ids.clear()
-    bot._dirty_chat_ids.add(999001)
-    bot._pending_chat_deletions.clear()
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._dirty_chat_ids.add(999001)
+    lumen_chat_state._pending_chat_deletions.clear()
     lumen_chat_state._index_dirty = False
     lumen_chat_state._quota_dirty = True
     lumen_chat_state._state_load_failed = False
@@ -1352,7 +1352,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
         # A partial startup-load failure does not prevent saving chats:
         # otherwise recent messages were lost during redeployment (review 28.10.2026).
         emitted.clear()
-        bot._dirty_chat_ids.add(999001)
+        lumen_chat_state._dirty_chat_ids.add(999001)
         lumen_chat_state._quota_dirty = True
         lumen_chat_state._state_load_failed = True
         asyncio.run(bot.main())
@@ -1360,10 +1360,10 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     finally:
         bot.bot, bot.client = orig_bot, orig_client
         bot._state_ready = orig_ready
-        bot._dirty_chat_ids.clear()
-        bot._dirty_chat_ids.update(orig_dirty)
-        bot._pending_chat_deletions.clear()
-        bot._pending_chat_deletions.update(orig_deletions)
+        lumen_chat_state._dirty_chat_ids.clear()
+        lumen_chat_state._dirty_chat_ids.update(orig_dirty)
+        lumen_chat_state._pending_chat_deletions.clear()
+        lumen_chat_state._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
         lumen_chat_state._state_load_failed = orig_load_failed

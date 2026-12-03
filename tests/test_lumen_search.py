@@ -20,6 +20,7 @@ import aiohttp
 import pytest
 from lumen import search as lumen_search
 from lumen import config as lumen_config
+from lumen import state_storage as lumen_state_storage
 
 
 _DDG_FIXTURE = """
@@ -1036,12 +1037,11 @@ def test_keyed_provider_requests_never_follow_redirects(monkeypatch, provider, k
 def test_keyed_provider_counter_rolls_with_the_quota_day(monkeypatch):
     # The same quota-day as for models and quarantine: otherwise a request after midnight
     # would be added to yesterday's counter and the cap would trigger earlier.
-    import bot
 
     lumen_search.reset_search_counters_for_tests()
     monkeypatch.setenv("SEARCH_API_DAILY_LIMIT", "1")
     today = {"d": "2099-01-01"}
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: today["d"])
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: today["d"])
     try:
         lumen_search.note_search_api_call()
         assert not lumen_search.search_api_budget_left()
@@ -1108,15 +1108,14 @@ def test_take_search_api_credit_is_atomic_and_release_refunds():
     # synchronous step; otherwise two concurrent searches took the last credit
     # together. The acquired credit is returned if the request fails (a failed request does not consume it).
     import os
-    import bot
     real_calls = lumen_search._search_api_calls
     real_day = lumen_search._search_api_day
     real_user = dict(lumen_search._search_api_user_calls)
     real_user_day = lumen_search._search_api_user_day
     with mock.patch.dict(os.environ, {"SEARCH_API_DAILY_LIMIT": "1"}):
-        lumen_search._search_api_day = bot._current_quota_day()
+        lumen_search._search_api_day = lumen_state_storage._current_quota_day()
         lumen_search._search_api_calls = 0
-        lumen_search._search_api_user_day = bot._current_quota_day()
+        lumen_search._search_api_user_day = lumen_state_storage._current_quota_day()
         lumen_search._search_api_user_calls.clear()
         tok = lumen_search.set_search_actor(777)
         try:
@@ -1141,12 +1140,11 @@ def test_take_search_api_credit_is_atomic_and_release_refunds():
 def test_search_credit_refund_cannot_consume_next_day_budget():
     from unittest import mock
     import os
-    import bot
     real_state = (
         lumen_search._search_api_calls, lumen_search._search_api_day,
         dict(lumen_search._search_api_user_calls), lumen_search._search_api_user_day,
     )
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     with mock.patch.object(lumen_config, "OWNER_ID", None), mock.patch.dict(
         os.environ, {"SEARCH_API_DAILY_LIMIT": "1", "SEARCH_API_USER_DAILY_LIMIT": "1"}
     ):
@@ -1162,7 +1160,7 @@ def test_search_credit_refund_cannot_consume_next_day_budget():
             lumen_search._search_api_calls = 1
             lumen_search._search_api_user_day = "next-day"
             lumen_search._search_api_user_calls[777] = 1
-            with mock.patch.object(bot, "_current_quota_day", return_value="next-day"):
+            with mock.patch.object(lumen_state_storage, "_current_quota_day", return_value="next-day"):
                 lumen_search._release_search_api_credit(credit)
                 assert lumen_search._search_api_calls == 1
                 assert lumen_search._search_api_user_calls[777] == 1
@@ -1180,12 +1178,11 @@ def test_search_credit_refund_cannot_consume_next_day_budget():
 
 def test_search_credit_refund_at_rollover_boundary_preserves_next_day_credit():
     from unittest import mock
-    import bot
     real_state = (
         lumen_search._search_api_calls, lumen_search._search_api_day,
         dict(lumen_search._search_api_user_calls), lumen_search._search_api_user_day,
     )
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     with mock.patch.object(lumen_config, "OWNER_ID", None):
         lumen_search._search_api_day = today
         lumen_search._search_api_calls = 0

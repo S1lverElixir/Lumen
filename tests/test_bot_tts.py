@@ -19,6 +19,7 @@ from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
+from lumen import state_storage as lumen_state_storage
 
 
 def test_inline_tts_records_quota_usage_on_success():
@@ -507,7 +508,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
     incoming.message_id = 12354
     incoming.from_user = SimpleNamespace(id=777099)
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     try:
         asyncio.run(bot.inline_tts(incoming, "Привет, мир"))
         assert voice_bot.calls == 1
@@ -527,7 +528,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
     incoming.message_id = 12352
     incoming.from_user = SimpleNamespace(id=777013)
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 1)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bot._record_user_daily(777013, tts=True)
 
     async def fail_generate(*args, **kwargs):
@@ -562,7 +563,7 @@ def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
     incoming.message_id = 12351
     incoming.from_user = SimpleNamespace(id=777012)
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
         str(uid): {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
         for uid in (777010, 777011)
@@ -590,7 +591,7 @@ def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
     incoming.message_id = 12350
     incoming.from_user = SimpleNamespace(id=777011)
     monkeypatch.setattr(bot, "DAILY_USER_DRAW_LIMIT", 5)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "user_daily", {
         "777011": {"total": 0, "gemini": 0, "tts": 0, "draw": 6, "bonus": 0},
     })
@@ -672,7 +673,7 @@ def test_inline_tts_refuses_when_chunks_would_exceed_limit(monkeypatch):
     incoming.message_id = 12361
     incoming.from_user = SimpleNamespace(id=777016)
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 5)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     for _ in range(4):
         bot._record_user_daily(777016, tts=True)
 

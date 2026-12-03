@@ -1195,6 +1195,7 @@ TIKTOK_SLIDESHOW_MAX_BYTES = lumen_limits._env_number("TIKTOK_SLIDESHOW_MAX_BYTE
 # State/quotas/locks live in lumen_chat_state.py (P2): here only the re-export
 # of names (the same objects — tests mutate bot.chat_state/bot.GLOBAL_QUOTA as before).
 from lumen import chat_state as lumen_chat_state
+from lumen import state_storage as lumen_state_storage
 from lumen.chat_state import (
     chat_state,
     MAX_TOTAL_MEMORY_MESSAGES,
@@ -1586,6 +1587,8 @@ __all__ = [
     "_save_chat_index",
     "_save_chat_index_payload",
     "_save_quota_payload",
+    "_dirty_chat_ids",
+    "_pending_chat_deletions",
     "_save_chat_to_storage_limited",
     "_delete_chat_storage_limited",
     "_mark_new_chat_id",
@@ -2434,7 +2437,7 @@ async def _webhook_startup() -> None:
     # only after a restart.
     # The day matches the quota day (America/Los_Angeles), not the container's UTC
     # (review 17.11.2026).
-    _last_daily_check_date = _current_quota_day()
+    _last_daily_check_date = lumen_state_storage._current_quota_day()
     while True:
         await asyncio.sleep(3600)
         try:
@@ -2446,7 +2449,7 @@ async def _webhook_startup() -> None:
             # Quota counters — on every hourly tick, not just once a day: without
             # messages, the lazy check in _quota_entry does not fire and /stats lies.
             lumen_quotas._reset_quota_if_new_day()
-            today = _current_quota_day()
+            today = lumen_state_storage._current_quota_day()
             if today != _last_daily_check_date:
                 _last_daily_check_date = today
                 _check_unconfirmed_model_quotas()
@@ -2626,7 +2629,7 @@ async def main() -> None:
         # Startup loading may have partially failed: we preserve the chats (this
         # sole copy of new messages), while the index and quota internally
         # are skipped so deleted data is not overwritten (audit A5-2).
-        if _dirty_chat_ids or lumen_chat_state._index_dirty or _pending_chat_deletions:
+        if lumen_chat_state._dirty_chat_ids or lumen_chat_state._index_dirty or lumen_chat_state._pending_chat_deletions:
             try:
                 await asyncio.wait_for(asyncio.to_thread(_flush_state_now), timeout=15.0)
             except asyncio.TimeoutError:

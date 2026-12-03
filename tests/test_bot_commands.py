@@ -31,6 +31,7 @@ from lumen import media_flow as lumen_media_flow
 from lumen import routes as lumen_routes
 from lumen import message_core as lumen_message_core
 from lumen import lang as lumen_lang
+from lumen import state_storage as lumen_state_storage
 
 
 @pytest.fixture(autouse=True)
@@ -142,7 +143,7 @@ def test_cmd_stats_counts_only_recently_active_chats():
     lumen_config.OWNER_ID = 777002
     lumen_transport._tg_call = fake_tg_call
     lumen_quotas.GLOBAL_QUOTA.clear()
-    lumen_quotas.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
+    lumen_quotas.GLOBAL_QUOTA.update({"quota_day": lumen_state_storage._current_quota_day()})
     lumen_chat_state.chat_state.clear()
     lumen_chat_state.chat_state.update({
         111: {"history": [], "last_activity": now - 3600},
@@ -197,7 +198,7 @@ def test_cmd_stats_hides_idle_models_and_shows_totals(monkeypatch, munito_limit)
             "deepseek-ai/deepseek-v4.1-flash-1017": {"used": 5, "exhausted_at": None},
             "zai-org/glm-5.3-flash": {"used": 0, "exhausted_at": None},
         },
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
     })
     try:
         asyncio.run(bot.cmd_stats(incoming))
@@ -242,7 +243,7 @@ def test_cmd_stats_hides_munito_section_without_key(monkeypatch):
     lumen_quotas.GLOBAL_QUOTA.update({
         "gemini": {"gemini-3.6-flash": {"used": 3, "exhausted_at": None}},
         "munito": {},
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
     })
     try:
         asyncio.run(bot.cmd_stats(incoming))
@@ -280,7 +281,7 @@ def test_cmd_stats_shows_day_counters_webhook_memory_storage_and_fits_limit(monk
     real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
     lumen_quotas.GLOBAL_QUOTA.clear()
     lumen_quotas.GLOBAL_QUOTA.update({
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
         "user_daily": {"1": {"total": 2, "gemini": 1, "tts": 0, "bonus": 0}},
         "stats": {"messages_received": 7, "answers_sent": 5, "all_failed": 1, "fallbacks": 2, "daily_limit_denials": 3},
     })
@@ -324,7 +325,7 @@ def test_cmd_stats_webhook_error_and_failure_paths(monkeypatch):
         monkeypatch.setattr(bot, "bot", fake_bot)
         real_quota = dict(lumen_quotas.GLOBAL_QUOTA)
         lumen_quotas.GLOBAL_QUOTA.clear()
-        lumen_quotas.GLOBAL_QUOTA.update({"quota_day": bot._current_quota_day()})
+        lumen_quotas.GLOBAL_QUOTA.update({"quota_day": lumen_state_storage._current_quota_day()})
         try:
             asyncio.run(bot.cmd_stats(incoming))
             return sent["text"]
@@ -374,7 +375,7 @@ def test_cmd_stats_truncation_keeps_html_valid(monkeypatch):
     many = {f"model-{i:04d}-with-long-name": {"used": 1, "exhausted_at": None} for i in range(400)}
     lumen_quotas.GLOBAL_QUOTA.clear()
     lumen_quotas.GLOBAL_QUOTA.update({
-        "quota_day": bot._current_quota_day(),
+        "quota_day": lumen_state_storage._current_quota_day(),
         "gemini": dict(many),
         "munito": dict(many),
     })
@@ -1359,7 +1360,7 @@ def test_inline_draw_refuses_when_user_total_limit_exhausted(monkeypatch):
     incoming.from_user = SimpleNamespace(id=777021)
     monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 2)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bot._record_user_daily(777021)
     bot._record_user_daily(777021)
 
@@ -2074,7 +2075,7 @@ def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypa
     uid = 777040
     monkeypatch.setattr(lumen_config, "OWNER_ID", 1)
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
-    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", bot._current_quota_day())
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lq.USER_DAILY_KEY, {
         str(i): {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
         for i in (777038, 777039)
@@ -4670,7 +4671,7 @@ def test_banned_list_survives_quota_reload(monkeypatch):
     monkeypatch.setattr(lumen_config, "OWNER_ID", 105001)
     bot._ban_user(606001)
     snapshot = json.dumps(dict(lumen_quotas.GLOBAL_QUOTA), ensure_ascii=False)
-    monkeypatch.setattr(bot, "_storage_read_text", lambda *args, **kwargs: snapshot)
+    monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda *args, **kwargs: snapshot)
     lumen_quotas.GLOBAL_QUOTA.pop(bot.BANNED_KEY, None)
     assert lumen_chat_state._is_banned(606001) is False
     bot.load_global_quota()
@@ -5738,7 +5739,7 @@ def test_draw_description_daily_budget_stops_extra_calls(monkeypatch):
     incoming, captured = _draw_prep_env(
         monkeypatch, chat_id, reply="A ginger cat on a windowsill, soft morning light.",
     )
-    monkeypatch.setattr(lumen_commands, "_desc_day", bot._current_quota_day())
+    monkeypatch.setattr(lumen_commands, "_desc_day", lumen_state_storage._current_quota_day())
     monkeypatch.setattr(lumen_commands, "_desc_calls", lumen_commands.IMAGE_DESC_DAILY_LIMIT)
     try:
         assert asyncio.run(lumen_commands.inline_draw(incoming, "кот в шляпе")) is True
@@ -5773,7 +5774,7 @@ def test_variants_skip_paid_prepare_when_draw_limit_hit(monkeypatch):
     # Quota days must match today's, otherwise reset-if-new-day
     # the seed before peek (the same pattern as in state tests).
     saved_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
-    lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+    lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {})
     saved = bucket.get(str(uid))
     bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 999, "bonus": 0}
@@ -6063,7 +6064,7 @@ def test_image_budget_counts_neurons_not_only_pictures():
     real_quota = _json.loads(_json.dumps(lumen_quotas.GLOBAL_QUOTA))
     real_limit = bot.IMAGE_DAILY_NEURONS
     try:
-        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {}
         bot._note_image_success("cloudflare")
         assert bot._image_usage_total() == 1
@@ -6097,7 +6098,7 @@ def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
     real_limit = bot.IMAGE_DAILY_NEURONS
     real_pending = lq._pending_image_neurons
     try:
-        lumen_quotas.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lumen_quotas.GLOBAL_QUOTA[lq.IMAGE_QUOTA_PROVIDER] = {}
         lq._pending_image_neurons = 0.0
         bot.IMAGE_DAILY_NEURONS = lq.IMAGE_UNIT_NEURONS * 2

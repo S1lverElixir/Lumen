@@ -118,6 +118,7 @@ _last_quota_check_monotonic: float = -1e9
 
 def _reset_quota_if_new_day(*, force: bool = False) -> None:
     """Resets used/exhausted_at for ALL models of ALL providers in _QUOTA_PROVIDERS if a new calendar day has begun since the last reset (America/Los_Angeles). Called both lazily (see _quota_entry — on every quota access) and explicitly once an hour from the background loop in _webhook_startup, so the reset does not depend on whether a new message arrives just after midnight."""
+    from lumen import state_storage as lumen_state_storage
     from lumen import chat_state as lumen_chat_state
     import bot
     global _last_quota_check_monotonic, _quota_rollover_due_mono
@@ -133,7 +134,7 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
     ):
         return
     _last_quota_check_monotonic = now_mono
-    today = bot._current_quota_day()
+    today = lumen_state_storage._current_quota_day()
     try:
         _quota_rollover_due_mono = now_mono + max(1.0, float(bot._quota_day_reset_in_sec()))
     except Exception:
@@ -185,9 +186,9 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
 
 def _read_global_quota() -> dict[str, Any] | None:
     """Read and validate a quota snapshot without touching live state."""
-    import bot
+    from lumen import chat_state as lumen_chat_state
     import lumen.chat_state as lcs
-    raw = bot._storage_read_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE)
+    raw = lumen_chat_state._storage_read_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE)
     if raw is None:
         return None
     if not raw:
@@ -527,7 +528,7 @@ def recover_global_quota() -> Any:
 
 
 def save_global_quota() -> None:
-    import bot
+    from lumen import chat_state as lumen_chat_state
     import lumen.chat_state as lcs
     if lcs._quota_load_failed:
         # A worker cannot safely merge live counters; the event-loop flush owns recovery.
@@ -539,7 +540,7 @@ def save_global_quota() -> None:
             lcs._quota_generation += 1
             started_generation = lcs._quota_generation
             payload = json.dumps(GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
-            bot._storage_write_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE, payload)
+            lumen_chat_state._storage_write_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE, payload)
             lcs._note_storage_write()
             if lcs._quota_generation == started_generation:
                 lcs._quota_dirty = False
