@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
-from lumen import lumen_memory as lumen_memory
+from lumen import memory as lumen_memory
 
 
 def _state(**extra):

@@ -298,7 +298,7 @@ _DRAW_CONTEXT_SYSTEM = (
 def _draw_context_snippet(state: dict, limit: int = 1400) -> str:
     """The latest messages in this chat as one text, only for image approval; they do not
 leave the drawing module."""
-    from lumen import lumen_memory as lumen_memory
+    from lumen import memory as lumen_memory
     from lumen.lumen_message_core import _flatten_untrusted
     history = (state or {}).get("history") or []
     lines = []

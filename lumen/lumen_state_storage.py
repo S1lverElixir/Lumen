@@ -154,7 +154,7 @@ def _serialize_chat_state(
     with this field in storage are silently ignored on read, like the other
     removed fields above."""
     # Lazy import: lumen_chat_state imports this module; a top-level import would create a cycle.
-    from lumen.lumen_memory import MAX_MEMORY_PENDING
+    from lumen.memory import MAX_MEMORY_PENDING
     raw_pending = state.get("memory_pending")
     pending = list(raw_pending) if isinstance(raw_pending, list) else []
     snapshot = {
