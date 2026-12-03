@@ -27,6 +27,7 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import media_flow as lumen_media_flow
 from lumen import streaming as lumen_streaming
+from lumen import message_core as lumen_message_core
 
 
 @pytest.mark.parametrize(("status", "text", "expected"), [
@@ -2037,7 +2038,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
     monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
     before = dict(bot._stats_entry())
     try:
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
         munito_quota = lumen_quotas.GLOBAL_QUOTA.get("munito", {})
         total_used = sum(int(e.get("used") or 0) for e in munito_quota.values() if isinstance(e, dict))
         assert total_used == 1
@@ -2064,7 +2065,7 @@ def test_handled_message_logs_sanitized_terminal_provider_error(rate_guard_setup
     monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: {"history": [], "ctx": []})
     monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(side_effect=lumen_routes.MunitoAPIError(marker, status_code=503)))
     with caplog.at_level(logging.ERROR, logger="bot"):
-        asyncio.run(bot._handle_message_core(message))
+        asyncio.run(lumen_message_core._handle_message_core(message))
     errors = [record for record in caplog.records if "Chat AI processing failed" in record.message]
     assert len(errors) == 1
     assert errors[0].exc_info is not None
@@ -2157,7 +2158,7 @@ def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeyp
     second.chat.id = 124
     first.text = second.text = "привет"
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
     calls = []
 
@@ -2170,8 +2171,8 @@ def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeyp
 
         monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
         await asyncio.gather(
-            bot._handle_message_core(first, skip_rate_limit=True),
-            bot._handle_message_core(second, skip_rate_limit=True),
+            lumen_message_core._handle_message_core(first, skip_rate_limit=True),
+            lumen_message_core._handle_message_core(second, skip_rate_limit=True),
         )
 
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
@@ -2194,7 +2195,7 @@ def test_text_success_consumes_reserved_total_and_gemini_once(rate_guard_setup, 
     message.text = "привет"
     uid = message.from_user.id
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
 
     async def fake_route(chat_id, ai_prompt, route, incoming, **kwargs):
@@ -2205,7 +2206,7 @@ def test_text_success_consumes_reserved_total_and_gemini_once(rate_guard_setup, 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
-        asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
+        asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None
         assert (entry["total"], entry["gemini"]) == (1, 1)
@@ -2219,7 +2220,7 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
     message.text = "привет"
     uid = message.from_user.id
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 2)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
 
     async def fake_route(chat_id, ai_prompt, route, incoming, **kwargs):
@@ -2233,8 +2234,8 @@ def test_sequential_direct_core_calls_consume_one_reservation_each(rate_guard_se
     token = lumen_streaming._ANSWER_COUNTED.set(True)
     try:
         async def scenario():
-            await bot._handle_message_core(message, skip_rate_limit=True)
-            await bot._handle_message_core(message, skip_rate_limit=True)
+            await lumen_message_core._handle_message_core(message, skip_rate_limit=True)
+            await lumen_message_core._handle_message_core(message, skip_rate_limit=True)
 
         asyncio.run(scenario())
         entry = lumen_quotas._user_daily_peek(uid)
@@ -2250,7 +2251,7 @@ def test_text_model_failure_refunds_reservation(rate_guard_setup, monkeypatch):
     message.text = "привет"
     uid = message.from_user.id
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
 
     async def fail_route(*args, **kwargs):
@@ -2259,7 +2260,7 @@ def test_text_model_failure_refunds_reservation(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(lumen_routes, "_run_route", fail_route)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
-        asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
+        asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
         replacement = lumen_quotas._reserve_user_daily(uid, total=1)
@@ -2275,7 +2276,7 @@ def test_text_cancellation_refunds_reservation(rate_guard_setup, monkeypatch):
     message.text = "привет"
     uid = message.from_user.id
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
 
     async def scenario() -> None:
@@ -2286,7 +2287,7 @@ def test_text_cancellation_refunds_reservation(rate_guard_setup, monkeypatch):
             await asyncio.Future()
 
         monkeypatch.setattr(lumen_routes, "_run_route", wait_forever)
-        task = asyncio.create_task(bot._handle_message_core(message, skip_rate_limit=True))
+        task = asyncio.create_task(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         await started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -2309,7 +2310,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
     message = rate_guard_setup()
     message.text = "что нового сегодня"
     uid = message.from_user.id
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: True)
     reserve_calls = []
 
@@ -2325,7 +2326,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", search)
     before = dict(bot._stats_entry())
     try:
-        asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
+        asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         assert reserve_calls == [(uid, 1)]
         model.assert_not_awaited()
         search.assert_not_awaited()
@@ -2341,13 +2342,13 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
 def test_text_capacity_refusal_is_not_reported_as_personal_limit(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "привет"
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *args, **kwargs: None)
     monkeypatch.setattr(bot, "_user_daily_admission_blocked", lambda _uid: True)
     model = AsyncMock()
     monkeypatch.setattr(lumen_routes, "_run_route", model)
     try:
-        asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
+        asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
         lumen_rich._safe_reply.assert_awaited_once()
         assert lumen_rich._safe_reply.await_args.args[1] == lumen_errors._model_error_text(
@@ -2362,14 +2363,14 @@ def test_text_reservation_without_running_task_skips_paid_work(rate_guard_setup,
     message.text = "привет"
     uid = message.from_user.id
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: False)
     monkeypatch.setattr("lumen.quotas._bind_user_daily_reservation", lambda *args: False)
     model = AsyncMock()
     monkeypatch.setattr(lumen_routes, "_run_route", model)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
-        asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
+        asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
@@ -2384,7 +2385,7 @@ def test_text_early_return_after_reservation_refunds(rate_guard_setup, monkeypat
     message.text = "что нового сегодня"
     uid = message.from_user.id
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: True)
     monkeypatch.setattr("lumen.message_core.StatusMessage.start", AsyncMock(return_value=None))
     monkeypatch.setattr(
@@ -2397,7 +2398,7 @@ def test_text_early_return_after_reservation_refunds(rate_guard_setup, monkeypat
     monkeypatch.setattr(lumen_routes, "_run_route", model)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
     try:
-        asyncio.run(bot._handle_message_core(message, skip_rate_limit=True))
+        asyncio.run(lumen_message_core._handle_message_core(message, skip_rate_limit=True))
         model.assert_not_awaited()
         entry = lumen_quotas._user_daily_peek(uid)
         assert entry is not None and entry["total"] == 0
@@ -2412,14 +2413,14 @@ def test_daily_limit_denial_counted_and_refused(rate_guard_setup, monkeypatch):
     # check only refusal texts and fallback to the reserve, but not the counter.
     message = rate_guard_setup()
     message.text = "привет, как дела?"
-    monkeypatch.setattr(bot, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
     uid = 456
     entry = bot._user_daily_entry(uid)
     entry["total"] = lumen_quotas._user_daily_limit(uid, "total")
     before = dict(bot._stats_entry())
     fake_route = AsyncMock(return_value=("ok", False))
     monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     fake_route.assert_not_awaited()
     after = bot._stats_entry()
     assert after["daily_limit_denials"] - before.get("daily_limit_denials", 0) == 1

@@ -6,6 +6,7 @@ import bot
 from lumen import telegram_transport as lumen_telegram_transport
 from lumen import routes as lumen_routes
 from lumen import tiktok as lumen_tiktok
+from lumen import message_core as lumen_message_core
 
 
 class _FakeResolveResponse:
@@ -181,7 +182,7 @@ def _run_core_capturing_prompt(message, monkeypatch):
         return "ok", False
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
     return captured.get("prompt", "")
 
 

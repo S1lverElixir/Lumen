@@ -34,6 +34,7 @@ from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import streaming as lumen_streaming
 from lumen import tiktok as lumen_tiktok
+from lumen import message_core as lumen_message_core
 
 
 @pytest.fixture(autouse=True)
@@ -1172,7 +1173,7 @@ def test_chat_locked_runs_handler_under_the_lock(monkeypatch):
     async def handler(message):
         done.append(message)
 
-    monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", fake_lock)
     message = SimpleNamespace(chat=SimpleNamespace(id=1))
     asyncio.run(chat_locked(handler)(message))
     assert locked == [message] and done == [message]
@@ -1521,7 +1522,7 @@ def test_channel_post_is_banned_by_sender_chat(monkeypatch):
     async def core(message):
         called.append(message)
 
-    monkeypatch.setattr(bot, "_handle_message_core", core)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", core)
     monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: uid == 777)
     message = SimpleNamespace(
         chat=SimpleNamespace(id=1, type="supergroup"),
@@ -1734,7 +1735,7 @@ def test_group_message_without_mention_enters_lock_as_background(monkeypatch):
     async def fake_lock(message, run, **kwargs):
         calls.append(kwargs)
 
-    monkeypatch.setattr(bot, "_run_under_chat_lock", fake_lock)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", fake_lock)
     monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
     message = SimpleNamespace(
         chat=SimpleNamespace(id=1, type="supergroup"),

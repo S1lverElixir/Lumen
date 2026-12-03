@@ -512,7 +512,6 @@ message."""
 async def _process_media_group_buffers_locked(messages: list) -> None:
     from lumen import media_flow as lumen_media_flow
     """Album processing body under a per-chat lock (see above)."""
-    import bot
     # The main message is the one with a caption (the caption may not be on the first photo); otherwise the prompt was lost.
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])
     # A group album without a bot mention is the same passive background as an ordinary
@@ -524,7 +523,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         # Files 2..10 of a passive album also enter the general log: otherwise
         # "what is in the second photo" will not find them (order matches the album).
         _passive_state = lumen_chat_state.get_state(main_msg.chat.id)
-        await bot._record_passive_group_context(
+        await _record_passive_group_context(
             main_msg, _passive_state, t_text,
             extra_sources=[_msg_media_source(m) for m in messages[1:]],
         )
@@ -598,7 +597,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
             await lumen_rich._safe_reply(main_msg, lumen_chat_state._t(main_msg.chat.id, "album_partial"))
     # The rate limit was already charged in _process_media_group_buffers_locked: charging twice
     # an album must not take a slot (audit 28.10.2026).
-    await bot._handle_message_core(
+    await _handle_message_core(
         main_msg, extra_media=extra_media or None, skip_rate_limit=True,
         # Downloaded slides only: history must not reference media
         # which the model had not seen (review 17.11.2026).
@@ -1193,7 +1192,7 @@ async def _handle_message_core(
 
     if bot._should_only_record_passively(message, t, is_private=is_private, is_guest=is_guest, mentioned=mentioned):
         # Passive background is the only place where state is needed BEFORE the limit.
-        await bot._record_passive_group_context(message, lumen_chat_state.get_state(message.chat.id), t)
+        await _record_passive_group_context(message, lumen_chat_state.get_state(message.chat.id), t)
         lumen_devtrace.record_passive(message.chat.id, t, is_private=is_private, mentioned=mentioned)
         return
 
@@ -1546,7 +1545,7 @@ async def _handle_message_core(
 
     media_too_big_mb = 0
     try:
-        med_name, media_tuple = await bot._resolve_incoming_media(
+        med_name, media_tuple = await _resolve_incoming_media(
             message, state, clean_prompt, is_private=is_private,
         )
     except lumen_media_flow._MediaTooLargeError as exc:
@@ -2375,7 +2374,7 @@ async def _process_raw_update(raw_update: dict) -> None:
                          object.__setattr__(msg_obj, "guest_query_id", gq_id)
                  # The same per-chat lock and protections as the regular path
                  # (see _run_under_chat_lock).
-                 await _run_under_chat_lock(msg_obj, lambda: bot._handle_message_core(msg_obj))
+                 await _run_under_chat_lock(msg_obj, lambda: _handle_message_core(msg_obj))
             except Exception as exc:
                  # Круг 19 (замер панели): pydantic ValidationError печатает
                  # input_value — то есть текст апдейта. Только имя класса.

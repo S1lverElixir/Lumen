@@ -23,6 +23,7 @@ from lumen import rich as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import streaming as lumen_streaming
 from lumen import routes as lumen_routes
+from lumen import message_core as lumen_message_core
 
 
 def _run_core(message, monkeypatch, *, captured=None):
@@ -36,7 +37,7 @@ def _run_core(message, monkeypatch, *, captured=None):
         return "ok", False
 
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
 
 def _turn(snippets=None, queries=None, failed=False, pages=None):
@@ -281,7 +282,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
     monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert passes["n"] == 2, "после просьбы поиска должен быть ровно один повтор"
     assert seen["loop"] == 1
@@ -668,7 +669,7 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
     monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert passes["n"] == 2, "ретрай после маркера обязан состояться"
     assert fake_status.done.count(("progress_search_done", {"count": 1})) == 1, fake_status.done
@@ -727,7 +728,7 @@ def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monk
     monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert passes["n"] == 1, "обработчик обязан дойти до ответа, а не упасть на статусе"
     lumen_chat_state.chat_state.pop(123, None)
