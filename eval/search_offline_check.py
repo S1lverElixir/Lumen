@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-import lumen_message_core as M  # noqa: E402
+import lumen.lumen_message_core as M  # noqa: E402
 import lumen_search  # noqa: E402
 
 cases = json.loads((ROOT / "eval" / "search_cases.json").read_text(encoding="utf-8"))["cases"]

@@ -72,7 +72,7 @@ def test_fresh_question_searches_with_model_queries_not_user_words(rate_guard_se
                                 "snippet": "назначен", "publisher": "example.org"}])
 
     captured = {}
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     _run_core(message, monkeypatch, captured=captured)
 
@@ -101,7 +101,7 @@ def test_broken_search_loop_falls_back_to_plain_fetch(rate_guard_setup, monkeypa
         raise RuntimeError("planning call failed")
 
     captured = {}
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", boom)
     _run_core(message, monkeypatch, captured=captured)
 
@@ -125,7 +125,7 @@ def test_empty_search_loop_still_runs_the_plain_fetch(rate_guard_setup, monkeypa
         return _turn(queries=["цена билета Минск Москва"], snippets=[])
 
     captured = {}
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", empty_turn)
     _run_core(message, monkeypatch, captured=captured)
 
@@ -152,7 +152,7 @@ def test_kill_switch_returns_to_single_fetch(rate_guard_setup, monkeypatch):
         return _turn(snippets=[{"url": "https://example.org/x"}])
 
     monkeypatch.setenv("AGENT_TURN_ENABLED", "0")
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     _run_core(message, monkeypatch)
 
@@ -212,7 +212,7 @@ def test_effort_auto_off_passes_none_and_disables_the_loop(rate_guard_setup, mon
 
     captured = {}
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     _run_core(message, monkeypatch, captured=captured)
     # This is not a fresh question, so there is no search at all; the key points are effort=None and
     # the loop was not called: EFFORT_AUTO=0 must return the previous flat schema.
@@ -249,7 +249,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
 
     message = rate_guard_setup()
     message.text = "когда вышла Fable 5.2"
-    monkeypatch.setattr("lumen_message_core._wants_web_search", lambda text, *, previous="": False)
+    monkeypatch.setattr("lumen.lumen_message_core._wants_web_search", lambda text, *, previous="": False)
     monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
     seen = {"fetch": [], "loop": 0}
     prompts: list[str] = []
@@ -273,7 +273,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
             raise _SearchRequested(None)
         return "Fable 5.2 вышла 3 ноября 2026", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -311,9 +311,9 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
     async def no_fetch(*a, **kw):
         raise AssertionError("резервный fetch не запускается, когда цикл принёс источники")
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", no_fetch)
     _run_core(message, monkeypatch)
 
     assert fake_status.started == ("progress_searching", False)
@@ -345,9 +345,9 @@ def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup
         raise AssertionError("раз цикл вернул страницу, резервный fetch не нужен")
 
     captured: dict = {}
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", no_fetch)
     _run_core(message, monkeypatch, captured=captured)
 
     assert "https://example.org/coach" in captured["prompt"], captured["prompt"][:200]
@@ -379,9 +379,9 @@ def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monk
     async def no_fetch(*a, **kw):
         raise AssertionError("раз цикл вернул страницу, резервный fetch не нужен")
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", no_fetch)
     _run_core(message, monkeypatch)
 
     assert fake_status.done == [("progress_link_done", {})], fake_status.done
@@ -412,9 +412,9 @@ def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup
     async def no_fetch(*a, **kw):
         raise AssertionError("резервный fetch не запускается, когда цикл принёс источники")
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", no_fetch)
     _run_core(message, monkeypatch)
 
     assert fake_status.done == [("progress_search_done", {"count": 3})], fake_status.done
@@ -446,9 +446,9 @@ def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypat
     async def no_fetch(*a, **kw):
         raise AssertionError("резервный fetch не запускается, когда цикл принёс источники")
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", no_fetch)
     _run_core(message, monkeypatch)
 
     assert fake_status.done == [("progress_search_done", {"count": 6})], fake_status.done
@@ -484,9 +484,9 @@ def test_search_loop_failure_closes_the_step_once(rate_guard_setup, monkeypatch)
         return await fake_fetch(query, **kw)
 
     captured = {}
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", boom)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", spy_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", spy_fetch)
     _run_core(message, monkeypatch, captured=captured)
 
     assert seen["fetch"] == [message.text]
@@ -518,7 +518,7 @@ def test_group_chat_gets_the_agent_status_bubble(rate_guard_setup, monkeypatch):
         return _turn(queries=["тренер сборной"],
                      snippets=[{"url": "https://a.by/1", "publisher": "a.by"}])
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     captured = {}
     _run_core(message, monkeypatch, captured=captured)
@@ -544,7 +544,7 @@ def test_guest_does_not_get_the_bubble(rate_guard_setup, monkeypatch):
     async def fake_turn(**kwargs):
         return _turn(snippets=[{"url": "https://a.by/1", "publisher": "a.by"}])
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     _run_core(message, monkeypatch)
     assert started == []
@@ -660,7 +660,7 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
             raise lumen_search._SearchRequested(None)
         return "Fable 5.2 вышла 3 ноября 2026", False
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -719,7 +719,7 @@ def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monk
         assert "Тренер" in ai_prompt or "example.org" in ai_prompt, "источники обязаны доехать в промпте"
         return "постановили Штейнер", False
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
     monkeypatch.setattr(bot, "_run_route", fake_run_route)
     asyncio.run(bot._handle_message_core(message))
@@ -734,7 +734,7 @@ def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setu
     message = rate_guard_setup()
     message.text = "какая ключевая ставка ЦБ России сегодня?"
     monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr("lumen_message_core.search_daily_budget_left", lambda: 0)
+    monkeypatch.setattr("lumen.lumen_message_core.search_daily_budget_left", lambda: 0)
     seen = {"loop": 0, "fetch": 0}
 
     async def fake_turn(**kw):
@@ -746,7 +746,7 @@ def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setu
         return []
 
     monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     _run_core(message, monkeypatch)
 
     assert seen["loop"] == 0, "при нулевом бюджете планировать не за чем"
@@ -779,8 +779,8 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
     def fake_trace(chat_id, **kwargs):
         traces.append(kwargs.get("error") or "")
 
-    monkeypatch.setattr("lumen_message_core.lumen_devtrace.record_failure", fake_trace)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.lumen_devtrace.record_failure", fake_trace)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_agent, "run_search_turn", empty_turn)
     bot._begin_stream_stop_scope(message.chat.id, None)
     try:
@@ -812,7 +812,7 @@ def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):
         return []
 
     monkeypatch.setattr(lumen_agent_gemini, "run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", no_fetch)
+    monkeypatch.setattr("lumen.lumen_message_core.fetch_web_snippets", no_fetch)
     try:
         _run_core(message, monkeypatch, captured={})
         assert seen.get("deadline") is not None

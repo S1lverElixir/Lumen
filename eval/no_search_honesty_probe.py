@@ -76,7 +76,7 @@ def note() -> str:
     """The same note production code adds when search is empty (imported rather than
     copied: a copy would drift from the original)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from lumen_message_core import _SEARCH_UNAVAILABLE_NOTE
+    from lumen.lumen_message_core import _SEARCH_UNAVAILABLE_NOTE
 
     return _SEARCH_UNAVAILABLE_NOTE
 
