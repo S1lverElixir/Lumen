@@ -541,7 +541,7 @@ def test_search_done_count_agrees_in_singular():
 def test_activity_prefix_never_pushes_answer_over_telegram_limit(answer):
     # R5-06 (audit 26.11.2026): chunking checks the body before activity is added.
     # At the boundary, the prefix is disabled, while the answer remains complete and valid.
-    from lumen_formatting import _md_to_html, _tg_len
+    from lumen.lumen_formatting import _md_to_html, _tg_len
     status = StatusMessage(message=object(), lang="en")
     status._thought_seconds = 2
     html, plain, reason = status.compose_answer_with_reason(answer)
@@ -552,7 +552,7 @@ def test_activity_prefix_never_pushes_answer_over_telegram_limit(answer):
 
 
 def test_activity_prefix_is_kept_when_composed_answer_fits():
-    from lumen_formatting import _tg_len
+    from lumen.lumen_formatting import _tg_len
     status = StatusMessage(message=object(), lang="en")
     status._thought_seconds = 2
     html_prefix, plain_prefix = status.activity_prefix()

@@ -93,7 +93,7 @@ def test_gemini_error_msg_rate_limit():
 def test_user_mime_label_never_becomes_markup():
     # A client-side MIME type in error text must not render as a link or tag
     # (confirmed run-2 finding, low), but ordinary types with parameters are alive.
-    import lumen_formatting
+    from lumen import lumen_formatting as lumen_formatting
     import lumen_routes
     label = lumen_routes._user_mime_label
     assert label("[Google](https://evil.example)") == "неизвестный тип"

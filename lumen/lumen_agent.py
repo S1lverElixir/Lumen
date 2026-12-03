@@ -256,7 +256,7 @@ def _parse_query(arguments: Any) -> str:
 def _clean_preamble(text: str) -> str:
     """One status line: no provider artifacts, model or provider names, line breaks, or excess length. The reasoning field (an open model's raw chain of thought) is deliberately excluded: Claude shows a brief progress summary, not reasoning, and raw reasoning breaks the persona and exposes English in a Russian chat (measured 12.11.2026: the head's reasoning was 400+ characters per question)."""
     import lumen_security
-    from lumen_formatting import _strip_provider_artifacts
+    from lumen.lumen_formatting import _strip_provider_artifacts
 
     line = " ".join((text or "").split())
     if not line:

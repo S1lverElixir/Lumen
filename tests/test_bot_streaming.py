@@ -1009,7 +1009,7 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
     # the old code then edited the finalized message, and the visible
     # text flowed between bubbles (audit 01.11.2026; review 11.11.2026, item 5
     # the opposite: the boundary is frozen once; only the tail is recalculated).
-    from lumen_formatting import _md_to_html, _split_text_chunks
+    from lumen.lumen_formatting import _md_to_html, _split_text_chunks
 
     chat_id = 999326
     base = "```\n" + "line text. " * 400 + "\n\n" + "y" * 300 + ".\n\n" + "z" * 300
@@ -1128,7 +1128,7 @@ def test_streaming_reuses_status_bubble_instead_of_sending_new_placeholder():
 def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kind):
     # Review I26: neither overflow nor a table at the boundary should get a header again —
     # otherwise Telegram rejects the entire final frame.
-    from lumen_formatting import _md_to_html, _tg_len
+    from lumen.lumen_formatting import _md_to_html, _tg_len
     from lumen_status import StatusMessage
 
     chat_id = 999319
@@ -1166,7 +1166,7 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
 
 def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeypatch):
     # Review I26 round 3: the markdown/HTML candidate fits, but the rich table with a header does not.
-    from lumen_formatting import _tg_len
+    from lumen.lumen_formatting import _tg_len
     from lumen_rich import _rich_html_with_limit
     from lumen_status import StatusMessage
 
@@ -1603,7 +1603,7 @@ def test_rich_send_used_for_final_answer_with_table():
 def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
     # Prod 24.11.2026: splitting a wide table plus ordinary text could exceed
     # 4096, and the rich path was lost entirely. A retry without split preserves the table.
-    from lumen_formatting import _tg_len
+    from lumen.lumen_formatting import _tg_len
 
     chat_id = 999403
     incoming = _FakeIncomingMessage(chat_id)
