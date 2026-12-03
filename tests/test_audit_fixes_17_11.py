@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import bot
 import lumen.chat_state as lcs
-from lumen import lumen_commands as lumen_commands
+from lumen import commands as lumen_commands
 from lumen import lumen_errors as lumen_errors
 from lumen import lumen_images as lumen_images
 from lumen import lumen_model_speed as lumen_model_speed
@@ -1085,7 +1085,7 @@ def test_ddg_snippet_is_paired_with_its_own_link():
 def test_logs_preparation_runs_off_event_loop(monkeypatch):
     import threading
     from aiogram.enums import ChatType
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     seen = {}
 
@@ -1109,7 +1109,7 @@ def test_logs_preparation_runs_off_event_loop(monkeypatch):
 
 
 def test_stop_command_and_callback_ignore_banned_user(monkeypatch):
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     calls = []
     monkeypatch.setattr(bot, "_is_banned", lambda uid: True)
     monkeypatch.setattr(bot, "_request_stream_stop", lambda cid, sender: calls.append((cid, sender)))
@@ -1130,7 +1130,7 @@ def test_stop_command_and_callback_ignore_banned_user(monkeypatch):
 
 
 def test_lang_callback_is_rate_limited(monkeypatch):
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
     answers = []
     writes = []
     monkeypatch.setattr(bot, "_is_banned", lambda uid: False)
@@ -1151,7 +1151,7 @@ def test_lang_callback_is_rate_limited(monkeypatch):
 
 
 def test_chat_locked_runs_handler_under_the_lock(monkeypatch):
-    from lumen.lumen_commands import chat_locked
+    from lumen.commands import chat_locked
     locked = []
     done = []
 

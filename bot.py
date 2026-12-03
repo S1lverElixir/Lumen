@@ -2079,7 +2079,7 @@ def message_mentions_bot(message: Message) -> bool:
 
 # Commands/TTS/Draw/pick live in lumen_commands.py; this only imports their names
 # and handler registration use explicit register calls (same order, same behavior).
-from lumen.lumen_commands import (
+from lumen.commands import (
     cmd_start,
     cmd_stop,
     handle_stop_callback,

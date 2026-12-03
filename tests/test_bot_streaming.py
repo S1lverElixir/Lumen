@@ -2029,7 +2029,7 @@ def test_stop_recalculates_continuation_offset_after_polish(monkeypatch):
 
 def test_stop_command_is_silent_without_an_active_stream():
     from types import SimpleNamespace
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     sent = []
 
@@ -2555,7 +2555,7 @@ def test_stop_token_rotates_for_next_queued_stream():
 
 def test_stop_callback_rejects_stale_button_token(monkeypatch):
     from types import SimpleNamespace
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     bot._STREAM_STOPS.clear()
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
@@ -2591,7 +2591,7 @@ def test_stop_callback_rejects_stale_button_token(monkeypatch):
 
 def test_stop_callback_stops_only_for_the_author(monkeypatch):
     from types import SimpleNamespace
-    from lumen import lumen_commands as lumen_commands
+    from lumen import commands as lumen_commands
 
     bot._STREAM_STOPS.clear()
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)

@@ -118,7 +118,7 @@ def test_media_too_large_is_not_relabelled_as_network_error(monkeypatch, caplog)
 # ── B-4: структурный invariant для обоих файлов ──────────────────────────────────────────
 def test_media_log_sites_do_not_pass_bare_exception():
     media = (REPO / "lumen/lumen_media_flow.py").read_text(encoding="utf-8")
-    commands = (REPO / "lumen/lumen_commands.py").read_text(encoding="utf-8")
+    commands = (REPO / "lumen/commands.py").read_text(encoding="utf-8")
     assert 'file_id, exc)' not in media
     assert "(cmd_draw): %s\", exc)" not in commands
     assert 'retry_msg = str(exc)' not in media
