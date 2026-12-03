@@ -208,7 +208,7 @@ def test_search_turn_deduplicates_before_budget_slice(monkeypatch):
 def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
     # RG-01: stop pressed while the model was planning must cancel both search and reading.
     import bot
-    import lumen_read_page
+    from lumen import lumen_read_page as lumen_read_page
 
     _install(monkeypatch, [])
     stopped = {"now": False}
@@ -244,7 +244,7 @@ def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
 
 
 def test_zero_page_budget_does_not_advertise_read_page(monkeypatch):
-    import lumen_read_page
+    from lumen import lumen_read_page as lumen_read_page
 
     monkeypatch.setenv("READ_PAGE_MAX_PER_TURN", "0")
     monkeypatch.setattr(lumen_read_page, "_read_pages_available", lambda: True)
@@ -679,7 +679,7 @@ def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
     # Audit 16.11.2026: page reading is a separate evidence channel. The URL must
     # appear in the person's message, while the read text goes into result.pages.
     import bot
-    import lumen_read_page
+    from lumen import lumen_read_page as lumen_read_page
 
     monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
     monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
@@ -704,7 +704,7 @@ def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
 def test_search_turn_refuses_a_page_url_the_model_invented(monkeypatch):
     # Provenance: a URL that appeared in neither the message nor the search results is not read.
     import bot
-    import lumen_read_page
+    from lumen import lumen_read_page as lumen_read_page
 
     monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
     monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
