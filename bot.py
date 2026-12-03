@@ -35,7 +35,6 @@ import time
 from pathlib import Path
 from typing import Any
 import urllib.request as _urllib_request
-from urllib.parse import urlsplit
 
 import aiohttp
 import sentry_sdk
@@ -338,26 +337,6 @@ atexit.register(_stop_logging)
 # environment variables and configuration
 
 
-def _normalize_telegram_base_url(url: str) -> str:
-    """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error."""
-    url = url.strip().rstrip("/")
-    if url and not url.lower().startswith(("http://", "https://")):
-        # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
-        # aiohttp failed with a vague "Network error" on every call. Silently fix
-        # the schema here: cheaper than diagnosing the same typo again.
-        log.warning('[setup] Telegram proxy URL given without a scheme (%r) — adding https:// automatically.', url)
-        url = "https://" + url
-    return url
-
-LUMEN_PROXY_SECRET = os.getenv("LUMEN_PROXY_SECRET", "")
-TELEGRAM_API_BASE_URL = _normalize_telegram_base_url(os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
-log.info("[setup] Using Telegram API Base URL: %s", TELEGRAM_API_BASE_URL)
-
-# Rotate a list of fallback proxies instead of relying on a single point of failure (audit, August 2026).
-_TELEGRAM_PROXY_FALLBACKS = [
-    _normalize_telegram_base_url(u) for u in os.getenv("TELEGRAM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
-]
-_TELEGRAM_PROXY_CANDIDATES: list[str] = [TELEGRAM_API_BASE_URL] + [u for u in _TELEGRAM_PROXY_FALLBACKS if u != TELEGRAM_API_BASE_URL]
 # Wake word in groups: “Lumen, ...” works as a mention. Turning off one
 # of the variable, word synonyms — as a list (prod 18.11.2026 at the owner's request).
 GROUP_WAKE_ENABLED = os.getenv("GROUP_WAKE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -375,10 +354,6 @@ def group_wake_request(text: str) -> tuple[bool, str]:
     return strip_group_wake_word(text, GROUP_WAKE_WORDS)
 
 
-_telegram_proxy_idx = 0  # index of the currently active proxy in _TELEGRAM_PROXY_CANDIDATES
-# Rotation mutates two globals at once — under the lock, or two concurrent failures
-# move the index two steps ahead and skip a candidate (AUD-E-004).
-_proxy_rotation_lock = asyncio.Lock()
 
 # TikWM proxy base: the HF IP is banned with an empty 403; only the proxy fixes it (incident 11–12.08.2026).
 # When empty, call both mirrors directly, as before.
@@ -389,105 +364,6 @@ TIKWM_API_BASE_URL = os.getenv("TIKWM_API_BASE_URL", "").strip().rstrip("/")
 _TIKWM_API_BASE_URL_FALLBACKS = [
     u.strip().rstrip("/") for u in os.getenv("TIKWM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
 ]
-
-# Relays with a hard body limit (Vercel Hobby: 4.5 MB) are unsuitable for sending
-# media. The host list is set in env; the aiogram session head is selected only
-# from “large” relays, otherwise video/audio are guaranteed to fail (prod 17.11.2026).
-_SMALL_BODY_PROXY_HOSTS = {
-    h.strip().lower() for h in os.getenv("TELEGRAM_API_SMALL_BODY_HOSTS", "").split(",") if h.strip()
-}
-
-
-def _proxy_host(base_url: str) -> str:
-    try:
-        return (urlsplit(base_url).hostname or "").lower()
-    except ValueError:
-        return ""
-
-
-def _pick_media_candidate(
-    candidates: list[str], healthy: dict[str, bool], small_hosts: set[str] | None = None,
-) -> str | None:
-    """The first healthy base not marked "small"; if none exists — the first
-    healthy one. Pure function: tests verify the selection without network access."""
-    small = _SMALL_BODY_PROXY_HOSTS if small_hosts is None else small_hosts
-    for base in candidates:
-        if healthy.get(base) and _proxy_host(base) not in small:
-            return base
-    for base in candidates:
-        if healthy.get(base):
-            return base
-    return None
-
-
-async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
-    """getMe through the relay: 200=alive, anything else=not. The secret is in the header,
-    the token is not logged (it is in the URL, so logs contain only the host)."""
-    if not base_url or base_url == "https://api.telegram.org":
-        return True
-    url = f"{base_url}/bot{lumen_config.BOT_TOKEN}/getMe"
-    try:
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=timeout_sec),
-        ) as probe:
-            # Круг 29 (панель P3 + критики): aiohttp по умолчанию ходит за 302 и
-            # повторяет кастомные заголовки уже другому хосту - то есть отдаёт
-            # LUMEN_PROXY_SECRET туда, куда релея перенаправили. Для продакшена
-            # редирект аутентифицированного релея = узел недоступен
-            # (lumen_telegram_transport.py), поэтому и здесь no-redirect.
-            async with probe.get(url, headers={PROXY_AUTH_HEADER: LUMEN_PROXY_SECRET},
-                                 allow_redirects=False) as resp:
-                return resp.status == 200
-    except Exception:
-        return False
-
-
-async def _choose_telegram_media_base() -> str | None:
-    """Checks relays in parallel and returns the head for the aiogram session."""
-    candidates = list(_TELEGRAM_PROXY_CANDIDATES)
-    checks = await asyncio.gather(*(_probe_telegram_base(u) for u in candidates))
-    healthy = dict(zip(candidates, checks))
-    for base, ok in healthy.items():
-        log.info("[telegram] Relay probe %s: %s", _proxy_host(base) or base, "ok" if ok else "down")
-    return _pick_media_candidate(candidates, healthy)
-
-
-_media_base_url = TELEGRAM_API_BASE_URL
-_media_probe_failures = 0
-_media_relay_outage_reported = False
-
-
-async def _telegram_media_relay_watchdog() -> None:
-    """Once a minute, checks the current media database and switches the aiogram session to a healthy "large" relay. Direct api.telegram.org is not touched."""
-    global _media_base_url, _media_probe_failures, _media_relay_outage_reported
-    while True:
-        await asyncio.sleep(60)
-        if _media_base_url in ("", "https://api.telegram.org"):
-            return
-        if await _probe_telegram_base(_media_base_url):
-            _media_probe_failures = 0
-            _media_relay_outage_reported = False
-            continue
-        _media_probe_failures += 1
-        if _media_probe_failures < 2:
-            continue
-        chosen = await _choose_telegram_media_base()
-        _media_probe_failures = 0
-        if chosen:
-            _media_relay_outage_reported = False
-        if chosen and chosen != _media_base_url:
-            _media_base_url = chosen
-            if bot is not None and getattr(bot, "session", None) is not None:
-                with contextlib.suppress(Exception):
-                    bot.session.api = TelegramAPIServer.from_base(chosen)
-            log.warning("[telegram] Media relay switched to %s", _proxy_host(chosen) or "direct")
-        elif not chosen:
-            if _media_relay_outage_reported:
-                log.warning("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
-            else:
-                log.error("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
-                _media_relay_outage_reported = True
-
 
 def _tikwm_proxy_candidates() -> list[str]:
     """TikWM proxy addresses in attempt order: primary + fallbacks
@@ -1003,7 +879,6 @@ async def _media_download_slot():
 # inconsistently with the other timeouts, which are all configured through env.
 TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT", 15, min_value=1)
 # Cooldown after HTML garbage from the proxy instead of JSON: without it, dozens of calls per second trigger an avalanche of WARNINGs (see _tg_call).
-TELEGRAM_PROXY_COOLDOWN_SEC = lumen_limits._env_number("TELEGRAM_PROXY_COOLDOWN_SEC", 20, min_value=0)
 # Cap a single Retry-After sleep in _tg_call: otherwise a long flood wait holds
 # the chat lock beyond the route budget (audit 10.2026). The retry itself is preserved.
 TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
@@ -1305,6 +1180,32 @@ client: genai.Client | None = None
 _http_session: aiohttp.ClientSession | None = None
 _chat_locks: dict[int, asyncio.Lock] = {}
 
+
+# B2.2a: LUMEN_PROXY_SECRET lives in lumen/config.py; hub copy kept readable until B4.
+LUMEN_PROXY_SECRET = lumen_config.LUMEN_PROXY_SECRET
+
+# Transport chain lives in lumen_transport_calls.py (B2.2a); here only re-exports.
+from lumen import transport_calls as lumen_transport_calls
+from lumen.transport_calls import (
+    _normalize_telegram_base_url,
+    TELEGRAM_API_BASE_URL,
+    _TELEGRAM_PROXY_FALLBACKS,
+    _TELEGRAM_PROXY_CANDIDATES,
+    _telegram_proxy_idx,
+    _proxy_rotation_lock,
+    _SMALL_BODY_PROXY_HOSTS,
+    _proxy_host,
+    _pick_media_candidate,
+    _probe_telegram_base,
+    _choose_telegram_media_base,
+    _media_base_url,
+    _media_probe_failures,
+    _media_relay_outage_reported,
+    _telegram_media_relay_watchdog,
+    TELEGRAM_PROXY_COOLDOWN_SEC,
+    TELEGRAM_PROXY_TRIP_THRESHOLD,
+    _tg_proxy_breaker,
+)
 # Transport belongs in lumen_transport_calls.py.
 from lumen.telegram_transport import (
     PROXY_AUTH_HEADER,
@@ -1312,8 +1213,6 @@ from lumen.telegram_transport import (
     IPv4AiohttpSession,
 )
 
-TELEGRAM_PROXY_TRIP_THRESHOLD = lumen_limits._env_number("TELEGRAM_PROXY_TRIP_THRESHOLD", 3, cast=int, min_value=1)
-_tg_proxy_breaker = _TelegramProxyCircuitBreaker(cooldown_sec=TELEGRAM_PROXY_COOLDOWN_SEC, trip_threshold=TELEGRAM_PROXY_TRIP_THRESHOLD)
 
 # Markdown-to-HTML conversion, JSON utilities
 
@@ -1855,6 +1754,31 @@ from lumen.tiktok import (
     _looks_like_resolved_tiktok_url,
 )
 
+# B2.2a re-export registry for the moved proxy chain.
+__all__ += [
+    "_normalize_telegram_base_url",
+    "TELEGRAM_API_BASE_URL",
+    "_TELEGRAM_PROXY_FALLBACKS",
+    "_TELEGRAM_PROXY_CANDIDATES",
+    "_telegram_proxy_idx",
+    "_proxy_rotation_lock",
+    "_SMALL_BODY_PROXY_HOSTS",
+    "_proxy_host",
+    "_pick_media_candidate",
+    "_probe_telegram_base",
+    "_choose_telegram_media_base",
+    "_media_base_url",
+    "_media_probe_failures",
+    "_media_relay_outage_reported",
+    "_telegram_media_relay_watchdog",
+    "TELEGRAM_PROXY_COOLDOWN_SEC",
+    "TELEGRAM_PROXY_TRIP_THRESHOLD",
+    "_tg_proxy_breaker",
+    "LUMEN_PROXY_SECRET",
+    "PROXY_AUTH_HEADER",
+    "_TelegramProxyCircuitBreaker",
+]
+# B2.2a: the proxy chain moved to lumen_transport_calls.py; hub names remain readable for tests.
 # Needed only by regression tests as `bot._looks_like_resolved_tiktok_url`
 # (see the explanation of __all__ by the first block at the start of the file).
 __all__ += ["_looks_like_resolved_tiktok_url"]
@@ -2510,24 +2434,23 @@ def _capture_signals_gracefully(server: Any):
 
 
 async def main() -> None:
-    global bot, client, _state_ready, _media_base_url
+    global bot, client, _state_ready
 
     _require_bot_token()
 
-    global _media_base_url
     # A session with forced IPv4 and timeouts for HF Space. The aiogram head —
     # only a healthy relay without a body limit (otherwise the video fails at 4.5 MB).
-    _media_base_url = await _choose_telegram_media_base() or TELEGRAM_API_BASE_URL
-    log.info("[telegram] Media relay in use: %s", _proxy_host(_media_base_url) or "direct")
-    if _media_base_url != "https://api.telegram.org":
-        api_server = TelegramAPIServer.from_base(_media_base_url)
+    lumen_transport_calls._media_base_url = await lumen_transport_calls._choose_telegram_media_base() or lumen_transport_calls.TELEGRAM_API_BASE_URL
+    log.info("[telegram] Media relay in use: %s", lumen_transport_calls._proxy_host(lumen_transport_calls._media_base_url) or "direct")
+    if lumen_transport_calls._media_base_url != "https://api.telegram.org":
+        api_server = TelegramAPIServer.from_base(lumen_transport_calls._media_base_url)
         sess = IPv4AiohttpSession(
             api=api_server,
-            proxy_secret=LUMEN_PROXY_SECRET, proxy_base_urls=_TELEGRAM_PROXY_CANDIDATES,
+            proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
         )
     else:
         sess = IPv4AiohttpSession(
-            proxy_secret=LUMEN_PROXY_SECRET, proxy_base_urls=_TELEGRAM_PROXY_CANDIDATES,
+            proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
         )
     bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
     # v1beta: system_instruction (“Developer instruction”) and response_modalities
@@ -2547,7 +2470,7 @@ async def main() -> None:
 
     startup_task = asyncio.create_task(_startup_task(), name="webhook_startup")
     flush_task = asyncio.create_task(_flush_dirty_state(), name="state_flush")
-    media_watchdog = asyncio.create_task(_telegram_media_relay_watchdog(), name="media_relay_watchdog")
+    media_watchdog = asyncio.create_task(lumen_transport_calls._telegram_media_relay_watchdog(), name="media_relay_watchdog")
     srv_config = uvicorn.Config(
         # log_level=None: uvicorn itself enables uvicorn.access at any level
         # back to INFO and overrides suppression in _setup_logging — health-check

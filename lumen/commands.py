@@ -2378,6 +2378,7 @@ async def cmd_logs(message: Message) -> None:
 
 async def cmd_stats(message: Message) -> None:
     """Statistics (hidden, owner only — data across all chats)."""
+    from lumen import transport_calls as lumen_transport_calls
     from lumen import chat_state as lumen_chat_state
     import bot
     is_owner = lumen_chat_state._is_owner(message.from_user.id if message.from_user else None)
@@ -2477,7 +2478,7 @@ async def cmd_stats(message: Message) -> None:
     day_users = len(_day_users) if isinstance(_day_users, dict) else 0
 
     # Proxy state comes from the breaker itself (previously the command reached into four globals directly).
-    proxy_line = bot._tg_proxy_breaker.status_text()
+    proxy_line = lumen_transport_calls._tg_proxy_breaker.status_text()
     from lumen import search as lumen_search
     # External search layer: how many source requests have already been made today and
     # whether it is enabled at all — the owner checks this line after deploying the cycle.
@@ -2540,6 +2541,7 @@ async def cmd_selftest(message: Message) -> None:
 and the network (Telegram proxy, TikWM) through /diag logic. Gemini only with an explicit
 argument, because its quota is the scarcest. Owner only, DMs only, no more than
 once per minute. Successful probes are counted against quota."""
+    from lumen import transport_calls as lumen_transport_calls
     from lumen import chat_state as lumen_chat_state
     import bot
     global _SELFTEST_LAST_RUN_MONOTONIC
@@ -2593,9 +2595,9 @@ once per minute. Successful probes are counted against quota."""
     try:
         session = await lumen_transport._get_http_session()
         token = lumen_config.BOT_TOKEN or ""
-        proxy_url = bot.TELEGRAM_API_BASE_URL + "/bot" + (token[:6] if token else "x") + "/getMe"
-        proxy_headers = {"X-Lumen-Proxy-Secret": bot.LUMEN_PROXY_SECRET} if bot.LUMEN_PROXY_SECRET else None
-        tg_headers = proxy_headers if bot.TELEGRAM_API_BASE_URL != "https://api.telegram.org" else None
+        proxy_url = lumen_transport_calls.TELEGRAM_API_BASE_URL + "/bot" + (token[:6] if token else "x") + "/getMe"
+        proxy_headers = {"X-Lumen-Proxy-Secret": lumen_config.LUMEN_PROXY_SECRET} if lumen_config.LUMEN_PROXY_SECRET else None
+        tg_headers = proxy_headers if lumen_transport_calls.TELEGRAM_API_BASE_URL != "https://api.telegram.org" else None
         # TikWM from HF is reachable only through a proxy: check the configured address
         # and the /api/ path, like real requests, rather than the direct host (audit 28.10.2026).
         from urllib.parse import urlsplit

@@ -97,3 +97,6 @@ if not _ADMIN_SECRET_SEED_ENV and BOT_TOKEN:
     )
 WEBHOOK_SECRET = hashlib.sha256(_ADMIN_SECRET_SEED.encode()).hexdigest()[:32]
 ADMIN_PANEL_KEY = hashlib.sha256(_ADMIN_SECRET_SEED.encode() + b"admin_panel").hexdigest()[:24]
+
+# Relay shared secret (B2.2a from bot.py).
+LUMEN_PROXY_SECRET = os.getenv("LUMEN_PROXY_SECRET", "")

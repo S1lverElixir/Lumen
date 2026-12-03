@@ -19,6 +19,7 @@ from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _fake_webhook_secret() -> str:
@@ -1155,7 +1156,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "_choose_telegram_media_base", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", AsyncMock(return_value=None))
 
     async def _fail_startup():
         raise startup_error
@@ -1179,7 +1180,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
                 await asyncio.sleep(0.01)
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _Server())
-    orig_media = bot._media_base_url
+    orig_media = lumen_transport_calls._media_base_url
     orig_bot, orig_client = bot.bot, bot.client
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
@@ -1222,7 +1223,7 @@ def test_main_logs_startup_failure_once(monkeypatch, caplog, startup_error):
         lumen_chat_state._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
-        bot._media_base_url = orig_media
+        lumen_transport_calls._media_base_url = orig_media
 
 
 def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, caplog):
@@ -1234,7 +1235,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
     monkeypatch.setattr(bot, "Bot", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot, "IPv4AiohttpSession", lambda *a, **k: SimpleNamespace())
     monkeypatch.setattr(bot.genai, "Client", lambda *a, **k: SimpleNamespace())
-    monkeypatch.setattr(bot, "_choose_telegram_media_base", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_transport_calls, "_choose_telegram_media_base", AsyncMock(return_value=None))
     startup_error = RuntimeError("late startup boom")
 
     async def _fail_startup():
@@ -1265,7 +1266,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
             return None
 
     monkeypatch.setattr(bot.uvicorn, "Server", lambda cfg: _StoppedServer())
-    orig_media = bot._media_base_url
+    orig_media = lumen_transport_calls._media_base_url
     orig_bot, orig_client = bot.bot, bot.client
     orig_dirty, orig_deletions = set(lumen_chat_state._dirty_chat_ids), set(lumen_chat_state._pending_chat_deletions)
     orig_index_dirty, orig_quota_dirty = lumen_chat_state._index_dirty, lumen_chat_state._quota_dirty
@@ -1300,7 +1301,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
         lumen_chat_state._pending_chat_deletions.update(orig_deletions)
         lumen_chat_state._index_dirty = orig_index_dirty
         lumen_chat_state._quota_dirty = orig_quota_dirty
-        bot._media_base_url = orig_media
+        lumen_transport_calls._media_base_url = orig_media
 
 
 def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):

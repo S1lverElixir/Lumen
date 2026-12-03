@@ -261,7 +261,7 @@ async def probe_url(
     try:
         async with session.get(
             url, timeout=aiohttp.ClientTimeout(total=timeout_sec), headers=headers or None,
-            # Круг 33 (r33D): aiohttp повторяет кастомные заголовки уже другому хосту, поэтому             # здесь тот же гейт, что в bot._probe_telegram_base (круг 29); 3xx остаётся зелёным             # по формуле выше. Маскирование реестровых секретов в тексте ошибки не добавлялось:             # средний голос панели (r33Dc2/r33Dc3) — дублирование лог-маски и Sentry-скраба.
+            # Круг 33 (r33D): aiohttp повторяет кастомные заголовки уже другому хосту, поэтому             # здесь тот же гейт, что в lumen_transport_calls._probe_telegram_base (круг 29); 3xx остаётся зелёным             # по формуле выше. Маскирование реестровых секретов в тексте ошибки не добавлялось:             # средний голос панели (r33Dc2/r33Dc3) — дублирование лог-маски и Sentry-скраба.
             allow_redirects=False,
         ) as resp:
             status = int(resp.status)
@@ -291,6 +291,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     """Checks outbound network access to various hosts from the container.
     Open in a browser to see which outbound connections from HF Spaces are
     actually blocked and which are available."""
+    from lumen import transport_calls as lumen_transport_calls
     if not _check_admin_key(request):
         _log_denied(request, "GET /diag")
         return _forbidden()
@@ -304,7 +305,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         "telegram_api": "https://api.telegram.org",
         "telegram_file_api": "https://api.telegram.org/bot" + (bot_token[:6] if bot_token else "x") + "/getMe",
         # Check the actually configured proxy, not a forgotten hardcoded value; otherwise 'all good' would be reported for a dead address.
-        "configured_tg_proxy": bot.TELEGRAM_API_BASE_URL + "/bot" + (bot_token[:6] if bot_token else "x") + "/getMe",
+        "configured_tg_proxy": lumen_transport_calls.TELEGRAM_API_BASE_URL + "/bot" + (bot_token[:6] if bot_token else "x") + "/getMe",
         "cloudflare_dot_com": "https://www.cloudflare.com",
         # A bare workers.dev is an unreliable signal; check configured_tg_proxy.
         "cloudflare_workers_dev_root": "https://workers.dev",
@@ -345,14 +346,15 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     # probes run in parallel, and the tail is cut off by the budget (AUD-F-001).
     diag_budget = _diag_budget_sec()
     proxy_headers = (
-        {"X-Lumen-Proxy-Secret": bot.LUMEN_PROXY_SECRET} if bot.LUMEN_PROXY_SECRET else {}
+        {"X-Lumen-Proxy-Secret": lumen_config.LUMEN_PROXY_SECRET} if lumen_config.LUMEN_PROXY_SECRET else {}
     )
 
     async def _probe(name: str, url: str) -> tuple[str, dict[str, Any]]:
         # Send the secret only to an actually configured proxy: a direct
         # api.telegram.org must not see the header (audit 28.10.2026).
+        from lumen import transport_calls as lumen_transport_calls
         headers = None
-        if name == "configured_tg_proxy" and bot.TELEGRAM_API_BASE_URL != "https://api.telegram.org":
+        if name == "configured_tg_proxy" and lumen_transport_calls.TELEGRAM_API_BASE_URL != "https://api.telegram.org":
             headers = proxy_headers
         elif name == "cloudflare_ai" and lumen_images.cloudflare_configured():
             # The token is only in the header and only to Cloudflare itself: it is not in the URL,
@@ -386,7 +388,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         "persist_frozen_chats": len(lcs._chat_snapshot_unloaded),
     }
     return {"diagnostics": results, "state": state_info,
-            "telegram_api_base_configured": bot.TELEGRAM_API_BASE_URL}
+            "telegram_api_base_configured": lumen_transport_calls.TELEGRAM_API_BASE_URL}
 
 def _export_snapshot_incomplete_reason() -> str | None:
     """Return a privacy-safe reason when the live state is known to be partial."""

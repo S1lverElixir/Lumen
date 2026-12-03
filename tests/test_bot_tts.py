@@ -20,6 +20,7 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
 from lumen import state_storage as lumen_state_storage
+from lumen import transport_calls as lumen_transport_calls
 
 
 def test_inline_tts_records_quota_usage_on_success():
@@ -499,7 +500,7 @@ def test_inline_tts_decode_failure_unknown_keeps_slot_without_retry(monkeypatch)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
     monkeypatch.setattr(lumen_quotas, "_refund_user_daily", lambda *a, **kw: refunds.append((a, kw)))
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     voice_bot = _DecodeFailingVoiceBot()

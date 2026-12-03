@@ -21,6 +21,7 @@ from tests.bot_test_helpers import (
 )
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
+from lumen import transport_calls as lumen_transport_calls
 
 
 def test_circuit_breaker_starts_closed():
@@ -137,16 +138,16 @@ def test_drain_inflight_tasks_noop_when_nothing_pending():
 
 
 def test_rotate_telegram_proxy_noop_with_single_candidate():
-    original_candidates = bot._TELEGRAM_PROXY_CANDIDATES
-    original_idx = bot._telegram_proxy_idx
-    bot._TELEGRAM_PROXY_CANDIDATES = ["https://only-one.example.com"]
-    bot._telegram_proxy_idx = 0
+    original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
+    original_idx = lumen_transport_calls._telegram_proxy_idx
+    lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://only-one.example.com"]
+    lumen_transport_calls._telegram_proxy_idx = 0
     try:
         switched = asyncio.run(bot._rotate_telegram_proxy())
         assert switched is False
     finally:
-        bot._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        bot._telegram_proxy_idx = original_idx
+        lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
+        lumen_transport_calls._telegram_proxy_idx = original_idx
 
 
 @pytest.mark.parametrize(("start_idx", "expected_idx", "expected_switched", "expected_url"), [
@@ -156,36 +157,36 @@ def test_rotate_telegram_proxy_noop_with_single_candidate():
     (1, 0, False, "https://primary.example.com"),
 ])
 def test_rotate_telegram_proxy_advances_and_reports_lap(start_idx, expected_idx, expected_switched, expected_url):
-    original_candidates = bot._TELEGRAM_PROXY_CANDIDATES
-    original_idx = bot._telegram_proxy_idx
-    original_base_url = bot.TELEGRAM_API_BASE_URL
+    original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
+    original_idx = lumen_transport_calls._telegram_proxy_idx
+    original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
     original_bot = bot.bot
-    bot._TELEGRAM_PROXY_CANDIDATES = ["https://primary.example.com", "https://fallback.example.com"]
-    bot._telegram_proxy_idx = start_idx
-    bot.TELEGRAM_API_BASE_URL = "https://primary.example.com" if start_idx == 0 else "https://fallback.example.com"
+    lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://primary.example.com", "https://fallback.example.com"]
+    lumen_transport_calls._telegram_proxy_idx = start_idx
+    lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://primary.example.com" if start_idx == 0 else "https://fallback.example.com"
     bot.bot = None  # without a real aiogram Bot; we are checking only URL switching
     try:
         switched = asyncio.run(bot._rotate_telegram_proxy())
         assert switched is expected_switched
-        assert bot._telegram_proxy_idx == expected_idx
-        assert bot.TELEGRAM_API_BASE_URL == expected_url
+        assert lumen_transport_calls._telegram_proxy_idx == expected_idx
+        assert lumen_transport_calls.TELEGRAM_API_BASE_URL == expected_url
     finally:
-        bot._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        bot._telegram_proxy_idx = original_idx
-        bot.TELEGRAM_API_BASE_URL = original_base_url
+        lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
+        lumen_transport_calls._telegram_proxy_idx = original_idx
+        lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
         bot.bot = original_bot
 
 
 def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
     # AUD-E-004 contract: the index and URL are mutated under the lock — two concurrent
     # from rotation take two steps (0→1→2), not two jumps to the same point.
-    original_candidates = bot._TELEGRAM_PROXY_CANDIDATES
-    original_idx = bot._telegram_proxy_idx
-    original_base_url = bot.TELEGRAM_API_BASE_URL
+    original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
+    original_idx = lumen_transport_calls._telegram_proxy_idx
+    original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
     original_bot = bot.bot
-    bot._TELEGRAM_PROXY_CANDIDATES = ["https://one.example.com", "https://two.example.com", "https://three.example.com"]
-    bot._telegram_proxy_idx = 0
-    bot.TELEGRAM_API_BASE_URL = "https://one.example.com"
+    lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://one.example.com", "https://two.example.com", "https://three.example.com"]
+    lumen_transport_calls._telegram_proxy_idx = 0
+    lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://one.example.com"
     bot.bot = None
     try:
         async def _two_rotations():
@@ -193,12 +194,12 @@ def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
 
         switched = asyncio.run(_two_rotations())
         assert switched == [True, True]
-        assert bot._telegram_proxy_idx == 2
-        assert bot.TELEGRAM_API_BASE_URL == "https://three.example.com"
+        assert lumen_transport_calls._telegram_proxy_idx == 2
+        assert lumen_transport_calls.TELEGRAM_API_BASE_URL == "https://three.example.com"
     finally:
-        bot._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        bot._telegram_proxy_idx = original_idx
-        bot.TELEGRAM_API_BASE_URL = original_base_url
+        lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
+        lumen_transport_calls._telegram_proxy_idx = original_idx
+        lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
         bot.bot = original_bot
 
 
@@ -306,12 +307,12 @@ def test_proxy_middleware_rejects_authenticated_redirects():
 
 
 def _save_breaker_state():
-    breaker = bot._tg_proxy_breaker
+    breaker = lumen_transport_calls._tg_proxy_breaker
     return (breaker.consecutive_failures, breaker.down_until, breaker.down_logged_at)
 
 
 def _restore_breaker_state(saved):
-    breaker = bot._tg_proxy_breaker
+    breaker = lumen_transport_calls._tg_proxy_breaker
     breaker.consecutive_failures, breaker.down_until, breaker.down_logged_at = saved
 
 
@@ -477,7 +478,7 @@ def test_tg_call_post_response_decode_failure_is_unknown_without_retry(monkeypat
         slept.append(sec)
 
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     res = asyncio.run(lumen_transport._tg_call(garbage, retries=2))
@@ -535,7 +536,7 @@ def test_handle_proxy_failure_does_not_reenter_on_failing_notify(monkeypatch):
     monkeypatch.setattr(lumen_config, "OWNER_ID", 999001)
     monkeypatch.setattr(bot, "bot", SimpleNamespace(send_message=always_garbage))
     saved = _save_breaker_state()
-    breaker = bot._tg_proxy_breaker
+    breaker = lumen_transport_calls._tg_proxy_breaker
     breaker.consecutive_failures = breaker.trip_threshold - 1
     breaker.down_until = 0.0
     try:
@@ -588,11 +589,11 @@ def test_tg_call_does_not_retry_client_errors(monkeypatch, exc_cls):
     try:
         # Audit 16.11.2026: valid JSON from Telegram is a sign of a live proxy.
         # Without resetting the counter, the next single proxy delay would silence all chats.
-        bot._tg_proxy_breaker.note_failure()
-        bot._tg_proxy_breaker.note_failure()
-        assert bot._tg_proxy_breaker.consecutive_failures == 2
+        lumen_transport_calls._tg_proxy_breaker.note_failure()
+        lumen_transport_calls._tg_proxy_breaker.note_failure()
+        assert lumen_transport_calls._tg_proxy_breaker.consecutive_failures == 2
         assert asyncio.run(lumen_transport._tg_call(always_bad, retries=2)) is None
-        assert bot._tg_proxy_breaker.consecutive_failures == 0
+        assert lumen_transport_calls._tg_proxy_breaker.consecutive_failures == 0
     finally:
         _restore_breaker_state(saved)
     assert len(calls) == 1
@@ -725,7 +726,7 @@ def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         port = site._server.sockets[0].getsockname()[1]
-        monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", f"http://127.0.0.1:{port}")
         cap = _Cap()
         bot.log.addHandler(cap)
         try:

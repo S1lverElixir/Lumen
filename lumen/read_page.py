@@ -208,17 +208,17 @@ def _read_pages_available() -> bool:
     """Try to recover a readable page: if normal parsing produced nothing,
     try Jina Reader. Then verify that it is really a page, not a
     browser, login, or CAPTCHA stub."""
-    import bot
+    from lumen import config as lumen_config
     if (not read_page_enabled() or not read_page_budget_left()
             or not _user_reads_left() or not _relay_readable()):
         return False
-    return bool(proxy_origin() and (getattr(bot, "LUMEN_PROXY_SECRET", "") or "").strip())
+    return bool(proxy_origin() and (lumen_config.LUMEN_PROXY_SECRET or "").strip())
 
 
 def proxy_origin() -> str:
     """Proxy base address without the /fetch/<host> path: reuse the already configured Telegram transport rather than adding a separate variable."""
-    import bot
-    base = (getattr(bot, "TELEGRAM_API_BASE_URL", "") or "").rstrip("/")
+    from lumen import transport_calls as lumen_transport_calls
+    base = (lumen_transport_calls.TELEGRAM_API_BASE_URL or "").rstrip("/")
     idx = base.find("/fetch/")
     return base[:idx] if idx > 0 else ""
 
@@ -376,7 +376,6 @@ def page_url_allowed_for_turn(url: str, *, user_text: str, snippets: list[dict],
 
 async def read_page(url: str, *, timeout: float | None = None) -> str | None:
     """Page text or None. Any failure means None: the add-on must not cost the person an answer."""
-    import bot
     from lumen.telegram_transport import PROXY_AUTH_HEADER
 
     if not read_page_enabled():
@@ -384,7 +383,8 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
     if not url_is_readable(url):
         return None
     origin = proxy_origin()
-    secret = (getattr(bot, "LUMEN_PROXY_SECRET", "") or "").strip()
+    from lumen import config as lumen_config
+    secret = (lumen_config.LUMEN_PROXY_SECRET or "").strip()
     if not origin or not secret:
         # Proxy is not configured (local run): page reading is unavailable, snippets still work.
         return None

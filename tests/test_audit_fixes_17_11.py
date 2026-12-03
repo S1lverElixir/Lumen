@@ -31,6 +31,7 @@ from lumen import rich as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import state_storage as lumen_state_storage
+from lumen import transport_calls as lumen_transport_calls
 
 
 @pytest.fixture(autouse=True)
@@ -1488,9 +1489,9 @@ def test_proxy_rotation_defers_old_session_close(monkeypatch):
             pass
 
     monkeypatch.setattr(tc, "IPv4AiohttpSession", _NewSession)
-    monkeypatch.setattr(bot, "_TELEGRAM_PROXY_CANDIDATES", ["https://a", "https://b"])
-    monkeypatch.setattr(bot, "_telegram_proxy_idx", 0)
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://a")
+    monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", ["https://a", "https://b"])
+    monkeypatch.setattr(lumen_transport_calls, "_telegram_proxy_idx", 0)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://a")
     original_bot = bot.bot
     bot.bot = SimpleNamespace(session=_OldSession())
 
@@ -1660,14 +1661,13 @@ def test_note_extra_thought_never_lowers_the_block():
 def test_media_relay_prefers_big_and_skips_small_body_host():
     # Vercel keeps a body only up to 4.5 MB: the media head must bypass it,
     # as long as at least one "big" relay is alive (prod 17.11.2026).
-    import bot
     small = "https://small.example/fetch/api.telegram.org"
     big = "https://big.example/fetch/api.telegram.org"
     candidates = [small, big]
-    assert bot._pick_media_candidate(candidates, {small: True, big: True}, {"small.example"}) == big
-    assert bot._pick_media_candidate(candidates, {small: True, big: False}, {"small.example"}) == small
-    assert bot._pick_media_candidate(candidates, {small: False, big: False}, {"small.example"}) is None
-    assert bot._proxy_host("https://lumen-vercel-relay.vercel.app/fetch/api.telegram.org") == "lumen-vercel-relay.vercel.app"
+    assert lumen_transport_calls._pick_media_candidate(candidates, {small: True, big: True}, {"small.example"}) == big
+    assert lumen_transport_calls._pick_media_candidate(candidates, {small: True, big: False}, {"small.example"}) == small
+    assert lumen_transport_calls._pick_media_candidate(candidates, {small: False, big: False}, {"small.example"}) is None
+    assert lumen_transport_calls._proxy_host("https://lumen-vercel-relay.vercel.app/fetch/api.telegram.org") == "lumen-vercel-relay.vercel.app"
 
 
 def test_group_memory_prompts_bind_facts_and_lines_to_authors():

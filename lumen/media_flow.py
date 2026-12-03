@@ -34,6 +34,7 @@ class _MediaPathError(RuntimeError):
 
 async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None = None, retries: int = 1) -> tuple[bytes, str]:
     # One getFile/download retry: a single proxy failure otherwise blinded the bot ("NOT_FOUND" in logs).
+    from lumen import transport_calls as lumen_transport_calls
     import bot
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
@@ -47,7 +48,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
                 # An up-front large size: no download, with an honest refusal above.
                 raise _MediaTooLargeError(declared_size, lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
             session = await bot._get_telegram_session()
-            url = f"{bot.TELEGRAM_API_BASE_URL}/file/bot{lumen_config.BOT_TOKEN}/{file_path}"
+            url = f"{lumen_transport_calls.TELEGRAM_API_BASE_URL}/file/bot{lumen_config.BOT_TOKEN}/{file_path}"
             async with bot._media_download_slot():
                 async with session.get(url, timeout=timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT) as resp:
                     resp.raise_for_status()
