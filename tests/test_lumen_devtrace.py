@@ -3,7 +3,7 @@ import asyncio
 from types import SimpleNamespace
 
 import bot
-from lumen import lumen_devtrace as lumen_devtrace
+from lumen import devtrace as lumen_devtrace
 from tests.bot_test_helpers import _FakeAdminRequest
 
 
