@@ -18,7 +18,7 @@ from aiogram.types import InlineKeyboardMarkup, Message
 from google.genai import types
 
 from lumen.errors import _is_empty_like
-from lumen.lumen_formatting import _split_text_chunks, _strip_provider_artifacts
+from lumen.formatting import _split_text_chunks, _strip_provider_artifacts
 from lumen.lumen_lang import DEFAULT_LANG
 from lumen.lumen_media import _is_gemini_supported_mime
 from lumen.lumen_message_parse import _clean_history_entry, _history_user_text

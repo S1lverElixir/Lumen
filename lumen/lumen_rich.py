@@ -17,7 +17,7 @@ from aiogram.types import (
     ReplyParameters,
 )
 
-from lumen.lumen_formatting import (
+from lumen.formatting import (
     _md_to_html,
     _md_to_rich_html,
     _tg_len,
