@@ -68,24 +68,65 @@ def _test_files():
 
 
 def _hub_object_patch_sites(tree):
-    """monkeypatch.setattr(bot, ...) / patch.object(bot, ...): first arg bound to module bot."""
+    """Any call that patches the bot module object, not a fake of it.
+
+    Counted: setattr(bot, ...) / monkeypatch.setattr(bot, ...) / patch.object(bot, ...),
+    the same with a keyword target/obj=bot, a string target ("bot.NAME"), and through a
+    plain alias (import bot as _bot, or `runner = bot` before the call).
+    """
     aliases = {"bot"}
+    func_names = {"setattr", "patch"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             aliases.update(alias.asname or alias.name for alias in node.names if alias.name == "bot")
-        elif isinstance(node, ast.ImportFrom) and node.module == "bot":
-            aliases.update(alias.asname or alias.name for alias in node.names if alias.name == "bot")
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if node.module == "bot" and alias.name == "bot":
+                    aliases.add(alias.asname or alias.name)
+                if alias.name in ("setattr", "patch"):
+                    func_names.add(alias.asname or alias.name)
+    changed = True
+    while changed:  # `alias = bot` chains, order-independent
+        changed = False
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in aliases
+            ):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id not in aliases:
+                        aliases.add(target.id)
+                        changed = True
+
+    def is_hub(node):
+        if isinstance(node, ast.Name):
+            return node.id in aliases
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value == "bot" or node.value.startswith("bot.")
+        return False
+
     sites = 0
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
+        if not isinstance(node, ast.Call):
             continue
         func = node.func
-        name = func.attr if isinstance(func, ast.Attribute) else ""
-        if name not in ("setattr", "object"):
+        if isinstance(func, ast.Name):
+            name = "patch" if func.id in func_names else ""
+        elif isinstance(func, ast.Attribute):
+            name = func.attr
+        else:
+            name = ""
+        if name not in ("setattr", "object", "patch"):
             continue
-        first = node.args[0]
-        if isinstance(first, ast.Name) and first.id in aliases:
+        first = node.args[0] if node.args else None
+        if first is not None and is_hub(first):
             sites += 1
+            continue
+        for kw in node.keywords:
+            if kw.arg in ("target", "obj") and is_hub(kw.value):
+                sites += 1
+                break
     return sites
 
 
