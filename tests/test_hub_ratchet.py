@@ -2,7 +2,9 @@
 
 Constants are AST counts taken on pin 87fd95c after A2/A4 (package lumen/ layout).
 Every Track B commit that removes hub debt MUST lower the matching constant in the same commit.
-The fourth counter is the object-patch inventory: 1388 sites on 87fd95c, 136 at e484f3c.
+The fourth counter is the object-patch inventory: 1388 sites on 87fd95c by the narrow
+name-only logic it was introduced with; the widened forms read 1528 on that pin and 136 at
+the head of 04.12, which is the constant below.
 """
 import ast
 import glob
