@@ -134,7 +134,7 @@ Conclusion: search grounding is technically possible for Gemma, but the failure 
 high and the quality of fresh responses was not measured — freshness remains with
 Gemini 2.5 (`no_search=True` is correct). If freshness is moved to Gemma: a run of freshness
 questions (6, 22) is needed through the live bot or in eval with the tool, plus a change to
-lumen_routes (the tool is currently not passed in the Gemma branch).
+`lumen/routes.py` (the tool is currently not passed in the Gemma branch).
 
 ## How to run
 
@@ -370,7 +370,7 @@ can decide.
 ## External search: measuring the response, not request submission (11.11.2026)
 
 The `eval/search_parity_probe.py` probe runs 10 realistic phrasings through
-`lumen_search.fetch_web_snippets` and checks not “did snippets arrive,” but whether the
+`lumen.search.fetch_web_snippets` and checks not “did snippets arrive,” but whether the
 assembled block contains the answer (each case has a required token).
 
 | Layer | Measurement result |
