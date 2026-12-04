@@ -84,7 +84,7 @@ Conditional gates:
 - Reuse repository, stdlib or installed dependency behavior before adding new code. New dependencies require approval. Verify current library/API behavior against official documentation before using unfamiliar interfaces.
 - Async tests use plain `def test_*` with `asyncio.run(scenario())`; pytest-asyncio is not installed.
 - Tests MUST NOT access the live external network; use fakes or loopback only. Patch the narrow network seam; `tests/conftest.py` is not a hermetic guarantee for arbitrary environment values.
-- Patch the namespace where the name is read. Reuse `tests/bot_test_helpers.py`; neutralize every new import-time env read in `tests/conftest.py`. Every new secret env variable also needs registration in `bot._SECRET_NAMES` for log/Sentry redaction and a regression test.
+- Patch the namespace where the name is read. Reuse `tests/bot_test_helpers.py`; neutralize every new import-time env read in `tests/conftest.py`. Every new secret env variable also needs registration in `lumen/config.py` `_SECRET_NAMES` for log/Sentry redaction and a regression test.
 - A bug-fix test MUST fail on the old behavior and pass on the fixed one. If fail-before cannot be demonstrated safely, state why in the report. Do not write assertion-free tests, self-comparisons or mocks that reimplement the behavior. Source-text checks MAY protect structural invariants, not substitute for behavior tests.
 - Fixed bot-authored Telegram UI and error strings go through `lumen/lang.py` / `_t`; new keys need all 25 language packs. Command keyboards live mainly in `lumen/commands.py`; streaming controls also live in `lumen/streaming.py`.
 - Canonical technical documentation uses US English; user-facing bot strings keep their audience language.
