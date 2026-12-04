@@ -3,7 +3,7 @@
 A replacement for blind comparison of “ask the bot and Claude, show Claude”: the same
 set of 25 questions is run through the bot and through Claude, and the responses are
 scored on the scale below. The goal is to identify where the bot diverges from the
-persona and adjust `system_prompt.py` precisely rather than blindly.
+persona and adjust `lumen/system_prompt.py` precisely rather than blindly.
 
 The file remains in the project permanently (it is not deleted after calibration):
 every new run is appended to the “Run log” below, making numerical progress visible
@@ -323,7 +323,7 @@ There are two checks with different costs:
 - Judged sample (10 questions, judge `munito:zai-org/glm-5.3-flash`, to avoid burning the
   daily quota): 19/20. The only deduction was a Thai response: the model promised to ask
   only one question and then asked two. Exactly this constraint was added to
-  `system_prompt.py`: if it promises one, it asks one, and a repeat run of the same question
+  `lumen/system_prompt.py`: if it promises one, it asks one, and a repeat run of the same question
   (01:29 on 12.11.2026) scored 2/2.
 - An honest note on the first complaint: the deterministic counter finds one question mark,
   not two, in the same Thai response — so the deduction was judge noise within the ±2-point
