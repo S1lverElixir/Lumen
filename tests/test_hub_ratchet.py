@@ -73,8 +73,15 @@ def _hub_object_patch_sites(tree):
     Counted: setattr(bot, ...) / monkeypatch.setattr(bot, ...) / patch.object(bot, ...),
     the same with a keyword target/obj=bot, a string target ("bot.NAME"), and through a
     plain alias (import bot as _bot, or `runner = bot` before the call).
+    The name `bot` counts only when this file imports the module — a fixture or local
+    variable that happens to be called `bot` is not a hub patch. String targets ("bot.X")
+    count regardless of imports: they name the module explicitly.
+    Known blind spot: a file that imports bot AND shadows the name with a fixture `bot`
+    overcounts the fixture's own patch calls; static analysis cannot tell them apart.
+    Out of scope by design (the plan counts patch calls, not writes): direct
+    `bot.NAME = ...` / `del bot.NAME` mutations, 53 such targets on the head of 04.12.
     """
-    aliases = {"bot"}
+    aliases = set()
     func_names = {"setattr", "patch"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
