@@ -2,6 +2,7 @@
 
 Constants are AST counts taken on pin 87fd95c after A2/A4 (package lumen/ layout).
 Every Track B commit that removes hub debt MUST lower the matching constant in the same commit.
+The fourth counter is the object-patch inventory: 1388 sites on 87fd95c, 136 at e484f3c.
 """
 import ast
 import glob
@@ -13,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_DEFERRED_IMPORT_BOT = 62
 MAX_BOT_ATTR_READS = 132
 MAX_DISTINCT_BOT_ATTRS = 81
+MAX_HUB_OBJECT_PATCH_SITES = 136
 
 
 def _product_files():
@@ -59,6 +61,41 @@ def _bot_attr_uses(tree):
             names.add(node.args[1].value)
             reads += 1
     return names, reads
+
+
+def _test_files():
+    return sorted(glob.glob(os.path.join(ROOT, "tests", "*.py")))
+
+
+def _hub_object_patch_sites(tree):
+    """monkeypatch.setattr(bot, ...) / patch.object(bot, ...): first arg bound to module bot."""
+    aliases = {"bot"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            aliases.update(alias.asname or alias.name for alias in node.names if alias.name == "bot")
+        elif isinstance(node, ast.ImportFrom) and node.module == "bot":
+            aliases.update(alias.asname or alias.name for alias in node.names if alias.name == "bot")
+    sites = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else ""
+        if name not in ("setattr", "object"):
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Name) and first.id in aliases:
+            sites += 1
+    return sites
+
+
+def test_hub_object_patch_sites_ratchet():
+    total = 0
+    for path in _test_files():
+        total += _hub_object_patch_sites(_parse(path))
+    assert total <= MAX_HUB_OBJECT_PATCH_SITES, (
+        f"object patches on the hub grew: {total} > {MAX_HUB_OBJECT_PATCH_SITES}; patch the owner module instead"
+    )
 
 
 def test_deferred_import_bot_ratchet():
