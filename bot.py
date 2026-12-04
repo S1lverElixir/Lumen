@@ -1417,7 +1417,7 @@ async def _register_bot_profile(limit: int | None = None) -> int:
     if not _profile_queue:
         _profile_queue = await _profile_pending_payloads()
         if not _profile_queue:
-            log.info("[webhook] Bot profile already matches lumen_lang: nothing to write.")
+            log.info("[webhook] Bot profile already matches lumen/lang.py: nothing to write.")
             return 0
 
     done = 0
