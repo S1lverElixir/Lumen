@@ -999,7 +999,6 @@ async def _inject_app_context(handler, event, data):
 
 
 
-LUMEN_PROXY_SECRET = lumen_config.LUMEN_PROXY_SECRET
 
 # Transport chain lives in lumen_transport_calls.py (B2.2a); here only re-exports.
 from lumen import transport_calls as lumen_transport_calls
