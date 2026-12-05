@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 # .env lives only in the shared checkout: a worktree does not receive it (gitignore), while
 # imports come from the worktree containing the code under test.
-ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR", r"C:/Users/egork/Documents/Default Project/Lumen")) / ".env"
+ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR") or ROOT) / ".env"
 
 BASE_DEFAULT = "https://api.munito.ai/inference/v1"
 

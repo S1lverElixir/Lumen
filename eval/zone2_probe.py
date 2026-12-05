@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "eval"))
-ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR", r"C:/Users/egork/Documents/Default Project/Lumen")) / ".env"
+ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR") or ROOT) / ".env"
 
 BASE_DEFAULT = "https://api.munito.ai/inference/v1"
 
