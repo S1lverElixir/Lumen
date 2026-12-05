@@ -1197,6 +1197,8 @@ dp.message.register(lumen_commands.cmd_stop, Command("stop"))
 dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
 dp.message.register(lumen_commands.cmd_lang, Command("lang"))
 dp.callback_query.register(lumen_commands.handle_lang_callback, F.data.startswith("lang:"))
+dp.message.register(lumen_commands.cmd_settings, Command("settings"))
+dp.callback_query.register(lumen_commands.handle_settings_callback, F.data.startswith("settings:"))
 dp.message.register(lumen_commands.cmd_logs, Command("logs"))
 dp.message.register(lumen_commands.cmd_stats, Command("stats"))
 dp.message.register(lumen_commands.cmd_selftest, Command("selftest"))
@@ -1495,6 +1497,7 @@ async def _webhook_startup() -> None:
         BotCommand(command="tts", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_tts")),
         BotCommand(command="reset", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_reset")),
         BotCommand(command="lang", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_lang")),
+        BotCommand(command="settings", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_settings")),
     ]
     # Command descriptions in the client’s language; one language failing does not break the others.
     localized_commands = [
@@ -1506,6 +1509,7 @@ async def _webhook_startup() -> None:
                 BotCommand(command="tts", description=_lang_t(code, "cmd_desc_tts")),
                 BotCommand(command="reset", description=_lang_t(code, "cmd_desc_reset")),
                 BotCommand(command="lang", description=_lang_t(code, "cmd_desc_lang")),
+                BotCommand(command="settings", description=_lang_t(code, "cmd_desc_settings")),
             ],
         )
         for code in COMMAND_LOCALES

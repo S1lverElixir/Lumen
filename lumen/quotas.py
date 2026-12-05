@@ -85,6 +85,19 @@ def _validate_global_quota(raw: Any) -> bool:
         return False
     if any(not _is_finite_number(value) or value < 0 for value in banned.values()):
         return False
+    # Per-chat trace consent lives here, not in the evictable chat snapshot: it must survive
+    # pruning, a failed snapshot read and a restart before the periodic flush.
+    for consent_key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY):
+        bucket = raw.get(consent_key, {})
+        if not isinstance(bucket, dict):
+            return False
+        for chat_id, stamp in bucket.items():
+            try:
+                int(chat_id)
+            except (TypeError, ValueError):
+                return False
+            if not _is_finite_number(stamp) or stamp < 0:
+                return False
     if "quota_day" in raw and raw["quota_day"] is not None and not isinstance(raw["quota_day"], str):
         return False
     if "last_storage_write_ts" in raw and not _is_finite_number(raw["last_storage_write_ts"]):
@@ -249,6 +262,16 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
             except (TypeError, ValueError, OverflowError):
                 continue
         GLOBAL_QUOTA[lcs.BANNED_KEY] = clean_banned
+    for consent_key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY):
+        raw_consent = loaded.get(consent_key)
+        clean_consent: dict[str, float] = {}
+        if isinstance(raw_consent, dict):
+            for chat_id, stamp in raw_consent.items():
+                try:
+                    clean_consent[str(int(chat_id))] = max(0.0, float(stamp))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+        GLOBAL_QUOTA[consent_key] = clean_consent
     raw_ts = loaded.get("last_storage_write_ts")
     try:
         ts_value = float(raw_ts)
@@ -526,13 +549,14 @@ def recover_global_quota() -> Any:
     return not lcs._quota_load_failed
 
 
-def save_global_quota() -> None:
+def save_global_quota() -> bool:
+    """True only when the snapshot reached storage; callers that need durability must check it."""
     from lumen import chat_state as lumen_chat_state
     import lumen.chat_state as lcs
     if lcs._quota_load_failed:
         # A worker cannot safely merge live counters; the event-loop flush owns recovery.
         log.warning('[quota] Skip quota save: startup load failed, keeping remote data intact.')
-        return
+        return False
     try:
         with lcs._quota_write_lock:
             # Invalidate any periodic payload already queued in to_thread.
@@ -543,8 +567,10 @@ def save_global_quota() -> None:
             lcs._note_storage_write()
             if lcs._quota_generation == started_generation:
                 lcs._quota_dirty = False
+        return True
     except Exception as exc:
         log.warning("[quota] Failed to save global quota: %s", exc)
+        return False
 
 
 def _quota_entry(provider: str, model_id: str) -> QuotaEntry:

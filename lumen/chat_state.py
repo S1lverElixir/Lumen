@@ -2063,6 +2063,106 @@ def get_state(chat_id: int) -> dict[str, Any]:
         _prune_old_chats(keep_chat_id=chat_id)
     return chat_state[chat_id]
 
+TRACE_OPTOUT_KEY = "devtrace_optout_chats"
+TRACE_CLEAN_AFTER_KEY = "devtrace_clean_after"
+
+
+def _consent_map(key: str) -> dict[str, Any]:
+    raw = lumen_quotas.GLOBAL_QUOTA.get(key)
+    if not isinstance(raw, dict):
+        raw = {}
+        lumen_quotas.GLOBAL_QUOTA[key] = raw
+    return raw
+
+
+def _trace_optout_map() -> dict[str, Any]:
+    return _consent_map(TRACE_OPTOUT_KEY)
+
+
+def _trace_clean_after_map() -> dict[str, Any]:
+    return _consent_map(TRACE_CLEAN_AFTER_KEY)
+
+
+def _collection_settings_available() -> bool:
+    """Consent lives in the quota store; without a successful load a choice cannot be trusted."""
+    return not _quota_load_failed
+
+
+def _collection_enabled(chat_id: int | None) -> bool:
+    """Whether the diagnostic trace may record this chat. Default on; fail closed when unknown."""
+    if chat_id is None:
+        return False
+    try:
+        if not _collection_settings_available():
+            return False
+        return str(chat_id) not in _trace_optout_map()
+    except Exception:
+        return False
+
+
+def _trace_clean_after(chat_id: int | None) -> float | None:
+    """Start of the current trace context: everything older was said while collection was off."""
+    if chat_id is None:
+        return None
+    try:
+        value = _trace_clean_after_map().get(str(chat_id))
+    except Exception:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return None
+
+
+async def _set_collection_enabled(chat_id: int, enabled: bool) -> bool:
+    """Store consent outside the evictable snapshot; True only when it reached storage."""
+    try:
+        optout = _trace_optout_map()
+        key = str(chat_id)
+        changed = False
+        if enabled:
+            if key in optout:
+                del optout[key]
+                changed = True
+            # A fresh trace context starts here: background from the disabled period must not
+            # reappear in ctx_tail after the user turns collection back on.
+            if changed:
+                _trace_clean_after_map()[key] = time.time()
+        elif key not in optout:
+            optout[key] = time.time()
+            changed = True
+        if not changed:
+            return True
+        mark_quota_dirty()
+        if not _collection_settings_available():
+            return False
+        try:
+            return bool(await asyncio.to_thread(lumen_quotas.save_global_quota))
+        except Exception:
+            return False
+    except Exception:
+        return False
+
+
+async def _migrate_chat_consent(old_chat_id: int, new_chat_id: int) -> bool:
+    """A group upgraded to a supergroup gets a new chat id; carry the consent over."""
+    try:
+        old_key, new_key = str(old_chat_id), str(new_chat_id)
+        changed = False
+        for mapping in (_trace_optout_map(), _trace_clean_after_map()):
+            if old_key in mapping:
+                mapping[new_key] = mapping.pop(old_key)
+                changed = True
+        if not changed:
+            return True
+        mark_quota_dirty()
+        try:
+            return bool(await asyncio.to_thread(lumen_quotas.save_global_quota))
+        except Exception:
+            return False
+    except Exception:
+        return False
+
+
 def _chat_lang(chat_id: int | None) -> str:
     """Language of system messages for the chat: the state "lang" field, otherwise "en".
     Never fails; any garbage in the field falls back to the default."""

@@ -1,4 +1,4 @@
-"""py — a line-by-line JSONL trace of requests and responses for debugging."""
+"""Always-on JSONL trace of requests and responses for debugging, with a per-chat opt-out."""
 from __future__ import annotations
 
 import json
@@ -9,8 +9,6 @@ from pathlib import Path
 
 log = logging.getLogger("bot")
 
-_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-
 _DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 TAIL_HARD_CAP = 1000
 _USER_CLIP = 2000
@@ -18,10 +16,41 @@ _REPLY_CLIP = 4000
 _CTX_TAIL_LINES = 3
 _CTX_CLIP = 500
 _ERROR_CLIP = 500
+_PRIVATE_PERMISSIONS_CHECKED: set[str] = set()
+
+
+def _make_private(path: Path) -> None:
+    """The trace holds chat text; owner-only on POSIX, checked once per process and path."""
+    if os.name != "posix":
+        return
+    key = str(path)
+    if key in _PRIVATE_PERMISSIONS_CHECKED:
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        return
+    _PRIVATE_PERMISSIONS_CHECKED.add(key)
 
 
 def enabled() -> bool:
-    return os.getenv("DEV_TRACE", "").strip().lower() in _TRUE_VALUES
+    """Global gate for /devtrace: per-chat consent is checked per record; a quota outage fails closed."""
+    try:
+        from lumen.chat_state import _collection_settings_available
+        return _collection_settings_available()
+    except Exception:
+        return False
+
+
+def _collection_allowed(chat_id: object) -> bool:
+    """False when the chat opted out or its setting is unknown: never guess in favour of writing."""
+    if not isinstance(chat_id, int) or isinstance(chat_id, bool):
+        return False
+    try:
+        from lumen.chat_state import _collection_enabled
+        return _collection_enabled(chat_id)
+    except Exception:
+        return False
 
 
 def trace_path() -> Path:
@@ -68,7 +97,7 @@ def _scrub(text: str) -> str:
 
 
 def _append(kind: str, payload: dict) -> bool:
-    if not enabled():
+    if not _collection_allowed(payload.get("chat_id")):
         return False
     try:
         payload["ts"] = datetime.now(timezone.utc).isoformat()
@@ -82,10 +111,12 @@ def _append(kind: str, payload: dict) -> bool:
                 if backup.exists():
                     backup.unlink()
                 path.rename(backup)
+                _make_private(backup)
             except OSError:
                 pass
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        _make_private(path)
         return True
     except Exception as exc:
         log.warning("[devtrace] Failed to append trace entry: %s", exc.__class__.__name__, exc_info=True)

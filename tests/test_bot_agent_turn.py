@@ -605,9 +605,8 @@ def test_search_query_placeholder_exists_in_every_language():
 
 def test_loop_metrics_reach_the_devtrace(rate_guard_setup, monkeypatch, tmp_path):
     # Offline branch analysis is possible only if the trace distinguishes "searched a loop" and
-    # "looked for the old path": without these fields, the review could not distinguish one branch from
-    # another even when DEV_TRACE is enabled.
-    monkeypatch.setenv("DEV_TRACE", "1")
+    # "looked for the old path": without these fields, the review could not tell the branches apart.
+    # Collection is always on, so only the path needs pointing at the test directory.
     monkeypatch.setenv("DEV_TRACE_PATH", str(tmp_path / "trace.jsonl"))
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"

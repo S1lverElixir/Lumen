@@ -41,40 +41,60 @@ RATE_LIMIT_MAX_REQUESTS = _env_number("RATE_LIMIT_MAX_REQUESTS", 5, cast=int, mi
 RATE_LIMIT_WINDOW_SEC = _env_number("RATE_LIMIT_WINDOW_SEC", 30, min_value=1)
 MAX_RATE_LIMIT_KEYS = _env_number("MAX_RATE_LIMIT_KEYS", 20000, cast=int, min_value=100)
 user_rate_limits: dict[int, list[float]] = {}
+# The privacy switch must not be blocked by a busy conversation: its own window is separate.
+settings_rate_limits: dict[int, list[float]] = {}
+
+
+def _cleanup_bucket(bucket: dict[int, list[float]]) -> None:
+    now = time.time()
+    stale = [uid for uid, ts in bucket.items() if not ts or now - ts[-1] > 3600]
+    for uid in stale:
+        bucket.pop(uid, None)
 
 
 def _cleanup_rate_limit_dict() -> None:
     """Cleanup once an hour. Empty keys accumulated forever and caused a slow leak."""
-    now = time.time()
-    stale = [uid for uid, ts in user_rate_limits.items() if not ts or now - ts[-1] > 3600]
-    for uid in stale:
-        user_rate_limits.pop(uid, None)
+    _cleanup_bucket(user_rate_limits)
+    _cleanup_bucket(settings_rate_limits)
 
 
-def _check_and_register_rate_limit(user_id: int | None) -> bool:
-    """A 5/30 s window. On refusal, no marker is written, or the refusal would extend itself."""
+def _check_window(
+    bucket: dict[int, list[float]], user_id: int | None,
+    max_requests: int, window_sec: float,
+) -> bool:
+    """Sliding window. On refusal, no marker is written, or the refusal would extend itself."""
     if not user_id:
         return False
     now = time.time()
-    if user_id not in user_rate_limits and len(user_rate_limits) >= MAX_RATE_LIMIT_KEYS:
-        _cleanup_rate_limit_dict()
+    if user_id not in bucket and len(bucket) >= MAX_RATE_LIMIT_KEYS:
+        _cleanup_bucket(bucket)
         # Cleanup removes only stale entries; when fresh IDs are flooding in, a hard purge is needed (audit).
         # Trim to 90 percent of the cap so the dictionary is not scanned for every new ID.
-        if len(user_rate_limits) >= MAX_RATE_LIMIT_KEYS:
+        if len(bucket) >= MAX_RATE_LIMIT_KEYS:
             ordered = sorted(
-                user_rate_limits,
-                key=lambda uid: user_rate_limits[uid][-1] if user_rate_limits[uid] else 0,
+                bucket,
+                key=lambda uid: bucket[uid][-1] if bucket[uid] else 0,
             )
             drop = len(ordered) - int(MAX_RATE_LIMIT_KEYS * 0.9) + 1
             for uid in ordered[:drop]:
-                user_rate_limits.pop(uid, None)
-    timestamps = user_rate_limits.setdefault(user_id, [])
-    while timestamps and now - timestamps[0] > RATE_LIMIT_WINDOW_SEC:
+                bucket.pop(uid, None)
+    timestamps = bucket.setdefault(user_id, [])
+    while timestamps and now - timestamps[0] > window_sec:
         timestamps.pop(0)
-    if len(timestamps) >= RATE_LIMIT_MAX_REQUESTS:
+    if len(timestamps) >= max_requests:
         return True
     timestamps.append(now)
     return False
+
+
+def _check_and_register_rate_limit(user_id: int | None) -> bool:
+    """A 5/30 s window shared by ordinary chat messages."""
+    return _check_window(user_rate_limits, user_id, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
+
+
+def _check_and_register_settings_rate_limit(user_id: int | None) -> bool:
+    """A separate 5/30 s window: a long conversation must not block the privacy switch."""
+    return _check_window(settings_rate_limits, user_id, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
 
 
 PICK_TTL_SEC = _env_number("PICK_TTL_SEC", 300, min_value=1)
