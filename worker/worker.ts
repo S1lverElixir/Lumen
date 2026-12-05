@@ -190,6 +190,7 @@ export function isPrivateAddress(ip: string): boolean {
     return isPrivateV4(lowV4 >>> 24, (lowV4 >>> 16) & 255);
   }
   if (top96 === 0x64ff9b0000000000000000n) return true; // 64:ff9b::/96 NAT64
+  if ((n >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48 local-use NAT64 (RFC 8215)
   if ((n >> 96n) === 0x20010000n) return true; // Teredo 2001::/32
   if ((n >> 112n) === 0x2002n) return true; // 6to4 2002::/16
   if ((n >> 121n) === 0x7en) return true; // fc00::/7 unique local
