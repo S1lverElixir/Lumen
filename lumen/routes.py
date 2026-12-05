@@ -50,6 +50,9 @@ _TRANSCRIPT_MAX_CHARS = 4000
 # Transcription must not consume the entire route budget: voice notes are short (up to
 # VOICE_TRANSCRIBE_MAX_BYTES), the turbo model responds in seconds — leave the remainder to the model.
 _TRANSCRIBE_TIMEOUT_SEC = 15.0
+# Non-streaming provider bodies are untrusted: cap them before JSON parsing.
+_MUNITO_RESPONSE_MAX_BYTES = 8 * 1024 * 1024
+_TRANSCRIBE_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
 log = logging.getLogger("bot")
 
@@ -68,6 +71,38 @@ def _attempt_timeout(bot: Any, deadline: float | None) -> float:
     if deadline is None:
         return lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
     return max(0.5, min(lumen_limits.ROUTE_MODEL_TIMEOUT_SEC, deadline - time.monotonic()))
+
+class _ProviderResponseTooLarge(RuntimeError):
+    """A provider response body exceeded the configured cap."""
+
+
+async def _read_capped_body(resp: Any, cap: int) -> bytes:
+    """Read one non-streaming provider body; reject a declared or actual size over cap."""
+    headers = getattr(resp, "headers", None)
+    declared = headers.get("Content-Length") if headers is not None else None
+    if declared is not None:
+        try:
+            if int(declared) > cap:
+                raise _ProviderResponseTooLarge(f"response body exceeds {cap} bytes")
+        except (TypeError, ValueError):
+            pass
+    content = getattr(resp, "content", None)
+    if content is not None and hasattr(content, "read"):
+        chunks: list[bytes] = []
+        total = 0
+        while total <= cap:
+            chunk = await content.read(min(65536, cap + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        body = b"".join(chunks)
+    else:
+        body = await resp.read()
+    if len(body) > cap:
+        raise _ProviderResponseTooLarge(f"response body exceeds {cap} bytes")
+    return body
+
 
 def _munito_error_message(payload: Any) -> str:
     # Круг 33 (r33B-1): OpenAI-совместимые шлюзы кладут в "error" и объект, и голую
@@ -105,12 +140,26 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
         ) as resp:
             if resp.status >= 400:
                 try:
-                    payload = await resp.json(content_type=None)
+                    body = await _read_capped_body(resp, _MUNITO_RESPONSE_MAX_BYTES)
+                except _ProviderResponseTooLarge:
+                    raise MunitoAPIError(
+                        f"HTTP {resp.status}: response body exceeds {_MUNITO_RESPONSE_MAX_BYTES} bytes",
+                        status_code=resp.status,
+                    ) from None
+                try:
+                    payload = json.loads(body.decode("utf-8", "replace"))
                 except Exception:
                     payload = None
                 msg = _munito_error_message(payload) or f"HTTP {resp.status}"
                 raise MunitoAPIError(msg, status_code=resp.status, payload=payload)
-            return await resp.json(content_type=None)
+            try:
+                body = await _read_capped_body(resp, _MUNITO_RESPONSE_MAX_BYTES)
+            except _ProviderResponseTooLarge:
+                raise MunitoAPIError(
+                    f"HTTP {resp.status}: response body exceeds {_MUNITO_RESPONSE_MAX_BYTES} bytes",
+                    status_code=resp.status,
+                ) from None
+            return json.loads(body.decode("utf-8", "replace"))
     except MunitoAPIError:
         raise
     except Exception as exc:
@@ -504,12 +553,17 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
             timeout=aiohttp.ClientTimeout(total=min(_attempt_timeout(bot, deadline), _TRANSCRIBE_TIMEOUT_SEC), connect=10.0),
         ) as resp:
             if resp.status >= 400:
-                body = await resp.read()
+                try:
+                    body = await _read_capped_body(resp, _TRANSCRIBE_RESPONSE_MAX_BYTES)
+                except _ProviderResponseTooLarge:
+                    log.warning("[groq] Whisper HTTP %s: response body exceeds the cap", resp.status)
+                    return None
                 # Круг 22: тело ответа — текст узла (оно уже уходило в логи с фрагментами
                 # переписки); в лог идут только код и размер.
                 log.warning("[groq] Whisper HTTP %s: %d byte(s) of provider body", resp.status, len(body))
                 return None
-            data = await resp.json(content_type=None)
+            body = await _read_capped_body(resp, _TRANSCRIBE_RESPONSE_MAX_BYTES)
+            data = json.loads(body.decode("utf-8", "replace"))
     except Exception as exc:
         # Круг 22: str(exc) у aiohttp включает байты тела узла (тексты, куски заголовков),
         # и замена одного GROQ_API_KEY это не закрывает — остаётся только имя класса.
