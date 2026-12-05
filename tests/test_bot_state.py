@@ -149,6 +149,27 @@ def test_clean_mention():
     assert bot.BOT_USERNAME.lower() not in result.lower()
 
 
+def test_is_privileged_in_chat_allows_creator_and_admin(monkeypatch):
+    import lumen.chat_state as lcs
+    from lumen.app_context import APP
+
+    class _FakeBot:
+        statuses = {1: "creator", 2: "administrator", 3: "member"}
+
+        async def get_chat_member(self, chat_id, user_id):
+            return SimpleNamespace(status=self.statuses[user_id])
+
+    monkeypatch.setattr(APP, "bot", _FakeBot())
+
+    async def scenario():
+        assert await lcs._is_privileged_in_chat("supergroup", -100, 1) is True
+        assert await lcs._is_privileged_in_chat("supergroup", -100, 2) is True
+        assert await lcs._is_privileged_in_chat("supergroup", -100, 3) is False
+        assert await lcs._is_privileged_in_chat("private", 1, 3) is True
+
+    asyncio.run(scenario())
+
+
 def test_cleanup_rate_limit_dict_removes_empty_and_stale_entries():
     lumen_limits.user_rate_limits.clear()
     lumen_limits.user_rate_limits[111] = []  # would otherwise remain in the dictionary forever
@@ -1651,6 +1672,48 @@ def test_load_global_quota_restores_trace_consent():
         finally:
             lumen_quotas.GLOBAL_QUOTA.clear()
             lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
+def test_merge_recovered_quota_preserves_consent_before_day_return():
+    import lumen.chat_state as lcs
+    remote = {
+        "quota_day": "2026-01-01",
+        lcs.TRACE_OPTOUT_KEY: {"1": 1.0},
+        lcs.TRACE_CLEAN_AFTER_KEY: {"1": 2.0},
+        lcs.BANNED_KEY: {"1": 1},
+    }
+    local = {
+        "quota_day": "2026-01-02",
+        lcs.TRACE_OPTOUT_KEY: {"2": 3.0},
+        lcs.TRACE_CLEAN_AFTER_KEY: {"1": 5.0, "2": 4.0},
+        lcs.BANNED_KEY: {"2": 2},
+    }
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, remote, clear=True):
+        assert lumen_quotas._merge_recovered_quota(local) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY] == {"1": 1.0, "2": 3.0}
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.TRACE_CLEAN_AFTER_KEY] == {"1": 5.0, "2": 4.0}
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == {"1": 1, "2": 2}
+
+
+def test_missing_quota_snapshot_with_existing_chats_fails_closed():
+    import lumen.chat_state as lcs
+    cid = 999730
+    remote = {
+        lumen_chat_state.CHAT_INDEX_KEY: json.dumps([cid]),
+        f"lumen:chat:{cid}": json.dumps({"history": []}),
+    }
+    original_failed = lcs._quota_load_failed
+    try:
+        with patch("lumen.chat_state._storage_read_text",
+                   side_effect=lambda key, path: remote.get(key)), \
+             patch.object(lumen_quotas, "_quota_snapshot_missing", True), \
+             patch.object(lumen_quotas, "load_global_quota", lambda: False):
+            lcs.load_state_from_disk()
+            assert lcs._quota_load_failed is True
+            assert lcs._collection_settings_available() is False
+    finally:
+        lcs._quota_load_failed = original_failed
+        lumen_chat_state.chat_state.pop(cid, None)
 
 
 @pytest.mark.parametrize(

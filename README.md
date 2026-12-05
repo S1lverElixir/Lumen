@@ -108,7 +108,7 @@ All endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_k
 | `GET /diag` | Checks outbound network reachability (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations, etc.) from inside the container. |
 | `GET /webhook_url` | Shows the computed webhook URL and a ready-to-open registration link. |
 | `GET /export_state` | Dumps all chat histories and quota counters as JSON, for manual backup. |
-| `GET /devtrace?n=200` | Tails the dev trace (requests, answers, passive background) as JSON, for prompt debugging. Collection is on by default; `/settings` stops new records per chat, and a missing consent store fails closed. |
+| `GET /devtrace?n=200` | Tails the dev trace (requests, answers, passive background) as JSON, for prompt debugging. Collection is on by default; `/settings` stops new records per chat. If the quota snapshot is missing while chat state exists, trace consent is unknown and recording stays off until storage is restored. The old `DEV_TRACE` switch was removed; an explicit `DEV_TRACE=0` is ignored. |
 
 `/logs` (a Telegram command, owner-only) sends the current `bot.log` with secrets redacted.
 
@@ -125,7 +125,7 @@ All endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_k
 | `/lang` | anyone in DMs; group admins/owner in groups | Bot language menu (system messages; AI answers always follow your language). |
 | `/settings` | menu visible to anyone; in groups only admins/owner change it | Per-chat settings. The first switch controls the diagnostic trace: on by default, turning it off stops new records and leaves already saved ones in place. Does not affect answers or chat memory (`/reset` clears that separately). |
 
-The trace consent is stored outside the chat snapshot, so it survives pruning, a failed snapshot read and a restart. On a group upgrade it is copied when Telegram delivers the migration service message. In a group, an anonymous admin may be refused by Telegram's member check; a non-anonymous admin or the bot owner can change the setting.
+The trace consent is stored outside the chat snapshot, so it survives pruning, a failed snapshot read and a restart; quota recovery merges it instead of replacing it. On a group upgrade it is copied before ban and busy-chat checks when Telegram delivers the migration service message. The switch controls only the diagnostic trace: chat history and backups still keep messages, and `/reset` clears chat history. In a group, an anonymous admin may be refused by Telegram's member check; a non-anonymous admin or the bot owner can change the setting.
 
 More owner-only commands stay out of the menu on purpose, since they surface internal details that shouldn't be visible in a group chat:
 

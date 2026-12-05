@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,21 +17,18 @@ _REPLY_CLIP = 4000
 _CTX_TAIL_LINES = 3
 _CTX_CLIP = 500
 _ERROR_CLIP = 500
-_PRIVATE_PERMISSIONS_CHECKED: set[str] = set()
+_WRITE_ERROR_LOG_INTERVAL_SEC = 60.0
+_last_write_error_log_ts = 0.0
 
 
 def _make_private(path: Path) -> None:
-    """The trace holds chat text; owner-only on POSIX, checked once per process and path."""
+    """The trace holds chat text; owner-only on POSIX. Cheap enough to run after every write."""
     if os.name != "posix":
-        return
-    key = str(path)
-    if key in _PRIVATE_PERMISSIONS_CHECKED:
         return
     try:
         os.chmod(path, 0o600)
     except OSError:
-        return
-    _PRIVATE_PERMISSIONS_CHECKED.add(key)
+        pass
 
 
 def enabled() -> bool:
@@ -119,7 +117,11 @@ def _append(kind: str, payload: dict) -> bool:
         _make_private(path)
         return True
     except Exception as exc:
-        log.warning("[devtrace] Failed to append trace entry: %s", exc.__class__.__name__, exc_info=True)
+        global _last_write_error_log_ts
+        now = time.monotonic()
+        if now - _last_write_error_log_ts >= _WRITE_ERROR_LOG_INTERVAL_SEC:
+            _last_write_error_log_ts = now
+            log.warning("[devtrace] Failed to append trace entry: %s", exc.__class__.__name__, exc_info=True)
         return False
 
 

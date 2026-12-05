@@ -76,6 +76,7 @@ def _docker_ignored(path: str) -> bool:
     "devtrace.jsonl",
     "devtrace.jsonl.1",
     "devtrace.private.jsonl",
+    "devtrace_consent_migrations.jsonl",
     "logs/devtrace.jsonl.2",
     "chats/123.json",
     "chat_state.json",
@@ -111,6 +112,7 @@ def test_docker_context_keeps_runtime_source(path):
     "chat_replacements.tmp",
     "export_state.json.1",
     "devtrace.private.jsonl",
+    "devtrace_consent_migrations.jsonl",
     "logs/devtrace.jsonl.2",
 ])
 def test_git_ignores_private_runtime_state(path):

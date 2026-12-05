@@ -1155,26 +1155,35 @@ def _draw_budget_seconds(remaining: float | None) -> float:
     return max(1.0, min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, remaining))
 
 
+_TRACE_CLOCK_SKEW_SEC = 60.0
+
+
 def _trace_ctx_tail(chat_id: int, state: dict[str, Any]) -> list[str]:
     """Background lines for the trace, excluding anything said while collection was off."""
     clean_after = lumen_chat_state._trace_clean_after(chat_id)
+    threshold = None if clean_after is None else clean_after + _TRACE_CLOCK_SKEW_SEC
     lines: list[str] = []
     for entry in (state.get("history") or []):
         if not (isinstance(entry, dict) and entry.get("role") == "user"
                 and entry.get("addressed") is False):
             continue
-        if clean_after is not None:
+        if threshold is not None:
             stamp = entry.get("ts")
             if (not isinstance(stamp, (int, float)) or isinstance(stamp, bool)
-                    or not (stamp >= clean_after)):
+                    or not (stamp >= threshold)):
                 continue
         lines.append(lumen_memory.format_entry(entry))
     return lines[-3:]
 
 
+def _trace_redact_payload(chat_id: int, continued: bool) -> bool:
+    """A resumed turn after opt-out may carry old text in the reply/error, not just the prompt."""
+    return continued and lumen_chat_state._trace_clean_after(chat_id) is not None
+
+
 def _trace_user_text(chat_id: int, current_text: str, clean_prompt: str, continued: bool) -> str:
     """A resumed turn rebuilds the old question from history; do not replay it after opt-out."""
-    if continued and lumen_chat_state._trace_clean_after(chat_id) is not None:
+    if _trace_redact_payload(chat_id, continued):
         return (current_text or "").strip() or "[continued]"
     return clean_prompt
 
@@ -1299,6 +1308,7 @@ async def _handle_message_core(
     if is_continuation:
         clean_prompt = continued_prompt
         lower_prompt = clean_prompt.lower().strip()
+    trace_redact_payload = _trace_redact_payload(message.chat.id, is_continuation)
 
     # Return to the previous image version: before both repetition and editing, otherwise
     # "return the previous version" would generate a new frame instead of the existing one.
@@ -2248,13 +2258,15 @@ async def _handle_message_core(
             user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
             route=route,
             provider=provenance.get("provider", ""), model=provenance.get("model") or "",
-            latency_ms=int((time.monotonic() - _trace_start) * 1000), reply=ans,
+            latency_ms=int((time.monotonic() - _trace_start) * 1000),
+            reply="" if trace_redact_payload else ans,
             # The background tail comes from the shared log: there is no separate ctx anymore.
             ctx_tail=_trace_ctx_tail(message.chat.id, state),
             flags={"fresh": bool(needs_freshness), "snippets": bool(snippets_injected),
                    "grounded": bool(answered_grounded), "streamed": bool(reply_already_sent),
                    "truncated": _truncated, "partial": bool(state.get("interrupted")),
                    "stopped": _stopped_by_user, "continued": bool(is_continuation),
+                   "redacted": bool(trace_redact_payload),
                    # Search loop: who brought the sources, how many steps and how much time
                    # went to planning — these fields make the branch visible in the trace.
                    "effort": effort or "auto-off", "agent": bool(agent_used),
@@ -2275,7 +2287,7 @@ async def _handle_message_core(
             message.chat.id,
             user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
             route=route,
-            error=_err_desc,
+            error=type(exc).__name__ if trace_redact_payload else _err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )
         if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, lumen_routes.RouteBudgetExceededError, lumen_errors.UserFacingInputError)):
