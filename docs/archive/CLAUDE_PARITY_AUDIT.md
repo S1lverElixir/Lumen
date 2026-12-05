@@ -1,4 +1,6 @@
 # Claude parity: audit of all user-facing surfaces (11.11.2026)
+> **Historical, frozen snapshot.** This document describes the repository at the date in its title and is not maintained. For current documentation, see the [docs index](../README.md).
+
 
 Everything visible to a person in Telegram was checked: commands and their descriptions,
 the bot profile, every fixed string in all 25 languages, every status stage and animation,
@@ -387,7 +389,7 @@ clean format.”
 ## Multilingual branch: 25 questions, one per language (12.11.2026)
 
 The multilingual corpus and its two checks are documented in
-[`docs/PROMPT_EVAL.md`](PROMPT_EVAL.md#multilingual-branch-25-questions-one-per-language-12112026).
+[`docs/PROMPT_EVAL.md`](../PROMPT_EVAL.md#multilingual-branch-25-questions-one-per-language-12112026).
 That section is the canonical description; this audit records the resulting parity decision.
 
 There are two checks with different costs:
