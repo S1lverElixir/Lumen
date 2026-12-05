@@ -274,7 +274,7 @@ What this means for Lumen (stage 7):
 
 Statuses were last reviewed on 16.11.2026 against the measurements in `eval/RESULTS.md` and the code of that date. Rows marked as gaps stay open until a later measurement or implementation closes them.
 
-Each row covers a surface, what Claude does (according to `docs/CLAUDE_REFERENCE.md`,
+Each row covers a surface, what Claude does (according to Part I above,
 where every claim is marked with its source), what Lumen does, and the status. Statuses:
 `parity`, `accepted difference` (intentional, with a reason), `gap` (not implemented),
 and `owner decision`.
