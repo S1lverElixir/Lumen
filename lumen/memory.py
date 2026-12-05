@@ -140,13 +140,13 @@ def _entry_text(entry: dict[str, Any]) -> str:
 
 def _escape_brackets(text: str) -> str:
     """Brackets inside someone's text, without collapsing lines: the same protection as
-    bot._flatten_untrusted, but history keeps its wrapping (ARCHITECTURE.md, layer 2)."""
+    bot._flatten_untrusted, but history keeps its wrapping (docs/SECURITY_MODEL.md, layer 2)."""
     return text.replace("[", "(").replace("]", ")")
 
 
 def escape_prompt_brackets(text: str) -> str:
     """Brackets in third-party text before it enters the prompt: the `[author, time]` envelope
-    and the `background` marker must not be forgeable (ARCHITECTURE.md, layer 2)."""
+    and the `background` marker must not be forgeable (docs/SECURITY_MODEL.md, layer 2)."""
     return _escape_brackets(text)
 
 

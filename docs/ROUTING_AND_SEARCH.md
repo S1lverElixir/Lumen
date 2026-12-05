@@ -1,0 +1,112 @@
+# Routing and search
+
+Every message is routed afresh. This document describes how the router chooses providers and models, how reasoning effort is picked, how external search and the model-driven search loop work, and how page reading fits in. The module map is in [ARCHITECTURE.md](ARCHITECTURE.md#module-map).
+
+## Providers
+
+There are two chat providers and one transcription service:
+
+- **Munito AI** (`munito`) serves other vendors' open models over an OpenAI-compatible endpoint. It is the head of every plain-text and image route: `deepseek-ai/deepseek-v4.1-flash-1017` → `zai-org/glm-5.3-flash` → `deepseek-ai/deepseek-v4-flash`. The provider is an off-switch: `MUNITO_ENABLED=0`/`false`/`off` or an empty `MUNITO_API_KEY` removes it and the routes fall back to Gemini.
+- **Google Gemini** (`gemini`) is the reserve for text and images and the only provider for links, video, audio, native PDF input, grounded search and TTS. Its heavy and search chains live in `lumen/router_config.py`; on freshness routes the model that currently carries the search-grounding quota (`gemini-2.5-flash-lite`) is ordered before the 3.x line.
+- **Groq Whisper** is not a chat provider. It transcribes voice notes and audio attachments (`whisper-large-v3-turbo`) before the text enters the normal text route. Without a key, or above `VOICE_TRANSCRIBE_MAX_BYTES` (10 MB), the audio goes to Gemini instead.
+
+The reason for one primary plus one reserve: Munito's free tier answers `503 no free capacity` when it has no spare capacity, so a route without a reserve would be silence for every user at once. Gemini stays the only provider for the capabilities Munito does not have.
+
+## Route matrix
+
+| Input | Route |
+|---|---|
+| Plain text, no freshness need | Munito chain; Gemini heavy chain as the reserve |
+| Plain text, freshness need | Munito head plus the external evidence block; Gemini search chain as the reserve |
+| Image attachment, no freshness | Munito vision chain; Gemini heavy chain as the reserve |
+| Image attachment with freshness | Gemini search chain only (one multimodal call) |
+| Video or audio attachment | Gemini heavy or search chain; a voice note is transcribed first and then follows the text route |
+| Website or YouTube link | Gemini link chain (search variant when freshness is needed) — nothing to escalate to |
+| Document or PDF | Gemini heavy or search chain (Gemini reads PDFs natively) |
+| Sticker | Falls under the image row: Munito vision first, Gemini heavy as the reserve |
+| Album (`media_group_id`) | Buffered and answered once under the chat lock; each photo follows the image row |
+| Edited message | No handler: an edit never starts a new answer |
+| Group message without a mention | Passive background, recorded for context; a TikTok link still downloads unless `TIKTOK_GROUP_REQUIRE_MENTION=1` |
+| Guest chat | Inline mode: one HTML article through `answerGuestQuery`, never a stream |
+| Reply to an earlier photo | The replied photo is the current attachment, excluded from the "past photos" block |
+| `/tts` | Gemini TTS models only |
+| Draw request | Cloudflare Workers AI first, Pollinations as the reserve |
+| TikTok link | TikWM download path, no chat model involved |
+
+Within a provider block the order is re-sorted by measured latency before the first call (`lumen/model_speed.py`); provider blocks keep their place. Each model is tried at most once: a timeout, `429` or `5xx` moves to the next candidate. The worst case is therefore bounded by the route length times `ROUTE_MODEL_TIMEOUT_SEC`, and the whole route by `ROUTE_TOTAL_BUDGET_SEC`.
+
+## Freshness classification
+
+The freshness classifier (`lumen/router_config.py`) decides whether a message needs current information. It combines keyword sets with structural signals, because a word list alone cannot cover the languages people use:
+
+- Keyword base: "now", "today", "price", "who is currently…", a rolling year window, and freshness words in all 25 bot languages, plus an explicit "search the web" / «погугли» ask.
+- Release morphology: verb stems for release, launch, announcement, update and premiere in any gender or number, together with a question marker or a version number.
+- Named-version entities: a proper noun next to a version token (5.2, GPT-6, iPhone 19 Pro, a Roman numeral, a generation word) or next to an artifact or event class word (model, season, game, election, resignation).
+- English release phrasings such as "is out", "came out", "release date", "any news about", "did it drop", "latest version", "what's new".
+- Date-dependent astronomy (sunrise, sunset, moon) triggers it as well.
+
+Questions about the bot's own model or version are suppressed: the answer is not from the web, and search would push the model toward naming a provider. Freshness prompts additionally carry today's date (Europe/Moscow) so relative days are not guessed.
+
+## Reasoning effort
+
+`pick_reasoning_effort` grades every message `low`, `medium`, `high` or `xhigh`, following Claude's `effort` semantics. The level drives three things at once:
+
+- `reasoning_effort` in every Munito call. The field is computed per model tried, not per route, because `_MUNITO_CAPS` records which heads accept it; providers do not validate the value, so an off-scale level is only logged.
+- `thinking_config` in the Gemini reserve (`thinking_level` for 3.x, `thinking_budget` for 2.5).
+- The per-message cap on web searches: `medium` 2, `high` 2, `xhigh` 3. `AGENT_MAX_SEARCHES` overrides the table, and `0` disables the loop.
+
+`MUNITO_REASONING_EFFORT` pins a level over auto-selection; an empty string drops the field. `EFFORT_AUTO=0` returns the previous flat scheme (the pinned Munito level, the non-heavy Gemini heuristic, no agent loop). `xhigh` is not a default because a measured logic puzzle spent the whole output budget on reasoning.
+
+## Failure handling
+
+Temporary failures never remove a model from a chain:
+
+- `429` and `503`/unavailable put the model in a short cooldown (`QUOTA_RATE_LIMIT_COOLDOWN_SEC`).
+- `MODEL_QUARANTINE_BAD_LIMIT` consecutive empty or garbled answers put it in an in-memory quarantine for `QUARANTINE_WINDOW_SEC` (default 900 s).
+- An exclusion is a dated comment next to the chain with real evidence (production log errors or provider docs), never speculation.
+
+## External search
+
+Every freshness answer gets an external evidence block attached to the prompt, regardless of which provider answers. The block is built in layers inside one deadline:
+
+1. **Query planning.** The user's wording is cleaned into search forms; greetings, politeness and meta-asides are dropped, a keyword form is derived. A follow-up without its own topic («а кто был до неё») borrows the previous question's topic instead of searching for a pronoun.
+2. **Fact APIs**, chosen per intent: Wikipedia for who/what questions (the page must carry the question's content words in its title, or densely in the first lines for person and office pages); Wikidata for the current office holder as a dated statement (chairperson P488, head of government P6, CEO P169), treating an appointment with an end date as not current; CoinGecko for crypto; exchangerate-api for FX; open-meteo for weather and for date-dependent astronomy (sunrise/sunset, and moonrise/moonset/phase for moon questions; illumination is derived from the phase because the endpoint rejects it).
+3. **News feeds** for news, volatile and buying-advice questions: Google News with `when:1d`/`when:7d` plus Bing News RSS, both carrying dates and the publisher name.
+4. **General web**: DuckDuckGo lite, then its full HTML endpoint, then Bing web RSS. An optional keyed provider (`SEARCH_API_PROVIDER`: Tavily, Brave or Exa) replaces this scraping layer when a key is set.
+
+Results are deduplicated by URL and title, capped at two items per publisher, ranked live numbers → encyclopaedia → news → web, and articles older than 90 days are dropped for "now/latest" questions. Each line cites the publisher and date; Google News redirect URLs never reach the prompt. Wikipedia and Wikidata answers are cached in-process for 15 minutes and fetched with a descriptive User-Agent; on `429` the layer gives up at once instead of consuming the message budget. If nothing comes back, the reply is honestly marked as answered without live search. Weather snippets that name a different city are dropped.
+
+The optional keyed layer has a global daily ceiling derived from the tariff (Tavily charges 2 credits per search, 12 per day) and a per-person cap (`SEARCH_API_USER_DAILY_LIMIT`, default 2). The owner is limited by neither; the provider tariff is the real limit. A credit is charged only for a successful request, and once the keyed layer returns empty the same turn falls through to the free layers, so the person gets search rather than silence.
+
+## Model-driven search loop
+
+A freshness-flagged message does not search the user's wording once. It first runs an agentic phase, the way Claude uses its server-side `web_search` tool: the model receives a client-side `web_search` function (`tool_choice: "auto"`), writes its own standalone queries, sees the results and may refine them.
+
+- One query is one search. `pick_reasoning_effort` bounds the count (`medium` 2, `high` 2, `xhigh` 3, `_MAX_STEPS` 3 planning calls as a loop guard). Extra `tool_calls` in an over-budget step are dropped rather than executed.
+- The phase carries its own deadline (`evidence_phase_budget_sec`: 44 s at medium/high, 45 s at xhigh) because it runs before the route budget exists. A planning call gets the phase remainder minus one external search, capped at 16 s (`_STEP_CALL_MAX_SEC`), and is skipped if what remains cannot feed both the call and a search.
+- The answering call is deliberately not given the planning transcript: measured behavior showed both heads ignoring a transcript without a `tools` field and answering from memory. Evidence reaches the route as the usual snippet block plus `evidence_trace` listing the queries actually executed, so the model cannot cite a search it never ran. The loop produces evidence; it is not a second answer path.
+- Degradation is the invariant. An unsupported model, a failed planning call, an empty result, `AGENT_TURN_ENABLED=0`, `AGENT_MAX_SEARCHES=0`, `EFFORT_AUTO=0`, `WEB_SEARCH_ENABLED=0` or a route without a Munito head falls back to one `fetch_web_snippets(clean_prompt)` or to no search, with the honest "answered without live search" note only when both are empty. A request for search is not a model failure: it is never counted toward cooldowns, quarantine or `model_failures`.
+- Outbound searches share one process-wide daily ceiling (`WEB_SEARCH_DAILY_LIMIT`, shown in `/stats`), because one counted fetch fans out to 9–18 HTTP requests across several hosts; the ceiling is a storm guard, not a polite quota.
+
+**Zone 2.** A regex-silent message that is substantive (`search_planner_skipped` skips greetings, thanks, acks, laughter, emoji-only, bare commands and anything under 12 characters) also runs one agent phase with a floor of one search slot at any auto effort, because the decision itself needs the planning call. With `EFFORT_AUTO=0` or `AGENT_MAX_SEARCHES=0` the loop stays fully off. Zone-2 prompts carry today's date like freshness prompts. The model declining to search is a normal outcome: there is no fallback fetch and no "answered without live search" note, because on a non-freshness message that note would be a lie.
+
+**Gemini reserve loop.** The same loop exists behind `GEMINI_AGENT_TURN_ENABLED` (off by default, `lumen/agent_gemini.py`): when the route has no Munito head, Gemini receives the same `web_search` declaration, the bot executes the calls and appends `function_response` turns. The SDK shapes are pinned by tests; a live run on the reserve head remains an owner check, which is why the switch defaults to 0.
+
+## `[[SEARCH]]` marker
+
+A keyword heuristic only recognizes wordings it has seen, so the model can also decide. The system prompt tells it to answer with exactly `[[SEARCH]]` and nothing else when the answer hinges on a fact that could post-date its knowledge and it is not sure. The marker is intercepted before any character reaches the screen.
+
+- On the streaming path, frames are withheld while the accumulated text could still grow into the marker; the match is case- and wrapper-insensitive, tolerates a short filler before it and repeated markers, and the marker is stripped from any answer that also carries real content. On the plain path, the provider call raises before the answer is written to history, so the control string never prompt-feeds later turns.
+- `_run_route` re-raises the request instead of falling to the next model. `_handle_message_core` then runs one post-hoc evidence pass — the same agent loop — and retries the answer once with the evidence attached. If search comes back empty, that pass appends an explicit "no search is available, answer from memory, do not refuse" instruction; a second marker or an empty reply falls back to the service-error text.
+
+## Page reading
+
+When a snippet is not enough, the model can call `read_page` with a URL. The bot fetches it through the proxy's `/read` route.
+
+- The URL must have appeared in the person's message, in this turn's search results or in an already read page. A model-invented address is never fetched.
+- The relay accepts public https names only, rejects IP literals, credentials, non-443 ports and private or special addresses after resolving both A and AAAA records, follows no redirects, accepts text/HTML/plain and caps the body at 2 MB. Python repeats the public-host check as a second line.
+- The read deadline starts before DNS and races name resolution, so a hanging resolver answers 504 without reaching fetch. The checked answer is not pinned to the following connection, which leaves a narrow DNS-rebinding window (residual risk documented in [SECURITY.md](../SECURITY.md)).
+- Extracted text (scripts and markup removed, `READ_PAGE_MAX_CHARS` kept) joins the prompt after the snippets, marked as untrusted page text. A failed read degrades to a snippet-only answer.
+- `READ_PAGE_ENABLED=0` or an unconfigured proxy removes the tool entirely. Attempt and per-person shares are reserved synchronously before the first await, so parallel chats cannot exceed `READ_PAGE_USER_DAILY_LIMIT`; failure or cancellation refunds the personal share while the global attempt still protects relay traffic. A `401`/`404` from `/read` means the relay is on an older revision; the tool pauses itself for 30 minutes and returns without spending a planning call.
+
+Fan wikis (`fandom.com`, `wiki.gg`, `fextralife.com`, `wikia.com`) rank above ordinary web results when the query signals a wiki ask («wiki», «вики», «фандом», «fandom»); under a freshness need the wiki bonus applies only to dated pages, because an undated wiki page proves no freshness.
