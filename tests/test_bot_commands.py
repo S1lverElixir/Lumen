@@ -3992,11 +3992,27 @@ def test_lang_menu_lists_languages_alphabetically(monkeypatch):
     assert title == lumen_lang.t("ru", "lang_title", current="Русский")
 
 
+def test_debug_state_labels_agree_with_plural_data():
+    expected = {
+        "ru": ("включены", "выключены"),
+        "es": ("activados", "desactivados"),
+        "fr": ("activées", "désactivées"),
+        "it": ("attivi", "disattivati"),
+        "pt": ("ativos", "inativos"),
+        "ar": ("مفعّلة", "متوقفة"),
+    }
+    for lang, (on, off) in expected.items():
+        assert lumen_lang.t(lang, "settings_state_on") == on, lang
+        assert lumen_lang.t(lang, "settings_state_off") == off, lang
+
+
 def test_settings_alerts_fit_telegram_limit():
     # callback_query.answer alerts are capped at 200 characters by Telegram.
     for key in ("settings_deny", "settings_unavailable", "settings_save_failed"):
         for lang in lumen_lang.SUPPORTED_LANGS:
-            assert len(lumen_lang.t(lang, key)) <= 200, (key, lang)
+            value = lumen_lang.t(lang, key)
+            assert value != key, (key, lang)
+            assert len(value) <= 200, (key, lang)
 
 
 def test_settings_menu_shows_state_and_opposite_action(monkeypatch):
@@ -4042,7 +4058,11 @@ def test_settings_menu_is_visible_to_group_members(monkeypatch):
 
 def test_settings_callback_disables_and_enables_collection(monkeypatch):
     monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
-    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: True)
+
+    async def _saved():
+        return True
+
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", _saved)
     q_off = _make_lang_query("settings:data:off")
     asyncio.run(lumen_commands.handle_settings_callback(q_off))
     assert lumen_chat_state._collection_enabled(777) is False
@@ -4057,11 +4077,16 @@ def test_settings_callback_disables_and_enables_collection(monkeypatch):
 
 def test_settings_callback_warns_when_consent_cannot_be_saved(monkeypatch):
     monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
-    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: False)
+
+    async def _failed():
+        return False
+
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", _failed)
     q = _make_lang_query("settings:data:off")
     asyncio.run(lumen_commands.handle_settings_callback(q))
     assert q.message.edits
     assert lumen_lang.t("en", "settings_save_failed") in q.message.edits[0][0]
+    assert lumen_chat_state._consent_save_pending_for(777) is True
 
 
 def test_settings_callback_denied_without_privileges(monkeypatch):

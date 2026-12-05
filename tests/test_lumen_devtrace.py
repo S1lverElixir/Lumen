@@ -1,5 +1,6 @@
 """test_lumen_devtrace.py contains a JSONL trace of requests and responses for debugging."""
 import asyncio
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,20 @@ from lumen import admin as lumen_admin
 
 def _opt_out(chat_id):
     lumen_quotas.GLOBAL_QUOTA.setdefault(lumen_chat_state.TRACE_OPTOUT_KEY, {})[str(chat_id)] = 1.0
+
+
+def _fake_quota_save(monkeypatch, result=True):
+    calls = []
+    results = list(result) if isinstance(result, (list, tuple)) else None
+
+    async def fake():
+        calls.append(True)
+        if results is not None:
+            return results.pop(0) if results else False
+        return result
+
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", fake)
+    return calls
 
 
 @pytest.fixture(autouse=True)
@@ -111,8 +126,7 @@ def test_devtrace_opted_out_chat_stays_out_of_the_message_core(monkeypatch, tmp_
 
 
 def test_set_collection_enabled_persists_immediately(monkeypatch):
-    calls = []
-    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: calls.append(True) or True)
+    calls = _fake_quota_save(monkeypatch)
     assert asyncio.run(lumen_chat_state._set_collection_enabled(50, False)) is True
     assert calls
     assert str(50) in lumen_chat_state._trace_optout_map()
@@ -123,26 +137,71 @@ def test_set_collection_enabled_persists_immediately(monkeypatch):
 
 def test_set_collection_enabled_keeps_in_memory_choice_when_save_fails(monkeypatch):
     # The user's intent still stops trace writes in this process; the UI reports the save failure.
-    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: False)
+    _fake_quota_save(monkeypatch, False)
     assert asyncio.run(lumen_chat_state._set_collection_enabled(51, False)) is False
     assert str(51) in lumen_chat_state._trace_optout_map()
+    assert lumen_chat_state._consent_save_pending_for(51) is True
+
+
+def test_set_collection_enabled_retries_explicit_save_after_failure(monkeypatch):
+    calls = _fake_quota_save(monkeypatch, [False, True])
+    assert asyncio.run(lumen_chat_state._set_collection_enabled(52, False, force=False)) is False
+    assert lumen_chat_state._consent_save_pending_for(52) is True
+    assert asyncio.run(lumen_chat_state._set_collection_enabled(52, False, force=True)) is True
+    assert lumen_chat_state._consent_save_pending_for(52) is False
+    assert len(calls) == 2
+
+
+def test_quota_snapshot_is_serialized_on_the_caller_thread(monkeypatch):
+    import json
+    import threading
+    seen = {}
+    real_dumps = json.dumps
+
+    def fake_dumps(obj, **kwargs):
+        seen["thread"] = threading.current_thread()
+        return real_dumps(obj, **kwargs)
+
+    monkeypatch.setattr(lumen_chat_state.json, "dumps", fake_dumps)
+    monkeypatch.setattr(
+        lumen_chat_state, "_save_quota_payload",
+        lambda payload, *, generation=None: True,
+    )
+    assert asyncio.run(lumen_chat_state._save_quota_snapshot_now()) is True
+    assert seen["thread"] is threading.main_thread()
 
 
 def test_migrate_chat_consent_copies_both_maps(monkeypatch):
-    calls = []
-    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: calls.append(True) or True)
+    calls = _fake_quota_save(monkeypatch)
     _opt_out(-100111)
-    lumen_chat_state._trace_clean_after_map()[str(-100111)] = 1.5
+    lumen_chat_state._trace_clean_after_map(create=True)[str(-100111)] = 1.5
     assert asyncio.run(lumen_chat_state._migrate_chat_consent(-100111, -100222)) is True
     assert calls
-    assert str(-100111) not in lumen_chat_state._trace_optout_map()
+    assert str(-100111) in lumen_chat_state._trace_optout_map()
     assert str(-100222) in lumen_chat_state._trace_optout_map()
     assert lumen_chat_state._trace_clean_after(-100222) == 1.5
 
 
+def test_migration_during_quota_outage_is_queued_and_drained(monkeypatch):
+    import lumen.chat_state as lcs
+    path = lcs._PENDING_MIGRATIONS_FILE
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    old_id, new_id = -100555, -100666
+    monkeypatch.setattr(lcs, "_quota_load_failed", True)
+    assert asyncio.run(lcs._migrate_chat_consent(old_id, new_id)) is False
+    assert path.exists()
+    monkeypatch.setattr(lcs, "_quota_load_failed", False)
+    lcs._trace_optout_map(create=True)[str(old_id)] = 1.0
+    assert lcs._drain_consent_migrations() is True
+    assert str(new_id) in lcs._trace_optout_map()
+    assert not path.exists()
+
+
 def test_message_core_migrates_group_consent(monkeypatch):
-    calls = []
-    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: calls.append(True) or True)
+    calls = _fake_quota_save(monkeypatch)
     _opt_out(-100111)
     msg = SimpleNamespace(
         chat=SimpleNamespace(id=-100111, type="group"),
@@ -155,13 +214,41 @@ def test_message_core_migrates_group_consent(monkeypatch):
     assert str(-100222) in lumen_chat_state._trace_optout_map()
 
 
+def test_bot_migrates_consent_before_ban_and_busy_lock(monkeypatch):
+    from lumen.app_context import APP
+    calls = _fake_quota_save(monkeypatch)
+    _opt_out(-100333)
+    new_id = -100444
+    ban_checks = []
+    monkeypatch.setattr(
+        lumen_chat_state, "_is_banned",
+        lambda user_id: ban_checks.append(user_id) or True,
+    )
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(id=new_id, type="supergroup"),
+        migrate_from_chat_id=-100333,
+        from_user=SimpleNamespace(id=999),
+        text=None, caption=None, reply_to_message=None,
+    )
+    lock = APP.chat_locks.setdefault(new_id, asyncio.Lock())
+    asyncio.run(lock.acquire())
+    try:
+        asyncio.run(bot._handle_message(msg))
+    finally:
+        lock.release()
+        APP.chat_locks.pop(new_id, None)
+    assert calls
+    assert ban_checks == []  # the ban gate never saw the service message
+    assert str(new_id) in lumen_chat_state._trace_optout_map()
+
+
 def test_trace_ctx_tail_drops_background_from_opt_out_period():
     cid = 60
-    lumen_chat_state._trace_clean_after_map()[str(cid)] = 100.0
+    lumen_chat_state._trace_clean_after_map(create=True)[str(cid)] = 100.0
     state = {"history": [
         {"role": "user", "content": "old background", "addressed": False, "ts": 50.0},
-        {"role": "user", "content": "new background", "addressed": False, "ts": 150.0},
-        {"role": "user", "content": "addressed message", "addressed": True, "ts": 150.0},
+        {"role": "user", "content": "new background", "addressed": False, "ts": 200.0},
+        {"role": "user", "content": "addressed message", "addressed": True, "ts": 200.0},
     ]}
     lines = lumen_message_core._trace_ctx_tail(cid, state)
     assert any("new background" in line for line in lines)
@@ -169,10 +256,18 @@ def test_trace_ctx_tail_drops_background_from_opt_out_period():
     assert not any("addressed message" in line for line in lines)
 
 
+def test_trace_redact_payload_turns_on_only_for_continuation_after_opt_out():
+    cid = 62
+    assert lumen_message_core._trace_redact_payload(cid, True) is False
+    lumen_chat_state._trace_clean_after_map(create=True)[str(cid)] = 100.0
+    assert lumen_message_core._trace_redact_payload(cid, True) is True
+    assert lumen_message_core._trace_redact_payload(cid, False) is False
+
+
 def test_trace_user_text_does_not_replay_old_continuation_after_opt_out():
     cid = 61
     assert lumen_message_core._trace_user_text(cid, "продолжи", "старый вопрос", True) == "старый вопрос"
-    lumen_chat_state._trace_clean_after_map()[str(cid)] = 100.0
+    lumen_chat_state._trace_clean_after_map(create=True)[str(cid)] = 100.0
     assert lumen_message_core._trace_user_text(cid, "продолжи", "старый вопрос", True) == "продолжи"
 
 
@@ -196,15 +291,31 @@ def test_devtrace_answer_clips_and_redacts_secret(monkeypatch, tmp_path):
     assert entries[0]["route"] == ["groq:m1"]
 
 
-def test_devtrace_file_is_owner_only_on_posix(monkeypatch, tmp_path):
+def test_devtrace_file_is_owner_only_on_posix_after_rotation(monkeypatch, tmp_path):
     import os
     import stat
     if os.name != "posix":
         pytest.skip("POSIX permissions are not meaningful on Windows")
+    monkeypatch.setenv("DEV_TRACE_MAX_BYTES", "1024")
     _enable_trace(monkeypatch, tmp_path)
-    assert lumen_devtrace.record_passive(1, "private") is True
-    mode = stat.S_IMODE(os.stat(tmp_path / "trace.jsonl").st_mode)
-    assert mode & 0o077 == 0, oct(mode)
+    assert lumen_devtrace.record_passive(1, "x" * 1500) is True
+    assert lumen_devtrace.record_passive(1, "y" * 1500) is True
+    for name in ("trace.jsonl", "trace.jsonl.1"):
+        path = tmp_path / name
+        assert path.exists(), name
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        assert mode & 0o077 == 0, (name, oct(mode))
+
+
+def test_devtrace_write_errors_are_throttled(monkeypatch, tmp_path, caplog):
+    # An always-on trace on a full/read-only disk must not log a full traceback per message.
+    monkeypatch.setattr(lumen_devtrace, "trace_path", lambda: tmp_path)
+    monkeypatch.setattr(lumen_devtrace, "_last_write_error_log_ts", 0.0)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert lumen_devtrace.record_passive(1, "x") is False
+        assert lumen_devtrace.record_passive(1, "y") is False
+    messages = [r for r in caplog.records if "Failed to append trace entry" in r.getMessage()]
+    assert len(messages) == 1
 
 
 def test_devtrace_read_tail_returns_last_n_and_skips_broken(monkeypatch, tmp_path):

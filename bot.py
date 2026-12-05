@@ -1269,6 +1269,19 @@ async def handle_message(message: Message) -> None:
 
 
 async def _handle_message(message: Message) -> None:
+    # Group upgrade is metadata, not a user turn: copy trace consent before the ban check,
+    # media grouping and the chat lock, so a banned author or a busy new chat cannot drop it.
+    migrate_to = getattr(message, "migrate_to_chat_id", None)
+    migrate_from = getattr(message, "migrate_from_chat_id", None)
+    if (migrate_to is not None or migrate_from is not None) and message.chat is not None:
+        try:
+            if migrate_to is not None:
+                await lumen_chat_state._migrate_chat_consent(message.chat.id, int(migrate_to))
+            else:
+                await lumen_chat_state._migrate_chat_consent(int(migrate_from), message.chat.id)
+        except (TypeError, ValueError):
+            pass
+        return
     # Owner lock: no reply, no group context, no counters —
     # cut off at the earliest point, including media groups and passive background. A channel post
     # (sender_chat without from_user) is also an author: otherwise a ban is bypassed through a channel

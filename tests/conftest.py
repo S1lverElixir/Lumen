@@ -165,6 +165,10 @@ def _bot_global_state_guard():
     unloaded_snapshot = set(_chat_state_module._chat_snapshot_unloaded)
     index_dirty_snapshot = _chat_state_module._index_dirty
     index_generation_snapshot = _chat_state_module._index_generation
+    quota_dirty_snapshot = _chat_state_module._quota_dirty
+    quota_generation_snapshot = _chat_state_module._quota_generation
+    quota_snapshot_missing = lumen_quotas._quota_snapshot_missing
+    consent_pending_snapshot = set(_chat_state_module._consent_save_pending)
     client_snapshot = APP.client
     bot_snapshot = APP.bot
     # In-flight generation and the proxy switch live outside the chat snapshot: the remaining uid
@@ -280,6 +284,11 @@ def _bot_global_state_guard():
     _chat_state_module._dirty_chat_ids.update(dirty_snapshot)
     _chat_state_module._index_dirty = index_dirty_snapshot
     _chat_state_module._index_generation = index_generation_snapshot
+    _chat_state_module._quota_dirty = quota_dirty_snapshot
+    _chat_state_module._quota_generation = quota_generation_snapshot
+    lumen_quotas._quota_snapshot_missing = quota_snapshot_missing
+    _chat_state_module._consent_save_pending.clear()
+    _chat_state_module._consent_save_pending.update(consent_pending_snapshot)
     APP.client = client_snapshot
     APP.bot = bot_snapshot
     _commands_module._draw_inflight.clear()
