@@ -5,6 +5,7 @@ Split from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 import asyncio
+import json
 import bot
 from lumen import router_config as lumen_router_config
 import pytest
@@ -1455,6 +1456,125 @@ def test_ask_munito_text_sends_reasoning_effort_and_omits_it_when_unset(monkeypa
     assert "reasoning_effort" not in bodies[1]
 
 
+class _FakeContent:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self._pos = 0
+        self.read_calls: list[int] = []
+        self.read_total = 0
+
+    async def read(self, n: int = -1) -> bytes:
+        self.read_calls.append(n)
+        if n < 0:
+            n = len(self._body) - self._pos
+        chunk = self._body[self._pos:self._pos + n]
+        self._pos += len(chunk)
+        self.read_total += len(chunk)
+        return chunk
+
+
+class _FakeCappedResp:
+    def __init__(self, body: bytes, *, status: int = 200,
+                 headers: dict[str, str] | None = None) -> None:
+        self.status = status
+        self.headers = headers or {}
+        self._body = body
+        self.content = _FakeContent(body)
+        self.json_called = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def read(self):
+        return self._body
+
+    async def json(self, content_type=None):
+        self.json_called = True
+        return json.loads(self._body)
+
+
+class _FakeRespSession:
+    def __init__(self, resp: _FakeCappedResp) -> None:
+        self._resp = resp
+
+    def request(self, *args, **kwargs):
+        return self._resp
+
+    def post(self, *args, **kwargs):
+        return self._resp
+
+
+def _fake_resp_session(resp: _FakeCappedResp):
+    async def fake_get_http_session():
+        return _FakeRespSession(resp)
+    return fake_get_http_session
+
+
+_MUNITO_RESPONSE_CAP = 8 * 1024 * 1024
+_TRANSCRIBE_RESPONSE_CAP = 2 * 1024 * 1024
+
+
+def _oversized_json(prefix: bytes, cap: int) -> bytes:
+    return prefix + b" " * (cap + 1 - len(prefix))
+
+
+def test_provider_response_caps_are_the_approved_values():
+    assert lumen_routes._MUNITO_RESPONSE_MAX_BYTES == _MUNITO_RESPONSE_CAP
+    assert lumen_routes._TRANSCRIBE_RESPONSE_MAX_BYTES == _TRANSCRIBE_RESPONSE_CAP
+
+
+def test_munito_request_rejects_oversized_streamed_body(monkeypatch):
+    cap = _MUNITO_RESPONSE_CAP
+    resp = _FakeCappedResp(_oversized_json(b'{"choices":[]}', cap))
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_resp_session(resp))
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    with pytest.raises(lumen_routes.MunitoAPIError) as exc_info:
+        asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={}))
+    assert exc_info.value.status_code == 200
+    assert "exceeds" in str(exc_info.value)
+    assert resp.json_called is False
+    assert 0 < resp.content.read_total <= cap + 1
+
+
+def test_munito_request_rejects_oversized_declared_length(monkeypatch):
+    cap = _MUNITO_RESPONSE_CAP
+    resp = _FakeCappedResp(b'{"choices":[]}', headers={"Content-Length": str(cap + 1)})
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_resp_session(resp))
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    with pytest.raises(lumen_routes.MunitoAPIError) as exc_info:
+        asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={}))
+    assert exc_info.value.status_code == 200
+    assert "exceeds" in str(exc_info.value)
+    assert resp.json_called is False
+    assert resp.content.read_calls == []
+
+
+def test_munito_request_rejects_oversized_error_body(monkeypatch):
+    cap = _MUNITO_RESPONSE_CAP
+    resp = _FakeCappedResp(
+        _oversized_json(b'{"error":{"message":"boom"}}', cap), status=400,
+    )
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_resp_session(resp))
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    with pytest.raises(lumen_routes.MunitoAPIError) as exc_info:
+        asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={}))
+    assert exc_info.value.status_code == 400
+    assert "exceeds" in str(exc_info.value)
+    assert resp.json_called is False
+
+
+def test_munito_request_reads_a_success_body_under_cap(monkeypatch):
+    resp = _FakeCappedResp(b'{"choices":[{"message":{"content":"ok"}}]}')
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_resp_session(resp))
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    data = asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={}))
+    assert data["choices"][0]["message"]["content"] == "ok"
+    assert resp.json_called is False
+
+
 def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
     # Without a key, return a clear error instead of making a network call, and do
     # not expose the API response
@@ -1524,8 +1644,8 @@ def _fake_groq_audio_session(response_json, status=200):
         async def __aexit__(self, *args):
             return False
 
-        async def read(self):
-            return b"{}"
+        async def read(self, n=-1):
+            return json.dumps(response_json).encode()
 
         async def json(self, content_type=None):
             return response_json
@@ -1538,6 +1658,26 @@ def _fake_groq_audio_session(response_json, status=200):
         return _FakeSession()
 
     return fake_get_http_session
+
+
+def test_transcribe_audio_rejects_oversized_success_body(monkeypatch):
+    cap = _TRANSCRIBE_RESPONSE_CAP
+    resp = _FakeCappedResp(_oversized_json(b'{"text":"ok"}', cap))
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_resp_session(resp))
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
+    assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+    assert resp.json_called is False
+    assert 0 < resp.content.read_total <= cap + 1
+
+
+def test_transcribe_audio_rejects_oversized_error_body(monkeypatch):
+    cap = _TRANSCRIBE_RESPONSE_CAP
+    resp = _FakeCappedResp(b"x" * (cap + 1), status=503)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _fake_resp_session(resp))
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
+    assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+    assert resp.content.read_calls
+    assert 0 < resp.content.read_total <= cap + 1
 
 
 def test_transcribe_audio_success_does_not_pollute_quota(monkeypatch):
@@ -1650,7 +1790,7 @@ def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
             return False
 
         async def read(self):
-            return b"{}"
+            return json.dumps({"text": "привет"}).encode()
 
         async def json(self, content_type=None):
             return {"text": "привет"}
@@ -1687,7 +1827,7 @@ def test_transcribe_audio_capped_by_own_limit(monkeypatch):
             return False
 
         async def read(self):
-            return b"{}"
+            return json.dumps({"text": "привет"}).encode()
 
         async def json(self, content_type=None):
             return {"text": "привет"}
@@ -2528,6 +2668,11 @@ class _MunitoErrorResp:
         if self._broken_json:
             raise ValueError("Expecting value: line 1 column 1 (char 0)")
         return self._payload
+
+    async def read(self):
+        if self._broken_json:
+            return b"<html>bad gateway</html>"
+        return json.dumps(self._payload).encode()
 
     async def __aenter__(self):
         return self
