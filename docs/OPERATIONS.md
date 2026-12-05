@@ -1,0 +1,99 @@
+# Operations
+
+Deployment, proxy, diagnostics, backup and the manual checks that automated tests cannot cover. Runtime behavior is described in [ARCHITECTURE.md](ARCHITECTURE.md); configuration defaults are in [ENVIRONMENT.md](ENVIRONMENT.md).
+
+## Deploy paths
+
+Two production surfaces deploy independently, both gated on a green CI run of the same commit.
+
+### Hugging Face Space
+
+`sync-to-hf.yml` runs on `workflow_run` of CI for `main` only. It checks out exactly the SHA CI tested, refuses to move unless that commit descends from the Space's current `main` (a hotfix made directly on the Space fails the sync loudly instead of being overwritten), then pushes with `--force-with-lease`. A green CI run on `main` is a deploy.
+
+The Space builds the image from `Dockerfile` and runs `python -u bot.py`. On startup the bot registers its own webhook; if that fails, check the logs for `[webhook] setWebhook failed` and register manually:
+
+```bash
+curl -H "Authorization: Bearer <ADMIN_PANEL_KEY>" https://<space-host>/webhook_url
+```
+
+Fill the `register_url_template` it returns by hand, with curl — never open a token URL in a browser. `WEBHOOK_SECRET` and `ADMIN_PANEL_KEY` are derived from `ADMIN_SECRET_SEED`; `/admin_keys` returns them and takes `BOT_TOKEN` as its bearer.
+
+### Deno proxy
+
+`deploy-proxy.yml` runs on every green CI run on `main` and validates the workflow every time, but the two deploy steps are gated by the repository variable `DENO_PROXY_DEPLOY=1`. Until that variable is set, a run whose deploy steps are skipped never means the proxy was updated. The older diff-only condition was removed because GitHub runs CI once per push for the new tip only, and a proxy commit inside a multi-commit push never got a run of its own; deploying unchanged code is idempotent.
+
+The OIDC exchange to Deno Deploy is currently broken (the CLI receives the sign-in page), and Deno Deploy has announced shutdown in April 2027. The workflow passes the optional `DENO_DEPLOY_TOKEN` repository secret; an empty value keeps the OIDC path. While the relay is not re-shipped it keeps its previous revision, `/read` answers `401`, and page reading pauses itself; the bot logs `[read-page] relay <host> does not accept our proxy secret (HTTP 401)`.
+
+Manual fallback, from a checkout of `main` whose root directory contains `proxy/proxy.ts` (that path is the app's entrypoint; using `proxy` itself as the bundle root fails with `REVISION_FAILED` while Deno keeps serving the previous revision):
+
+```bash
+DENO_DEPLOY_TOKEN=... deno deploy . --prod --org silverelixir --app lumen-proxy
+DENO_DEPLOY_TOKEN=... deno deploy . --prod --org silverelixir --app lumen-proxy-backup
+```
+
+Both apps must end up with the same file. The Cloudflare Worker port in `worker/worker.ts` keeps the same contract and tests but needs a host the Space can reach; the Space cannot reach `*.workers.dev`.
+
+## Proxy setup
+
+Hugging Face egress is blocked by the Telegram Bot API and rejected by TikWM; `api.cloudflare.com` silently hangs. One pass-through proxy on Deno Deploy (`proxy/proxy.ts`) fixes all three:
+
+```bash
+TELEGRAM_API_BASE_URL=https://<proxy-domain>/fetch/api.telegram.org
+TIKWM_API_BASE_URL=https://<proxy-domain>/fetch/www.tikwm.com
+CLOUDFLARE_AI_BASE_URL=https://<proxy-domain>/fetch/api.cloudflare.com/client/v4/accounts
+LUMEN_PROXY_SECRET=<random string of at least 32 printable ASCII characters>
+```
+
+- The secret is required on every proxy and on the bot when proxies are used. Use the same independently generated value on primary and fallback instances; random bytes encoded as hex are recommended. Without it the proxy returns `503` and the bot fails at startup for a configured proxy.
+- The secret travels only in `X-Lumen-Proxy-Secret`, never in URLs or `Authorization`. The header is removed before the upstream request; Telegram bot-token paths and upstream `Authorization` stay unchanged.
+- The proxy forwards only to an explicit host allowlist: `api.telegram.org`, `www.tikwm.com`, `tikwm.com`, and `api.cloudflare.com` restricted to `/client/v4/accounts/<id>/ai/...` because the image token rides in `Authorization`.
+- Missing or wrong credentials return `401`; no valid server secret returns `503`; upstream failures return a generic `502`; redirects are rejected. The bot applies proxy auth to aiogram, raw Telegram and file requests, and TikWM metadata requests, including configured fallbacks.
+- Deploy the updated bot client first, then the protected proxy: old clients cannot use the protected proxy. Proxy deployment is separate from the HF auto-deploy; shipping a proxy change is the owner's step.
+
+Local serving requires `--allow-env=LUMEN_PROXY_SECRET` and network permission. `TELEGRAM_API_BASE_URL_FALLBACKS`, `TIKWM_API_BASE_URL_FALLBACKS` and `TELEGRAM_API_SMALL_BODY_HOSTS` are described in [ENVIRONMENT.md](ENVIRONMENT.md#telegram--tikwm-proxy).
+
+## Diagnostics
+
+All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>`, except `/admin_keys` which uses `BOT_TOKEN`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /diag` | Outbound reachability from inside the container (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations). |
+| `GET /webhook_url` | Computed webhook URL and a ready registration link. |
+| `GET /export_state` | All chat histories and quota counters as JSON, for manual backup. |
+| `GET /devtrace?n=200` | Tails the diagnostic trace as JSON. Consent rules are in [SECURITY_MODEL.md](SECURITY_MODEL.md#logging-and-error-tracking). |
+
+`/logs` (owner-only Telegram command) sends `bot.log` with secrets redacted. These endpoints expose keys or chat content, so they are never called from outside an authorized check.
+
+## Backup and restore
+
+Chat state and quota counters survive redeploys only when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are both set; otherwise they live on the container's ephemeral disk and reset on rebuild. `/export_state` produces a manual JSON backup. The scheduled backup workflow is owner plumbing, not an agent command.
+
+Local state files are per-chat JSON plus `chat_index.json` and `global_quota.json`; `chats/`, `devtrace*.jsonl*`, `export_state.json*` and their rotation files are excluded from the Docker image and from git. Restore with the storage protections intact: chat writers honor `_state_load_failed` and `_chat_snapshot_unloaded`, index writes honor `_state_load_failed`, quota writers honor `_quota_load_failed`, and deletion goes through the protected deletion queue.
+
+## Secret rotation
+
+- `LUMEN_PROXY_SECRET`: rotate on the Space and on both Deno apps together, then redeploy the bot before the protected proxy. `relay-deno.yml` copies the value from GitHub Secrets without printing it.
+- `ADMIN_SECRET_SEED`: changing it rotates `WEBHOOK_SECRET` and `ADMIN_PANEL_KEY` without touching the Telegram token. Production refuses to start without it.
+- A leaked secret is reported for rotation; never paste values into logs, reports or commits. The redaction registry is `_SECRET_NAMES` in `lumen/config.py`.
+
+## Manual smoke test
+
+Streaming is covered only by mocked clients; no automated test exercises a real Gemini or Munito SSE stream. Before merging changes to `_run_streaming_reply`, `_gemini_stream_pieces`, `_munito_stream_pieces`, `_sse_pieces` or `lumen/typing_pace.py`, check by hand in a real chat:
+
+1. A short plain-text message (fits in one edit): once through Munito and once through Gemini (one restart with `MUNITO_ENABLED=0`).
+2. A long message (past `TG_MAX_LEN`): confirm it splits into multiple messages and continues correctly.
+3. A request where the first streaming model is unavailable: confirm the next model also streams, and that a totally failed stream still falls back to a normal answer without a visible glitch.
+4. A Munito `503 no free capacity` (or an emptied `MUNITO_API_KEY`): the message must be answered by the Gemini reserve.
+5. An image without a live-info need: Munito vision answers it, and a multi-photo album arrives whole.
+6. A fresh question (currency rate, weather): the snippet block reaches the Munito head and the answer carries today's date honestly.
+6a. The same question in a group with the bot mentioned: the bubble shows the model's query, closes as one checked step, and typing stays smooth under the shared edit budget.
+6b. The loop by hand: check `[router] … effort=` and `[agent] … steps= searches= planning_ms=` in Space logs; then `AGENT_TURN_ENABLED=0` and restart — the answer is unchanged apart from the missing step line; then `EFFORT_AUTO=0` — no `[agent]` line appears.
+7. A site link and a YouTube link: both go to Gemini, and a user over `DAILY_USER_GEMINI_LIMIT` gets the honest refusal.
+8. A voice note: Groq Whisper transcribes first and the text answers through the normal route; with Whisper unavailable the audio still reaches Gemini.
+9. Media under a flaky relay: send a photo, then cut the relay so it returns a non-HTTP answer or a truncated body. Exactly one photo arrives, the charge is not refunded for a delivered file, and the breaker counts the node. Repeat with a plain HTTP 502 page: the message still reaches the user through the backup address.
+10. A voice reply of ordinary length: the file plays in the Telegram mobile client, and the thought timer and duration match the real audio. A forced synthesis failure returns the daily reserve and says so.
+11. A draw request whose model answer is a refusal (`NONE` or `Prompt: NONE`) and one with a normal description: the first must not reach the image provider and must charge nothing.
+12. A long answer whose continuation bubble cannot be sent: the bubble keeps the "could not send the rest" note, nothing repaints it as truncated, and «продолжи» is not offered.
+
+Routing changes additionally need two owner-side checks: `/selftest` (Munito probe line, plus Gemini with the `gemini` argument) and `/stats`, whose Munito section must appear only while the provider is active. `/diag`'s `munito_api` row is the quick egress check.
