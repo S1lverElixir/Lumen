@@ -1,0 +1,64 @@
+# Regression invariants
+
+Contracts that reviews found the hard way. Each one must not regress; tests pin most of them. Dates in parentheses mark the review that found the failure, not the only time it mattered.
+
+## Chat state, locks and quotas
+
+- Chat memory is inserted into a system message on every OpenAI-compatible loop attempt (non-streaming Munito), not only in the builder.
+- Sorting by measured speed does not cross the search-grounding boundary on freshness routes; ordinary routes are sorted fully, and the slow head is dropped.
+- An HTTP 400 without signs of an invalid model (`invalid model`, `not a valid model`, `does not exist`, `model_not_found`, `unknown model`, `no such model`) does not trigger a global cooldown: it is an error in a single request.
+- A state flush does not delete removed per-chat keys until the snapshot has been read or startup loading has failed, including the shutdown path. A load failure itself triggers an index retry even when the index is not marked dirty.
+- A new chat enters the replacement barrier before its first snapshot: the journal precedes the write and the index is published only after the snapshot is durable. If index-outage recovery proves that an outage-created id already has a remote snapshot, it removes only the replacement barrier and keeps the snapshot frozen rather than dropping that chat from the index.
+- Quota recovery merges bans (they are not tied to a day), sums counters, covers every provider in the quota family, and clears non-finite marks from the snapshot on load.
+- A per-user refund validates the persisted daily entry before decrementing the reservation token, so an evicted or rolled-over snapshot cannot be refunded into a reservation that no longer exists.
+- Per-user charging settles the quota day before it looks at the reservation, and quota recovery merges counters once per recovery flip; the merge is additive, so a second merge of current counters would double them.
+- `/stats` counters live in the same daily bucket as the quota and settle the day again with `force=True` (the reset acts only when the calendar day actually changed). The test suite keeps bucket isolation with an autouse fixture.
+- `/tts` falls back on cancellation during synthesis, on the status bubble, on status deletion and in the send loop, and the `Exception` branch returns before any `await`.
+
+## Streaming, status and transport
+
+- `turn_committed` means an early branch has already written the turn to history and closed what the user sees. A failure after that point must not touch bubbles or interruption flags again.
+- An edit answered with "message is not modified" is a semantic success, not a transport failure. `None` returned after `_tg_call`'s internal retries remains a failure streak.
+- The tri-state Telegram contract is preserved end to end: a post-response decode failure is an unknown outcome, counted as delivered for duplication purposes, never re-sent, never refunded. A definite non-delivery counts toward the proxy breaker; an unknown outcome does not.
+- Every field a classifier reads (`original`, `retry_after`, `__cause__`, `str()`) goes through a suppressing helper; an exception inside the `except` block of `_tg_call` would drop the call out of the contract.
+- A non-HTTP answer from a relay is recognized by `HttpProcessingError` in `__cause__`, not by a status number in the text, so an honest `502` stays retryable for failover.
+- Stop-control and keyboard cleanup normalize the unknown sentinel instead of calling message methods on it.
+- A closed status stage never reuses the live phrase; past-tense keys exist for every phase in all 25 language packs.
+- The Stop control stays enabled in production and outside the chat lock; a non-streamed fallback leaves no control because that path cannot honor the flag.
+
+## TTS and media
+
+- A TTS call counts as success only once audio bytes exist. A `200` with an empty or padding-only payload is an error: it would deliver a silent voice note and clear a previous `429` cooldown.
+- The TTS container is sniffed from bytes: MPEG frame header with real version and layer bits, an `ID3` prefix as a tag rather than proof of playability, ADTS recognized as AAC. When ffmpeg produced no output for something guessed to be MP3, the call fails instead of sending an undecodable note. Known limit: a PCM stream that ffmpeg wraps into a noisy-but-valid OGG still ships.
+- TTS keeps one `ERROR` log record per model per call, and the logging path itself never raises.
+- A rate limit found higher in an exception chain survives the walk to the end; a status-less leaf must not erase the verdict.
+- A voice reply does not re-raise a Telegram send failure. `None` from `_tg_call` is a definite failure: one notice, undelivered chunks return to the daily reserve, delivered chunks stay charged. An unknown outcome stays charged and silent.
+- A photo-post slideshow with no downloaded slides refuses unless `play` is a video file; a video post with `play=.mp4` still goes through the normal video branch.
+- `eval/live_smoke_probe.py` requires `TEST_BOT_TARGET` and refuses a production address.
+
+## Drawing
+
+- A description is accepted as a prompt only after its preamble is stripped: a label (`Prompt:` / `Описание:`), an acknowledgement (`Sure, here is the prompt: NONE`) or markdown decoration is a refusal, not content. The sentinel check runs on the stripped body.
+- Preamble cutting trusts only a strong separator (`:`, `;`, `…`, `—`, `–`, `!`, `?`), never a comma or a full stop: `NONE, but a cinematic shot of …` is a refusal followed by real content.
+- Markup stripping keeps a minus that precedes a digit: `-35mm` and `f/1.8 - 1/60` are prompt content, not list bullets.
+- Draw versions and undo history are part of the chat snapshot; a redeploy must not delete them while the pictures stay in the chat.
+- The «Ещё вариант» keyboard is cleared with an explicit empty keyboard object, because aiogram drops falsy fields.
+
+## Search and quotas
+
+- Keyed search (Tavily in production): the global daily ceiling is derived from the tariff (2 credits per search, 12 per day) and a per-person cap applies on top (`SEARCH_API_USER_DAILY_LIMIT`, default 2). The owner is limited by neither; the provider tariff is the real limit. A credit is charged only for a successful request; the actor is set in the chat-lock context.
+- Once the keyed layer is exhausted, the same turn falls through to the free layers: the person gets search, not silence.
+- A `[[SEARCH]]` request never reaches rate-limit marks, unavailable marks, quota marks, the empty-answer quarantine counter or the `model_failures` stat.
+- Page-reading attempt and per-person shares are reserved synchronously before the first await; failure or cancellation refunds the personal share while the global attempt continues to protect relay traffic.
+
+## Logging
+
+- The logging queue is process-wide and intentionally unbounded: `bot._LOG_QUEUE_HANDLER` is reused by every `_setup_logging`, `QueueListener.stop()` has no timeout, and a stalled writer thread costs shutdown time instead of dropping records. The exit cost is accepted, not fixed.
+- The stop filter is cleared at startup, and a formatter failure names its exception type, so neither a restarted logger nor a broken format line fails silently.
+- Logs carry identifiers or hashes, never user text, media bytes or secrets; a long numeric chat or user id is hashed in public Space logs.
+
+## Deploy
+
+- The Hugging Face sync checks out exactly the SHA CI tested and refuses to move unless that commit descends from the Space's current `main`.
+- Deno proxy deploy steps stay gated by `DENO_PROXY_DEPLOY=1`; a skipped run never means the proxy was updated.
+- Shipping a proxy change and rotating `LUMEN_PROXY_SECRET` are owner steps; the bot client is deployed before the protected proxy.

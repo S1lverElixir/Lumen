@@ -44,9 +44,15 @@ Project policy for AI coding agents. This file is plain Markdown and is the sing
 
 - `bot.py` is the composition root; `lumen/admin.py` owns FastAPI; `lumen/*.py` contain feature modules. Names ending in `_flow` or `_calls` are Telegram-touching halves.
 - Runtime is one Python 3.13 FastAPI + aiogram webhook process in Docker, with a Deno relay and a Workers port. `.dockerignore` defines what actually ships.
-- Before routing, provider, search, page-read, image, streaming or deploy work, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Start from the [documentation index](docs/README.md); it maps every living document to the work it covers.
+- Before routing, provider, search or page-read work, read [docs/ROUTING_AND_SEARCH.md](docs/ROUTING_AND_SEARCH.md).
+- Before image, TikTok, speech or voice work, read [docs/PIPELINES.md](docs/PIPELINES.md).
+- Before streaming, storage, transport or webhook work, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the smoke checklist in [docs/OPERATIONS.md](docs/OPERATIONS.md#manual-smoke-test).
+- Before deploy, proxy or relay work, read [docs/OPERATIONS.md](docs/OPERATIONS.md).
+- Before security, privacy or auth work, read [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md).
+- Before changing state, quota, streaming, TTS, drawing, search or logging behavior, read [docs/INVARIANTS.md](docs/INVARIANTS.md).
 - Before environment, default or limit changes, read [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) and verify the value in code.
-- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_REFERENCE.md](docs/CLAUDE_REFERENCE.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
+- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_PARITY.md](docs/CLAUDE_PARITY.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
 - For persona/eval work, read [docs/PROMPT_EVAL.md](docs/PROMPT_EVAL.md); live/paid probes require explicit authorization.
 - CI/deploy truth lives in [.github/workflows/](.github/workflows/), [Dockerfile](Dockerfile) and [.dockerignore](.dockerignore), not in prose.
 
@@ -97,7 +103,7 @@ Conditional gates:
 - Replies to non-owner users and user-facing errors MUST NOT name a provider or model. Owner-only routing diagnostics such as `/stats` and `/selftest` are the explicit exception. `lumen/system_prompt.py` and `lumen/security.py` are the sources of truth.
 - Routing changes need dated evidence in a comment next to the affected chain. Do not remove a model because of a transient 429/503 or empty answer.
 - Code that ships in the Python container MUST NOT depend on files excluded by `.dockerignore`, including tests, docs, proxy and CI files. The Deno relay and Workers port are separate runtimes with their own contracts.
-- Real streaming transport and failover are not covered by automated tests. Before merge or deploy, give the owner the `docs/ARCHITECTURE.md` smoke checklist and record confirmation or explicit risk acceptance; never drive the live bot yourself.
+- Real streaming transport and failover are not covered by automated tests. Before merge or deploy, give the owner the `docs/OPERATIONS.md` smoke checklist and record confirmation or explicit risk acceptance; never drive the live bot yourself.
 - Limits follow provider budget and existing per-feature families. Document arithmetic and whether a limit is an env variable or hardcoded.
 
 ## Maintenance

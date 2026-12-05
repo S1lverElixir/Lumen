@@ -26,8 +26,9 @@ export_state.json*
 devtrace*.jsonl*
 **/devtrace*.jsonl*
 
-# Local audit notes.
+# Local audit notes: generated ledgers and reports.
 audit-*.md
+audit/
 
 # OS and editor files.
 .DS_Store
