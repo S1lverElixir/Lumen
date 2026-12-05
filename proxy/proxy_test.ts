@@ -557,6 +557,12 @@ Deno.test("handleRequest HEAD отдаёт пустое тело, таймаут
   assertEquals(res.status, 504);
 });
 
+Deno.test("read: оба NAT64-префикса считаются приватными", () => {
+  for (const ip of ["64:ff9b::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe"]) {
+    assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
+  }
+});
+
 Deno.test("read: hex-виды и зарезервированные диапазоны считаются приватными", () => {
   // R6-05: special-purpose из IANA registry внутри 2000::/3 раньше проходили как публичные.
   for (const ip of ["::ffff:7f00:1", "::127.0.0.1", "64:ff9b::10.0.0.1", "ff02::1", "192.0.0.8", "198.51.100.4", "203.0.113.9",
