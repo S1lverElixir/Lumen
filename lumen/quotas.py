@@ -89,7 +89,7 @@ def _validate_global_quota(raw: Any) -> bool:
     # pruning, a failed snapshot read and a restart before the periodic flush.
     for consent_key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY):
         bucket = raw.get(consent_key, {})
-        if not isinstance(bucket, dict):
+        if not isinstance(bucket, dict) or len(bucket) > lcs.MAX_TRACE_CONSENT_ENTRIES:
             return False
         for chat_id, stamp in bucket.items():
             try:
@@ -289,17 +289,26 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
         GLOBAL_QUOTA[STATS_KEY] = {field: 0 for field in _STATS_FIELDS}
 
 
+_quota_snapshot_missing = False
+
+
 def load_global_quota() -> bool:
     """Load a remote quota object and report whether it replaced live state."""
+    global _quota_snapshot_missing
     import lumen.chat_state as lcs
     try:
         loaded = _read_global_quota()
         if loaded is None:
+            # A fresh install has no snapshot; a live bot with chats and no snapshot has
+            # unknown consent. The caller decides by looking at the restored chat state.
+            _quota_snapshot_missing = True
             return False
+        _quota_snapshot_missing = False
         _apply_loaded_quota(loaded)
         lcs._quota_load_failed = False
         _reset_quota_if_new_day(force=True)
     except Exception as exc:
+        _quota_snapshot_missing = False
         lcs._quota_load_failed = True
         log.warning("[quota] Failed to load global quota: %s", exc)
         # A malformed snapshot must not mutate live state; transport failures
@@ -340,6 +349,33 @@ def _sanitize_loaded_entry(entry: Any) -> dict[str, Any] | None:
     return clean
 
 
+def _merge_consent_maps(local: dict[str, Any]) -> None:
+    """Consent is not day-scoped: recovery must keep local opt-outs and the stricter cutoff."""
+    import lumen.chat_state as lcs
+    for consent_key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY):
+        remote = GLOBAL_QUOTA.get(consent_key)
+        local_map = local.get(consent_key)
+        if not isinstance(remote, dict):
+            if not isinstance(local_map, dict) or not local_map:
+                continue
+            remote = {}
+            GLOBAL_QUOTA[consent_key] = remote
+        if not isinstance(local_map, dict):
+            continue
+        for chat_id, stamp in local_map.items():
+            if consent_key == lcs.TRACE_CLEAN_AFTER_KEY:
+                try:
+                    remote[chat_id] = max(
+                        float(remote.get(chat_id) or 0.0), float(stamp)
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            else:
+                # An opt-out always wins; a missing local entry does not re-enable anything.
+                remote.setdefault(chat_id, stamp)
+        lcs._trim_consent_map(remote)
+
+
 def _merge_recovered_quota(local: dict[str, Any]) -> bool:
     """Merge outage mutations without exceeding the daily user capacity.
 
@@ -354,8 +390,9 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
     дне удвоит наработки (круг 18, панель D; V3 круга 15 это не проверила).
     """
     import lumen.chat_state as lcs
-    # Bans are not tied to days: always merge them, or a ban placed
-    # during a failure, disappears when midnight is crossed (adversarial pass 17.11.2026).
+    # Consent and bans are not tied to days: merge them before the quota-day early return,
+    # or an opt-out made during an outage disappears on recovery.
+    _merge_consent_maps(local)
     for uid, ts in (local.get(lcs.BANNED_KEY) or {}).items():
         if uid not in (GLOBAL_QUOTA.get(lcs.BANNED_KEY) or {}):
             GLOBAL_QUOTA.setdefault(lcs.BANNED_KEY, {})[uid] = ts
@@ -368,6 +405,11 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
 
     def _restore_local() -> None:
         remote_bans = GLOBAL_QUOTA.get(lcs.BANNED_KEY)
+        remote_consent = {
+            key: dict(GLOBAL_QUOTA[key])
+            for key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY)
+            if isinstance(GLOBAL_QUOTA.get(key), dict)
+        }
         GLOBAL_QUOTA.clear()
         GLOBAL_QUOTA.update(local)
         if isinstance(remote_bans, dict):
@@ -377,6 +419,8 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
                 GLOBAL_QUOTA[lcs.BANNED_KEY] = banned
             for uid, ts in remote_bans.items():
                 banned.setdefault(uid, ts)
+        if remote_consent:
+            _merge_consent_maps(remote_consent)
 
     protected = {
         uid for bucket in (remote_daily, local_daily)
@@ -490,6 +534,7 @@ def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
     _reset_quota_if_new_day(force=True)
     if not _merge_recovered_quota(local):
         return False
+    lcs._drain_consent_migrations()
     lcs._quota_load_failed = False
     return True
 
@@ -546,6 +591,7 @@ def recover_global_quota() -> Any:
         loaded_snapshot = False
     if loaded_snapshot and not lcs._quota_load_failed:
         _merge_recovered_quota(local)
+        lcs._drain_consent_migrations()
     return not lcs._quota_load_failed
 
 

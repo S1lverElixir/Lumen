@@ -1053,6 +1053,9 @@ def test_startup_registers_settings_in_every_command_menu(monkeypatch):
     assert payloads
     for payload in payloads:
         assert "settings" in {command["command"] for command in payload["commands"]}
+
+
+def test_message_mentions_bot_without_chat_returns_false():
     # A1-6: chat None previously caused AttributeError, and the handler swallowed the update.
     class _NoChatMessage:
         chat = None

@@ -220,7 +220,7 @@ These ceilings are fixed in code; change them only with a code edit:
 | `BOT_LOG_PATH` | `/app/bot.log` | Log file path. Mainly relevant for tests; leave it alone in production. |
 | `LOG_LEVEL` | `INFO` | Standard logging level (`DEBUG`/`INFO`/`WARNING`/...). |
 | `DIAG_TOTAL_BUDGET_SEC` | `25s` | Total budget for the `/diag` network check across all probed hosts, so a hanging host cannot hang the diagnostic. |
-| `DEV_TRACE_PATH` | `<BOT_LOG_PATH dir>/devtrace.jsonl` | Where the diagnostic trace lives (requests, answers, passive group background). Collection is on by default; any chat can stop new records in `/settings`, and the bot records nothing while the consent store (global quota) is unavailable. The file holds chat texts, so it is excluded from git and Docker. Point it at a temp dir in tests. |
+| `DEV_TRACE_PATH` | `<BOT_LOG_PATH dir>/devtrace.jsonl` | Where the diagnostic trace lives (requests, answers, passive group background). Collection is on by default; in DMs anyone, in groups admins/creator/owner can stop it in `/settings`. A quota-store failure fails closed; a missing quota snapshot with existing chats is treated as unknown consent and also records nothing. The old `DEV_TRACE` switch was removed, so an explicit `0` is ignored. The file holds chat texts, so it is excluded from git and Docker. Point it at a temp dir in tests. |
 | `DEV_TRACE_MAX_BYTES` | `5 MB` | File size cap before rotation to a single `.1` backup; garbage values fall back to the default. |
 
 Sentry setup: create a free Python project at [sentry.io](https://sentry.io) (Developer tier: 5,000 events/month as of 06.10.2026), copy the DSN from the project settings, and add it as a Space secret.

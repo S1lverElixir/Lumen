@@ -1278,6 +1278,7 @@ def _save_quota_payload(payload: str, *, generation: int | None = None) -> bool:
         try:
             _storage_write_text("lumen:global_quota", GLOBAL_QUOTA_FILE, payload)
             _note_storage_write()
+            _consent_save_pending.clear()
             return True
         except Exception as exc:
             log.warning("[quota] Failed to save global quota: %s", exc)
@@ -1815,6 +1816,19 @@ def _restore_pending_replacement_chats() -> set[int]:
     return interrupted_deletions
 
 
+def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
+    """A live bot without a quota snapshot has unknown trace consent; never guess "opt-in"."""
+    global _quota_load_failed
+    if quota_loaded or not getattr(lumen_quotas, "_quota_snapshot_missing", False):
+        return
+    if chat_state or _chat_snapshot_unloaded or _state_load_failed:
+        _quota_load_failed = True
+        log.warning(
+            "[quota] Quota snapshot is missing while chat state exists; "
+            "trace consent is unknown, recording stays off until storage is restored."
+        )
+
+
 def load_state_from_disk() -> None:
     global _state_load_failed, _quota_load_failed, _index_retry_last_ts
     global _replacement_journal_load_failed
@@ -1836,7 +1850,9 @@ def load_state_from_disk() -> None:
     _index_retry_last_ts = 0.0
     _chat_snapshot_unloaded.clear()
     interrupted_deletions = _restore_pending_replacement_chats()
-    lumen_quotas.load_global_quota()
+    quota_loaded = lumen_quotas.load_global_quota()
+    if quota_loaded:
+        _drain_consent_migrations()
     if replacement_journal_failed:
         # Without the pending set, an old snapshot cannot be distinguished from a
         # replacement. Load nothing and keep every persistence write blocked.
@@ -1962,6 +1978,7 @@ def load_state_from_disk() -> None:
                     log.warning('[state] Legacy fallback unavailable; keeping pending chats quarantined.')
             log.info("[state] Restored states for %d chats (per-chat storage, %d parallel reads).",
                      loaded_count, workers)
+            _fail_closed_if_consent_missing(quota_loaded)
             _finish_interrupted_chat_deletions(interrupted_deletions)
             return
         # The index is corrupt, but per-chat files may be intact; try the legacy blob:
@@ -1979,6 +1996,7 @@ def load_state_from_disk() -> None:
                 # data is newer than empty memory; the next flush would overwrite it.
                 _state_load_failed = True
                 log.warning("[state] Chat index unreadable and no legacy blob, keeping remote data intact.")
+            _fail_closed_if_consent_missing(quota_loaded)
             _finish_interrupted_chat_deletions(interrupted_deletions)
             return
         loaded = json.loads(raw)
@@ -2033,6 +2051,7 @@ def load_state_from_disk() -> None:
     except Exception as exc:
         _state_load_failed = True
         log.warning("[state] Restoring states failed: %s", exc)
+    _fail_closed_if_consent_missing(quota_loaded)
     _finish_interrupted_chat_deletions(interrupted_deletions)
 
 def get_state(chat_id: int) -> dict[str, Any]:
@@ -2067,25 +2086,56 @@ TRACE_OPTOUT_KEY = "devtrace_optout_chats"
 TRACE_CLEAN_AFTER_KEY = "devtrace_clean_after"
 
 
-def _consent_map(key: str) -> dict[str, Any]:
+MAX_TRACE_CONSENT_ENTRIES = 5000
+_consent_save_pending: set[int] = set()
+_PENDING_MIGRATIONS_FILE = _STATE_DIR / "devtrace_consent_migrations.jsonl"
+_pending_migrations_lock = threading.Lock()
+
+
+def _consent_map(key: str, *, create: bool = False) -> dict[str, Any]:
     raw = lumen_quotas.GLOBAL_QUOTA.get(key)
-    if not isinstance(raw, dict):
+    if raw is None:
+        if not create:
+            return {}
         raw = {}
         lumen_quotas.GLOBAL_QUOTA[key] = raw
+    if not isinstance(raw, dict):
+        raise ValueError("invalid trace consent map")
     return raw
 
 
-def _trace_optout_map() -> dict[str, Any]:
-    return _consent_map(TRACE_OPTOUT_KEY)
+def _consent_stamp(value: Any) -> float:
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return stamp if stamp > 0 else 0.0
 
 
-def _trace_clean_after_map() -> dict[str, Any]:
-    return _consent_map(TRACE_CLEAN_AFTER_KEY)
+def _trim_consent_map(mapping: dict[str, Any]) -> None:
+    """Keep the quota snapshot inside its node budget: preserve the newest opt-outs."""
+    if len(mapping) <= MAX_TRACE_CONSENT_ENTRIES:
+        return
+    ordered = sorted(mapping, key=lambda chat_id: _consent_stamp(mapping[chat_id]))
+    for chat_id in ordered[:len(mapping) - MAX_TRACE_CONSENT_ENTRIES]:
+        mapping.pop(chat_id, None)
+
+
+def _trace_optout_map(*, create: bool = False) -> dict[str, Any]:
+    return _consent_map(TRACE_OPTOUT_KEY, create=create)
+
+
+def _trace_clean_after_map(*, create: bool = False) -> dict[str, Any]:
+    return _consent_map(TRACE_CLEAN_AFTER_KEY, create=create)
 
 
 def _collection_settings_available() -> bool:
     """Consent lives in the quota store; without a successful load a choice cannot be trusted."""
     return not _quota_load_failed
+
+
+def _consent_save_pending_for(chat_id: int) -> bool:
+    return chat_id in _consent_save_pending
 
 
 def _collection_enabled(chat_id: int | None) -> bool:
@@ -2095,7 +2145,10 @@ def _collection_enabled(chat_id: int | None) -> bool:
     try:
         if not _collection_settings_available():
             return False
-        return str(chat_id) not in _trace_optout_map()
+        optout = _trace_optout_map()
+        # Validate the second map too: a corrupt cutoff must fail closed, not silently drop it.
+        _trace_clean_after_map()
+        return str(chat_id) not in optout
     except Exception:
         return False
 
@@ -2113,10 +2166,95 @@ def _trace_clean_after(chat_id: int | None) -> float | None:
     return None
 
 
-async def _set_collection_enabled(chat_id: int, enabled: bool) -> bool:
+def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
+    old_key, new_key = str(old_chat_id), str(new_chat_id)
+    changed = False
+    optout = _trace_optout_map(create=True)
+    if old_key in optout and new_key not in optout:
+        optout[new_key] = optout[old_key]
+        changed = True
+    clean = _trace_clean_after_map(create=True)
+    if old_key in clean:
+        merged = max(_consent_stamp(clean.get(new_key)), _consent_stamp(clean[old_key]))
+        if _consent_stamp(clean.get(new_key)) != merged:
+            clean[new_key] = merged
+            changed = True
+    if changed:
+        _trim_consent_map(optout)
+        _trim_consent_map(clean)
+    return changed
+
+
+def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
+    """A group upgrade during a quota outage must survive a restart: park the pair on disk."""
+    line = json.dumps({"old": int(old_chat_id), "new": int(new_chat_id)}) + "\n"
+    with _pending_migrations_lock:
+        try:
+            _PENDING_MIGRATIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            created = not _PENDING_MIGRATIONS_FILE.exists()
+            with open(_PENDING_MIGRATIONS_FILE, "a", encoding="utf-8") as f:
+                f.write(line)
+            if created and os.name == "posix":
+                with contextlib.suppress(OSError):
+                    os.chmod(_PENDING_MIGRATIONS_FILE, 0o600)
+        except OSError as exc:
+            log.warning("[devtrace] Failed to queue consent migration: %s", exc.__class__.__name__)
+
+
+def _drain_consent_migrations() -> bool:
+    """Apply parked group-upgrade consent copies once the quota store is readable."""
+    if not _PENDING_MIGRATIONS_FILE.exists():
+        return False
+    with _pending_migrations_lock:
+        try:
+            lines = _PENDING_MIGRATIONS_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return False
+        changed = False
+        for line in lines:
+            try:
+                pair = json.loads(line)
+                old_id, new_id = int(pair["old"]), int(pair["new"])
+            except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                continue
+            try:
+                if _copy_consent(old_id, new_id):
+                    changed = True
+            except Exception:
+                continue
+        try:
+            _PENDING_MIGRATIONS_FILE.unlink()
+        except OSError:
+            pass
+        if changed:
+            mark_quota_dirty()
+        return changed
+
+
+async def _save_quota_snapshot_now() -> bool:
+    """Serialize on the event loop, write in a thread; a newer mutation invalidates the write."""
+    global _quota_dirty
+    if _quota_load_failed:
+        return False
+    try:
+        payload = json.dumps(lumen_quotas.GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
+    except Exception:
+        log.warning("[quota] Failed to serialize quota snapshot for consent")
+        return False
+    generation = _quota_generation
+    try:
+        ok = await asyncio.to_thread(_save_quota_payload, payload, generation=generation)
+    except Exception:
+        return False
+    if ok and _quota_generation == generation:
+        _quota_dirty = False
+    return ok
+
+
+async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = False) -> bool:
     """Store consent outside the evictable snapshot; True only when it reached storage."""
     try:
-        optout = _trace_optout_map()
+        optout = _trace_optout_map(create=True)
         key = str(chat_id)
         changed = False
         if enabled:
@@ -2126,19 +2264,24 @@ async def _set_collection_enabled(chat_id: int, enabled: bool) -> bool:
             # A fresh trace context starts here: background from the disabled period must not
             # reappear in ctx_tail after the user turns collection back on.
             if changed:
-                _trace_clean_after_map()[key] = time.time()
+                _trace_clean_after_map(create=True)[key] = time.time()
         elif key not in optout:
             optout[key] = time.time()
             changed = True
-        if not changed:
+        if not changed and not force:
             return True
+        _trim_consent_map(optout)
+        _trim_consent_map(_trace_clean_after_map(create=True))
         mark_quota_dirty()
         if not _collection_settings_available():
+            _consent_save_pending.add(chat_id)
             return False
-        try:
-            return bool(await asyncio.to_thread(lumen_quotas.save_global_quota))
-        except Exception:
-            return False
+        ok = await _save_quota_snapshot_now()
+        if ok:
+            _consent_save_pending.discard(chat_id)
+        else:
+            _consent_save_pending.add(chat_id)
+        return ok
     except Exception:
         return False
 
@@ -2146,20 +2289,24 @@ async def _set_collection_enabled(chat_id: int, enabled: bool) -> bool:
 async def _migrate_chat_consent(old_chat_id: int, new_chat_id: int) -> bool:
     """A group upgraded to a supergroup gets a new chat id; carry the consent over."""
     try:
-        old_key, new_key = str(old_chat_id), str(new_chat_id)
-        changed = False
-        for mapping in (_trace_optout_map(), _trace_clean_after_map()):
-            if old_key in mapping:
-                mapping[new_key] = mapping.pop(old_key)
-                changed = True
+        if not _collection_settings_available():
+            # The old opt-out is only in the remote snapshot we cannot read yet. Park the pair
+            # so recovery (or a restart) can apply it once the quota store is back.
+            _queue_consent_migration(old_chat_id, new_chat_id)
+            return False
+        changed = _copy_consent(old_chat_id, new_chat_id)
         if not changed:
             return True
         mark_quota_dirty()
-        try:
-            return bool(await asyncio.to_thread(lumen_quotas.save_global_quota))
-        except Exception:
-            return False
+        if await _save_quota_snapshot_now():
+            return True
+        _queue_consent_migration(old_chat_id, new_chat_id)
+        return False
     except Exception:
+        try:
+            _queue_consent_migration(old_chat_id, new_chat_id)
+        except Exception:
+            pass
         return False
 
 
