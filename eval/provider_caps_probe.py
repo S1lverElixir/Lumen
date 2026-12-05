@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 BASE = os.getenv("MUNITO_BASE_URL", "").strip() or "https://api.munito.ai/inference/v1"
-ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR", r"C:/Users/egork/Documents/Default Project/Lumen")) / ".env"
+ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR") or Path(__file__).resolve().parents[1]) / ".env"
 
 # Model × parameter. The list is checked against _MUNITO_ORDER and _MUNITO_CAPS: a
 # capability flag may be removed only on a live provider response.
