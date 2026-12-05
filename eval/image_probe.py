@@ -24,7 +24,7 @@ import aiohttp
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import lumen_images  # noqa: E402
+from lumen import images as lumen_images  # noqa: E402
 
 PROMPT = "a red fox portrait, cinematic light"
 

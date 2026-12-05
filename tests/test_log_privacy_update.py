@@ -6,7 +6,7 @@ import asyncio
 import logging
 
 import bot
-import lumen_message_core
+from lumen import message_core as lumen_message_core
 
 MARKER = "МАРКЕР-ТЕКСТ Рабочий чат"
 
@@ -32,7 +32,7 @@ def _capture(payload: dict) -> list[str]:
     logger = logging.getLogger("bot")
     logger.addHandler(handler)
     try:
-        asyncio.run(bot._process_raw_update(payload))
+        asyncio.run(lumen_message_core._process_raw_update(payload))
     finally:
         logger.removeHandler(handler)
     return [line for line in handler.lines if "processing failed" in line]
@@ -125,7 +125,7 @@ def test_log_formatters_survive_cleared_globals(monkeypatch):
     assert "abcd1234" not in line and "<REDACTED>" in line
     assert "123456789" in line  # приватный лог сохраняет полные id
 
-    for name in ("contextlib", "_LOG_CHAT", "hashlib"):
+    for name in ("contextlib", "hashlib"):
         monkeypatch.setattr(_bot, name, None, raising=False)
     monkeypatch.setattr(_bot, "_current_log_secrets", None, raising=False)
     line = _SecretLogFormatter().format(rec)

@@ -25,8 +25,12 @@ Run:
 """
 import pytest
 
-import lumen_router_config
+from lumen import router_config as lumen_router_config
 from datetime import date
+from lumen import config as lumen_config
+from lumen import log_context as lumen_log_context
+from lumen import quotas as lumen_quotas
+from lumen import state_storage as lumen_state_storage
 
 
 
@@ -274,10 +278,9 @@ _GEMINI_SEARCH_FIXED = [
 
 
 def _munito_mode(monkeypatch, *, disabled=False, key="fake-munito-key-123"):
-    """The switch is router data (read at import), the key is bot.py: both places must be patched."""
-    import bot
+    """The switch is router data (read at import), the key is lumen/config.py: both places must be patched."""
     monkeypatch.setattr(lumen_router_config, "_MUNITO_DISABLED", disabled)
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", key)
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", key)
 
 
 def _route_for(**kwargs):
@@ -596,19 +599,17 @@ def test_registry_and_default_chain_have_no_silent_aliases():
 def test_munito_route_skips_models_marked_exhausted(monkeypatch):
     # A 429 mark is attached to provider "munito"; without the filter, every message
     # would pay for an attempt on a model whose quota ran out yesterday.
-    import bot
     _munito_mode(monkeypatch)
     monkeypatch.setattr(lumen_router_config, "_MUNITO_ORDER", ["probe/exhausted", "probe/alive"])
-    bot.GLOBAL_QUOTA.setdefault("munito", {})["probe/exhausted"] = {"used": 0, "exhausted_at": 123.0}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})["probe/exhausted"] = {"used": 0, "exhausted_at": 123.0}
     assert [m for _, m in lumen_router_config._munito_route()] == ["probe/alive"]
 
 
 def test_gemini_route_skips_exhausted_and_cooling_models():
     # A short cooldown for a minute-level 429 (cooldown_until) counts the same as a daily
     # label: otherwise the route spends an attempt on a model that will refuse again.
-    import bot
-    bot.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-dead"] = {"used": 0, "exhausted_at": 123.0}
-    bot.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-cooling"] = {"used": 0, "cooldown_until": float("inf")}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-dead"] = {"used": 0, "exhausted_at": 123.0}
+    lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})["gemini-probe-cooling"] = {"used": 0, "cooldown_until": float("inf")}
     route = lumen_router_config._gemini_route(["gemini-probe-dead", "gemini-probe-cooling", "gemini-3.8-flash"])
     assert [m for _, m in route] == ["gemini-3.8-flash"]
 
@@ -616,12 +617,11 @@ def test_gemini_route_skips_exhausted_and_cooling_models():
 def test_route_never_becomes_empty_when_every_model_is_exhausted(monkeypatch):
     # An empty route means an immediate refusal instead of a clear limit message, so
     # one candidate per provider remains, and this is also the ceiling for extra spending.
-    import bot
     _munito_mode(monkeypatch)
     for mid in lumen_router_config._MUNITO_ORDER:
-        bot.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
+        lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
     for mid in lumen_router_config.GEMINI_HEAVY_CHAIN:
-        bot.GLOBAL_QUOTA.setdefault("gemini", {})[mid] = {"used": 0, "exhausted_at": 123.0}
+        lumen_quotas.GLOBAL_QUOTA.setdefault("gemini", {})[mid] = {"used": 0, "exhausted_at": 123.0}
     route = _route_for()
     assert route == [("munito", lumen_router_config._MUNITO_ORDER[0]),
                      ("gemini", lumen_router_config.GEMINI_HEAVY_CHAIN[0])]
@@ -631,10 +631,9 @@ def test_skip_exhausted_returns_single_first_allowed_variant():
     # If all are dead, use one first option, not the whole chain; otherwise every
     # message
     # paid with an HTTP call for every model in the chain when quota was exhausted.
-    import bot
     dead = ["probe/dead1", "probe/dead2", "probe/dead3"]
     for mid in dead:
-        bot.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
+        lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[mid] = {"used": 0, "exhausted_at": 123.0}
     assert lumen_router_config._skip_exhausted("munito", dead) == ["probe/dead1"]
     assert lumen_router_config._skip_exhausted("munito", []) == []
 
@@ -642,11 +641,10 @@ def test_skip_exhausted_returns_single_first_allowed_variant():
 def test_successful_usage_clears_exhausted_mark(monkeypatch):
     # A successful response clears the marker; otherwise, after a daily reset or repair
     # provider, the model would be removed from routing forever.
-    import bot
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
-    bot.GLOBAL_QUOTA.setdefault("munito", {})[head] = {"used": 3, "exhausted_at": 123.0}
-    bot._record_quota_usage("munito", head)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})[head] = {"used": 3, "exhausted_at": 123.0}
+    lumen_quotas._record_quota_usage("munito", head)
     assert lumen_router_config._munito_route()[0] == ("munito", head)
 
 
@@ -667,13 +665,12 @@ def test_freshness_year_window_tracks_current_year():
 
 def test_quota_exhausted_logs_broken_state_loudly(monkeypatch, caplog):
     # A2-10 audit: corrupt quota state previously caused a silent fail-open.
-    import bot
 
     class _BrokenQuota(dict):
         def get(self, *args, **kwargs):
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(bot, "GLOBAL_QUOTA", _BrokenQuota())
+    monkeypatch.setattr(lumen_quotas, "GLOBAL_QUOTA", _BrokenQuota())
     with caplog.at_level("WARNING", logger="bot"):
         assert lumen_router_config._is_quota_exhausted("munito", "m") is False
     assert "Quota state unreadable" in caplog.text
@@ -681,60 +678,57 @@ def test_quota_exhausted_logs_broken_state_loudly(monkeypatch, caplog):
 
 def test_quarantine_triggers_after_three_consecutive_bad_and_skips_model(caplog, monkeypatch):
     # Three bad results in a row mean quarantine until the end of the day: the router avoids the model.
-    import bot
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
     with caplog.at_level("WARNING", logger="bot"):
         for _ in range(3):
-            bot._record_model_outcome("munito", head, bad=True)
-    assert bot._is_quarantined("munito", head) is True
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
+    assert lumen_router_config._is_quarantined("munito", head) is True
     assert "[quarantine]" in caplog.text
-    assert bot._quarantine_status() == [("munito", head, 3)]
+    assert lumen_router_config._quarantine_status() == [("munito", head, 3)]
     assert [m for _, m in lumen_router_config._munito_route()] == lumen_router_config._MUNITO_ORDER[1:]
 
 
 def test_quarantine_needs_bad_answers_from_more_than_one_chat(monkeypatch):
     # Audit run-2: the quarantine counter did not account for the chat, and three empty answers from one
     # chat disabled the primary model for everyone else until the end of the quota day.
-    import bot
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
     lumen_router_config._QUARANTINE.clear()
     tokens = []
     try:
         for _ in range(4):
-            tokens.append(bot._LOG_CHAT.set("chat=1"))
-            bot._record_model_outcome("munito", head, bad=True)
-        assert bot._is_quarantined("munito", head) is False
+            tokens.append(lumen_log_context._LOG_CHAT.set("chat=1"))
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
+        assert lumen_router_config._is_quarantined("munito", head) is False
         for chat in ("chat=2", "chat=3"):
-            tokens.append(bot._LOG_CHAT.set(chat))
-            bot._record_model_outcome("munito", head, bad=True)
-        assert bot._is_quarantined("munito", head) is True
+            tokens.append(lumen_log_context._LOG_CHAT.set(chat))
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
+        assert lumen_router_config._is_quarantined("munito", head) is True
     finally:
         for token in reversed(tokens):
-            bot._LOG_CHAT.reset(token)
+            lumen_log_context._LOG_CHAT.reset(token)
         lumen_router_config._QUARANTINE.clear()
 
 
 def test_quarantine_counts_one_person_across_their_chats(monkeypatch):
     # Audit 16.11.2026: quarantine contributions are counted per person, not per chat. Two chats of one
     # earlier gave a person two contributions and together switched the model off for everyone else.
-    import bot
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
     lumen_router_config._QUARANTINE.clear()
     tokens = []
     try:
         for chat in ("chat=1", "chat=2"):
-            tokens.append((bot._LOG_CHAT, bot._LOG_CHAT.set(chat)))
-            tokens.append((bot._LOG_USER, bot._LOG_USER.set("user=7")))
-            bot._record_model_outcome("munito", head, bad=True)
-            bot._record_model_outcome("munito", head, bad=True)
-        assert bot._is_quarantined("munito", head) is False
+            tokens.append((lumen_log_context._LOG_CHAT, lumen_log_context._LOG_CHAT.set(chat)))
+            tokens.append((lumen_log_context._LOG_USER, lumen_log_context._LOG_USER.set("user=7")))
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
+            lumen_router_config._record_model_outcome("munito", head, bad=True)
+        assert lumen_router_config._is_quarantined("munito", head) is False
         # Another person in the same chat contributes a third time — the threshold is reached.
-        tokens.append((bot._LOG_USER, bot._LOG_USER.set("user=8")))
-        bot._record_model_outcome("munito", head, bad=True)
-        assert bot._is_quarantined("munito", head) is True
+        tokens.append((lumen_log_context._LOG_USER, lumen_log_context._LOG_USER.set("user=8")))
+        lumen_router_config._record_model_outcome("munito", head, bad=True)
+        assert lumen_router_config._is_quarantined("munito", head) is True
     finally:
         for var, token in reversed(tokens):
             var.reset(token)
@@ -743,58 +737,54 @@ def test_quarantine_counts_one_person_across_their_chats(monkeypatch):
 
 def test_quarantine_never_empties_route_and_success_resets(caplog):
     # The last available model is not quarantined de facto: do not return an empty route.
-    import bot
     for _ in range(5):
-        bot._record_model_outcome("munito", "only-model", bad=True)
-    assert bot._is_quarantined("munito", "only-model") is True
+        lumen_router_config._record_model_outcome("munito", "only-model", bad=True)
+    assert lumen_router_config._is_quarantined("munito", "only-model") is True
     assert lumen_router_config._skip_exhausted("munito", ["only-model"]) == ["only-model"]
-    bot._record_model_outcome("munito", "only-model", bad=False)
-    assert bot._is_quarantined("munito", "only-model") is False
-    assert bot._quarantine_status() == []
+    lumen_router_config._record_model_outcome("munito", "only-model", bad=False)
+    assert lumen_router_config._is_quarantined("munito", "only-model") is False
+    assert lumen_router_config._quarantine_status() == []
 
 
 def test_quarantine_resets_on_quota_day_change(monkeypatch):
     # Quarantine lasts only until the end of the quota day: a new day means a clean counter.
-    import bot
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2099-01-01")
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2099-01-01")
     for _ in range(3):
-        bot._record_model_outcome("munito", "day-model", bad=True)
-    assert bot._is_quarantined("munito", "day-model") is True
-    monkeypatch.setattr(bot, "_current_quota_day", lambda: "2099-01-02")
-    assert bot._is_quarantined("munito", "day-model") is False
-    assert bot._quarantine_status() == []
+        lumen_router_config._record_model_outcome("munito", "day-model", bad=True)
+    assert lumen_router_config._is_quarantined("munito", "day-model") is True
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2099-01-02")
+    assert lumen_router_config._is_quarantined("munito", "day-model") is False
+    assert lumen_router_config._quarantine_status() == []
 
 
 def test_quarantine_threshold_reads_env(monkeypatch):
     # N from env: with 2, quarantine starts earlier (the default of 3 is checked above).
-    import bot
     monkeypatch.setenv("MODEL_QUARANTINE_BAD_LIMIT", "2")
     assert lumen_router_config._quarantine_threshold() == 2
-    bot._record_model_outcome("munito", "env-model", bad=True)
-    assert bot._is_quarantined("munito", "env-model") is False
-    bot._record_model_outcome("munito", "env-model", bad=True)
-    assert bot._is_quarantined("munito", "env-model") is True
+    lumen_router_config._record_model_outcome("munito", "env-model", bad=True)
+    assert lumen_router_config._is_quarantined("munito", "env-model") is False
+    lumen_router_config._record_model_outcome("munito", "env-model", bad=True)
+    assert lumen_router_config._is_quarantined("munito", "env-model") is True
 
 
 def test_quarantine_window_expires_and_stats_agree_with_routing(monkeypatch):
     # A window instead of a day: after expiry, the model is back in the route, and /stats does not
     # shows it as quarantined (the 08.11.2026 review found a mismatch between status and is_quarantined).
     import time
-    import bot
     lumen_router_config._QUARANTINE.clear()
     monkeypatch.setattr(lumen_router_config, "QUARANTINE_WINDOW_SEC", 0.5)
     try:
         for i in (1, 2, 3):
-            token = bot._LOG_CHAT.set(f"chat={i}")
+            token = lumen_log_context._LOG_CHAT.set(f"chat={i}")
             try:
-                bot._record_model_outcome("munito", "window-model", bad=True)
+                lumen_router_config._record_model_outcome("munito", "window-model", bad=True)
             finally:
-                bot._LOG_CHAT.reset(token)
-        assert bot._is_quarantined("munito", "window-model") is True
-        assert bot._quarantine_status() == [("munito", "window-model", 3)]
+                lumen_log_context._LOG_CHAT.reset(token)
+        assert lumen_router_config._is_quarantined("munito", "window-model") is True
+        assert lumen_router_config._quarantine_status() == [("munito", "window-model", 3)]
         time.sleep(0.6)
-        assert bot._is_quarantined("munito", "window-model") is False
-        assert bot._quarantine_status() == []
+        assert lumen_router_config._is_quarantined("munito", "window-model") is False
+        assert lumen_router_config._quarantine_status() == []
     finally:
         lumen_router_config._QUARANTINE.clear()
 
@@ -1039,34 +1029,33 @@ def test_munito_route_yields_to_gemini_when_daily_ceiling_is_reached(monkeypatch
     # move the route to the unconditional Gemini fallback, not into a storm of refusals.
     import bot
 
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key-for-test")
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key-for-test")
     monkeypatch.setattr(lumen_router_config, "_MUNITO_DISABLED", False)
-    saved = dict(bot.GLOBAL_QUOTA.get("munito") or {})
+    saved = dict(lumen_quotas.GLOBAL_QUOTA.get("munito") or {})
     try:
-        bot.GLOBAL_QUOTA["quota_day"] = bot._current_quota_day()
-        bot.GLOBAL_QUOTA["munito"] = {
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
+        lumen_quotas.GLOBAL_QUOTA["munito"] = {
             model: {"used": int(bot.MUNITO_DAILY_LIMIT)} for model in lumen_router_config._MUNITO_ORDER
         }
         assert lumen_router_config._munito_route() == []
-        bot.GLOBAL_QUOTA["munito"] = {model: {"used": 0} for model in lumen_router_config._MUNITO_ORDER}
+        lumen_quotas.GLOBAL_QUOTA["munito"] = {model: {"used": 0} for model in lumen_router_config._MUNITO_ORDER}
         assert lumen_router_config._munito_route()
     finally:
-        bot.GLOBAL_QUOTA["munito"] = saved
+        lumen_quotas.GLOBAL_QUOTA["munito"] = saved
 
 
 def test_munito_ceiling_reads_zero_on_a_new_quota_day(monkeypatch):
     # Third audit pass 16.11.2026: the daily-reset throttle did not let the router see
     # a new day, and for the first minute after PT midnight it read the previous day's 250.
-    import bot
 
-    real = dict(bot.GLOBAL_QUOTA)
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
     try:
-        bot.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
-        bot.GLOBAL_QUOTA["munito"] = {m: {"used": 10 ** 6} for m in lumen_router_config._MUNITO_ORDER}
+        lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
+        lumen_quotas.GLOBAL_QUOTA["munito"] = {m: {"used": 10 ** 6} for m in lumen_router_config._MUNITO_ORDER}
         assert lumen_router_config._munito_requests_today() == 0
     finally:
-        bot.GLOBAL_QUOTA.clear()
-        bot.GLOBAL_QUOTA.update(real)
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real)
 
 
 def test_build_route_classifies_pdf_and_sticker(monkeypatch):

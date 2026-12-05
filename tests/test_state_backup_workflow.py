@@ -11,7 +11,7 @@ import subprocess
 import pytest
 import yaml
 
-from lumen_state_storage import _serialize_chat_state
+from lumen.state_storage import _serialize_chat_state
 
 
 _WORKFLOW_DIR = Path(__file__).parents[1] / ".github" / "workflows"

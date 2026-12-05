@@ -17,14 +17,22 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 import bot
-import lumen_message_core
+from lumen import message_core as lumen_message_core
 from tests.bot_test_helpers import _FakeStatus, _run_core_capturing_prompt
+from lumen import config as lumen_config
+from lumen import transport_calls as lumen_transport
+from lumen import router_config as lumen_router_config
+from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
+from lumen import quotas as lumen_quotas
+from lumen import routes as lumen_routes
+from lumen.app_context import APP
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
 
 
 def _kill_search_quota(monkeypatch):
-    import lumen_router_config
+    from lumen import router_config as lumen_router_config
     monkeypatch.setattr(
         lumen_router_config,
         "_is_quota_exhausted",
@@ -41,11 +49,11 @@ def test_explicit_search_request_gets_snippets_without_live_search(rate_guard_se
         assert "ДЦ" in query
         return [{"title": "Новость", "url": "https://example.com/n", "snippet": "Свежие данные"}]
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     prompt = _run_core_capturing_prompt(message, monkeypatch)
     assert "Web search results" in prompt
     assert "https://example.com/n" in prompt
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_past_chat_reference_does_not_run_external_search(rate_guard_setup, monkeypatch):
@@ -64,14 +72,14 @@ def test_past_chat_reference_does_not_run_external_search(rate_guard_setup, monk
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert calls == []
     # Check the marker against the actual key text, not a made-up substring:
     # "without live web search" does not exist in any language pack.
-    assert bot._t(123, "fallback_no_live_search") not in bot._safe_reply.await_args[0][1]
-    bot.chat_state.pop(123, None)
+    assert lumen_chat_state._t(123, "fallback_no_live_search") not in lumen_rich._safe_reply.await_args[0][1]
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_bare_time_word_reply_does_not_run_external_search(rate_guard_setup, monkeypatch):
@@ -89,11 +97,11 @@ def test_bare_time_word_reply_does_not_run_external_search(rate_guard_setup, mon
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert calls == []
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_bare_time_word_guard_does_not_hide_real_fresh_questions():
@@ -120,11 +128,11 @@ def test_release_status_question_runs_external_search(rate_guard_setup, monkeypa
         seen.append(query)
         return [{"title": "Финал вышел", "url": "https://example.com/final", "snippet": "2026"}]
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     prompt = _run_core_capturing_prompt(message, monkeypatch)
     assert seen
     assert "Web search results" in prompt
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_empty_fallback_search_marks_reply_without_live_search(rate_guard_setup, monkeypatch):
@@ -138,12 +146,12 @@ def test_empty_fallback_search_marks_reply_without_live_search(rate_guard_setup,
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "Answering without the web" in sent_text
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_disabled_search_marks_reply_without_live_search(rate_guard_setup, monkeypatch):
@@ -159,12 +167,12 @@ def test_disabled_search_marks_reply_without_live_search(rate_guard_setup, monke
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "Answering without the web" in sent_text
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_fresh_query_with_live_gemini_still_gets_external_snippets(rate_guard_setup, monkeypatch):
@@ -187,11 +195,11 @@ def test_fresh_query_with_live_gemini_still_gets_external_snippets(rate_guard_se
             provenance.update(provider="gemini", model="gemini-2.5-flash-lite")
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert "https://example.com/grounded" in captured["prompt"]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_fresh_query_status_shows_search_then_thinking(rate_guard_setup, monkeypatch):
@@ -214,16 +222,16 @@ def test_fresh_query_status_shows_search_then_thinking(rate_guard_setup, monkeyp
         captured["status"] = kwargs.get("status")
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured["initial"] == ("progress_searching", False)
     assert fake_status.done == [("progress_search_done", {"count": 2})]
     assert fake_status.phases == [("progress_thinking", True)]
     assert captured["status"] is fake_status
     assert fake_status.stopped is True
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_status_start_is_deleted_when_pre_route_setup_raises(rate_guard_setup, monkeypatch):
@@ -248,12 +256,12 @@ def test_status_start_is_deleted_when_pre_route_setup_raises(rate_guard_setup, m
     def broken_tagged_prompt(*args, **kwargs):
         raise RuntimeError("prompt assembly failed")
 
-    monkeypatch.setattr("lumen_message_core.StatusMessage", SimpleNamespace(start=fake_start))
-    monkeypatch.setattr(bot, "_tagged_prompt", broken_tagged_prompt)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_message_core, "_tagged_prompt", broken_tagged_prompt)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert fake_status.deleted is True
     assert len(delete_calls) == 1
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_empty_external_search_with_grounded_answer_has_no_note(rate_guard_setup, monkeypatch):
@@ -271,12 +279,12 @@ def test_empty_external_search_with_grounded_answer_has_no_note(rate_guard_setup
             provenance.update(provider="gemini", model="gemini-2.5-flash-lite")
         return "свежий ответ", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert sent_text == "свежий ответ"
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monkeypatch):
@@ -285,8 +293,8 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
     # only Gemini).
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_chat_state, "_user_daily_gemini_exhausted", lambda uid, entry: True)
     captured: dict = {}
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
@@ -298,24 +306,24 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
         assert all(p != "gemini" for p, _ in route)
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert "https://example.com/daily" in captured["prompt"]
     assert captured["allow_stream"] is True
-    sent_text = bot._safe_reply.await_args[0][1]
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "without web search" not in sent_text
     # The neighboring "without live search" note is a separate key (review 17.11.2026).
-    assert bot._t(123, "fallback_no_live_search") not in sent_text
-    bot.chat_state.pop(123, None)
+    assert lumen_chat_state._t(123, "fallback_no_live_search") not in sent_text
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, monkeypatch):
     # If external search is also empty, the "no search" marker must remain.
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
-    monkeypatch.setattr(bot, "MUNITO_API_KEY", "fake-key")
-    monkeypatch.setattr(bot, "_user_daily_gemini_exhausted", lambda uid, entry: True)
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_chat_state, "_user_daily_gemini_exhausted", lambda uid, entry: True)
     captured: dict = {}
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
@@ -325,13 +333,13 @@ def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, mo
         captured["allow_stream"] = kwargs.get("allow_stream")
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
-    sent_text = bot._safe_reply.await_args[0][1]
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+    sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert sent_text.startswith("Answering without web search")
     assert captured["allow_stream"] is False
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
@@ -340,17 +348,17 @@ def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "привет"
     message.guest_query_id = "g1"
-    monkeypatch.setattr(bot, "is_guest_message", lambda m: True)
+    monkeypatch.setattr(lumen_rich, "is_guest_message", lambda m: True)
     captured: dict = {}
 
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         captured["allow_stream"] = kwargs.get("allow_stream")
         return "ok", False
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert captured["allow_stream"] is False
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_freshness_prompt_carries_today_date(rate_guard_setup, monkeypatch):
@@ -369,15 +377,15 @@ def test_freshness_prompt_carries_today_date(rate_guard_setup, monkeypatch):
         captured["prompt"] = ai_prompt
         return "ok", False
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     prompt = captured["prompt"]
     assert "[Context: today is" in prompt
     assert "(Europe/Moscow)" in prompt
     now = datetime.now(ZoneInfo("Europe/Moscow"))
     assert f"{now.day} {now.strftime('%B')} {now.year}" in prompt
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_non_freshness_prompt_has_no_date_context(rate_guard_setup, monkeypatch):
@@ -393,8 +401,8 @@ def test_non_freshness_prompt_has_no_date_context(rate_guard_setup, monkeypatch)
         captured["prompt"] = ai_prompt
         return "ok", False
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert "[Context: today is" not in captured["prompt"]
 
     message2 = rate_guard_setup()
@@ -405,10 +413,10 @@ def test_non_freshness_prompt_has_no_date_context(rate_guard_setup, monkeypatch)
         captured2["prompt"] = ai_prompt
         return "ok", False
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route2)
-    asyncio.run(bot._handle_message_core(message2))
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route2)
+    asyncio.run(lumen_message_core._handle_message_core(message2))
     assert "[Context: today is" in captured2["prompt"]
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_zone2_respects_agent_max_searches_zero_kill_switch(rate_guard_setup, monkeypatch):
@@ -419,7 +427,7 @@ def test_zone2_respects_agent_max_searches_zero_kill_switch(rate_guard_setup, mo
     message = rate_guard_setup()
     message.text = "скок стоит терминал старлинк"
     monkeypatch.setenv("AGENT_MAX_SEARCHES", "0")
-    monkeypatch.setattr("lumen_message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
+    monkeypatch.setattr("lumen.message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
     turn_calls: list = []
 
     async def spy_turn(**kwargs):
@@ -430,11 +438,11 @@ def test_zone2_respects_agent_max_searches_zero_kill_switch(rate_guard_setup, mo
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "Без проверки не скажу", False
 
-    monkeypatch.setattr("lumen_agent.run_search_turn", spy_turn)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.agent.run_search_turn", spy_turn)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert not turn_calls, "килл-свитч AGENT_MAX_SEARCHES=0 обязан глушить и зону 2"
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 def test_anaphoric_followup_searches_with_previous_topic(rate_guard_setup, monkeypatch):
     # Measured 11.11.2026: for "and who came before her," the engine received a pronoun and could not find
@@ -443,19 +451,19 @@ def test_anaphoric_followup_searches_with_previous_topic(rate_guard_setup, monke
     message = rate_guard_setup()
     message.text = "а кто был до неё"
     state = {"history": [{"role": "user", "content": "кто сейчас возглавляет Центральный банк России"}]}
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
     seen = []
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
         seen.append((query, context))
         return [{"title": "Предшественник", "url": "https://ru.wikipedia.org/wiki/x", "snippet": "с 2013"}]
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     prompt = _run_core_capturing_prompt(message, monkeypatch)
     assert seen, "поиск на продолжении свежего вопроса обязан запускаться"
     assert "Центральный банк" in seen[0][1]
     assert "Web search results" in prompt
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 # ── zone 2: the regex was silent — the agent-loop model decides ──
@@ -497,16 +505,16 @@ def test_zone2_substantive_message_searches_via_agent_turn(rate_guard_setup, mon
 
     # The test environment has no Munito key, so the route is built without it:
     # for zone 2, replace the head; otherwise, the loop is silently skipped (head=None).
-    monkeypatch.setattr("lumen_message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
-    monkeypatch.setattr("lumen_agent.run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
+    monkeypatch.setattr("lumen.agent.run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert turn_calls, "агент-цикл зоны 2 обязан запускаться на содержательном вопросе без свежести"
     assert "Web search results" in captured["prompt"]
     assert "Search queries already executed" in captured["prompt"]
     assert fetched == [], "в зоне 2 фолбэк-фетч по сырой фразе не делается"
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_zone2_model_decline_is_normal_no_no_search_note(rate_guard_setup, monkeypatch):
@@ -534,18 +542,18 @@ def test_zone2_model_decline_is_normal_no_no_search_note(rate_guard_setup, monke
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "Терминал Starlink стоит около $349", False
 
-    monkeypatch.setattr("lumen_message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
-    monkeypatch.setattr("lumen_agent.run_search_turn", fake_turn)
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.message_core._munito_head", lambda route: "deepseek-ai/deepseek-v4.1-flash-1017")
+    monkeypatch.setattr("lumen.agent.run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     texts = _outgoing_texts()
     assert any("около $349" in t for t in texts), "ответ обязан доехать без поиска"
     # The marker is checked against the actual key text (review 16.11.2026: the previous
     # the assertion caught a substring absent from every language pack).
-    assert not any(bot._t(123, "fallback_no_live_search") in t for t in texts)
-    assert not any(bot._t(123, "fallback_no_search") in t for t in texts)
-    bot.chat_state.pop(123, None)
+    assert not any(lumen_chat_state._t(123, "fallback_no_live_search") in t for t in texts)
+    assert not any(lumen_chat_state._t(123, "fallback_no_search") in t for t in texts)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_zone2_chatter_skips_agent_turn(rate_guard_setup, monkeypatch):
@@ -564,11 +572,11 @@ def test_zone2_chatter_skips_agent_turn(rate_guard_setup, monkeypatch):
     async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
         return "Всегда пожалуйста", False
 
-    monkeypatch.setattr("lumen_agent.run_search_turn", record_turn)
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr("lumen.agent.run_search_turn", record_turn)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     assert calls == [], "болтовня не должна звать планирующий агент-цикл"
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 # The model itself decides whether to search: the [[SEARCH]] marker
@@ -588,17 +596,17 @@ def _stream_turns(monkeypatch, turns):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = _stream
-    monkeypatch.setattr(bot, "client", fake_client)
+    monkeypatch.setattr(APP, "client", fake_client)
 
 
 def _outgoing_texts():
     """Everything sent to Telegram: only _tg_call and _safe_reply lead to the transport."""
     out = []
-    for call in bot._tg_call.await_args_list:
+    for call in lumen_transport._tg_call.await_args_list:
         for value in list(call.args[1:]) + list(call.kwargs.values()):
             if isinstance(value, str):
                 out.append(value)
-    for call in bot._safe_reply.await_args_list:
+    for call in lumen_rich._safe_reply.await_args_list:
         for value in call.args[1:]:
             if isinstance(value, str):
                 out.append(value)
@@ -609,10 +617,9 @@ def _routing_penalty_spies(monkeypatch):
     """Counters for everything that makes the model strike something from routing:
     a search request is not a refusal by the model, and none of these hooks
     should fire."""
-    import lumen_routes
     marks: list = []
-    monkeypatch.setattr(bot, "_mark_rate_limited", lambda provider, model_id: marks.append("rate_limited"))
-    monkeypatch.setattr(bot, "_mark_quota_exhausted", lambda provider, model_id: marks.append("quota_exhausted"))
+    monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda provider, model_id: marks.append("rate_limited"))
+    monkeypatch.setattr(lumen_chat_state, "_mark_quota_exhausted", lambda provider, model_id: marks.append("quota_exhausted"))
     monkeypatch.setattr(lumen_routes, "_mark_model_unavailable",
                         lambda provider, model_id, exc: marks.append("unavailable"))
 
@@ -620,29 +627,29 @@ def _routing_penalty_spies(monkeypatch):
         if bad:
             marks.append("quarantine")
 
-    monkeypatch.setattr(bot, "_record_model_outcome", _outcome)
+    monkeypatch.setattr(lumen_router_config, "_record_model_outcome", _outcome)
     stats: list = []
-    monkeypatch.setattr(bot, "_record_stats_event", lambda name: stats.append(name))
+    monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: stats.append(name))
     return marks, stats
 
 
 def _route_spy(monkeypatch):
     """Prompt and allow_stream of each route pass under the production _run_route."""
     calls: list = []
-    real_run_route = bot._run_route
+    real_run_route = lumen_routes._run_route
 
     async def spy(chat_id, ai_prompt, route, message, **kwargs):
         calls.append((ai_prompt, kwargs.get("allow_stream")))
         return await real_run_route(chat_id, ai_prompt, route, message, **kwargs)
 
-    monkeypatch.setattr(bot, "_run_route", spy)
+    monkeypatch.setattr(lumen_routes, "_run_route", spy)
     return calls
 
 
 def _kill_classifier(monkeypatch):
     # Suppress the word list deliberately: this tests the second mechanism, which must
     # work even where the classifier did not recognize the wording.
-    monkeypatch.setattr("lumen_message_core._wants_web_search", lambda text, *, previous="": False)
+    monkeypatch.setattr("lumen.message_core._wants_web_search", lambda text, *, previous="": False)
 
 
 def test_model_search_marker_retries_with_snippets_and_shows_second_answer(rate_guard_setup, monkeypatch):
@@ -659,10 +666,10 @@ def test_model_search_marker_retries_with_snippets_and_shows_second_answer(rate_
         seen_queries.append(query)
         return [{"title": "Релиз", "url": "https://example.com/r", "snippet": "3 ноября 2026"}]
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     routes = _route_spy(monkeypatch)
     marks, stats = _routing_penalty_spies(monkeypatch)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert seen_queries == ["когда вышла Fable 5.2"]
     assert len(routes) == 2, "дополнительный проход должен быть ровно один"
@@ -672,7 +679,7 @@ def test_model_search_marker_retries_with_snippets_and_shows_second_answer(rate_
     assert texts and not any("[[SE" in t for t in texts)
     assert any("Fable 5.2 вышла 3 ноября 2026" in t for t in texts)
     assert marks == [] and "model_failures" not in stats
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_model_search_marker_without_snippets_does_not_lose_the_answer(rate_guard_setup, monkeypatch):
@@ -686,10 +693,10 @@ def test_model_search_marker_without_snippets_does_not_lose_the_answer(rate_guar
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
         return []
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     routes = _route_spy(monkeypatch)
     marks, stats = _routing_penalty_spies(monkeypatch)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert len(routes) == 2
     assert "No web search is available" in routes[1][0]
@@ -697,7 +704,7 @@ def test_model_search_marker_without_snippets_does_not_lose_the_answer(rate_guar
     assert texts and not any("[[SE" in t for t in texts)
     assert any("Точной даты у меня нет" in t for t in texts)
     assert marks == [] and "model_failures" not in stats
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_answer_without_marker_streams_and_never_searches(rate_guard_setup, monkeypatch):
@@ -711,21 +718,21 @@ def test_answer_without_marker_streams_and_never_searches(rate_guard_setup, monk
     async def fake_fetch(query, **kwargs):
         raise AssertionError("внешний поиск на обычном вопросе запускать нельзя")
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     routes = _route_spy(monkeypatch)
-    asyncio.run(bot._handle_message_core(message))
+    asyncio.run(lumen_message_core._handle_message_core(message))
 
     assert len(routes) == 1
     texts = _outgoing_texts()
     assert any("функция, которая зовёт себя сама" in t for t in texts)
-    bot.chat_state.pop(123, None)
+    lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_search_marker_never_reaches_the_chat_inside_an_answer():
     # The model emitted the marker and still wrote an answer: the internal token must
     # be truncated instead of going to chat (measurement 11.11.2026 — only the marker saw
     # the "marker only" branch; the admixture in the text was displayed as is).
-    import lumen_routes
+    from lumen import routes as lumen_routes
     assert lumen_routes._raise_if_search_requested("[[SEARCH]] Обычный ответ", "munito", "m-x") == "Обычный ответ"
     assert lumen_routes._raise_if_search_requested("Обычный ответ", "munito", "m-x") == "Обычный ответ"
     with pytest.raises(lumen_routes._SearchRequested):
@@ -748,15 +755,15 @@ def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup
     message.chat = SimpleNamespace(id=-1007, type=bot.ChatType.SUPERGROUP)
     message.from_user = SimpleNamespace(id=456, username="SilverElixir", first_name="SilverElixir")
     monkeypatch.setattr(bot, "message_mentions_bot", lambda m: True)
-    monkeypatch.setattr(bot, "get_state", lambda chat_id: state)
-    monkeypatch.setattr(bot, "_user_key_for_message", lambda m: "u456")
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_quotas, "_user_key_for_message", lambda m: "u456")
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
         return [{"title": "Курс", "url": "https://example.com/rate", "snippet": "2.9"}]
 
-    monkeypatch.setattr("lumen_message_core.fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
     prompt = _run_core_capturing_prompt(message, monkeypatch)
-    bot.chat_state.pop(-1007, None)
+    lumen_chat_state.chat_state.pop(-1007, None)
     assert "Web search results" in prompt
     assert prompt.rstrip().splitlines()[-1].startswith("[@SilverElixir]")
     assert prompt.index("Web search results") < prompt.index("[REQUEST")

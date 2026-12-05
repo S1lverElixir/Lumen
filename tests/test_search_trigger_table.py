@@ -18,7 +18,7 @@ Run:
 """
 import pytest
 
-from lumen_message_core import _wants_web_search
+from lumen.message_core import _wants_web_search
 
 # Wording in languages users actually see: the table must
 # work not only for ru/en (an external audit on 28.10.2026 caught exactly this).
@@ -135,7 +135,7 @@ def test_followup_question_searches_only_when_there_is_a_topic():
 
 
 def test_followup_predicate_recognizes_pronouns_only():
-    from lumen_search import is_anaphoric_followup
+    from lumen.search import is_anaphoric_followup
     assert is_anaphoric_followup("а у него как?") is True
     assert is_anaphoric_followup("а какая погода в Минске") is False
     assert is_anaphoric_followup("какой процессор лучше купить для игр") is False

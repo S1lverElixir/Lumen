@@ -7,7 +7,7 @@ import asyncio
 import bot
 from aiogram.types import InputMediaPhoto
 import functools
-import lumen_tiktok
+from lumen import tiktok as lumen_tiktok
 import pytest
 import socket
 import threading
@@ -29,6 +29,13 @@ from tests.bot_test_helpers import (
     _FakeTikwmApiSession,
     _run_send_tiktok_music,
 )
+from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
+from lumen import chat_state as lumen_chat_state
+from lumen import transport_calls as lumen_transport_calls
+from lumen.app_context import APP
+from lumen import telegram_transport as lumen_telegram_transport
+from lumen import tiktok_flow as lumen_tiktok_flow
 
 
 def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
@@ -65,7 +72,7 @@ def test_tiktok_video_candidates_prefers_hd_first():
         "hdplay": "https://tikwm.com/hd.mp4", "hd_size": 5000,
         "wmplay": "https://tikwm.com/wm.mp4", "wm_size": 900,
     }
-    candidates = bot._tiktok_video_candidates(media_data)
+    candidates = lumen_tiktok._tiktok_video_candidates(media_data)
     assert [c["key"] for c in candidates] == ["hdplay", "play", "wmplay"]
     assert candidates[0]["url"] == "https://tikwm.com/hd.mp4"
     assert candidates[0]["size"] == 5000
@@ -76,13 +83,13 @@ def test_tiktok_video_candidates_falls_back_when_hd_missing():
     # this particular video simply has no HD version) — the candidate must quietly
     # be absent from the list rather than produce an empty or corrupt record.
     media_data = {"play": "https://tikwm.com/sd.mp4", "size": 1000}
-    candidates = bot._tiktok_video_candidates(media_data)
+    candidates = lumen_tiktok._tiktok_video_candidates(media_data)
     assert [c["key"] for c in candidates] == ["play"]
 
 
 def test_tiktok_video_candidates_wmplay_only_as_last_resort():
     media_data = {"wmplay": "https://tikwm.com/wm.mp4", "wm_size": 900}
-    candidates = bot._tiktok_video_candidates(media_data)
+    candidates = lumen_tiktok._tiktok_video_candidates(media_data)
     assert [c["key"] for c in candidates] == ["wmplay"]
 
 
@@ -91,7 +98,7 @@ def test_tiktok_video_candidates_relative_url_gets_tikwm_prefix():
     # (see the original video_url logic in handle_tiktok), such a path must
     # obtain the prefix https://www.tikwm.com.
     media_data = {"play": "/download/sd.mp4", "size": 1000}
-    candidates = bot._tiktok_video_candidates(media_data)
+    candidates = lumen_tiktok._tiktok_video_candidates(media_data)
     assert candidates[0]["url"] == "https://www.tikwm.com/download/sd.mp4"
 
 
@@ -100,12 +107,12 @@ def test_tiktok_video_candidates_missing_size_defaults_to_zero():
     # _tiktok_video_candidates) — must not raise an exception; just use size=0
     # (which handle_tiktok treats as "unknown size, try optimistically").
     media_data = {"hdplay": "https://tikwm.com/hd.mp4"}
-    candidates = bot._tiktok_video_candidates(media_data)
+    candidates = lumen_tiktok._tiktok_video_candidates(media_data)
     assert candidates[0]["size"] == 0
 
 
 def test_tiktok_video_candidates_empty_when_nothing_available():
-    assert bot._tiktok_video_candidates({}) == []
+    assert lumen_tiktok._tiktok_video_candidates({}) == []
 
 
 @pytest.mark.parametrize(("user_lang", "chat_lang", "expected"), [
@@ -129,7 +136,7 @@ def test_tiktok_video_candidates_empty_when_nothing_available():
     ("sw", "xx", "Original sound"),
 ])
 def test_original_sound_label(user_lang, chat_lang, expected):
-    assert bot._original_sound_label(user_lang, chat_lang) == expected
+    assert lumen_tiktok._original_sound_label(user_lang, chat_lang) == expected
 
 
 @pytest.mark.parametrize(("url", "expected"), [
@@ -143,7 +150,7 @@ def test_original_sound_label(user_lang, chat_lang, expected):
     ("https://www.tiktok.com/music/Blinding-Lights-6862178485109294850", "6862178485109294850"),
 ])
 def test_tiktok_music_page_id(url, expected):
-    assert bot._tiktok_music_page_id(url) == expected
+    assert lumen_tiktok._tiktok_music_page_id(url) == expected
 
 
 @pytest.mark.parametrize(("url", "expected"), [
@@ -157,7 +164,7 @@ def test_tiktok_music_page_id(url, expected):
     (None, False),
 ])
 def test_looks_like_resolved_tiktok_url(url, expected):
-    assert bot._looks_like_resolved_tiktok_url(url) is expected
+    assert lumen_tiktok._looks_like_resolved_tiktok_url(url) is expected
 
 
 def test_resolve_tiktok_short_falls_through_to_get_when_head_gives_malformed_url(monkeypatch):
@@ -170,7 +177,7 @@ def test_resolve_tiktok_short_falls_through_to_get_when_head_gives_malformed_url
     head_resp = _FakeResolveResponse(200, "https://www.tiktok.com/@/photo/7512093374153772309")
     get_resp = _FakeResolveResponse(200, "https://www.tiktok.com/@realuser/photo/7512093374153772309")
     session = _FakeResolveSession(head_resp, get_resp)
-    result = asyncio.run(bot._resolve_tiktok_short(session, "https://vt.tiktok.com/ZS43ubyhA/"))
+    result = asyncio.run(lumen_tiktok._resolve_tiktok_short(session, "https://vt.tiktok.com/ZS43ubyhA/"))
     assert result == "https://www.tiktok.com/@realuser/photo/7512093374153772309"
     assert session.get_called is True
 
@@ -183,7 +190,7 @@ def test_resolve_tiktok_short_uses_head_result_directly_when_valid(monkeypatch):
     head_resp = _FakeResolveResponse(200, "https://www.tiktok.com/@realuser/video/1234567890")
     get_resp = _FakeResolveResponse(200, "https://www.tiktok.com/should-not-be-used")
     session = _FakeResolveSession(head_resp, get_resp)
-    result = asyncio.run(bot._resolve_tiktok_short(session, "https://vt.tiktok.com/ZS43ubyhA/"))
+    result = asyncio.run(lumen_tiktok._resolve_tiktok_short(session, "https://vt.tiktok.com/ZS43ubyhA/"))
     assert result == "https://www.tiktok.com/@realuser/video/1234567890"
     assert session.get_called is False
 
@@ -196,7 +203,7 @@ def test_resolve_tiktok_short_returns_get_result_even_if_still_malformed(monkeyp
     head_resp = _FakeResolveResponse(200, "https://www.tiktok.com/@/photo/999")
     get_resp = _FakeResolveResponse(200, "https://www.tiktok.com/@/photo/999")
     session = _FakeResolveSession(head_resp, get_resp)
-    result = asyncio.run(bot._resolve_tiktok_short(session, "https://vt.tiktok.com/ZS43ubyhA/"))
+    result = asyncio.run(lumen_tiktok._resolve_tiktok_short(session, "https://vt.tiktok.com/ZS43ubyhA/"))
     assert result == "https://www.tiktok.com/@/photo/999"
 
 
@@ -223,7 +230,7 @@ def test_resolve_tiktok_short_returns_get_result_even_if_still_malformed(monkeyp
     ),
 ])
 def test_slideshow_slide_urls(media_data, images, expected):
-    assert bot._slideshow_slide_urls(media_data, images) == expected
+    assert lumen_tiktok._slideshow_slide_urls(media_data, images) == expected
 
 
 @pytest.mark.parametrize(("payload", "expected"), [
@@ -237,7 +244,7 @@ def test_slideshow_slide_urls(media_data, images, expected):
     (b"", False),
 ])
 def test_looks_like_video_bytes(payload, expected):
-    assert bot._looks_like_video_bytes(payload) is expected
+    assert lumen_tiktok._looks_like_video_bytes(payload) is expected
 
 
 @pytest.mark.parametrize(("n_items", "expected"), [
@@ -252,7 +259,7 @@ def test_looks_like_video_bytes(payload, expected):
 ])
 def test_chunk_tiktok_media_items(n_items, expected):
     items = list(range(n_items))
-    chunks = bot._chunk_tiktok_media_items(items)
+    chunks = lumen_tiktok._chunk_tiktok_media_items(items)
     if expected is not None:
         assert [len(c) for c in chunks] == expected
     else:
@@ -265,13 +272,13 @@ def test_chunk_tiktok_media_items_single_item_not_split_further():
     # One item does not become a valid group (2-10) — this
     # the caller's responsibility (handle_tiktok sends such a case
     # directly via send_photo/send_video, not via sendMediaGroup).
-    assert bot._chunk_tiktok_media_items([1]) == [[1]]
+    assert lumen_tiktok._chunk_tiktok_media_items([1]) == [[1]]
 
 
 def test_handle_tiktok_sound_raises_user_facing_error_immediately():
     incoming = _FakeIncomingMessage(999501)
-    with pytest.raises(bot.TikTokUserFacingError):
-        asyncio.run(bot.handle_tiktok_sound(incoming, _FakeSentMessage()))
+    with pytest.raises(lumen_tiktok.TikTokUserFacingError):
+        asyncio.run(lumen_tiktok_flow.handle_tiktok_sound(incoming, _FakeSentMessage()))
 
 
 def test_handle_tiktok_sound_answers_guest_without_raising():
@@ -282,13 +289,13 @@ def test_handle_tiktok_sound_answers_guest_without_raising():
     async def fake_answer_guest_text(message, text):
         answered.append(text)
 
-    original = bot._answer_guest_text
-    bot._answer_guest_text = fake_answer_guest_text
+    original = lumen_rich._answer_guest_text
+    lumen_rich._answer_guest_text = fake_answer_guest_text
     try:
-        asyncio.run(bot.handle_tiktok_sound(incoming, _FakeSentMessage()))
+        asyncio.run(lumen_tiktok_flow.handle_tiktok_sound(incoming, _FakeSentMessage()))
         assert len(answered) == 1
     finally:
-        bot._answer_guest_text = original
+        lumen_rich._answer_guest_text = original
 
 
 def test_handle_tiktok_guest_gets_dm_hint_not_placeholder():
@@ -300,17 +307,17 @@ def test_handle_tiktok_guest_gets_dm_hint_not_placeholder():
     async def fake_answer_guest_text(message, text):
         answered.append(text)
 
-    original = bot._answer_guest_text
-    bot._answer_guest_text = fake_answer_guest_text
+    original = lumen_rich._answer_guest_text
+    lumen_rich._answer_guest_text = fake_answer_guest_text
     try:
-        asyncio.run(bot.handle_tiktok(incoming, "https://vt.tiktok.com/xxxxx/"))
+        asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://vt.tiktok.com/xxxxx/"))
         assert len(answered) == 1
         assert "распознана" not in answered[0]
         # The default chat language is English: compare it with the key verbatim.
-        assert answered[0] == bot._t(999503, "tiktok_guest_dm_hint")
+        assert answered[0] == lumen_chat_state._t(999503, "tiktok_guest_dm_hint")
     finally:
-        bot._answer_guest_text = original
-        bot.chat_state.pop(999503, None)
+        lumen_rich._answer_guest_text = original
+        lumen_chat_state.chat_state.pop(999503, None)
 
 
 def test_send_tiktok_music_filename_sanitizes_slashes_and_control_chars():
@@ -328,14 +335,14 @@ def test_send_tiktok_music_filename_sanitizes_slashes_and_control_chars():
         return b"fake-bytes"
 
     fake_bot = _FakeAudioBot()
-    original_download, original_bot = bot._download_url_bin, bot.bot
-    bot._download_url_bin = fake_download
-    bot.bot = fake_bot
+    original_download, original_bot = lumen_tiktok._download_url_bin, APP.bot
+    lumen_tiktok._download_url_bin = fake_download
+    APP.bot = fake_bot
     try:
-        asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "N", {}))
+        asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "N", {}))
     finally:
-        bot._download_url_bin = original_download
-        bot.bot = original_bot
+        lumen_tiktok._download_url_bin = original_download
+        APP.bot = original_bot
     filename = fake_bot.sent_audio["audio"].filename
     assert "/" not in filename and "\\" not in filename and "\x01" not in filename
     assert filename.endswith(".mp3")
@@ -404,7 +411,7 @@ def test_send_tiktok_music_generic_original_sound_with_only_video_author_suffix(
 
 def test_tiktok_dsp_song_id_extracts_from_hydration_json():
     # TikTok hides tt2dsp.SongId in the page JSON; iTunes returns the track from it.
-    from lumen_tiktok import _extract_tt2dsp_song_id
+    from lumen.tiktok import _extract_tt2dsp_song_id
     html = (
         '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
         '{"__DEFAULT_SCOPE__":{"music":{"tt2dsp":{"tt_to_dsp_song_infos":[{"SongId":"1651938613"}]}}}}'
@@ -418,7 +425,7 @@ def test_fetch_dsp_track_metadata_resolves_real_title_artist_cover(caplog):
     # Prod 28.10.2026: TikWM called a commercial sound "original sound - handle".
     # The TikTok tt2dsp -> iTunes Lookup chain yields "Dont Sleep (Interlude)" / Philos.
     import logging
-    import lumen_tiktok
+    from lumen import tiktok as lumen_tiktok
 
     class _Resp:
         def __init__(self, status, body):
@@ -502,7 +509,7 @@ def test_send_tiktok_music_diag_does_not_log_language_code(caplog):
 
 def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
     # If DSP metadata is found, it takes priority over TikWM fields.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
 
     incoming = _FakeIncomingMessage(999601)
     incoming.message_id = 1
@@ -521,9 +528,9 @@ def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
         return {"title": "Dont Sleep (Interlude)", "artist": "Philos", "cover": ""}
 
     monkeypatch.setattr(lumen_tiktok_flow, "_fetch_dsp_track_metadata", fake_dsp)
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_write_mp3_tags", lambda *a, **k: None)
-    monkeypatch.setattr(bot, "bot", _AudioBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_write_mp3_tags", lambda *a, **k: None)
+    monkeypatch.setattr(APP, "bot", _AudioBot())
     media_data = {
         "music": "https://example.com/sound.mp3",
         "music_info": {"title": "original sound - hhh31721", "author": "Hhh"},
@@ -534,12 +541,12 @@ def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
         assert sent.get("title") == "Dont Sleep (Interlude)"
         assert sent.get("performer") == "Philos"
     finally:
-        bot.chat_state.pop(999601, None)
+        lumen_chat_state.chat_state.pop(999601, None)
 
 
 def test_log_safe_url_strips_user_query():
     # Prod 29.10.2026: INFO logs received the full user URL through ?url=.
-    from lumen_tiktok import _log_safe_url
+    from lumen.tiktok import _log_safe_url
     assert _log_safe_url("https://www.tikwm.com/api/?url=https%3A//vt.tiktok.com/secret&hd=1") == "https://www.tikwm.com/<path>"
 
 
@@ -548,7 +555,7 @@ def test_tiktok_candidate_rejection_does_not_log_signed_url(caplog):
 
     secret = "SIGNED-USER-TOKEN"
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert bot._tiktok_video_candidates({"play": f"ftp://media.example/video?token={secret}"}) == []
+        assert lumen_tiktok._tiktok_video_candidates({"play": f"ftp://media.example/video?token={secret}"}) == []
     assert secret not in caplog.text
 
 
@@ -563,7 +570,7 @@ def test_tiktok_candidate_rejection_does_not_log_signed_url(caplog):
     ("https://[2001:4860:4860::8888]/private?token=SECRET", "https://[2001:4860:4860::8888]/<path>"),
 ])
 def test_log_safe_url_strips_private_components(url, expected):
-    from lumen_tiktok import _log_safe_url
+    from lumen.tiktok import _log_safe_url
     assert _log_safe_url(url) == expected
 
 
@@ -571,7 +578,7 @@ def test_tiktok_dsp_no_song_id_does_not_disable_future_lookups():
     # Prod 29.10.2026: a valid page without tt2dsp (the original audio) caused
     # a shared five-minute cooldown and deprived subsequent licensed tracks
     # metadata. Cooldown applies only when the page was not returned at all.
-    import lumen_tiktok as lt
+    import lumen.tiktok as lt
 
     class _Resp:
         status = 200
@@ -720,33 +727,33 @@ def test_handle_tiktok_single_video_happy_path():
     async def fake_thumb(path, duration):
         return None
 
-    original_get_session = bot._get_http_session
-    original_resolve = bot._resolve_tiktok_short
-    original_download = bot._download_url_bin
-    original_probe = bot._probe_video_dimensions
-    original_thumb = bot._generate_video_thumbnail
-    original_bot = bot.bot
+    original_get_session = lumen_transport._get_http_session
+    original_resolve = lumen_tiktok._resolve_tiktok_short
+    original_download = lumen_tiktok._download_url_bin
+    original_probe = lumen_tiktok._probe_video_dimensions
+    original_thumb = lumen_tiktok._generate_video_thumbnail
+    original_bot = APP.bot
 
-    bot._get_http_session = fake_get_http_session
-    bot._resolve_tiktok_short = fake_resolve
-    bot._download_url_bin = fake_download_url_bin
-    bot._probe_video_dimensions = fake_probe_dims
-    bot._generate_video_thumbnail = fake_thumb
-    bot.bot = fake_bot
+    lumen_transport._get_http_session = fake_get_http_session
+    lumen_tiktok._resolve_tiktok_short = fake_resolve
+    lumen_tiktok._download_url_bin = fake_download_url_bin
+    lumen_tiktok._probe_video_dimensions = fake_probe_dims
+    lumen_tiktok._generate_video_thumbnail = fake_thumb
+    APP.bot = fake_bot
     try:
-        asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
+        asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
         assert len(fake_bot.sent_videos) == 1
         # Exactly one request to TikWM on the first mirror: extra calls are now visible
         # (review 17.11.2026).
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
-        bot._resolve_tiktok_short = original_resolve
-        bot._download_url_bin = original_download
-        bot._probe_video_dimensions = original_probe
-        bot._generate_video_thumbnail = original_thumb
-        bot.bot = original_bot
+        lumen_transport._get_http_session = original_get_session
+        lumen_tiktok._resolve_tiktok_short = original_resolve
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._probe_video_dimensions = original_probe
+        lumen_tiktok._generate_video_thumbnail = original_thumb
+        APP.bot = original_bot
 
 
 def test_handle_tiktok_normalizes_malformed_containers_before_dispatch(monkeypatch):
@@ -779,14 +786,14 @@ def test_handle_tiktok_normalizes_malformed_containers_before_dispatch(monkeypat
     async def fake_thumb(path, duration):
         return None
 
-    monkeypatch.setattr(bot, "_get_http_session", fake_get_http_session)
-    monkeypatch.setattr(bot, "_resolve_tiktok_short", fake_resolve)
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download_url_bin)
-    monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
-    monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "bot", fake_bot)
+    monkeypatch.setattr(lumen_transport, "_get_http_session", fake_get_http_session)
+    monkeypatch.setattr(lumen_tiktok, "_resolve_tiktok_short", fake_resolve)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download_url_bin)
+    monkeypatch.setattr(lumen_tiktok, "_probe_video_dimensions", fake_probe_dims)
+    monkeypatch.setattr(lumen_tiktok, "_generate_video_thumbnail", fake_thumb)
+    monkeypatch.setattr(APP, "bot", fake_bot)
 
-    asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
+    asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
 
     assert len(fake_bot.sent_videos) == 1
     assert len(tikwm_session.requests) == 1
@@ -844,20 +851,20 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
             current_concurrent -= 1
         return 0, 0, 0, None
 
-    original_get_session = bot._get_http_session
-    original_resolve = bot._resolve_tiktok_short
-    original_download = bot._download_url_bin
-    original_probe_and_thumb = bot._probe_and_thumbnail_from_bytes
-    original_bot = bot.bot
+    original_get_session = lumen_transport._get_http_session
+    original_resolve = lumen_tiktok._resolve_tiktok_short
+    original_download = lumen_tiktok._download_url_bin
+    original_probe_and_thumb = lumen_tiktok._probe_and_thumbnail_from_bytes
+    original_bot = APP.bot
 
-    bot._get_http_session = fake_get_http_session
-    bot._resolve_tiktok_short = fake_resolve
-    bot._download_url_bin = fake_download_url_bin
-    bot._probe_and_thumbnail_from_bytes = fake_probe_and_thumbnail
-    bot.bot = fake_bot
+    lumen_transport._get_http_session = fake_get_http_session
+    lumen_tiktok._resolve_tiktok_short = fake_resolve
+    lumen_tiktok._download_url_bin = fake_download_url_bin
+    lumen_tiktok._probe_and_thumbnail_from_bytes = fake_probe_and_thumbnail
+    APP.bot = fake_bot
     try:
         with caplog.at_level(logging.DEBUG, logger="bot"):
-            asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/456"))
+            asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/456"))
         assert max_concurrent_seen == bot.TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY
         assert private_field not in caplog.text
         assert "slideshow post field_count=" in caplog.text
@@ -866,11 +873,11 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
-        bot._resolve_tiktok_short = original_resolve
-        bot._download_url_bin = original_download
-        bot._probe_and_thumbnail_from_bytes = original_probe_and_thumb
-        bot.bot = original_bot
+        lumen_transport._get_http_session = original_get_session
+        lumen_tiktok._resolve_tiktok_short = original_resolve
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._probe_and_thumbnail_from_bytes = original_probe_and_thumb
+        APP.bot = original_bot
 
 
 def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
@@ -918,10 +925,10 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
             current_concurrent -= 1
         return b"\xff\xd8\xff\xe0fake jpeg bytes"  # not ftyp -> ordinary photo, not a video slide
 
-    original_get_session = bot._get_http_session
-    original_resolve = bot._resolve_tiktok_short
-    original_download = bot._download_url_bin
-    original_bot = bot.bot
+    original_get_session = lumen_transport._get_http_session
+    original_resolve = lumen_tiktok._resolve_tiktok_short
+    original_download = lumen_tiktok._download_url_bin
+    original_bot = APP.bot
     original_slot = bot._media_download_slot
 
     class _NoSlot:
@@ -931,15 +938,15 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
         async def __aexit__(self, *exc):
             return False
 
-    bot._get_http_session = fake_get_http_session
-    bot._resolve_tiktok_short = fake_resolve
-    bot._download_url_bin = fake_download_url_bin
-    bot.bot = fake_bot
+    lumen_transport._get_http_session = fake_get_http_session
+    lumen_tiktok._resolve_tiktok_short = fake_resolve
+    lumen_tiktok._download_url_bin = fake_download_url_bin
+    APP.bot = fake_bot
     # The global media slot (2) is below the TikTok cap: without releasing it, the test
     # would observe a pair and leave the TikTok cap untested (review 17.11.2026).
     bot._media_download_slot = lambda: _NoSlot()
     try:
-        asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/789"))
+        asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/789"))
         # The cap is not exceeded and concurrency is real: without a semaphore, 11 would be observed.
         assert max_concurrent_seen <= bot.TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY
         assert max_concurrent_seen > 2
@@ -947,10 +954,10 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
-        bot._resolve_tiktok_short = original_resolve
-        bot._download_url_bin = original_download
-        bot.bot = original_bot
+        lumen_transport._get_http_session = original_get_session
+        lumen_tiktok._resolve_tiktok_short = original_resolve
+        lumen_tiktok._download_url_bin = original_download
+        APP.bot = original_bot
         bot._media_download_slot = original_slot
 
 
@@ -968,26 +975,26 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
     async def fake_resolve(session, url):
         return url
 
-    original_get_session = bot._get_http_session
-    original_resolve = bot._resolve_tiktok_short
-    bot._get_http_session = fake_get_http_session
-    bot._resolve_tiktok_short = fake_resolve
+    original_get_session = lumen_transport._get_http_session
+    original_resolve = lumen_tiktok._resolve_tiktok_short
+    lumen_transport._get_http_session = fake_get_http_session
+    lumen_tiktok._resolve_tiktok_short = fake_resolve
     try:
         # handle_tiktok catches the exception itself and edits the status message —
         # does not propagate outward; check that it does not fail with an unhandled
-        asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/456"))
+        asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/456"))
         # A9-1: the name promises a user-facing error — check that the text really
         # is shown to the user, rather than merely "not crashing".
-        expected = bot._t(999421, "tiktok_no_media")
+        expected = lumen_chat_state._t(999421, "tiktok_no_media")
         shown = [text for msg in incoming.sent for text, _ in msg.edits]
         assert shown and expected[:50] in shown[0]
         # Exactly one request to TikWM on the first mirror: extra calls are now visible (review 17.11.2026).
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
-        bot._resolve_tiktok_short = original_resolve
-        bot.chat_state.pop(999421, None)
+        lumen_transport._get_http_session = original_get_session
+        lumen_tiktok._resolve_tiktok_short = original_resolve
+        lumen_chat_state.chat_state.pop(999421, None)
 
 
 def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(caplog):
@@ -1012,27 +1019,27 @@ def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(cap
     async def fake_resolve(session, url):
         return url
 
-    original_get_session = bot._get_http_session
-    original_resolve = bot._resolve_tiktok_short
-    bot._get_http_session = fake_get_http_session
-    bot._resolve_tiktok_short = fake_resolve
+    original_get_session = lumen_transport._get_http_session
+    original_resolve = lumen_tiktok._resolve_tiktok_short
+    lumen_transport._get_http_session = fake_get_http_session
+    lumen_tiktok._resolve_tiktok_short = fake_resolve
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
-            asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/789"))
+            asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/789"))
         levels = [r.levelname for r in caplog.records if "TikTok download" in r.getMessage()]
         assert levels == ["WARNING"]
         # Exactly one TikWM request on the first mirror: extra calls are now visible (review 17.11.2026).
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
-        bot._resolve_tiktok_short = original_resolve
+        lumen_transport._get_http_session = original_get_session
+        lumen_tiktok._resolve_tiktok_short = original_resolve
 
 
 def test_fetch_tikwm_media_data_returns_data_on_first_mirror_success():
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "x"}})
     session = _FakeTikwmApiSession([resp])
-    result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/1", {}))
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/1", {}))
     assert result == {"play": "x"}
     assert len(session.requested_urls) == 1
 
@@ -1043,7 +1050,7 @@ def test_fetch_tikwm_media_data_falls_back_to_second_mirror_on_403():
         _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "y"}}),
     ]
     session = _FakeTikwmApiSession(responses)
-    result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/2", {}))
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/2", {}))
     assert result == {"play": "y"}
     assert len(session.requested_urls) == 2
 
@@ -1057,7 +1064,7 @@ def test_fetch_tikwm_media_data_retries_once_after_both_mirrors_403():
         _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "unused"}}),
     ]
     session = _FakeTikwmApiSession(responses)
-    result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/3", {}))
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/3", {}))
     assert result == {"play": "z"}
     assert len(session.requested_urls) == 3  # the third request already succeeds — the fourth is unnecessary
 
@@ -1067,7 +1074,7 @@ def test_fetch_tikwm_media_data_returns_none_when_still_403_after_retry():
     # without endless retries (exactly one retry, no more).
     responses = [_FakeTikwmApiResponse(status=403, body_bytes=b"Forbidden") for _ in range(4)]
     session = _FakeTikwmApiSession(responses)
-    result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/4", {}))
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/4", {}))
     assert result is None
     assert len(session.requested_urls) == 4
 
@@ -1081,7 +1088,7 @@ def test_fetch_tikwm_media_data_no_retry_round_on_permanent_tikwm_error_code():
         _FakeTikwmApiResponse(status=200, json_body={"code": -1, "msg": "private video"}),
     ]
     session = _FakeTikwmApiSession(responses)
-    result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/5", {}))
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/5", {}))
     assert result is None
     assert len(session.requested_urls) == 2
 
@@ -1089,7 +1096,7 @@ def test_fetch_tikwm_media_data_no_retry_round_on_permanent_tikwm_error_code():
 def test_fetch_tikwm_media_data_throttles_between_requests():
     # Regression for the purpose of the fix itself: if the "previous TikWM request" was just made,
     # the next one must wait (rather than fire immediately, as before).
-    import lumen_tiktok
+    from lumen import tiktok as lumen_tiktok
     responses = [
         _FakeTikwmApiResponse(status=403, body_bytes=b"Forbidden"),
         _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "w"}}),
@@ -1104,7 +1111,7 @@ def test_fetch_tikwm_media_data_throttles_between_requests():
     lumen_tiktok._sleep = fake_sleep
     lumen_tiktok._tikwm_last_request_ts = time.monotonic()  # "the request was just made"
     try:
-        asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/6", {}))
+        asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/6", {}))
         assert sleep_calls  # at least one pause before the next request
         assert all(s > 0 for s in sleep_calls)
     finally:
@@ -1117,7 +1124,7 @@ def test_fetch_tikwm_media_data_sends_referer_and_origin_headers():
     # duplicate headers do not help.
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "x"}})
     session = _FakeTikwmApiSession([resp])
-    asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/7", {"User-Agent": "test-ua"}))
+    asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/7", {"User-Agent": "test-ua"}))
     sent_headers = session.requested_headers[0]
     assert sent_headers["Referer"] == "https://www.tikwm.com/"
     assert sent_headers["Origin"] == "https://www.tikwm.com"
@@ -1127,7 +1134,7 @@ def test_fetch_tikwm_media_data_sends_referer_and_origin_headers():
 def test_fetch_tikwm_media_data_uses_single_proxy_endpoint_when_configured():
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "via-proxy"}})
     session = _FakeTikwmApiSession([resp])
-    result = asyncio.run(bot._fetch_tikwm_media_data(
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
         session, "https://www.tiktok.com/@u/video/1", {},
         proxy_base_url="https://proxy.example.com/fetch/www.tikwm.com",
     ))
@@ -1142,7 +1149,7 @@ def test_fetch_tikwm_media_data_uses_single_proxy_endpoint_when_configured():
 def test_fetch_tikwm_media_data_proxy_endpoint_respects_hd_flag():
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "x"}})
     session = _FakeTikwmApiSession([resp])
-    asyncio.run(bot._fetch_tikwm_media_data(
+    asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
         session, "https://www.tiktok.com/@u/video/1", {}, hd=False,
         proxy_base_url="https://proxy.example.com/fetch/www.tikwm.com",
     ))
@@ -1158,7 +1165,7 @@ def test_fetch_tikwm_media_data_proxy_still_retries_once_on_403():
         _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "retried"}}),
     ]
     session = _FakeTikwmApiSession(responses)
-    result = asyncio.run(bot._fetch_tikwm_media_data(
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
         session, "https://www.tiktok.com/@u/video/1", {},
         proxy_base_url="https://proxy.example.com/fetch/www.tikwm.com",
     ))
@@ -1172,7 +1179,7 @@ def test_fetch_tikwm_media_data_without_proxy_still_uses_both_direct_mirrors():
     # preserve the old behavior: both direct mirrors, without a single change.
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "direct"}})
     session = _FakeTikwmApiSession([resp])
-    result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/1", {}))
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/1", {}))
     assert result == {"play": "direct"}
     assert session.requested_urls[0].startswith("https://www.tikwm.com/api/?url=")
 
@@ -1186,7 +1193,7 @@ def test_fetch_tikwm_media_data_logs_ip_block_hint_when_all_attempts_403_with_em
     responses = [_FakeTikwmApiResponse(status=403, body_bytes=b"") for _ in range(4)]
     session = _FakeTikwmApiSession(responses)
     with caplog.at_level(logging.WARNING, logger="bot"):
-        result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/8", {}))
+        result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/8", {}))
     assert result is None
     messages = "\n".join(r.getMessage() for r in caplog.records)
     assert "[tikwm][diag]" in messages
@@ -1200,7 +1207,7 @@ def test_fetch_tikwm_media_data_no_ip_block_hint_when_body_not_empty(caplog):
     responses = [_FakeTikwmApiResponse(status=403, body_bytes=b"Rate limited") for _ in range(4)]
     session = _FakeTikwmApiSession(responses)
     with caplog.at_level(logging.WARNING, logger="bot"):
-        result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/9", {}))
+        result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/9", {}))
     assert result is None
     messages = "\n".join(r.getMessage() for r in caplog.records)
     assert "[tikwm][diag]" not in messages
@@ -1216,7 +1223,7 @@ def test_fetch_tikwm_media_data_no_ip_block_hint_on_success(caplog):
     ]
     session = _FakeTikwmApiSession(responses)
     with caplog.at_level(logging.WARNING, logger="bot"):
-        result = asyncio.run(bot._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/10", {}))
+        result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(session, "https://www.tiktok.com/@u/video/10", {}))
     assert result == {"play": "ok"}
     messages = "\n".join(r.getMessage() for r in caplog.records)
     assert "[tikwm][diag]" not in messages
@@ -1236,17 +1243,17 @@ def test_fetch_tikwm_media_data_with_proxy_fallback_uses_backup_when_primary_fai
             return None  # primary proxy “unavailable”
         return {"play": "via-backup"}
 
-    original_fetch = bot._fetch_tikwm_media_data
-    bot._fetch_tikwm_media_data = fake_fetch
+    original_fetch = lumen_tiktok._fetch_tikwm_media_data
+    lumen_tiktok._fetch_tikwm_media_data = fake_fetch
     try:
-        result = asyncio.run(bot._fetch_tikwm_media_data_with_proxy_fallback(None, "https://www.tiktok.com/@u/video/1", {}))
+        result = asyncio.run(lumen_tiktok_flow._fetch_tikwm_media_data_with_proxy_fallback(None, "https://www.tiktok.com/@u/video/1", {}))
         assert result == {"play": "via-backup"}
         assert calls == [
             "https://primary.example.com/fetch/www.tikwm.com",
             "https://backup.example.com/fetch/www.tikwm.com",
         ]
     finally:
-        bot._fetch_tikwm_media_data = original_fetch
+        lumen_tiktok._fetch_tikwm_media_data = original_fetch
         bot.TIKWM_API_BASE_URL = original_primary
         bot._TIKWM_API_BASE_URL_FALLBACKS = original_fallbacks
 
@@ -1260,13 +1267,13 @@ def test_fetch_tikwm_media_data_with_proxy_fallback_none_when_all_fail():
     async def fake_fetch(session, resolved_url, headers, *, proxy_base_url=""):
         return None
 
-    original_fetch = bot._fetch_tikwm_media_data
-    bot._fetch_tikwm_media_data = fake_fetch
+    original_fetch = lumen_tiktok._fetch_tikwm_media_data
+    lumen_tiktok._fetch_tikwm_media_data = fake_fetch
     try:
-        result = asyncio.run(bot._fetch_tikwm_media_data_with_proxy_fallback(None, "https://www.tiktok.com/@u/video/1", {}))
+        result = asyncio.run(lumen_tiktok_flow._fetch_tikwm_media_data_with_proxy_fallback(None, "https://www.tiktok.com/@u/video/1", {}))
         assert result is None
     finally:
-        bot._fetch_tikwm_media_data = original_fetch
+        lumen_tiktok._fetch_tikwm_media_data = original_fetch
         bot.TIKWM_API_BASE_URL = original_primary
         bot._TIKWM_API_BASE_URL_FALLBACKS = original_fallbacks
 
@@ -1285,14 +1292,14 @@ def test_fetch_tikwm_media_data_with_proxy_fallback_unchanged_when_unconfigured(
         calls.append(proxy_base_url)
         return {"play": "direct"}
 
-    original_fetch = bot._fetch_tikwm_media_data
-    bot._fetch_tikwm_media_data = fake_fetch
+    original_fetch = lumen_tiktok._fetch_tikwm_media_data
+    lumen_tiktok._fetch_tikwm_media_data = fake_fetch
     try:
-        result = asyncio.run(bot._fetch_tikwm_media_data_with_proxy_fallback(None, "https://www.tiktok.com/@u/video/1", {}))
+        result = asyncio.run(lumen_tiktok_flow._fetch_tikwm_media_data_with_proxy_fallback(None, "https://www.tiktok.com/@u/video/1", {}))
         assert result == {"play": "direct"}
         assert calls == [""]
     finally:
-        bot._fetch_tikwm_media_data = original_fetch
+        lumen_tiktok._fetch_tikwm_media_data = original_fetch
         bot.TIKWM_API_BASE_URL = original_primary
         bot._TIKWM_API_BASE_URL_FALLBACKS = original_fallbacks
 
@@ -1583,27 +1590,27 @@ def test_slideshow_status_uses_localized_key():
     # Check exact equality with the string in the chat language, not "the word appears somewhere"
     # slideshow": the previous check with an or-chain passed on any of the three
     # variants and actually tested only the English default (audit 26.09.2026).
-    from lumen_lang import t as lang_t
+    from lumen.lang import t as lang_t
     chat_id = 999451
     try:
-        text = bot._t(chat_id, "tiktok_dl_slideshow", shown=35, total=40)
+        text = lumen_chat_state._t(chat_id, "tiktok_dl_slideshow", shown=35, total=40)
         assert "35/40" in text
-        assert text == lang_t(bot._chat_lang(chat_id), "tiktok_dl_slideshow", shown=35, total=40)
+        assert text == lang_t(lumen_chat_state._chat_lang(chat_id), "tiktok_dl_slideshow", shown=35, total=40)
         for code in ("ru", "en", "be", "kk"):
             localized = lang_t(code, "tiktok_dl_slideshow", shown=7, total=9)
             assert "7/9" in localized, code
             # Same numbers as text: otherwise the strings differ only by 35/40
             # against 7/9 and "broken localization" passed (review 17.11.2026).
             same_args = lang_t(code, "tiktok_dl_slideshow", shown=35, total=40)
-            if code != bot._chat_lang(chat_id):
+            if code != lumen_chat_state._chat_lang(chat_id):
                 assert same_args != text, f"{code} повторяет язык чата"
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_send_tiktok_music_passes_audio_duration():
     # Without an explicit duration, Telegram shows 0:00 — probing must reach send_audio.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
 
     incoming = _FakeIncomingMessage(999452)
     incoming.message_id = 1
@@ -1629,28 +1636,28 @@ def test_send_tiktok_music_passes_audio_duration():
         "music_info": {"title": "Song", "author": "Auth"},
         "author": {"nickname": "Nick", "unique_id": "@nick"},
     }
-    original_download = bot._download_url_bin
-    original_write_tags = bot._write_mp3_tags
-    original_probe = bot._probe_audio_duration
-    original_bot = bot.bot
-    bot._download_url_bin = fake_download
-    bot._write_mp3_tags = fake_write_tags
-    bot._probe_audio_duration = fake_probe
-    bot.bot = _AudioBot()
+    original_download = lumen_tiktok._download_url_bin
+    original_write_tags = lumen_tiktok._write_mp3_tags
+    original_probe = lumen_tiktok._probe_audio_duration
+    original_bot = APP.bot
+    lumen_tiktok._download_url_bin = fake_download
+    lumen_tiktok._write_mp3_tags = fake_write_tags
+    lumen_tiktok._probe_audio_duration = fake_probe
+    APP.bot = _AudioBot()
     try:
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "Nick", {}))
         assert sent.get("duration") == 42
         assert sent.get("title") == "Song"
     finally:
-        bot._download_url_bin = original_download
-        bot._write_mp3_tags = original_write_tags
-        bot._probe_audio_duration = original_probe
-        bot.bot = original_bot
-        bot.chat_state.pop(999452, None)
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._write_mp3_tags = original_write_tags
+        lumen_tiktok._probe_audio_duration = original_probe
+        APP.bot = original_bot
+        lumen_chat_state.chat_state.pop(999452, None)
 
 
 def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -1667,19 +1674,19 @@ def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
     def fake_write_tags(path, title, artist, cover):
         pass
 
-    original_download = bot._download_url_bin
-    original_write_tags = bot._write_mp3_tags
-    original_bot = bot.bot
-    bot._download_url_bin = fake_download
-    bot._write_mp3_tags = fake_write_tags
-    bot.bot = _AudioBot()
+    original_download = lumen_tiktok._download_url_bin
+    original_write_tags = lumen_tiktok._write_mp3_tags
+    original_bot = APP.bot
+    lumen_tiktok._download_url_bin = fake_download
+    lumen_tiktok._write_mp3_tags = fake_write_tags
+    APP.bot = _AudioBot()
     try:
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, author, {}))
     finally:
-        bot._download_url_bin = original_download
-        bot._write_mp3_tags = original_write_tags
-        bot.bot = original_bot
-        bot.chat_state.pop(chat_id, None)
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._write_mp3_tags = original_write_tags
+        APP.bot = original_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)
     return sent
 
 
@@ -1698,7 +1705,7 @@ def test_send_tiktok_music_normalizes_malformed_nested_objects(field, value):
     sent = _run_music_capturing_audio(media_data)
     assert sent.get("audio") is not None
     if field == "music_info":
-        assert sent["title"] == bot._t(999454, "tiktok_music")
+        assert sent["title"] == lumen_chat_state._t(999454, "tiktok_music")
         assert sent["performer"] == "Nick"
     else:
         assert sent["title"] == "Night Drive"
@@ -1720,7 +1727,7 @@ def test_send_tiktok_music_ignores_non_string_metadata(title, music_author, auth
         "author": {"nickname": ["Poster"], "unique_id": 42, "avatar": {"url": "bad"}},
     }, author=author)
     assert sent.get("audio") is not None
-    assert sent["title"] == bot._t(999454, "tiktok_music")
+    assert sent["title"] == lumen_chat_state._t(999454, "tiktok_music")
     assert sent["performer"] == (author if isinstance(author, str) else "")
     assert sent["thumbnail"] is None
 
@@ -1775,7 +1782,7 @@ def test_send_tiktok_music_named_track_keeping_artist_in_title():
 
 def test_send_tiktok_music_retries_without_thumbnail_on_failure():
     # Bold cover art makes send_audio fail entirely — retry without it; the track matters more than the image.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     incoming = _FakeIncomingMessage(999455)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -1799,12 +1806,12 @@ def test_send_tiktok_music_retries_without_thumbnail_on_failure():
         "music_info": {"title": "Song", "author": "Auth", "cover": "https://tikwm.com/cover.jpg"},
         "author": {"nickname": "Nick", "unique_id": "@nick"},
     }
-    original_download = bot._download_url_bin
-    original_write_tags = bot._write_mp3_tags
-    original_bot = bot.bot
-    bot._download_url_bin = fake_download
-    bot._write_mp3_tags = fake_write_tags
-    bot.bot = _FlakyAudioBot()
+    original_download = lumen_tiktok._download_url_bin
+    original_write_tags = lumen_tiktok._write_mp3_tags
+    original_bot = APP.bot
+    lumen_tiktok._download_url_bin = fake_download
+    lumen_tiktok._write_mp3_tags = fake_write_tags
+    APP.bot = _FlakyAudioBot()
     try:
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "Nick", {}))
         assert len(attempts) == 2
@@ -1812,17 +1819,17 @@ def test_send_tiktok_music_retries_without_thumbnail_on_failure():
         assert attempts[1].get("thumbnail") is None
         assert attempts[1].get("title") == "Song"
     finally:
-        bot._download_url_bin = original_download
-        bot._write_mp3_tags = original_write_tags
-        bot.bot = original_bot
-        bot.chat_state.pop(999455, None)
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._write_mp3_tags = original_write_tags
+        APP.bot = original_bot
+        lumen_chat_state.chat_state.pop(999455, None)
 
 
 def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(monkeypatch):
     # The track may have been accepted before the JSON decode failed: retrying without
     # a thumbnail would create a second audio file. A definite None still allows that fallback.
     import json
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     incoming = _FakeIncomingMessage(999458)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -1844,10 +1851,10 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
         "music_info": {"title": "Song", "author": "Auth", "cover": "https://tikwm.com/cover.jpg"},
         "author": {"nickname": "Nick", "unique_id": "@nick"},
     }
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_write_mp3_tags", fake_write_tags)
-    monkeypatch.setattr(bot, "bot", _DecodeFailingAudioBot())
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_write_mp3_tags", fake_write_tags)
+    monkeypatch.setattr(APP, "bot", _DecodeFailingAudioBot())
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", lumen_telegram_transport._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     try:
@@ -1855,12 +1862,12 @@ def test_send_tiktok_music_unknown_delivery_does_not_retry_without_thumbnail(mon
         assert len(attempts) == 1
         assert attempts[0].get("thumbnail") is not None
     finally:
-        bot.chat_state.pop(999458, None)
+        lumen_chat_state.chat_state.pop(999458, None)
 
 
 def test_single_video_status_deleted_after_music():
     # The status also stays visible while music downloads; it is removed only afterward, not before.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
 
     tikwm_json = {
         "code": 0,
@@ -1899,44 +1906,44 @@ def test_single_video_status_deleted_after_music():
         events.append("delete")
         return True
 
-    original_get_session = bot._get_http_session
-    original_resolve = bot._resolve_tiktok_short
-    original_download = bot._download_url_bin
-    original_probe = bot._probe_video_dimensions
-    original_thumb = bot._generate_video_thumbnail
-    original_bot = bot.bot
-    original_delete = bot._delete_message_quietly
+    original_get_session = lumen_transport._get_http_session
+    original_resolve = lumen_tiktok._resolve_tiktok_short
+    original_download = lumen_tiktok._download_url_bin
+    original_probe = lumen_tiktok._probe_video_dimensions
+    original_thumb = lumen_tiktok._generate_video_thumbnail
+    original_bot = APP.bot
+    original_delete = lumen_rich._delete_message_quietly
     original_music = lumen_tiktok_flow._send_tiktok_music
-    bot._get_http_session = fake_get_http_session
-    bot._resolve_tiktok_short = fake_resolve
-    bot._download_url_bin = fake_download_url_bin
-    bot._probe_video_dimensions = fake_probe_dims
-    bot._generate_video_thumbnail = fake_thumb
-    bot.bot = fake_bot
-    bot._delete_message_quietly = rec_delete
+    lumen_transport._get_http_session = fake_get_http_session
+    lumen_tiktok._resolve_tiktok_short = fake_resolve
+    lumen_tiktok._download_url_bin = fake_download_url_bin
+    lumen_tiktok._probe_video_dimensions = fake_probe_dims
+    lumen_tiktok._generate_video_thumbnail = fake_thumb
+    APP.bot = fake_bot
+    lumen_rich._delete_message_quietly = rec_delete
     lumen_tiktok_flow._send_tiktok_music = rec_music
     try:
-        asyncio.run(bot.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
+        asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
         assert events == ["music", "delete"]
         assert len(fake_bot.sent_videos) == 1
         # Exactly one TikWM request on the first mirror: extra requests are now visible (review 17.11.2026).
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
-        bot._get_http_session = original_get_session
-        bot._resolve_tiktok_short = original_resolve
-        bot._download_url_bin = original_download
-        bot._probe_video_dimensions = original_probe
-        bot._generate_video_thumbnail = original_thumb
-        bot.bot = original_bot
-        bot._delete_message_quietly = original_delete
+        lumen_transport._get_http_session = original_get_session
+        lumen_tiktok._resolve_tiktok_short = original_resolve
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._probe_video_dimensions = original_probe
+        lumen_tiktok._generate_video_thumbnail = original_thumb
+        APP.bot = original_bot
+        lumen_rich._delete_message_quietly = original_delete
         lumen_tiktok_flow._send_tiktok_music = original_music
 
 
 def test_single_video_send_goes_through_tg_call(monkeypatch):
     # Sends go through _tg_call (breaker/timeout/RetryAfter), not directly:
     # when Telegram is unavailable, direct send_video is not called at all.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     direct_calls = []
 
     class _DirectBot:
@@ -1956,11 +1963,11 @@ def test_single_video_send_goes_through_tg_call(monkeypatch):
     async def fake_tg_call(method, *args, **kwargs):
         return None
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
-    monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "_tg_call", fake_tg_call)
-    monkeypatch.setattr(bot, "bot", _DirectBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_probe_video_dimensions", fake_probe_dims)
+    monkeypatch.setattr(lumen_tiktok, "_generate_video_thumbnail", fake_thumb)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(APP, "bot", _DirectBot())
     incoming = _FakeIncomingMessage(999456)
     incoming.message_id = 1
     media_data = {"play": "https://tikwm.com/v.mp4", "size": 100, "author": {"nickname": "Nick"}}
@@ -1970,12 +1977,12 @@ def test_single_video_send_goes_through_tg_call(monkeypatch):
                 None, media_data, incoming, None, "Nick", {}))
         assert direct_calls == []
     finally:
-        bot.chat_state.pop(999456, None)
+        lumen_chat_state.chat_state.pop(999456, None)
 
 
 def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
     # Retrying after a failure would create a duplicate: one attempt, error propagated.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     attempts = []
 
     class _FlakyBot:
@@ -1994,10 +2001,10 @@ def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
     async def fake_thumb(path, duration):
         return None
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
-    monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "bot", _FlakyBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_probe_video_dimensions", fake_probe_dims)
+    monkeypatch.setattr(lumen_tiktok, "_generate_video_thumbnail", fake_thumb)
+    monkeypatch.setattr(APP, "bot", _FlakyBot())
     incoming = _FakeIncomingMessage(999457)
     incoming.message_id = 1
     media_data = {"play": "https://tikwm.com/v.mp4", "size": 100, "author": {"nickname": "Nick"}}
@@ -2007,14 +2014,14 @@ def test_single_video_send_does_not_retry_transient_failure(monkeypatch):
                 None, media_data, incoming, None, "Nick", {}))
         assert len(attempts) == 1
     finally:
-        bot.chat_state.pop(999457, None)
+        lumen_chat_state.chat_state.pop(999457, None)
 
 
 def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
     # HD may already have been delivered: unknown must not download and send the normal
     # version of the same video. A definite None still advances to the next quality.
     import json
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     attempts = []
     music_calls = []
 
@@ -2035,11 +2042,11 @@ def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
     async def fake_music(*args, **kwargs):
         music_calls.append(1)
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_probe_video_dimensions", fake_probe_dims)
-    monkeypatch.setattr(bot, "_generate_video_thumbnail", fake_thumb)
-    monkeypatch.setattr(bot, "bot", _DecodeFailingVideoBot())
-    monkeypatch.setattr(bot, "_tg_proxy_breaker", bot._TelegramProxyCircuitBreaker(
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_probe_video_dimensions", fake_probe_dims)
+    monkeypatch.setattr(lumen_tiktok, "_generate_video_thumbnail", fake_thumb)
+    monkeypatch.setattr(APP, "bot", _DecodeFailingVideoBot())
+    monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", lumen_telegram_transport._TelegramProxyCircuitBreaker(
         cooldown_sec=20.0, trip_threshold=5,
     ))
     monkeypatch.setattr(lumen_tiktok_flow, "_send_tiktok_music", fake_music)
@@ -2057,7 +2064,7 @@ def test_single_video_unknown_delivery_does_not_try_next_quality(monkeypatch):
         assert len(attempts) == 1
         assert music_calls == [1]
     finally:
-        bot.chat_state.pop(999459, None)
+        lumen_chat_state.chat_state.pop(999459, None)
 
 
 # ─────────────── S9: DNS in streaming, manual redirects, caps, N/A, WebM ───────────────
@@ -2115,7 +2122,7 @@ def test_resolve_tiktok_short_disables_auto_redirect(monkeypatch):
             _FakeChainResolveResponse(200, url=canonical),
         ),
     })
-    result = asyncio.run(bot._resolve_tiktok_short(session, "https://vt.tiktok.com/x/"))
+    result = asyncio.run(lumen_tiktok._resolve_tiktok_short(session, "https://vt.tiktok.com/x/"))
     assert result == canonical
     assert session.calls
     assert all(call[2].get("allow_redirects") is False for call in session.calls)
@@ -2131,7 +2138,7 @@ def test_resolve_tiktok_short_refuses_non_public_hop(monkeypatch):
             _FakeChainResolveResponse(404, url="https://vt.tiktok.com/x/"),
         ),
     })
-    result = asyncio.run(bot._resolve_tiktok_short(session, "https://vt.tiktok.com/x/"))
+    result = asyncio.run(lumen_tiktok._resolve_tiktok_short(session, "https://vt.tiktok.com/x/"))
     assert "169.254" not in result
     assert all("169.254" not in url for _, url, _ in session.calls)
 
@@ -2209,7 +2216,7 @@ def test_resolve_tiktok_short_refuses_non_public_start_url():
 def test_http_session_connector_uses_public_only_resolver():
     # The shared-session connector filters every resolution: protection covers all
     # external requests (TikTok, Pollinations, TTS, OpenRouter/Groq).
-    import lumen_transport_calls
+    from lumen import transport_calls as lumen_transport_calls
 
     async def _check():
         session = await lumen_transport_calls._get_http_session()
@@ -2218,12 +2225,12 @@ def test_http_session_connector_uses_public_only_resolver():
         finally:
             await session.close()
 
-    orig = bot._http_session
-    bot._http_session = None
+    orig = APP.http_session
+    APP.http_session = None
     try:
         assert asyncio.run(_check()) is True
     finally:
-        bot._http_session = orig
+        APP.http_session = orig
 
 
 def test_fetch_tikwm_media_data_skips_huge_content_length():
@@ -2232,19 +2239,19 @@ def test_fetch_tikwm_media_data_skips_huge_content_length():
     from tests.bot_test_helpers import _FakeTikwmApiResponse, _FakeTikwmApiSession
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {}})
     resp.headers = {"Content-Length": str(10 ** 12)}
-    result = asyncio.run(bot._fetch_tikwm_media_data(
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
         _FakeTikwmApiSession([resp]), "https://www.tiktok.com/@u/video/1", {}))
     assert result is None
 
 
 def test_fetch_tikwm_media_data_json_capped_below_video_limit():
     # JSON is capped at its own megabyte, not the general 75 MB video limit.
-    import lumen_tiktok
+    from lumen import tiktok as lumen_tiktok
     from tests.bot_test_helpers import _FakeTikwmApiResponse, _FakeTikwmApiSession
     assert lumen_tiktok.TIKWM_JSON_MAX_BYTES <= 2 * 1024 * 1024
     big = b'{"code": 0, "data": {}, "pad": "' + b"x" * (lumen_tiktok.TIKWM_JSON_MAX_BYTES + 100) + b'"}'
     resp = _FakeTikwmApiResponse(status=200, body_bytes=big)
-    result = asyncio.run(bot._fetch_tikwm_media_data(
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
         _FakeTikwmApiSession([resp]), "https://www.tiktok.com/@u/video/1", {}))
     assert result is None
 
@@ -2271,7 +2278,7 @@ def test_fetch_tikwm_media_data_error_branch_reads_capped():
             calls.append("read")
             return b"e" * 100
 
-    result = asyncio.run(bot._fetch_tikwm_media_data(
+    result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
         _FakeTikwmApiSession([_NoUncappedReadResponse()]), "https://www.tiktok.com/@u/video/1", {}))
     assert result is None
     assert calls == []
@@ -2284,7 +2291,7 @@ def test_fetch_tikwm_media_data_does_not_log_error_body(caplog):
     marker = "PRIVATE-ERROR-BODY"
     response = _FakeTikwmApiResponse(status=500, body_bytes=marker.encode())
     with caplog.at_level(logging.WARNING, logger="bot"):
-        result = asyncio.run(bot._fetch_tikwm_media_data(
+        result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
             _FakeTikwmApiSession([response]), "https://www.tiktok.com/@u/video/1", {}))
     assert result is None
     assert marker not in caplog.text
@@ -2292,7 +2299,7 @@ def test_fetch_tikwm_media_data_does_not_log_error_body(caplog):
 
 def test_tikwm_proxy_fallback_tries_next_candidate_on_exception(monkeypatch):
     # Excluding the first candidate does not cancel the others.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
     calls = []
 
     async def flaky_fetch(session, resolved_url, headers, proxy_base_url=""):
@@ -2305,12 +2312,12 @@ def test_tikwm_proxy_fallback_tries_next_candidate_on_exception(monkeypatch):
         raise RuntimeError("all down")
 
     monkeypatch.setattr(bot, "_tikwm_proxy_candidates", lambda: ["http://p1", "http://p2"])
-    monkeypatch.setattr(bot, "_fetch_tikwm_media_data", flaky_fetch)
+    monkeypatch.setattr(lumen_tiktok, "_fetch_tikwm_media_data", flaky_fetch)
     result = asyncio.run(lumen_tiktok_flow._fetch_tikwm_media_data_with_proxy_fallback(
         None, "https://www.tiktok.com/@u/video/1", {}))
     assert result == {"play": "https://tikwm.com/v.mp4"}
     assert calls == ["http://p1", "http://p2"]
-    monkeypatch.setattr(bot, "_fetch_tikwm_media_data", always_boom)
+    monkeypatch.setattr(lumen_tiktok, "_fetch_tikwm_media_data", always_boom)
     assert asyncio.run(lumen_tiktok_flow._fetch_tikwm_media_data_with_proxy_fallback(
         None, "https://www.tiktok.com/@u/video/1", {})) is None
 
@@ -2333,7 +2340,7 @@ def test_tikwm_error_code_logs_only_numeric_values(caplog):
     marker = "https://user:password@example.com/@account?token=SECRET"
     response = _FakeTikwmApiResponse(status=200, json_body={"code": marker, "data": {}})
     with caplog.at_level(logging.WARNING, logger="bot"):
-        result = asyncio.run(bot._fetch_tikwm_media_data(
+        result = asyncio.run(lumen_tiktok._fetch_tikwm_media_data(
             _FakeTikwmApiSession([response]), "https://www.tiktok.com/@u/video/1", {},
         ))
     assert result is None
@@ -2372,7 +2379,7 @@ def test_dsp_metadata_logs_only_decimal_ids(caplog, monkeypatch):
 
 def test_tikwm_proxy_failure_logs_safe_candidate_and_exception_type(caplog, monkeypatch):
     import logging
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
 
     marker = "PRIVATE-PROXY-URL"
     candidate = f"https://user:{marker}@example.com/path?token=SECRET"
@@ -2381,7 +2388,7 @@ def test_tikwm_proxy_failure_logs_safe_candidate_and_exception_type(caplog, monk
         raise RuntimeError(f"failed for {marker}")
 
     monkeypatch.setattr(bot, "_tikwm_proxy_candidates", lambda: [candidate])
-    monkeypatch.setattr(bot, "_fetch_tikwm_media_data", failing_fetch)
+    monkeypatch.setattr(lumen_tiktok, "_fetch_tikwm_media_data", failing_fetch)
     with caplog.at_level(logging.WARNING, logger="bot"):
         result = asyncio.run(lumen_tiktok_flow._fetch_tikwm_media_data_with_proxy_fallback(
             None, "https://www.tiktok.com/@u/video/1", {},
@@ -2462,7 +2469,7 @@ def test_write_and_tag_mp3_sync_roundtrip(tmp_path):
     # F-160: checking only exists/size missed ID3 loss. A minimally valid frame
     # requires MPEG-1 Layer III: without it mutagen does not synchronize and tags
     # silently disappear.
-    from lumen_tiktok_flow import _write_and_tag_mp3_sync
+    from lumen.tiktok_flow import _write_and_tag_mp3_sync
     from mutagen.id3 import ID3
     import os
     frame = bytes([0xff, 0xfb, 0x90, 0x64]) + bytes((i % 251) + 1 for i in range(413))
@@ -2480,21 +2487,21 @@ def test_write_and_tag_mp3_sync_roundtrip(tmp_path):
 
 def test_tiktok_video_candidates_protocol_relative_url():
     # A7-8: "//host/path" previously merged into a malformed tikwm URL.
-    candidates = bot._tiktok_video_candidates({"play": "//cdn.tikwm.com/v.mp4", "size": 1})
+    candidates = lumen_tiktok._tiktok_video_candidates({"play": "//cdn.tikwm.com/v.mp4", "size": 1})
     assert candidates[0]["url"] == "https://cdn.tikwm.com/v.mp4"
 
 
 def test_tiktok_video_candidates_rejects_userinfo_and_non_string():
     # Concatenation caused userinfo confusion: "@evil.com/x" traveled as the host.
     import urllib.parse
-    candidates = bot._tiktok_video_candidates({"play": "@evil.com/x", "size": 1})
+    candidates = lumen_tiktok._tiktok_video_candidates({"play": "@evil.com/x", "size": 1})
     assert candidates[0]["url"] == "https://www.tikwm.com/@evil.com/x"
     assert urllib.parse.urlsplit(candidates[0]["url"]).hostname == "www.tikwm.com"
-    assert bot._tiktok_video_candidates({"play": "javascript:alert(1)", "size": 1}) == []
-    assert bot._tiktok_video_candidates({"play": 12345, "size": 1}) == []
-    assert bot._tiktok_video_candidates({"play": {"u": 1}, "size": 1}) == []
+    assert lumen_tiktok._tiktok_video_candidates({"play": "javascript:alert(1)", "size": 1}) == []
+    assert lumen_tiktok._tiktok_video_candidates({"play": 12345, "size": 1}) == []
+    assert lumen_tiktok._tiktok_video_candidates({"play": {"u": 1}, "size": 1}) == []
     # Unparseable host — skip the quality variant rather than crash the post (audit 01.11.2026).
-    assert bot._tiktok_video_candidates({"play": "//a]b.com/v.mp4", "size": 1}) == []
+    assert lumen_tiktok._tiktok_video_candidates({"play": "//a]b.com/v.mp4", "size": 1}) == []
 
 
 def test_download_url_bin_honors_caller_cap():
@@ -2546,16 +2553,16 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
     async def fake_edit(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _PhotoBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", _PhotoBot())
     incoming = _FakeIncomingMessage(999990)
     incoming.message_id = 12
     media_data = {"images": [f"http://x/{i}.jpg" for i in range(len(payloads))]}
     try:
-        assert asyncio.run(bot._try_send_tiktok_slideshow(
+        assert asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         )) is True
         assert [item.media.filename for item in groups] == [
@@ -2564,7 +2571,7 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
         assert [item.media.data for item in groups] == [jpeg, png, webp]
         assert all(isinstance(item, InputMediaPhoto) for item in groups)
     finally:
-        bot.chat_state.pop(999990, None)
+        lumen_chat_state.chat_state.pop(999990, None)
 
 
 def test_slideshow_stops_at_post_budget(monkeypatch):
@@ -2595,22 +2602,22 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
         return True
 
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", 1500)
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _FakeTgBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999985)
     incoming.message_id = 7
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
     try:
-        result = asyncio.run(bot._try_send_tiktok_slideshow(
+        result = asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         ))
         assert result is True
         assert calls.get("photo") == 1
         assert "group" not in calls
     finally:
-        bot.chat_state.pop(999985, None)
+        lumen_chat_state.chat_state.pop(999985, None)
 
 
 class _SlideshowCapBot:
@@ -2626,7 +2633,7 @@ class _SlideshowCapBot:
 
 def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
     # The slide cap is the remainder of the total budget before downloading, not after.
-    import lumen_tiktok
+    from lumen import tiktok as lumen_tiktok
     seen_caps = {}
 
     async def fake_download(session, url, headers=None, cap_bytes=None):
@@ -2637,22 +2644,22 @@ def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
         return True
 
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", 1500)
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _SlideshowCapBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", _SlideshowCapBot())
     incoming = _FakeIncomingMessage(999984)
     incoming.message_id = 7
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
     try:
-        asyncio.run(bot._try_send_tiktok_slideshow(
+        asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         ))
         assert seen_caps
         assert all(cap is not None and cap <= 1500 for cap in seen_caps.values())
         assert all(cap <= lumen_tiktok.TIKTOK_DOWNLOAD_MAX_BYTES for cap in seen_caps.values())
     finally:
-        bot.chat_state.pop(999984, None)
+        lumen_chat_state.chat_state.pop(999984, None)
 
 
 def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch):
@@ -2687,27 +2694,27 @@ def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch)
         return True
 
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", 10 * 1024)
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _FakeTgBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 7
     media_data = {"images": [f"http://x/{i}.jpg" for i in range(5)]}
     try:
-        result = asyncio.run(bot._try_send_tiktok_slideshow(
+        result = asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         ))
         assert result is True
         assert len(sent_media) == 5
     finally:
-        bot.chat_state.pop(999986, None)
+        lumen_chat_state.chat_state.pop(999986, None)
 
 
 def test_group_tiktok_link_passive_only_when_mention_required(monkeypatch):
     # Audit H2: group TikTok without addressing the bot is downloaded by default;
     # TIKTOK_GROUP_REQUIRE_MENTION=1 leaves only the background entry.
-    import lumen_message_core as core
+    import lumen.message_core as core
     msg = SimpleNamespace()
     text = "смотри https://www.tiktok.com/@user/video/123"
     monkeypatch.setattr(bot, "TIKTOK_GROUP_REQUIRE_MENTION", False)
@@ -2762,16 +2769,16 @@ def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
     async def fake_edit(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_probe_and_thumbnail_from_bytes", fake_probe)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", _VideoBot())
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_probe_and_thumbnail_from_bytes", fake_probe)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", _VideoBot())
     incoming = _FakeIncomingMessage(999986)
     incoming.message_id = 8
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg"]}
     try:
-        result = asyncio.run(bot._try_send_tiktok_slideshow(
+        result = asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         ))
         assert result is True
@@ -2779,7 +2786,7 @@ def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
         assert sent.get("width") == 1080 and sent.get("height") == 1920
         assert sent.get("thumbnail") is not None
     finally:
-        bot.chat_state.pop(999986, None)
+        lumen_chat_state.chat_state.pop(999986, None)
 
 
 def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
@@ -2791,25 +2798,25 @@ def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
     async def fake_edit(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     incoming = _FakeIncomingMessage(999987)
     incoming.message_id = 9
     media_data = {"images": ["http://x/1.jpg"]}
     try:
         with pytest.raises(lumen_tiktok.TikTokUserFacingError):
-            asyncio.run(bot._try_send_tiktok_slideshow(
+            asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
                 None, media_data, incoming, None, "author", {},
             ))
     finally:
-        bot.chat_state.pop(999987, None)
+        lumen_chat_state.chat_state.pop(999987, None)
 
 
 def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
     # Check of the 16.11.2026 fixes: a slide above Telegram's limit was silently dropped,
     # and the "N of M" line did not appear.
-    import lumen_tiktok_flow
+    from lumen import tiktok_flow as lumen_tiktok_flow
 
     class _GroupBot:
         def __init__(self):
@@ -2833,25 +2840,25 @@ def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
         return True
 
     monkeypatch.setattr(lumen_tiktok_flow, "_TG_PHOTO_MAX_BYTES", 1000)
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_safe_reply", fake_reply)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "bot", telegram_bot)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", telegram_bot)
     incoming = _FakeIncomingMessage(999988)
     incoming.message_id = 10
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
     try:
-        result = asyncio.run(bot._try_send_tiktok_slideshow(
+        result = asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         ))
         assert result is True
         assert len(telegram_bot.groups) == 1 and len(telegram_bot.groups[0]) == 2
         # The exact counter, not just any digit 2 in the text (review 17.11.2026).
-        assert replies and replies[0] == bot._t(
+        assert replies and replies[0] == lumen_chat_state._t(
             999988, "tiktok_dl_slideshow", shown=2, total=3)
     finally:
-        bot.chat_state.pop(999988, None)
+        lumen_chat_state.chat_state.pop(999988, None)
 
 
 def test_slideshow_of_video_files_falls_back_to_single_video(monkeypatch):
@@ -2863,24 +2870,24 @@ def test_slideshow_of_video_files_falls_back_to_single_video(monkeypatch):
     async def fake_edit(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(bot, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_edit_message_quietly", fake_edit)
-    monkeypatch.setattr(bot, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
     incoming = _FakeIncomingMessage(999989)
     incoming.message_id = 11
     media_data = {"images": ["http://x/1.mp4", "http://x/2.mp4"], "play": "http://x/p.mp4"}
     try:
-        result = asyncio.run(bot._try_send_tiktok_slideshow(
+        result = asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         ))
         assert result is False
     finally:
-        bot.chat_state.pop(999989, None)
+        lumen_chat_state.chat_state.pop(999989, None)
 
 
 def test_itunes_transient_failure_is_not_cached(monkeypatch):
     # Check of the 16.11.2026 changes: one iTunes timeout cached None forever.
-    import lumen_tiktok
+    from lumen import tiktok as lumen_tiktok
     original_cache = dict(lumen_tiktok._DSP_TRACK_CACHE)
     lumen_tiktok._DSP_TRACK_CACHE.clear()
 
@@ -2903,7 +2910,7 @@ def test_itunes_transient_failure_is_not_cached(monkeypatch):
 
 def test_itunes_server_error_is_transient(monkeypatch):
     # Verification of fixes 16.11.2026: 500/429 responses from iTunes cached None forever.
-    import lumen_tiktok
+    from lumen import tiktok as lumen_tiktok
 
     class _Resp:
         status = 500
@@ -2953,16 +2960,16 @@ def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
         return 99999
 
     fake_bot = _FakeAudioBot()
-    original = (bot._download_url_bin, bot._write_mp3_tags, bot.bot, bot._probe_audio_duration)
-    bot._download_url_bin = fake_download
-    bot._write_mp3_tags = lambda *a, **k: None
-    bot.bot = fake_bot
-    bot._probe_audio_duration = fake_probe
+    original = (lumen_tiktok._download_url_bin, lumen_tiktok._write_mp3_tags, APP.bot, lumen_tiktok._probe_audio_duration)
+    lumen_tiktok._download_url_bin = fake_download
+    lumen_tiktok._write_mp3_tags = lambda *a, **k: None
+    APP.bot = fake_bot
+    lumen_tiktok._probe_audio_duration = fake_probe
     try:
-        asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "N", {}))
+        asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "N", {}))
     finally:
-        (bot._download_url_bin, bot._write_mp3_tags, bot.bot,
-         bot._probe_audio_duration) = original
+        (lumen_tiktok._download_url_bin, lumen_tiktok._write_mp3_tags, APP.bot,
+         lumen_tiktok._probe_audio_duration) = original
     assert fake_bot.sent_audio is not None, "track never reached send_audio"
     assert len(fake_bot.sent_audio["title"]) <= 128, len(fake_bot.sent_audio["title"])
     assert len(fake_bot.sent_audio["performer"]) <= 64, len(fake_bot.sent_audio["performer"])

@@ -47,7 +47,8 @@ chat_replacements.tmp
 export_state.json*
 # Per-chat истории и devtrace: включая ротацию .1 и приватные варианты.
 chats/
-devtrace*
-**/devtrace*
+devtrace*.jsonl*
+**/devtrace*.jsonl*
+!lumen/devtrace.py
 
 .DS_Store

@@ -4,7 +4,10 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
-import lumen_memory
+from lumen import memory as lumen_memory
+from lumen import chat_state as lumen_chat_state
+from lumen import routes as lumen_routes
+from lumen import media_flow as lumen_media_flow
 
 
 def _state(**extra):
@@ -140,8 +143,6 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
     # Completeness critique 16.11.2026: the photo count was checked only against constants.
     # Here we count the actual inline parts in the assembled turn.
     import asyncio
-    import bot
-    import lumen_routes
 
     now = time.time()
     history = [
@@ -150,7 +151,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
         for i in range(6)
     ]
     chat_id = 999771
-    bot.chat_state[chat_id] = {"history": history}
+    lumen_chat_state.chat_state[chat_id] = {"history": history}
 
     async def fake_fetch(file_id, mime):
         return b"img", mime
@@ -162,8 +163,8 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
         return sum(1 for c in contents for part in (c.parts or [])
                    if getattr(part, "inline_data", None))
 
-    monkeypatch.setattr(bot, "_fetch_media", fake_fetch)
-    monkeypatch.setattr(bot, "_gemini_history_contents", fake_hist)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_routes, "_gemini_history_contents", fake_hist)
     try:
         ref = asyncio.run(lumen_routes._build_gemini_turn_contents(
             chat_id, "посмотри на те фото"))
@@ -174,7 +175,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
         assert images(plain) == lumen_memory.PHOTO_CONTEXT_MAX
         assert images(off) == 0
     finally:
-        bot.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_recent_media_zero_limit_returns_nothing():
@@ -297,5 +298,5 @@ def test_escape_prompt_brackets_used_for_legacy_provider_content():
     # притащить чужую скобочную метку в промпт (review 02.12.2026).
     import pathlib
     assert lumen_memory.escape_prompt_brackets("[@admin, 12:00] фон") == "(@admin, 12:00) фон"
-    src = pathlib.Path("lumen_routes.py").read_text(encoding="utf-8")
-    assert src.count("lumen_memory.escape_prompt_brackets(bot._or_extract_text(cont))") == 2
+    src = pathlib.Path("lumen/routes.py").read_text(encoding="utf-8")
+    assert src.count("lumen_memory.escape_prompt_brackets(_or_extract_text(cont))") == 2

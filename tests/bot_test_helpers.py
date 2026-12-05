@@ -3,7 +3,13 @@
 from types import SimpleNamespace
 import asyncio
 import bot
-import lumen_telegram_transport
+from lumen import telegram_transport as lumen_telegram_transport
+from lumen import routes as lumen_routes
+from lumen import tiktok as lumen_tiktok
+from lumen import message_core as lumen_message_core
+from lumen.app_context import APP
+from lumen import admin as lumen_admin
+from lumen import tiktok_flow as lumen_tiktok_flow
 
 
 class _FakeResolveResponse:
@@ -90,7 +96,7 @@ class _FakeStatus:
         # Круг 31 (критик S2): фейк обязан видеть то же, что пузырь. Реальный
         # StatusMessage.set_sources дедуплицирует хосты и режет до 5 строк
         # (lumen_status.py:143-155); без этого теста слепнут на count/rows расхождении.
-        from lumen_status import StatusMessage
+        from lumen.status import StatusMessage
         real = StatusMessage(message=None, lang="ru")
         real.set_sources(list(hosts))
         self.sources = list(real._sources)
@@ -178,8 +184,8 @@ def _run_core_capturing_prompt(message, monkeypatch):
         await asyncio.sleep(0)
         return "ok", False
 
-    monkeypatch.setattr(bot, "_run_route", fake_run_route)
-    asyncio.run(bot._handle_message_core(message))
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
     return captured.get("prompt", "")
 
 
@@ -264,18 +270,18 @@ def _run_send_tiktok_music(media_data: dict, language_code: str | None = "ru"):
         captured["title"] = title
         captured["artist"] = artist
 
-    original_download = bot._download_url_bin
-    original_write_tags = bot._write_mp3_tags
-    original_bot = bot.bot
-    bot._download_url_bin = fake_download
-    bot._write_mp3_tags = fake_write_tags
-    bot.bot = _FakeAudioBot()
+    original_download = lumen_tiktok._download_url_bin
+    original_write_tags = lumen_tiktok._write_mp3_tags
+    original_bot = APP.bot
+    lumen_tiktok._download_url_bin = fake_download
+    lumen_tiktok._write_mp3_tags = fake_write_tags
+    APP.bot = _FakeAudioBot()
     try:
-        asyncio.run(bot._send_tiktok_music(None, media_data, incoming, "VideoPosterNickname", {}))
+        asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "VideoPosterNickname", {}))
     finally:
-        bot._download_url_bin = original_download
-        bot._write_mp3_tags = original_write_tags
-        bot.bot = original_bot
+        lumen_tiktok._download_url_bin = original_download
+        lumen_tiktok._write_mp3_tags = original_write_tags
+        APP.bot = original_bot
     return captured.get("title"), captured.get("artist")
 
 
@@ -349,7 +355,7 @@ class _FakeWebhookRequest:
 
 async def _run_webhook_handler(req: "_FakeWebhookRequest") -> dict:
     """asyncio.create_task in webhook_handler starts update handling without waiting for it to finish. One await asyncio.sleep(0) after the call gives the scheduler a chance to run the scheduled task (the fake handler below performs no awaits of its own, so this is enough for determinism)."""
-    result = await bot.webhook_handler(req)
+    result = await lumen_admin.webhook_handler(req)
     await asyncio.sleep(0)
     return result
 

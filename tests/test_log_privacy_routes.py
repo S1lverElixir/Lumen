@@ -14,7 +14,10 @@ import pytest
 from google.genai import errors as genai_errors
 
 import bot
-import lumen_routes
+from lumen.app_context import APP
+from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport
+from lumen import quotas as lumen_quotas
 
 MARKER = "MARKER-PROMPT-ECHO-7c1f"
 LEAK_URL = "https://dl.example/f?token=sk-third-party-9"
@@ -77,7 +80,7 @@ def test_chat_completion_chain_logs_class_when_status_unknown(caplog):
 def test_chat_completion_chain_still_marks_rate_limit(monkeypatch, caplog):
     # Лог починен — поведение маршрута трогать нельзя: 429 по-прежнему уходит в кулдаун.
     marks = []
-    monkeypatch.setattr(bot, "_mark_rate_limited", lambda p, m: marks.append((p, m)))
+    monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda p, m: marks.append((p, m)))
 
     async def boom(payload, deadline):
         raise _provider_error()
@@ -96,10 +99,10 @@ def test_register_bot_profile_logs_class_not_exception_text(monkeypatch, caplog)
     async def dying_call(method, *args, **kwargs):
         raise HostileTgError()
 
-    monkeypatch.setattr(bot, "_tg_call", dying_call)
+    monkeypatch.setattr(lumen_transport, "_tg_call", dying_call)
     monkeypatch.setattr(bot, "_profile_sleep", lambda *_a, **_k: asyncio.sleep(0))
     monkeypatch.setattr(
-        bot, "bot",
+        APP, "bot",
         SimpleNamespace(**{m: AsyncMock() for m, _ in bot._profile_payloads()}),
     )
     bot._profile_queue.clear()

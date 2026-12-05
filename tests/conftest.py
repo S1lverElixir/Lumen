@@ -113,8 +113,16 @@ finally:
 # Production always shows Stop; the shared suite must not get extra
 # control messages; separate tests enable them.
 bot.STOP_BUTTON_ENABLED = False
-import lumen_limits
-import lumen_router_config
+from lumen import limits as lumen_limits
+from lumen import router_config as lumen_router_config
+from lumen import transport_calls as lumen_transport
+from lumen import rich as lumen_rich
+from lumen import quotas as lumen_quotas
+from lumen import chat_state as lumen_chat_state
+from lumen import streaming as lumen_streaming
+from lumen import transport_calls as lumen_transport_calls
+from lumen import commands as lumen_commands
+from lumen.app_context import APP
 
 
 @pytest.fixture(autouse=True)
@@ -126,7 +134,7 @@ def _bot_global_state_guard():
     ID would enter quarantine after three tests and start filtering routes.
 
     Dozens of tests in test_bot_*.py manually saved/restored
-    bot.chat_state/bot.GLOBAL_QUOTA/bot.client/bot.bot in try/finally — workable, but
+    lumen_chat_state.chat_state/lumen_quotas.GLOBAL_QUOTA/APP.client/APP.bot in try/finally — workable, but
     repetitive boilerplate and a potential source of subtle leakage between tests
     as the suite grows (a forgotten finally silently \"poisons\" subsequent tests).
     This is an ADDITIONAL safety net, not a replacement — existing tests with their
@@ -137,11 +145,11 @@ def _bot_global_state_guard():
     Tests restore other module state (TELEGRAM_API_BASE_URL, etc.)
     themselves; the snapshot is extended only for confirmed leaks."""
     import bot as _bot_module
-    import lumen_chat_state as _chat_state_module
-    import lumen_commands as _commands_module
-    import lumen_typing_pace as _pace_module
-    chat_state_snapshot = copy.deepcopy(_bot_module.chat_state)
-    quota_snapshot = copy.deepcopy(_bot_module.GLOBAL_QUOTA)
+    import lumen.chat_state as _chat_state_module
+    import lumen.commands as _commands_module
+    import lumen.typing_pace as _pace_module
+    chat_state_snapshot = copy.deepcopy(lumen_chat_state.chat_state)
+    quota_snapshot = copy.deepcopy(lumen_quotas.GLOBAL_QUOTA)
     migration_pending_snapshot = set(_chat_state_module._legacy_migration_pending_ids)
     deleting_snapshot = set(_chat_state_module._deleting_chat_ids)
     recreated_snapshot = set(_chat_state_module._recreated_chat_ids)
@@ -156,8 +164,8 @@ def _bot_global_state_guard():
     unloaded_snapshot = set(_chat_state_module._chat_snapshot_unloaded)
     index_dirty_snapshot = _chat_state_module._index_dirty
     index_generation_snapshot = _chat_state_module._index_generation
-    client_snapshot = _bot_module.client
-    bot_snapshot = _bot_module.bot
+    client_snapshot = APP.client
+    bot_snapshot = APP.bot
     # In-flight generation and the proxy switch live outside the chat snapshot: the remaining uid
     # blocked the next test with "already in flight," while tripped down_until
     # turned photo sending into None (review 10.11.2026 mutant run).
@@ -166,31 +174,31 @@ def _bot_global_state_guard():
     # Круг 10 (критик F2): эти поля живут вне chat_state и молча пережимали следующий тест —
     # поколение замены блокировало повторную замену, семафор уезжал на закрытый цикл,
     # а резерв картинок переносил списание между тестами.
-    import lumen_quotas as _quotas_module
+    import lumen.quotas as _quotas_module
     replacement_gen_snapshot = dict(_chat_state_module._replacement_generations)
     journal_deletion_snapshot = set(_chat_state_module._journal_deletion_ids)
     last_storage_write_snapshot = _chat_state_module._LAST_STORAGE_WRITE_TS
     image_semaphores_snapshot = dict(_commands_module._image_semaphores)
     pending_image_snapshot = _quotas_module._pending_image_neurons
-    breaker_snapshot = dict(_bot_module._tg_proxy_breaker.__dict__)
+    breaker_snapshot = dict(lumen_transport_calls._tg_proxy_breaker.__dict__)
     # Confirmed R7-12 leaks: stop flags and lock counters are visible to a third
     # to the test, chat locks are bound to a closed loop, webhook deduplication swallows
     # update_id from another file, and a forgotten aiohttp session emits Unclosed
     # client session for the entire suite (review 17.11.2026).
-    import lumen_admin as _admin_module
-    stream_stops_snapshot = dict(_bot_module._STREAM_STOPS)
+    import lumen.admin as _admin_module
+    stream_stops_snapshot = dict(lumen_streaming._STREAM_STOPS)
     lock_waiters_snapshot = dict(_bot_module._chat_lock_waiters)
     bg_waiters_snapshot = dict(_bot_module._chat_lock_background_waiters)
-    chat_locks_snapshot = dict(_bot_module._chat_locks)
+    chat_locks_snapshot = dict(APP.chat_locks)
     seen_ids_snapshot = list(_admin_module._seen_update_ids)
     seen_set_snapshot = set(_admin_module._seen_update_id_set)
-    http_session_snapshot = _bot_module._http_session
+    http_session_snapshot = APP.http_session
     # Круг 14 (панель test-infra, F5): окна правок печати, EMA скорости, флаги публикации замен,
     # счётчики поиска, кэш трек-метаданных и мемо переводов живут вне chat_state и переходили в
     # следующий тест (review 30.11.2026).
-    import lumen_model_speed as _speed_module
-    import lumen_search as _search_module
-    import lumen_tiktok as _tiktok_module
+    import lumen.model_speed as _speed_module
+    import lumen.search as _search_module
+    import lumen.tiktok as _tiktok_module
     pace_gate_ts_snapshot = dict(_pace_module._edit_gate_ts)
     pace_gate_interval_snapshot = dict(_pace_module._edit_gate_interval)
     latency_ema_snapshot = dict(_speed_module._latency_ema)
@@ -206,7 +214,7 @@ def _bot_global_state_guard():
     # страниц, tombstones удалений, флаги created-during-outage и счётчик отказов вебхука
     # переходили в следующий тест (review 30.11.2026). _inflight_tasks в снимок не берём: сброс
     # живых задач обходил бы дренаж при завершении теста.
-    import lumen_read_page as _read_module
+    import lumen.read_page as _read_module
     media_semaphores_snapshot = dict(_bot_module._media_semaphores)
     user_reads_snapshot = dict(_read_module._USER_READS)
     deleted_chat_ids_snapshot = set(_chat_state_module._deleted_chat_ids)
@@ -245,10 +253,10 @@ def _bot_global_state_guard():
     _tiktok_module._DSP_TRACK_CACHE.update(dsp_track_snapshot)
     _commands_module._reserve_translate_memo.clear()
     _commands_module._reserve_translate_memo.update(reserve_translate_snapshot)
-    _bot_module.chat_state.clear()
-    _bot_module.chat_state.update(chat_state_snapshot)
-    _bot_module.GLOBAL_QUOTA.clear()
-    _bot_module.GLOBAL_QUOTA.update(quota_snapshot)
+    lumen_chat_state.chat_state.clear()
+    lumen_chat_state.chat_state.update(chat_state_snapshot)
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update(quota_snapshot)
     _chat_state_module._legacy_migration_pending_ids.clear()
     _chat_state_module._legacy_migration_pending_ids.update(migration_pending_snapshot)
     _chat_state_module._deleting_chat_ids.clear()
@@ -269,8 +277,8 @@ def _bot_global_state_guard():
     _chat_state_module._dirty_chat_ids.update(dirty_snapshot)
     _chat_state_module._index_dirty = index_dirty_snapshot
     _chat_state_module._index_generation = index_generation_snapshot
-    _bot_module.client = client_snapshot
-    _bot_module.bot = bot_snapshot
+    APP.client = client_snapshot
+    APP.bot = bot_snapshot
     _commands_module._draw_inflight.clear()
     _commands_module._draw_inflight.update(inflight_snapshot)
     _pace_module._speed_ema.clear()
@@ -284,24 +292,24 @@ def _bot_global_state_guard():
     _commands_module._image_semaphores.clear()
     _commands_module._image_semaphores.update(image_semaphores_snapshot)
     _quotas_module._pending_image_neurons = pending_image_snapshot
-    _bot_module._tg_proxy_breaker.__dict__.clear()
-    _bot_module._tg_proxy_breaker.__dict__.update(breaker_snapshot)
-    _bot_module._STREAM_STOPS.clear()
-    _bot_module._STREAM_STOPS.update(stream_stops_snapshot)
+    lumen_transport_calls._tg_proxy_breaker.__dict__.clear()
+    lumen_transport_calls._tg_proxy_breaker.__dict__.update(breaker_snapshot)
+    lumen_streaming._STREAM_STOPS.clear()
+    lumen_streaming._STREAM_STOPS.update(stream_stops_snapshot)
     _bot_module._chat_lock_waiters.clear()
     _bot_module._chat_lock_waiters.update(lock_waiters_snapshot)
     _bot_module._chat_lock_background_waiters.clear()
     _bot_module._chat_lock_background_waiters.update(bg_waiters_snapshot)
     # Locks created by a test on a closed asyncio.run loop cannot survive the test:
     # keep only snapshot entries; discard the others (including locked-state leaks).
-    _bot_module._chat_locks.clear()
-    _bot_module._chat_locks.update(chat_locks_snapshot)
+    APP.chat_locks.clear()
+    APP.chat_locks.update(chat_locks_snapshot)
     _admin_module._seen_update_ids.clear()
     _admin_module._seen_update_ids.extend(seen_ids_snapshot)
     _admin_module._seen_update_id_set.clear()
     _admin_module._seen_update_id_set.update(seen_set_snapshot)
-    if _bot_module._http_session is not http_session_snapshot:
-        leaked = _bot_module._http_session
+    if APP.http_session is not http_session_snapshot:
+        leaked = APP.http_session
         try:
             if leaked is not None:
                 # aiogram AiohttpSession and aiohttp>=3.14 ClientSession.close() are coroutines;
@@ -315,7 +323,7 @@ def _bot_global_state_guard():
         finally:
             # Even if closing raises, return the reference to the snapshot; otherwise a leaked
             # the session becomes the "baseline" for all subsequent guard snapshots (review 17.11.2026).
-            _bot_module._http_session = http_session_snapshot
+            APP.http_session = http_session_snapshot
 
 
 @pytest.fixture(autouse=True)
@@ -384,7 +392,7 @@ def _instant_typing_pace():
     lumen_typing_pace.py): several await bot._typing_sleep(...) calls between message
     edits make it look like live typing. Tests do not need real waits, which would
     noticeably slow the entire suite for no benefit: bot._typing_sleep exists as a
-    patch point (the same pattern as bot._get_http_session/bot._openrouter_stream_pieces
+    patch point (the same pattern as lumen_transport._get_http_session/bot._openrouter_stream_pieces
     and others elsewhere). Here it is unconditionally patched to a no-op for EVERY
     test, not just those that explicitly test streaming.
     """
@@ -402,7 +410,7 @@ def _instant_typing_pace():
 @pytest.fixture(autouse=True)
 def _instant_tikwm_throttle():
     """The same technique and reason as _instant_typing_pace above, but for throttling TikWM API requests (see _tikwm_throttle/_fetch_tikwm_media_data in lumen_tiktok.py, added while debugging TikWM 403 errors on August 11, 2026). _tikwm_last_request_ts persists for the whole process; without a reset between tests, accumulated state would make EVERY subsequent TikTok test actually wait up to _TIKWM_MIN_INTERVAL_SEC seconds to no benefit."""
-    import lumen_tiktok as _tiktok_module
+    import lumen.tiktok as _tiktok_module
     original_sleep = _tiktok_module._sleep
     original_last_ts = _tiktok_module._tikwm_last_request_ts
 
@@ -421,13 +429,13 @@ def rate_guard_setup(monkeypatch):
     def _setup():
         monkeypatch.setattr(lumen_limits, "user_rate_limits", {})
         monkeypatch.setattr(lumen_limits, "RATE_LIMIT_MAX_REQUESTS", 2)
-        monkeypatch.setattr(bot, "get_state", lambda chat_id: {})
-        monkeypatch.setattr(bot, "is_guest_message", lambda message: False)
+        monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: {})
+        monkeypatch.setattr(lumen_rich, "is_guest_message", lambda message: False)
         monkeypatch.setattr(bot, "message_mentions_bot", lambda message: False)
-        monkeypatch.setattr(bot, "_safe_reply", AsyncMock())
-        monkeypatch.setattr(bot, "_tg_call", AsyncMock())
-        monkeypatch.setattr(bot, "inline_draw", AsyncMock())
-        monkeypatch.setattr(bot, "inline_tts", AsyncMock())
+        monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+        monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
+        monkeypatch.setattr(lumen_commands, "inline_draw", AsyncMock())
+        monkeypatch.setattr(lumen_commands, "inline_tts", AsyncMock())
         return SimpleNamespace(
             # message_id есть у настоящего Telegram-сообщения: без него тесты путей
             # ответа падали на AttributeError, а не на проверяемом поведении (review 30.11.2026).
@@ -458,14 +466,14 @@ def _settled_quota_day():
     Без этого счётчики /stats и записи user_daily, попавшие в GLOBAL_QUOTA при
     quota_day=None, молча обнулялись первым же ролловером, и часть тестов зависела от
     порядка запуска файлов (review 30.11.2026, V2)."""
-    import lumen_quotas as lq
+    import lumen.quotas as lq
     missing = object()
     keys = ("quota_day", "stats", "user_daily")
     # stats/user_daily мутируют на месте: сохранённая ссылка вернула бы тот же изменённый
     # словарь, и изоляция держалась бы только на _bot_global_state_guard (круг 9, критик F).
-    saved = {key: copy.deepcopy(bot.GLOBAL_QUOTA[key]) if key in bot.GLOBAL_QUOTA else missing
+    saved = {key: copy.deepcopy(lumen_quotas.GLOBAL_QUOTA[key]) if key in lumen_quotas.GLOBAL_QUOTA else missing
              for key in keys}
-    import lumen_chat_state as lcs
+    import lumen.chat_state as lcs
     # getattr: фикстур не обязан падать на всей подборе из-за переименованного поля
     # (review 30.11.2026, круг 8).
     saved_throttle = (getattr(lq, "_last_quota_check_monotonic", missing),
@@ -473,16 +481,16 @@ def _settled_quota_day():
     # Урегулирование дня помечает квоту грязной: без восстановления эти два поля уезжали
     # вверх на каждый тест.
     saved_flush = (lcs._quota_dirty, lcs._quota_generation)
-    if bot.GLOBAL_QUOTA.get("quota_day") is None:
-        bot._reset_quota_if_new_day(force=True)
+    if lumen_quotas.GLOBAL_QUOTA.get("quota_day") is None:
+        lumen_quotas._reset_quota_if_new_day(force=True)
     try:
         yield
     finally:
         for key, value in saved.items():
             if value is missing:
-                bot.GLOBAL_QUOTA.pop(key, None)
+                lumen_quotas.GLOBAL_QUOTA.pop(key, None)
             else:
-                bot.GLOBAL_QUOTA[key] = value
+                lumen_quotas.GLOBAL_QUOTA[key] = value
         # Пропущенное поле обратно не создаём: None в _quota_rollover_due_mono выключает
         # троттл ролловера для всех последующих тестов (круг 9, критик F).
         for name, value in zip(("_last_quota_check_monotonic", "_quota_rollover_due_mono"),

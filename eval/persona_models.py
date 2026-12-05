@@ -39,9 +39,9 @@ OUT_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Lumen" / "p
 
 sys.path.insert(0, str(REPO))
 
-from lumen_errors import get_system_prompt  # noqa: E402
-from lumen_router_config import _looks_like_heavy_query  # noqa: E402
-from lumen_security import _LATIN_LETTERS_RE, _polish_answer  # noqa: E402
+from lumen.errors import get_system_prompt  # noqa: E402
+from lumen.router_config import _looks_like_heavy_query  # noqa: E402
+from lumen.security import _LATIN_LETTERS_RE, _polish_answer  # noqa: E402
 
 # Munito: the same default as bot.MUNITO_BASE_URL (the value comes from the environment/.env).
 MUNITO_BASE_URL = "https://api.munito.ai/inference/v1"
@@ -331,7 +331,7 @@ def call_munito(target: Target, history: list[dict], user_text: str, *, system_t
         # The same fields the bot sends (reasoning_effort from lumen_router_config), so that
         # the measurement measures the production route. The judge is called with its own system prompt and keeps
         # thinking enabled: a low-effort judge lowers evaluation quality.
-        from lumen_router_config import _munito_payload_extras, pick_reasoning_effort
+        from lumen.router_config import _munito_payload_extras, pick_reasoning_effort
         # Use the same effort-selection rule as the production route: without
         # the argument, _munito_payload_extras returns the old flat low, and the measurement
         # would measure old behavior rather than automatic selection (12.11.2026).
@@ -365,7 +365,7 @@ _NO_SEARCH_NOTE = (
 def _resolve_search_marker(target: Target, history: list[dict], user_text: str, system_text):
     import asyncio
 
-    from lumen_search import fetch_web_snippets, format_snippets_for_prompt
+    from lumen.search import fetch_web_snippets, format_snippets_for_prompt
     try:
         snippets = asyncio.run(fetch_web_snippets(user_text, timeout_sec=8.0)) or []
     except Exception as exc:
@@ -380,7 +380,7 @@ def call_model(target: Target, history: list[dict], user_text: str, *, system_te
     text, ttft, tokens = call_model_once(target, history, user_text, system_text=system_text)
     # The production detector tolerates case, wrappers, and filler; strict startswith
     # shifted scores relative to production (review 17.11.2026).
-    from lumen_search import search_marker_requested
+    from lumen.search import search_marker_requested
     if search_marker_requested(text):
         again, ttft2, tokens2 = _resolve_search_marker(target, history, user_text, system_text)
         return again, ttft + ttft2, tokens + tokens2
@@ -497,7 +497,7 @@ def style_flags(question: dict, answer: str) -> list[str]:
     leak, an emoji garland, a list where prose was requested, or a dropped
     term). Question hints are in the style field; without them, general norms apply.
     Review 12.11.2026: the judge missed what is counted as a line here."""
-    from lumen_security import _leak_spans
+    from lumen.security import _leak_spans
 
     style = question.get("style") or {}
     text = answer or ""
