@@ -46,7 +46,7 @@ Project policy for AI coding agents. This file is plain Markdown and is the sing
 - Runtime is one Python 3.13 FastAPI + aiogram webhook process in Docker, with a Deno relay and a Workers port. `.dockerignore` defines what actually ships.
 - Before routing, provider, search, page-read, image, streaming or deploy work, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Before environment, default or limit changes, read [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) and verify the value in code.
-- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_REFERENCE.md](docs/CLAUDE_REFERENCE.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
+- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_PARITY.md](docs/CLAUDE_PARITY.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
 - For persona/eval work, read [docs/PROMPT_EVAL.md](docs/PROMPT_EVAL.md); live/paid probes require explicit authorization.
 - CI/deploy truth lives in [.github/workflows/](.github/workflows/), [Dockerfile](Dockerfile) and [.dockerignore](.dockerignore), not in prose.
 
