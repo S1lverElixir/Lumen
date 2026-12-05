@@ -1155,6 +1155,30 @@ def _draw_budget_seconds(remaining: float | None) -> float:
     return max(1.0, min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, remaining))
 
 
+def _trace_ctx_tail(chat_id: int, state: dict[str, Any]) -> list[str]:
+    """Background lines for the trace, excluding anything said while collection was off."""
+    clean_after = lumen_chat_state._trace_clean_after(chat_id)
+    lines: list[str] = []
+    for entry in (state.get("history") or []):
+        if not (isinstance(entry, dict) and entry.get("role") == "user"
+                and entry.get("addressed") is False):
+            continue
+        if clean_after is not None:
+            stamp = entry.get("ts")
+            if (not isinstance(stamp, (int, float)) or isinstance(stamp, bool)
+                    or not (stamp >= clean_after)):
+                continue
+        lines.append(lumen_memory.format_entry(entry))
+    return lines[-3:]
+
+
+def _trace_user_text(chat_id: int, current_text: str, clean_prompt: str, continued: bool) -> str:
+    """A resumed turn rebuilds the old question from history; do not replay it after opt-out."""
+    if continued and lumen_chat_state._trace_clean_after(chat_id) is not None:
+        return (current_text or "").strip() or "[continued]"
+    return clean_prompt
+
+
 async def _handle_message_core(
     message: Message, extra_media: list[tuple[bytes, str]] | None = None, *,
     skip_rate_limit: bool = False, extra_media_sources: list[Any] | None = None,
@@ -1167,6 +1191,21 @@ async def _handle_message_core(
     from lumen import chat_state as lumen_chat_state
     from lumen import media_flow as lumen_media_flow
     import bot
+    # A group upgraded to a supergroup gets a new chat id; carry the trace consent over.
+    migrate_to = getattr(message, "migrate_to_chat_id", None)
+    migrate_from = getattr(message, "migrate_from_chat_id", None)
+    if migrate_to is not None:
+        try:
+            await lumen_chat_state._migrate_chat_consent(message.chat.id, int(migrate_to))
+        except (TypeError, ValueError):
+            pass
+        return
+    if migrate_from is not None:
+        try:
+            await lumen_chat_state._migrate_chat_consent(int(migrate_from), message.chat.id)
+        except (TypeError, ValueError):
+            pass
+        return
     t = message.text or message.caption or ""
     is_private = message.chat.type == ChatType.PRIVATE
     is_guest = lumen_rich.is_guest_message(message)
@@ -1822,7 +1861,8 @@ async def _handle_message_core(
                 # Stopping during search is also an action: otherwise, it is absent from devtrace entirely,
                 # and diagnosing "why there was no answer" hits a dead end (audit 16.11.2026).
                 lumen_devtrace.record_failure(
-                    message.chat.id, user_text=clean_prompt,
+                    message.chat.id,
+                    user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
                     error="stopped during the evidence phase",
                 )
                 lumen_streaming._consume_stream_stop(message.chat.id)
@@ -2204,20 +2244,17 @@ async def _handle_message_core(
         # a truncated answer is indistinguishable from a complete one in the trace (backup sample 05.11.2026).
         _truncated = provenance.get("finish_reason") == "length"
         lumen_devtrace.record_answer(
-            message.chat.id, user_text=clean_prompt, route=route,
+            message.chat.id,
+            user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
+            route=route,
             provider=provenance.get("provider", ""), model=provenance.get("model") or "",
             latency_ms=int((time.monotonic() - _trace_start) * 1000), reply=ans,
             # The background tail comes from the shared log: there is no separate ctx anymore.
-            ctx_tail=[
-                lumen_memory.format_entry(entry)
-                for entry in (state.get("history") or [])
-                if isinstance(entry, dict) and entry.get("role") == "user"
-                and entry.get("addressed") is False
-            ][-3:],
+            ctx_tail=_trace_ctx_tail(message.chat.id, state),
             flags={"fresh": bool(needs_freshness), "snippets": bool(snippets_injected),
                    "grounded": bool(answered_grounded), "streamed": bool(reply_already_sent),
                    "truncated": _truncated, "partial": bool(state.get("interrupted")),
-                   "stopped": _stopped_by_user,
+                   "stopped": _stopped_by_user, "continued": bool(is_continuation),
                    # Search loop: who brought the sources, how many steps and how much time
                    # went to planning — these fields make the branch visible in the trace.
                    "effort": effort or "auto-off", "agent": bool(agent_used),
@@ -2235,7 +2272,9 @@ async def _handle_message_core(
         except BaseException:
             _err_desc = type(exc).__name__
         lumen_devtrace.record_failure(
-            message.chat.id, user_text=clean_prompt, route=route,
+            message.chat.id,
+            user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
+            route=route,
             error=_err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
         )

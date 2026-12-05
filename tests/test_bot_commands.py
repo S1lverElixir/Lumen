@@ -3681,8 +3681,10 @@ def test_callback_handlers_have_data_prefix_filters():
     handlers = bot.dp.callback_query.handlers
     by_fn = {h.callback.__name__: h for h in handlers}
     assert "handle_lang_callback" in by_fn and "handle_pick_callback" in by_fn
+    assert "handle_settings_callback" in by_fn, "settings handler must be registered"
     assert by_fn["handle_lang_callback"].filters, "lang handler must not be a catch-all"
     assert by_fn["handle_pick_callback"].filters, "pick handler must not be a catch-all"
+    assert by_fn["handle_settings_callback"].filters, "settings handler must not be a catch-all"
     assert "handle_draw_more_callback" in by_fn, "draw:more handler must be registered"
     assert by_fn["handle_draw_more_callback"].filters, "draw:more handler must not be a catch-all"
     # "The filter exists" does not mean "the filter is correct": F.data == "draw:moreX" also
@@ -3695,6 +3697,9 @@ def test_callback_handlers_have_data_prefix_filters():
     lang_filter = by_fn["handle_lang_callback"].filters[0]
     assert bool(lang_filter.callback(value=SimpleNamespace(data="lang:ru"))) is True
     assert bool(lang_filter.callback(value=SimpleNamespace(data="draw:more"))) is False
+    settings_filter = by_fn["handle_settings_callback"].filters[0]
+    assert bool(settings_filter.callback(value=SimpleNamespace(data="settings:data:off"))) is True
+    assert bool(settings_filter.callback(value=SimpleNamespace(data="lang:ru"))) is False
 
 
 def test_expired_picks_purged_on_new_pick(rate_guard_setup, monkeypatch):
@@ -3985,6 +3990,114 @@ def test_lang_menu_lists_languages_alphabetically(monkeypatch):
     # Put the current language in the header, not on a button (no checkmark needed in the UI, audit 11.11.2026).
     title = lumen_transport._tg_call.await_args[0][1]
     assert title == lumen_lang.t("ru", "lang_title", current="Русский")
+
+
+def test_settings_alerts_fit_telegram_limit():
+    # callback_query.answer alerts are capped at 200 characters by Telegram.
+    for key in ("settings_deny", "settings_unavailable", "settings_save_failed"):
+        for lang in lumen_lang.SUPPORTED_LANGS:
+            assert len(lumen_lang.t(lang, key)) <= 200, (key, lang)
+
+
+def test_settings_menu_shows_state_and_opposite_action(monkeypatch):
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=123, type=bot.ChatType.PRIVATE),
+        reply=AsyncMock(),
+    )
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    state = lumen_chat_state.get_state(123)
+    state["lang"] = "ru"
+    try:
+        asyncio.run(lumen_commands.cmd_settings(message))
+        text = lumen_transport._tg_call.await_args[0][1]
+        assert text.startswith(
+            lumen_lang.t("ru", "settings_title", state=lumen_lang.t("ru", "settings_state_on"))
+        )
+        button = lumen_transport._tg_call.await_args[1]["reply_markup"].inline_keyboard[0][0]
+        assert button.callback_data == "settings:data:off"
+        assert button.text == lumen_lang.t("ru", "settings_action_off")
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_settings_menu_is_visible_to_group_members(monkeypatch):
+    # The menu is informational; the privilege gate is on the toggle, like /lang.
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=124, type=bot.ChatType.GROUP),
+        from_user=SimpleNamespace(id=111),
+        reply=AsyncMock(),
+    )
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    state = lumen_chat_state.get_state(124)
+    state["lang"] = "en"
+    try:
+        asyncio.run(lumen_commands.cmd_settings(message))
+        button = lumen_transport._tg_call.await_args[1]["reply_markup"].inline_keyboard[0][0]
+        assert button.callback_data == "settings:data:off"
+    finally:
+        lumen_chat_state.chat_state.pop(124, None)
+
+
+def test_settings_callback_disables_and_enables_collection(monkeypatch):
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: True)
+    q_off = _make_lang_query("settings:data:off")
+    asyncio.run(lumen_commands.handle_settings_callback(q_off))
+    assert lumen_chat_state._collection_enabled(777) is False
+    assert q_off.message.edits, "the menu must be re-rendered after a toggle"
+    assert lumen_lang.t("en", "settings_state_off") in q_off.message.edits[0][0]
+
+    q_on = _make_lang_query("settings:data:on")
+    asyncio.run(lumen_commands.handle_settings_callback(q_on))
+    assert lumen_chat_state._collection_enabled(777) is True
+    assert lumen_lang.t("en", "settings_state_on") in q_on.message.edits[0][0]
+
+
+def test_settings_callback_warns_when_consent_cannot_be_saved(monkeypatch):
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    monkeypatch.setattr(lumen_quotas, "save_global_quota", lambda: False)
+    q = _make_lang_query("settings:data:off")
+    asyncio.run(lumen_commands.handle_settings_callback(q))
+    assert q.message.edits
+    assert lumen_lang.t("en", "settings_save_failed") in q.message.edits[0][0]
+
+
+def test_settings_callback_denied_without_privileges(monkeypatch):
+    async def _deny(chat_type, chat_id, user_id):
+        return False
+
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", _deny)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    q = _make_lang_query("settings:data:off", chat_type="group")
+    asyncio.run(lumen_commands.handle_settings_callback(q))
+    assert any(alert is True for _, alert in q.answered)
+    assert q.answered[0][0] == lumen_lang.t("en", "settings_deny")
+    assert lumen_chat_state._collection_enabled(777) is True
+
+
+def test_settings_unavailable_blocks_menu_and_toggle(monkeypatch):
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=125, type=bot.ChatType.PRIVATE),
+        reply=AsyncMock(),
+    )
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=None))
+    asyncio.run(lumen_commands.cmd_settings(message))
+    assert lumen_transport._tg_call.await_args[0][1] == lumen_lang.t("en", "settings_unavailable")
+
+    q = _make_lang_query("settings:data:off")
+    asyncio.run(lumen_commands.handle_settings_callback(q))
+    assert any(alert is True for _, alert in q.answered)
+    assert q.answered[0][0] == lumen_lang.t("en", "settings_unavailable")
+
+
+def test_settings_callback_answers_unknown_settings_callbacks():
+    q = _make_lang_query("settings:something-else")
+    asyncio.run(lumen_commands.handle_settings_callback(q))
+    assert q.answered == [(None, False)]
 
 
 def test_command_locales_excludes_filipino_without_iso_639_1_code():

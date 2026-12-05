@@ -2306,6 +2306,104 @@ async def handle_lang_callback(query: CallbackQuery) -> None:
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
 
+# ── /settings — one privacy switch for the diagnostic trace; future settings join this menu. ──
+def _settings_view(chat_id: int, *, warning: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    # Consent is global metadata now, so an unloaded chat snapshot is irrelevant here.
+    enabled = lumen_chat_state._collection_enabled(chat_id)
+    state_text = lumen_chat_state._t_no_create(chat_id, "settings_state_on" if enabled else "settings_state_off")
+    text = (
+        lumen_chat_state._t_no_create(chat_id, "settings_title", state=state_text)
+        + "\n\n"
+        + lumen_chat_state._t_no_create(chat_id, "settings_data_desc")
+    )
+    if warning:
+        text += "\n\n" + warning
+    action_key = "settings_action_off" if enabled else "settings_action_on"
+    callback_data = "settings:data:off" if enabled else "settings:data:on"
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text=lumen_chat_state._t_no_create(chat_id, action_key),
+            callback_data=callback_data,
+        )
+    ]])
+    return text, markup
+
+
+def _settings_author_id(message: Any, fallback_chat_id: int) -> int:
+    author = getattr(message, "from_user", None) or getattr(message, "sender_chat", None)
+    return getattr(author, "id", None) or fallback_chat_id
+
+
+async def cmd_settings(message: Message) -> None:
+    # Read-only menu: consent lives outside chat state, so it must not wait for a busy answer.
+    author_id = _settings_author_id(message, message.chat.id)
+    if lumen_chat_state._is_banned(author_id):
+        return
+    if lumen_limits._check_and_register_settings_rate_limit(author_id):
+        await lumen_transport._tg_call(
+            message.reply, lumen_chat_state._t_no_create(message.chat.id, "rate_limited")
+        )
+        return
+    if not lumen_chat_state._collection_settings_available():
+        await lumen_transport._tg_call(
+            message.reply, lumen_chat_state._t_no_create(message.chat.id, "settings_unavailable")
+        )
+        return
+    text, markup = _settings_view(message.chat.id)
+    await lumen_transport._tg_call(message.reply, text, reply_markup=markup)
+
+
+async def handle_settings_callback(query: CallbackQuery) -> None:
+    """Toggle "settings:data:on|off" for the whole chat; group changes stay admin-only."""
+    data = query.data or ""
+    if not data.startswith("settings:data:"):
+        # The filter routes every settings:* callback here; answer so the spinner stops.
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return
+    desired = data.rsplit(":", 1)[-1]
+    if desired not in ("on", "off"):
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return
+    question_msg = query.message
+    if question_msg is None or question_msg.chat is None:
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return
+    chat = question_msg.chat
+    requester_id = getattr(query.from_user, "id", None)
+    if lumen_chat_state._is_banned(requester_id):
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return
+    if lumen_limits._check_and_register_settings_rate_limit(requester_id or chat.id):
+        with contextlib.suppress(Exception):
+            await query.answer(lumen_chat_state._t_no_create(chat.id, "rate_limited"), show_alert=False)
+        return
+    if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+        with contextlib.suppress(Exception):
+            await query.answer(lumen_chat_state._t_no_create(chat.id, "settings_deny"), show_alert=True)
+        return
+    if not lumen_chat_state._collection_settings_available():
+        with contextlib.suppress(Exception):
+            await query.answer(lumen_chat_state._t_no_create(chat.id, "settings_unavailable"), show_alert=True)
+        return
+
+    with contextlib.suppress(Exception):
+        await query.answer()
+    # Consent is global quota metadata, not chat state: its own write lock keeps it durable
+    # and responsive even while a long answer holds the chat lock.
+    saved = await lumen_chat_state._set_collection_enabled(chat.id, desired == "on")
+    warning = "" if saved else lumen_chat_state._t_no_create(chat.id, "settings_save_failed")
+    text, markup = _settings_view(chat.id, warning=warning)
+    with contextlib.suppress(Exception):
+        await lumen_transport._tg_call(
+            question_msg.edit_text, text,
+            parse_mode=None, call_timeout=15.0, reply_markup=markup,
+        )
+
+
 def chat_locked(handler):
     """A slash command that touches a chat goes through the same lock: a waiter cap,
     an honest "busy" response, and the message deadline (review 17.11.2026)."""
