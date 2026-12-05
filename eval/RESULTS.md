@@ -1,5 +1,9 @@
 # Harness-eval results (21.10.2026)
 
+> Dated experiment log: sections are point-in-time records, newest measurements appended at the
+> bottom. They document what was measured and are not current instructions; the live harness method
+> is in [README.md](README.md).
+
 Experiment: does automatically editing `AGENTS.md` help an agent solve tasks
 (the method from google-research/harness2, but without the framework itself).
 
