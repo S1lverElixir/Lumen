@@ -73,10 +73,13 @@ def _strip_invisible(text: str) -> str:
 
 
 def _normalize_leak_text(text: str) -> str:
-    """NFKC + удаление невидимых символов: fullwidth и zero-width обходили
-    выходной фильтр (аудит 28.10.2026). Гомоглифы (кириллическая «а» в Gemini)
-    этим не покрываются — остаточный риск отмечен в отчёте."""
+    """NFKC and invisible-character stripping; the result is safe to show."""
     return _strip_invisible(unicodedata.normalize("NFKC", text))
+
+
+def _detection_copy(text: str) -> str:
+    """Detection-only copy with homoglyphs folded; never shown to the user."""
+    return _normalize_leak_text(text).translate(_HOMOGLYPH_FOLD_TABLE)
 
 
 class _LeakScanState:
@@ -175,11 +178,22 @@ class _LeakScanState:
         # The sentinel prevents a literal at the withheld tail edge from being
         # mistaken for a complete token before its next character arrives.
         checked = scan_prefix + "".join(segment_parts) + "x"
-        if _LEAK_LITERAL_RE is not None and _LEAK_LITERAL_RE.search(checked):
+        # Match the normalized copy and a homoglyph-folded copy: the latter is
+        # detection-only, the former keeps Russian words intact.
+        folded = checked.translate(_HOMOGLYPH_FOLD_TABLE)
+        if _LEAK_LITERAL_RE is not None and (
+            _LEAK_LITERAL_RE.search(checked) or _LEAK_LITERAL_RE.search(folded)
+        ):
             return "identity"
-        if _IDENTITY_LEAK_RE.search(checked):
+        if (
+            _IDENTITY_LEAK_RE.search(checked) or _SELF_USE_LEAK_RE.search(checked)
+            or _IDENTITY_LEAK_RE.search(folded) or _SELF_USE_LEAK_RE.search(folded)
+        ):
             return "identity"
-        if _INJECTED_PAYLOAD_ECHO_RE.search(checked):
+        if (
+            _INJECTED_PAYLOAD_ECHO_RE.search(checked)
+            or _INJECTED_PAYLOAD_ECHO_RE.search(folded)
+        ):
             return "payload_echo"
         return None
 
@@ -260,6 +274,26 @@ _IDENTITY_BASED_ON_RE = re.compile(
     rf"|\bработ\w*\s+на\s+(?:базе\s+)?{_LEAK_BRAND_TOKENS}\b",
     re.IGNORECASE,
 )
+# Narrower than _LEAK_BRAND_TOKENS: "I use Google Docs" is not a model leak, while
+# "I use Gemini" or "I use OpenAI" is. Bare google/meta are deliberately excluded.
+_SELF_PROVIDER_TOKENS = (
+    r"(gemini|gemma|gpt[\s\-]?(?:oss|\d)[\w\-]*|chatgpt|openai|claude|anthropic|deepmind|"
+    r"deepseek|glm[\s\-]?[45]|munito|zhipu|qwen|llama|mistral|grok|openrouter|nemotron|"
+    r"hugging\s*face|huggingface|google\s*ai|google\s+gemini)"
+)
+# First-person usage, not a question or a third-person account: the same words in
+# "The app uses Gemini" or "What is Gemini?" must stay out of the filter.
+_SELF_USE_LEAK_RE = re.compile(
+    rf"\bя\s+(?:использую|используем|используется)\s+(?:модель\s+|модели\s+)?{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\bя\s+работаю\s+через\s+{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\bя\s*(?:—|-|:)?\s*(?:это\s+|являюсь\s+)?(?:ассистент\w*|модел\w*|бот\w*)\s+на\s+базе\s+{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\bмо[йя]\s+модель\s*(?:—|-|:)?\s*{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\bi\s+(?:use|work\s+through|run\s+on)\s+(?:the\s+)?(?:model\s+)?{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\b(?:i\s+am|i'm|i\u2019m|i\s+have\s+been|i've\s+been)\s+using\s+(?:the\s+)?(?:model\s+)?{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\bmy\s+model\s+(?:is|uses|runs\s+on)\s+{_SELF_PROVIDER_TOKENS}\b"
+    rf"|\b(?:i|we)\b[^\n.!?]{{0,120}}{_SELF_PROVIDER_TOKENS}[^\n.!?]{{0,80}}\bunder\s+the\s+hood\b",
+    re.IGNORECASE,
+)
 _FIRST_PERSON_RE = re.compile(
     # Множественное число обязательно: «мы работаем на OpenAI» — то же
     # самоопределение, что и «I run on OpenAI» (ревью приватности 12.11.2026).
@@ -333,26 +367,33 @@ _INJECTED_PAYLOAD_ECHO_FALLBACK = (
 def _detect_injected_payload_echo(text: str) -> bool:
     if not text:
         return False
-    return bool(_INJECTED_PAYLOAD_ECHO_RE.search(_normalize_leak_text(text)))
+    normalized = _normalize_leak_text(text)
+    folded = _detection_copy(text)
+    return bool(
+        _INJECTED_PAYLOAD_ECHO_RE.search(normalized)
+        or _INJECTED_PAYLOAD_ECHO_RE.search(folded)
+    )
 
 def _detect_identity_leak(text: str) -> bool:
     """Чистая проверка без лога: дёшево вызывать на каждый кусок стрима, лог только в _scrub_identity_leak."""
     if not text:
         return False
-    text = _normalize_leak_text(text)
-    if _LEAK_LITERAL_RE is not None and _LEAK_LITERAL_RE.search(text):
-        return True
-    if _IDENTITY_LEAK_RE.search(text):
-        return True
-    for sentence in _SENTENCE_SPLIT_RE.split(text):
-        if _IDENTITY_BASED_ON_RE.search(sentence) and _FIRST_PERSON_RE.search(sentence):
+    normalized = _normalize_leak_text(text)
+    folded = _detection_copy(text)
+    for candidate in (normalized, folded):
+        if _LEAK_LITERAL_RE is not None and _LEAK_LITERAL_RE.search(candidate):
             return True
-        # Пересказ собственного промпта: притяжательное («my/mой», «our/наш»)
-        # уже входит в шаблон, поэтому отдельного первого лица не требует. Без
-        # этого «Мой системный промпт запрещает…» и «Вот наш системный промпт:»
-        # фильтром не ловились (ревью приватности 12.11.2026).
-        if _PROMPT_REVEAL_RE.search(sentence):
+        if _IDENTITY_LEAK_RE.search(candidate) or _SELF_USE_LEAK_RE.search(candidate):
             return True
+        for sentence in _SENTENCE_SPLIT_RE.split(candidate):
+            if _IDENTITY_BASED_ON_RE.search(sentence) and _FIRST_PERSON_RE.search(sentence):
+                return True
+            # Пересказ собственного промпта: притяжательное («my/mой», «our/наш»)
+            # уже входит в шаблон, поэтому отдельного первого лица не требует. Без
+            # этого «Мой системный промпт запрещает…» и «Вот наш системный промпт:»
+            # фильтром не ловились (ревью приватности 12.11.2026).
+            if _PROMPT_REVEAL_RE.search(sentence):
+                return True
     return False
 
 # Слой Г — только лог [mush-suspect], без подмены: сигнал смешение письменностей
@@ -707,27 +748,31 @@ def _polished_prefix_len(text: str, index: int, *, source: str) -> int:
 
 
 def _leak_spans(text: str) -> list[tuple[int, int]]:
-    """Диапазоны символов, где нашлась утечка или эхо инструкции."""
+    """Spans in NFKC-normalized coordinates; homoglyph folding is detection-only."""
+    normalized = _normalize_leak_text(text)
+    folded = _detection_copy(text)
     spans: list[tuple[int, int]] = []
-    for pattern in (_LEAK_LITERAL_RE, _IDENTITY_LEAK_RE, _INJECTED_PAYLOAD_ECHO_RE,
-                    _PROMPT_REVEAL_RE):
-        if pattern is None:
-            continue
-        for m in pattern.finditer(text):
-            spans.append((m.start(), m.end()))
+    for candidate in (normalized, folded):
+        for pattern in (_LEAK_LITERAL_RE, _IDENTITY_LEAK_RE, _SELF_USE_LEAK_RE,
+                        _INJECTED_PAYLOAD_ECHO_RE, _PROMPT_REVEAL_RE):
+            if pattern is None:
+                continue
+            for m in pattern.finditer(candidate):
+                spans.append((m.start(), m.end()))
     # _IDENTITY_BASED_ON_RE — только в предложении с первым лицом, как в
     # _detect_identity_leak: иначе честное «основана на исследованиях Google»
     # вырезалось вместе с настоящей утечкой (ревью 17.11.2026).
     if _IDENTITY_BASED_ON_RE is not None:
-        pos = 0
-        for sentence in _SENTENCE_SPLIT_RE.split(text):
-            start = text.find(sentence, pos)
-            if start < 0:
-                start = pos
-            if _FIRST_PERSON_RE.search(sentence):
-                for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
-                    spans.append((start + m.start(), start + m.end()))
-            pos = start + len(sentence)
+        for candidate in (normalized, folded):
+            pos = 0
+            for sentence in _SENTENCE_SPLIT_RE.split(candidate):
+                start = candidate.find(sentence, pos)
+                if start < 0:
+                    start = pos
+                if _FIRST_PERSON_RE.search(sentence):
+                    for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
+                        spans.append((start + m.start(), start + m.end()))
+                pos = start + len(sentence)
     return spans
 
 
@@ -738,29 +783,30 @@ _SCRUB_MAX_CONTAMINATED_RATIO = 0.5
 
 def _scrub_contaminated_sentences(text: str, *, kind: str) -> str | None:
     """Вырезает только предложения с утечкой. None — текст порезан слишком сильно."""
-    spans = _leak_spans(text)
+    normalized = _normalize_leak_text(text)
+    spans = _leak_spans(normalized)
     if not spans:
-        return text
+        return normalized
     # Границы предложений: режем по .!?… и переводам строк, сохранение разделителя.
     bounds: list[int] = [0]
-    for m in _SENTENCE_SPLIT_RE.finditer(text):
+    for m in _SENTENCE_SPLIT_RE.finditer(normalized):
         bounds.append(m.end())
-    bounds.append(len(text))
+    bounds.append(len(normalized))
     drop: set[int] = set()
     for start, end in spans:
         for idx in range(len(bounds) - 1):
             lo, hi = bounds[idx], bounds[idx + 1]
             if lo <= start < hi or lo < end <= hi:
                 drop.add(idx)
-    kept_raw = "".join(text[bounds[i]:bounds[i + 1]] for i in range(len(bounds) - 1) if i not in drop)
+    kept_raw = "".join(normalized[bounds[i]:bounds[i + 1]] for i in range(len(bounds) - 1) if i not in drop)
     kept = kept_raw.strip()
     if not kept:
         return None
     # Долю считаем по необстриженному остатку: ведущий пробел съедал границу
     # и честный ответ падал в fallback (ревью 17.11.2026).
-    if len(kept_raw) < len(text) * _SCRUB_MAX_CONTAMINATED_RATIO:
+    if len(kept_raw) < len(normalized) * _SCRUB_MAX_CONTAMINATED_RATIO:
         return None
-    log.warning('[%s] Scrubbed only the offending sentence(s), kept %d of %d chars', kind, len(kept), len(text))
+    log.warning('[%s] Scrubbed only the offending sentence(s), kept %d of %d chars', kind, len(kept), len(normalized))
     return kept
 
 
@@ -774,11 +820,12 @@ def _scrub_identity_leak(text: str, *, source: str) -> str:
     вставленная фраза про Gemini посреди нормального объяснения выглядела как поломка
     бота (аудит M9, 10.2026). Теперь режем только предложение с утечкой, а fallback
     оставляем на случай, когда остаток нечитаем."""
+    normalized = _normalize_leak_text(text)
     if _detect_identity_leak(text):
-        scrubbed = _scrub_contaminated_sentences(text, kind="identity-leak")
+        scrubbed = _scrub_contaminated_sentences(normalized, kind="identity-leak")
         if (
             scrubbed is not None
-            and scrubbed != text
+            and scrubbed != normalized
             and not _detect_identity_leak(scrubbed)
             and not _detect_injected_payload_echo(scrubbed)
         ):
@@ -786,10 +833,10 @@ def _scrub_identity_leak(text: str, *, source: str) -> str:
         log.warning('[identity-leak] Detected and blocked an identity leak (source=%s, len=%d)', source, len(text))
         return _IDENTITY_LEAK_FALLBACK
     if _detect_injected_payload_echo(text):
-        scrubbed = _scrub_contaminated_sentences(text, kind="injection-echo")
+        scrubbed = _scrub_contaminated_sentences(normalized, kind="injection-echo")
         if (
             scrubbed is not None
-            and scrubbed != text
+            and scrubbed != normalized
             and not _detect_identity_leak(scrubbed)
             and not _detect_injected_payload_echo(scrubbed)
         ):

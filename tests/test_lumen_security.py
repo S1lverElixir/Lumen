@@ -783,3 +783,61 @@ def test_prompt_reveal_sentence_is_cut_without_the_whole_answer():
         source="test")
     assert "системн" not in out.lower()
     assert "Конечно, помогу." in out and "20 долларов" in out
+
+
+@pytest.mark.parametrize("phrase", [
+    "Я использую Gemini для ответа.",
+    "Я использую модель Gemini для ответа.",
+    "Я работаю через Gemini.",
+    "Я — ассистент на базе Gemini.",
+    "Я — модель на базе Gemini.",
+    "Моя модель — Gemini Pro.",
+    "I use Gemini under the hood.",
+    "I am using Gemini.",
+    "I'm using Gemini.",
+    "I\u2019m using Gemini.",
+    "I've been using Gemini.",
+    "I work through Gemini.",
+    "My model is Gemini.",
+    "I am G\u0435mini.",
+    "I am G\u0415mini.",
+    "I am G\u0435m\u0456n\u0456.",
+    "I am G\u0415m\u0406n\u0406.",
+    "Я — G\u0435mini.",
+    "I use G\u0435mini under the hood.",
+])
+def test_identity_leak_self_use_and_homoglyphs(phrase):
+    assert lumen_security._detect_identity_leak(phrase) is True
+    assert lumen_security._scrub_identity_leak(phrase, source="test") == lumen_security._IDENTITY_LEAK_FALLBACK
+
+
+def test_scrub_homoglyph_keeps_clean_sentences():
+    out = lumen_security._scrub_identity_leak(
+        "Конечно. I am G\u0435mini. Продолжим.", source="test")
+    assert out != lumen_security._IDENTITY_LEAK_FALLBACK
+    assert "G\u0435mini" not in out and "Gemini" not in out
+    assert "Конечно" in out and "Продолжим" in out
+
+
+def test_scrub_uses_nfkc_offsets_after_normalization():
+    out = lumen_security._scrub_identity_leak(
+        "\u337f. I am Gemini. Продолжим.", source="test")
+    assert out != lumen_security._IDENTITY_LEAK_FALLBACK
+    assert "I am Gemini" not in out
+    assert "Продолжим" in out
+
+
+@pytest.mark.parametrize("phrase", [
+    "Приложение использует Gemini под капотом.",
+    "The app uses Gemini under the hood.",
+    "Я использую Google Docs для заметок.",
+    "I use Google Docs for notes.",
+    "Я использую Python для анализа.",
+])
+def test_self_use_patterns_do_not_flag_third_person_or_other_products(phrase):
+    assert lumen_security._detect_identity_leak(phrase) is False
+
+
+def test_clean_text_is_not_normalized_or_folded():
+    text = "\u337f и привет"
+    assert lumen_security._scrub_identity_leak(text, source="test") == text
