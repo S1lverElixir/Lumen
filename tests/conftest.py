@@ -69,7 +69,7 @@ for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN
                     "BOT_USERNAME", "PICK_BUTTONS_ENABLED", "RICH_MESSAGES_ENABLED",
                     # Круг 10 (критик F1): остальное окружение импорта снимается целиком.
                     # Пути состояния и трассировка — иначе тест пишет в каталог владельца.
-                    "DEV_TRACE", "DEV_TRACE_MAX_BYTES",
+                    "DEV_TRACE_MAX_BYTES",
                     # Транспорт: тесты считают адрес api.telegram.org значением по умолчанию.
                     "TELEGRAM_API_BASE_URL", "TELEGRAM_API_BASE_URL_FALLBACKS",
                     "TELEGRAM_API_SMALL_BODY_HOSTS", "TIKWM_API_BASE_URL_FALLBACKS",
@@ -157,6 +157,7 @@ def _bot_global_state_guard():
     unindexed_snapshot = set(_chat_state_module._unindexed_chat_ids)
     quarantine_snapshot = copy.deepcopy(lumen_router_config._QUARANTINE)
     dirty_snapshot = set(_chat_state_module._dirty_chat_ids)
+    settings_rate_snapshot = copy.deepcopy(lumen_limits.settings_rate_limits)
     # Флаги «состояние не загружено» переживают тест и молча глушат запись квоты и
     # снимка чата в следующих тестах (круг 9, критик по тестам).
     state_failed_snapshot = _chat_state_module._state_load_failed
@@ -245,6 +246,8 @@ def _bot_global_state_guard():
     _chat_state_module._state_flush_semaphore = flush_semaphore_snapshot
     lumen_limits._pending_picks.clear()
     lumen_limits._pending_picks.update(pending_picks_snapshot)
+    lumen_limits.settings_rate_limits.clear()
+    lumen_limits.settings_rate_limits.update(settings_rate_snapshot)
     _search_module._search_api_user_calls.clear()
     _search_module._search_api_user_calls.update(search_user_calls_snapshot)
     _search_module._reference_cache.clear()

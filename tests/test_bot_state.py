@@ -161,6 +161,22 @@ def test_cleanup_rate_limit_dict_removes_empty_and_stale_entries():
     lumen_limits.user_rate_limits.clear()
 
 
+def test_settings_rate_limit_is_separate_from_chat_messages():
+    user = 444
+    try:
+        for _ in range(lumen_limits.RATE_LIMIT_MAX_REQUESTS):
+            assert lumen_limits._check_and_register_rate_limit(user) is False
+        assert lumen_limits._check_and_register_rate_limit(user) is True
+        # A long conversation must not block the privacy switch.
+        assert lumen_limits._check_and_register_settings_rate_limit(user) is False
+        for _ in range(lumen_limits.RATE_LIMIT_MAX_REQUESTS - 1):
+            assert lumen_limits._check_and_register_settings_rate_limit(user) is False
+        assert lumen_limits._check_and_register_settings_rate_limit(user) is True
+    finally:
+        lumen_limits.user_rate_limits.pop(user, None)
+        lumen_limits.settings_rate_limits.pop(user, None)
+
+
 def test_rate_limit_dict_evicts_stale_keys_when_over_capacity():
     # Regression AUD-G-001: on overflow, the new key evicts stale ones.
     original_max = lumen_limits.MAX_RATE_LIMIT_KEYS
@@ -1616,6 +1632,48 @@ def test_load_global_quota_restores_groq_and_munito():
         finally:
             lumen_quotas.GLOBAL_QUOTA.clear()
             lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
+def test_load_global_quota_restores_trace_consent():
+    import json
+    payload = json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {}, "banned_users": {},
+        lumen_chat_state.TRACE_OPTOUT_KEY: {"7": 10.0},
+        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {"7": 20.0},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    with patch("lumen.chat_state._storage_read_text", return_value=payload):
+        try:
+            assert lumen_quotas.load_global_quota() is True
+            assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] == {"7": 10.0}
+            assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] == {"7": 20.0}
+        finally:
+            lumen_quotas.GLOBAL_QUOTA.clear()
+            lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
+@pytest.mark.parametrize(
+    "key", [lumen_chat_state.TRACE_OPTOUT_KEY, lumen_chat_state.TRACE_CLEAN_AFTER_KEY]
+)
+def test_validate_global_quota_accepts_trace_consent(key):
+    raw = {
+        "gemini": {}, "user_daily": {}, "stats": {}, "banned_users": {},
+        key: {"7": 10.0},
+    }
+    assert lumen_quotas._validate_global_quota(raw) is True
+
+
+@pytest.mark.parametrize(
+    "key", [lumen_chat_state.TRACE_OPTOUT_KEY, lumen_chat_state.TRACE_CLEAN_AFTER_KEY]
+)
+@pytest.mark.parametrize("bucket", [{"x": 1.0}, {"7": "bad"}, {"7": -1.0}])
+def test_validate_global_quota_rejects_bad_trace_consent(key, bucket):
+    raw = {
+        "gemini": {}, "user_daily": {}, "stats": {}, "banned_users": {},
+        key: bucket,
+    }
+    assert lumen_quotas._validate_global_quota(raw) is False
 
 
 @pytest.mark.parametrize("bucket", ["gemini", "munito", "groq", "image", "user_daily", "stats", "banned_users"])
@@ -3340,6 +3398,30 @@ def test_prune_old_chats_keeps_recreated_chat_and_barrier():
         assert pruned_id in lumen_chat_state._pending_chat_deletions
 
 
+def test_prune_removes_chat_state_but_keeps_trace_consent():
+    # Consent lives in the quota store, so the full chat snapshot can be evicted normally.
+    opted_id, kept_id = 999740, 999741
+    lumen_quotas.GLOBAL_QUOTA.setdefault(lumen_chat_state.TRACE_OPTOUT_KEY, {})[str(opted_id)] = 1.0
+    with patch.dict(lumen_chat_state.chat_state, {
+        opted_id: {"history": [], "last_activity": 1.0},
+        kept_id: {"history": [], "last_activity": 2.0},
+    }, clear=True), \
+         patch.object(lumen_chat_state, "_unindexed_chat_ids", set()), \
+         patch.object(lumen_chat_state, "_recreated_chat_ids", set()), \
+         patch.object(lumen_chat_state, "_dirty_chat_ids", set()), \
+         patch.object(lumen_chat_state, "_pending_chat_deletions", set()), \
+         patch.object(lumen_chat_state, "_deleted_chat_ids", set()), \
+         patch.object(lumen_chat_state, "_index_extra_ids", set()), \
+         patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
+         patch.object(lumen_chat_state, "_state_load_failed", False), \
+         patch.object(lumen_chat_state, "PRUNED_CHAT_TARGET", 1), \
+         patch.dict(APP.chat_locks, {}, clear=True):
+        lumen_chat_state._prune_old_chats()
+        assert opted_id not in lumen_chat_state.chat_state
+        assert str(opted_id) in lumen_chat_state._trace_optout_map()
+        assert kept_id in lumen_chat_state.chat_state
+
+
 def test_prune_old_chats_never_drops_a_chat_with_held_lock():
     # Regression (audit 26.09.2026): a chat with a BUSY lock was evicted from memory
     # together with the lock — the running route wrote to a detached state, while the next
@@ -4617,6 +4699,12 @@ def test_serialize_chat_state_stamps_current_schema_version():
     state = {"history": [], "quota": {}, "recent_media_ids": {}}
     snapshot = lumen_state_storage._serialize_chat_state(state)
     assert snapshot["schema_version"] == lumen_state_storage.CHAT_STATE_SCHEMA_VERSION
+
+
+def test_serialize_chat_state_has_no_evictable_trace_consent():
+    # Consent must not live in the snapshot: pruning would silently restore collection.
+    snapshot = lumen_state_storage._serialize_chat_state({"history": []})
+    assert "collect_data" not in snapshot
 
 
 def test_restore_single_chat_accepts_legacy_record_without_schema_version():

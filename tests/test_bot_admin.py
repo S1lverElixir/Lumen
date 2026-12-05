@@ -1036,7 +1036,23 @@ def test_startup_logs_commands_success(monkeypatch, caplog):
     assert "Bot commands set successfully" in caplog.text
 
 
-def test_message_mentions_bot_without_chat_returns_false():
+def test_startup_registers_settings_in_every_command_menu(monkeypatch):
+    payloads = []
+
+    async def fake_tg(method, *args, **kwargs):
+        if method == "getMe":
+            return {"username": "testbot"}
+        if method == "setMyCommands":
+            payloads.append(args[0])
+        return {}
+
+    monkeypatch.setattr(bot.asyncio, "sleep", _sleep_then_cancel(0))
+    _patch_startup(monkeypatch, fake_tg)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(bot._webhook_startup())
+    assert payloads
+    for payload in payloads:
+        assert "settings" in {command["command"] for command in payload["commands"]}
     # A1-6: chat None previously caused AttributeError, and the handler swallowed the update.
     class _NoChatMessage:
         chat = None

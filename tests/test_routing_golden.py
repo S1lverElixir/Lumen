@@ -15,6 +15,7 @@ GOLDEN = [
     ("msg", "chat_locked.<locals>._run"),
     ("msg", "cmd_stop"),
     ("msg", "cmd_lang"),
+    ("msg", "cmd_settings"),
     ("msg", "cmd_logs"),
     ("msg", "cmd_stats"),
     ("msg", "cmd_selftest"),
@@ -25,6 +26,7 @@ GOLDEN = [
     ("cb", "handle_draw_more_callback"),
     ("cb", "handle_stop_callback"),
     ("cb", "handle_lang_callback"),
+    ("cb", "handle_settings_callback"),
     ("cb", "handle_pick_callback"),
 ]
 
@@ -62,3 +64,25 @@ def test_command_resolution_is_first_match():
             break
     asyncio.run(real.session.close())
     assert resolved is lumen_commands.cmd_start
+
+
+def test_settings_command_resolves_to_its_own_handler():
+    # /settings is intentionally not wrapped in chat_locked: consent lives outside chat state.
+    import asyncio
+    import datetime
+    from aiogram import Bot
+    from aiogram.types import Chat as TgChat
+    from aiogram.types import Message as TgMessage
+    import bot
+    real = Bot(token="123456:" + "x" * 35)
+    message = TgMessage(
+        message_id=1, date=datetime.datetime.now(),
+        chat=TgChat(id=999813, type="private"), text="/settings",
+    )
+    resolved = None
+    for handler in bot.dp.message.handlers:
+        if asyncio.run(handler.check(message, bot=real))[0]:
+            resolved = handler.callback
+            break
+    asyncio.run(real.session.close())
+    assert resolved is lumen_commands.cmd_settings
