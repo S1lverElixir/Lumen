@@ -10,11 +10,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import bot
-import lumen_chat_state
-import lumen_rich
-import lumen_router_config
+from lumen import chat_state as lumen_chat_state
+from lumen import rich as lumen_rich
+from lumen import router_config as lumen_router_config
 import pytest
 from tests.bot_test_helpers import _FakeCandidate, _FakeGeminiResponse
+from lumen import config as lumen_config
+from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport
+from lumen import quotas as lumen_quotas
+from lumen.app_context import APP
+from lumen import limits as lumen_limits
+from lumen import transport_calls as lumen_transport_calls
 
 
 def _lines(caplog, needle):
@@ -50,10 +57,10 @@ def _groq_session(body, status):
 
 def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
     # Круг 22: тело ошибки Groq — текст узла; раньше в лог шёл его срез [:200].
-    monkeypatch.setattr(bot, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-key")
+    monkeypatch.setattr(lumen_transport, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+        assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     lines = _lines(caplog, "Whisper HTTP")
     assert len(lines) == 1
     assert "503" in lines[0]
@@ -67,10 +74,10 @@ def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
     async def raising_session():
         raise RuntimeError("connect failed, headers: Bearer OTHERSECRET-55 USER-AUDIO-TEXT-44")
 
-    monkeypatch.setattr(bot, "_get_http_session", raising_session)
-    monkeypatch.setattr(bot, "GROQ_API_KEY", "fake-groq-key-123")
+    monkeypatch.setattr(lumen_transport, "_get_http_session", raising_session)
+    monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-groq-key-123")
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert asyncio.run(bot._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
+        assert asyncio.run(lumen_routes._transcribe_audio(b"ogg-bytes", "audio/ogg", 123)) is None
     lines = _lines(caplog, "Whisper request failed")
     assert len(lines) == 1
     assert "RuntimeError" in lines[0]
@@ -86,17 +93,17 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
     try:
         resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="MALFORMED_FUNCTION_CALL")])
-        ans = asyncio.run(bot._extract_gemini_answer_text(
+        ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
             resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
             deadline=time.monotonic() + 30.0,
         ))
         assert ans == ""
     finally:
-        bot.client = original_client
+        APP.client = original_client
     lines = _lines(caplog, "Retry without tools after MALFORMED_FUNCTION_CALL also failed")
     assert len(lines) == 1
     assert "RuntimeError" in lines[0]
@@ -106,17 +113,17 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
     # Круг 22: exc целиком — текст провайдера; остаются имя класса и HTTP-код из атрибута.
     async def failing_munito_text(*args, **kwargs):
-        raise bot.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
+        raise lumen_routes.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
 
-    original = bot.ask_munito_text
-    bot.ask_munito_text = failing_munito_text
+    original = lumen_routes.ask_munito_text
+    lumen_routes.ask_munito_text = failing_munito_text
     try:
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
-        with pytest.raises(bot.MunitoAPIError):
-            asyncio.run(bot._run_route(999777, "привет", route, message=None, allow_stream=False))
+        with pytest.raises(lumen_routes.MunitoAPIError):
+            asyncio.run(lumen_routes._run_route(999777, "привет", route, message=None, allow_stream=False))
     finally:
-        bot.ask_munito_text = original
-        bot.chat_state.pop(999777, None)
+        lumen_routes.ask_munito_text = original
+        lumen_chat_state.chat_state.pop(999777, None)
     lines = _lines(caplog, "failed completely")
     assert len(lines) == 1
     assert "MunitoAPIError" in lines[0]
@@ -133,7 +140,7 @@ def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
     monkeypatch.setattr(bot, "HISTORY_SUMMARY_BUDGET_SEC", 5.0)
     history = [{"role": "user", "content": f"m{i}"} for i in range(205)]
     state = {}
-    asyncio.run(bot._trim_history(history, state))
+    asyncio.run(lumen_chat_state._trim_history(history, state))
     lines = _lines(caplog, "Summarization over budget/failed")
     assert len(lines) == 1
     assert "RuntimeError" in lines[0]
@@ -147,19 +154,19 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
 
     fake_client = MagicMock()
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
-    original_client = bot.client
-    bot.client = fake_client
+    original_client = APP.client
+    APP.client = fake_client
 
     async def failing_munito_request(path, method="GET", *, json_body=None, deadline=None):
-        raise bot.MunitoAPIError("MUNITO-BODY-99", status_code=502)
+        raise lumen_routes.MunitoAPIError("MUNITO-BODY-99", status_code=502)
 
-    monkeypatch.setattr(bot, "_munito_request", failing_munito_request)
+    monkeypatch.setattr(lumen_routes, "_munito_request", failing_munito_request)
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
     monkeypatch.setattr(bot, "HISTORY_SUMMARY_BUDGET_SEC", 5.0)
     try:
         assert asyncio.run(lumen_chat_state._summarize_text("дайджест")) == ""
     finally:
-        bot.client = original_client
+        APP.client = original_client
     first = _lines(caplog, "failed, trying Munito")
     second = _lines(caplog, "Summary via munito/")
     assert len(first) == 1 and len(second) == 1
@@ -174,7 +181,7 @@ def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
     async def failing_call(method, payload, **kwargs):
         raise RuntimeError("Telegram API answerGuestQuery failed: 400 Bad Request: GUEST-NODE-DESC-33")
 
-    monkeypatch.setattr(bot, "telegram_api_call", failing_call)
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", failing_call)
     message = SimpleNamespace(guest_query_id=777, chat=SimpleNamespace(id=555))
     asyncio.run(lumen_rich._answer_guest_text(message, "ответ гостю"))
     lines = _lines(caplog, "Failed answering guest")
@@ -185,12 +192,12 @@ def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
 
 def _patch_startup(monkeypatch, tg_impl):
     # Копия харнесса test_bot_admin: _webhook_startup не должен трогать диск/сеть.
-    monkeypatch.setattr(bot, "load_state_from_disk", MagicMock())
-    monkeypatch.setattr(bot, "_check_unconfirmed_model_quotas", MagicMock())
-    monkeypatch.setattr(bot, "telegram_api_call", tg_impl)
-    monkeypatch.setattr(bot, "_cleanup_rate_limit_dict", MagicMock())
-    monkeypatch.setattr(bot, "_evict_orphan_chat_locks", MagicMock())
-    monkeypatch.setattr(bot, "_reset_quota_if_new_day", MagicMock())
+    monkeypatch.setattr(lumen_chat_state, "load_state_from_disk", MagicMock())
+    monkeypatch.setattr(lumen_router_config, "_check_unconfirmed_model_quotas", MagicMock())
+    monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", tg_impl)
+    monkeypatch.setattr(lumen_limits, "_cleanup_rate_limit_dict", MagicMock())
+    monkeypatch.setattr(lumen_chat_state, "_evict_orphan_chat_locks", MagicMock())
+    monkeypatch.setattr(lumen_quotas, "_reset_quota_if_new_day", MagicMock())
     monkeypatch.setattr(bot, "BOT_USERNAME", bot.BOT_USERNAME)
 
 

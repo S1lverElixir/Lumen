@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Регресс круга 19: легаси-снапшоты v0/v1 с сырыми объектами провайдера."""
-import bot
-import lumen_admin as la
-import lumen_chat_state as lcs
-import lumen_memory as lm
-import lumen_message_core as lmc
-import lumen_state_storage as lss
+import lumen.admin as la
+import lumen.chat_state as lcs
+import lumen.memory as lm
+import lumen.message_core as lmc
+import lumen.state_storage as lss
+from lumen import chat_state as lumen_chat_state
 
 CID = 991919001
 
@@ -31,7 +31,7 @@ def test_legacy_snapshot_keeps_validatable_contract():
     # контракт v2, поэтому следующая перезагрузка отправляла чат в карантин, а
     # /export_state давал 503 на весь инстанс (круг 19).
     try:
-        bot._restore_single_chat(CID, _legacy_snapshot())
+        lumen_chat_state._restore_single_chat(CID, _legacy_snapshot())
         snapshot = lss._serialize_chat_state(lcs.chat_state[CID])
         assert lss._validate_chat_snapshot(snapshot), "снятый снапшот вне контракта v2"
         payload = {
@@ -47,7 +47,7 @@ def test_legacy_snapshot_keeps_validatable_contract():
 def test_legacy_snapshot_restores_plain_text_history():
     # Следствие: читатели истории предполагают str, а не словарь провайдера.
     try:
-        bot._restore_single_chat(CID, _legacy_snapshot())
+        lumen_chat_state._restore_single_chat(CID, _legacy_snapshot())
         state = lcs.chat_state[CID]
         assert [e["content"] for e in state["history"]] == [
             "Текст вопроса", "Текст ответа", "фон",
@@ -55,7 +55,7 @@ def test_legacy_snapshot_restores_plain_text_history():
         # Перезагрузка снятого снапшота обязана проходить без карантина.
         snapshot = lss._serialize_chat_state(state)
         lcs.chat_state.pop(CID)
-        bot._restore_single_chat(CID, snapshot)
+        lumen_chat_state._restore_single_chat(CID, snapshot)
         assert len(lcs.chat_state[CID]["history"]) == 3
     finally:
         lcs.chat_state.pop(CID, None)
@@ -65,7 +65,7 @@ def test_legacy_media_non_list_is_dropped():
     snapshot = _legacy_snapshot()
     snapshot["history"].append({"role": "user", "content": "медиа не список", "media": 5})
     try:
-        bot._restore_single_chat(CID, snapshot)
+        lumen_chat_state._restore_single_chat(CID, snapshot)
         state = lcs.chat_state[CID]
         assert "media" not in state["history"][-1]
         # На HEAD reversed(5) давал TypeError прямо в читателе медиа.

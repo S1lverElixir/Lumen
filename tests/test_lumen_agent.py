@@ -4,9 +4,14 @@ from __future__ import annotations
 import asyncio
 import time
 
-import lumen_agent
-import lumen_router_config
+from lumen import agent as lumen_agent
+from lumen import router_config as lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
+from lumen import quotas as lumen_quotas
+from lumen import routes as lumen_routes
+from lumen import transport_calls as lumen_transport_calls
+from lumen import config as lumen_config
+from lumen import streaming as lumen_streaming
 
 
 def _tool_calls_message(*queries, content=""):
@@ -60,10 +65,9 @@ def _install(monkeypatch, replies, snippets_by_query=None):
         return table.get(text, [{"title": text + " news", "url": "https://example.org/" + text[:16],
                                  "snippet": "facts", "publisher": "example.org"}])
 
-    import bot
 
-    monkeypatch.setattr(bot, "_munito_request", fake_request)
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", fake_build)
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", fake_build)
     monkeypatch.setattr(lumen_agent, "fetch_web_snippets", fake_fetch)
     monkeypatch.setattr(lumen_router_config, "_munito_model_supports", lambda model_id, param: True)
     return calls, queries
@@ -207,8 +211,7 @@ def test_search_turn_deduplicates_before_budget_slice(monkeypatch):
 
 def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
     # RG-01: stop pressed while the model was planning must cancel both search and reading.
-    import bot
-    import lumen_read_page
+    from lumen import read_page as lumen_read_page
 
     _install(monkeypatch, [])
     stopped = {"now": False}
@@ -226,7 +229,7 @@ def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
         return "text"
 
     monkeypatch.setattr(lumen_agent, "_plan_call", plan)
-    monkeypatch.setattr(bot, "_stream_stop_requested", lambda chat_id: stopped["now"])
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
     monkeypatch.setattr(lumen_read_page, "_read_pages_available", lambda: True)
     monkeypatch.setattr(lumen_read_page, "page_url_allowed_for_turn", lambda *args, **kwargs: True)
     monkeypatch.setattr(lumen_agent, "_one_read", read)
@@ -244,7 +247,7 @@ def test_search_turn_stop_after_planning_skips_search_and_read(monkeypatch):
 
 
 def test_zero_page_budget_does_not_advertise_read_page(monkeypatch):
-    import lumen_read_page
+    from lumen import read_page as lumen_read_page
 
     monkeypatch.setenv("READ_PAGE_MAX_PER_TURN", "0")
     monkeypatch.setattr(lumen_read_page, "_read_pages_available", lambda: True)
@@ -389,9 +392,8 @@ def test_tool_result_carries_the_untrusted_data_caveat(monkeypatch):
         built.append(messages)
         return messages
 
-    import bot
 
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", capture_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", capture_build)
 
     async def scenario():
         return await lumen_agent.run_search_turn(
@@ -422,8 +424,7 @@ def test_empty_search_result_says_so_plainly(monkeypatch):
         built.append(messages)
         return messages
 
-    import bot
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", capture_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", capture_build)
 
     async def scenario():
         return await lumen_agent.run_search_turn(
@@ -472,8 +473,7 @@ def test_search_results_reach_the_transcript_after_query_normalization(monkeypat
         built.append(messages)
         return messages
 
-    import bot
-    monkeypatch.setattr(bot, "_build_openai_turn_messages", capture_build)
+    monkeypatch.setattr(lumen_routes, "_build_openai_turn_messages", capture_build)
 
     async def scenario():
         return await lumen_agent.run_search_turn(
@@ -552,10 +552,9 @@ def test_planning_calls_are_counted_in_stats_and_usage(monkeypatch):
          "usage": {"prompt_tokens": 6409, "completion_tokens": 12, "total_tokens": 6421}},
     ])
 
-    import bot
-    import lumen_routes
+    from lumen import routes as lumen_routes
 
-    monkeypatch.setattr(bot, "_record_stats_event", lambda name: events.append(name))
+    monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: events.append(name))
     monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kw: usage.append(kw))
 
     async def scenario():
@@ -576,9 +575,8 @@ def test_planning_failure_counts_as_model_failure(monkeypatch):
     events: list[str] = []
     _calls, _queries = _install(monkeypatch, [RuntimeError("MunitoAPIError: 503")])
 
-    import bot
 
-    monkeypatch.setattr(bot, "_record_stats_event", lambda name: events.append(name))
+    monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: events.append(name))
 
     async def scenario():
         return await lumen_agent.run_search_turn(
@@ -678,11 +676,10 @@ def _read_page_message(url: str) -> dict:
 def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
     # Audit 16.11.2026: page reading is a separate evidence channel. The URL must
     # appear in the person's message, while the read text goes into result.pages.
-    import bot
-    import lumen_read_page
+    from lumen import read_page as lumen_read_page
 
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
     reads = []
 
     async def fake_read(url, *, timeout=None):
@@ -703,11 +700,10 @@ def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
 
 def test_search_turn_refuses_a_page_url_the_model_invented(monkeypatch):
     # Provenance: a URL that appeared in neither the message nor the search results is not read.
-    import bot
-    import lumen_read_page
+    from lumen import read_page as lumen_read_page
 
-    monkeypatch.setattr(bot, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
-    monkeypatch.setattr(bot, "LUMEN_PROXY_SECRET", "x" * 32)
+    monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://proxy.example/fetch/api.telegram.org")
+    monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "x" * 32)
     reads = []
 
     async def fake_read(url, *, timeout=None):

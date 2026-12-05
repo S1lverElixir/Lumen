@@ -5,7 +5,7 @@ Part of the split of test_bot_helpers.py by module, following the existing sourc
 Run:
     pytest test_lumen_formatting.py -v
 """
-import lumen_formatting
+from lumen import formatting as lumen_formatting
 import pytest
 import time
 
@@ -1141,7 +1141,7 @@ def test_split_does_not_leave_a_heading_at_the_end_of_a_chunk():
     # Live response 11.11.2026: the bubble ended with the line "III. Results", while the text
     # of the section moved to the next one; with Claude, a heading is not left
     # hanging alone.
-    import lumen_formatting as F
+    import lumen.formatting as F
     chunks = [
         "Первый раздел кончается здесь.\n\nIII. Итоги",
         "Потери: около десяти миллионов погибших.",
@@ -1153,7 +1153,7 @@ def test_split_does_not_leave_a_heading_at_the_end_of_a_chunk():
 
 
 def test_split_moves_bold_heading_and_keeps_limit():
-    import lumen_formatting as F
+    import lumen.formatting as F
     out = F._pull_dangling_headings(["Абзац. \n\n**Итоги**", "Текст итогов."], 4096)
     assert out[0] == "Абзац."
     assert out[1].startswith("**Итоги**")
@@ -1166,7 +1166,7 @@ def test_split_moves_bold_heading_and_keeps_limit():
 
 
 def test_split_text_chunks_never_ends_a_chunk_on_a_heading():
-    import lumen_formatting as F
+    import lumen.formatting as F
     body = ("Это длинный абзац про причины и ход событий, он занимает место. " * 6)
     text = body + "\n\n## Итоги\n\n" + body
     chunks = F._split_text_chunks(text, 260)
@@ -1178,7 +1178,7 @@ def test_split_text_chunks_never_ends_a_chunk_on_a_heading():
 def test_inline_markup_keeps_word_underscores_and_nests_triple():
     # External audit 16.11.2026: '_' inside a file name and URL was cut by italics,
     # while "***x***" produced crossed tags and lost the formatting of the entire chunk.
-    from lumen_formatting import _md_to_html
+    from lumen.formatting import _md_to_html
     html = _md_to_html("файл my_file_name.txt и https://example.com/a_b_c")
     assert "my_file_name.txt" in html
     assert "https://example.com/a_b_c" in html
@@ -1192,7 +1192,7 @@ def test_inline_markup_keeps_word_underscores_and_nests_triple():
 def test_long_table_never_splits_into_raw_pipes():
     # External audit 16.11.2026: a 120-line table was cut into chunks, and
     # headerless tail chunks went to the user as raw "|" characters.
-    from lumen_formatting import _md_to_html, _split_text_chunks
+    from lumen.formatting import _md_to_html, _split_text_chunks
     rows = ["| Модель | Описание |", "|---|---|"] + [f"| M{i} | текст {i} |" for i in range(120)]
     chunks = _split_text_chunks(chr(10).join(rows), 3000)
     assert len(chunks) > 1
@@ -1203,7 +1203,7 @@ def test_long_table_never_splits_into_raw_pipes():
 def test_unclosed_code_fence_is_closed_in_final_html():
     # External audit 16.11.2026: a truncated answer with an unclosed ``` displayed
     # the user a literal fence, although the stream tail closed it.
-    from lumen_formatting import _md_to_html
+    from lumen.formatting import _md_to_html
     html = _md_to_html("код:" + chr(10) + "```python" + chr(10) + "x = 1")
     assert "```" not in html
     assert "x = 1" in html
@@ -1211,7 +1211,7 @@ def test_unclosed_code_fence_is_closed_in_final_html():
 
 def test_bare_urls_are_not_touched_by_inline_markup():
     # Fix verification 16.11.2026: "__b__" in a URL path became bold.
-    from lumen_formatting import _md_to_html, _md_to_rich_html
+    from lumen.formatting import _md_to_html, _md_to_rich_html
     url = "https://x.dev/a/__b__/c"
     assert url in _md_to_html("см. " + url)
     assert url in _md_to_rich_html("см. " + url)
@@ -1222,7 +1222,7 @@ def test_bare_urls_are_not_touched_by_inline_markup():
 
 def test_emphasis_glued_to_a_bare_url_still_works():
     # Verification of fixes 16.11.2026: link extraction consumed trailing ** and *.
-    from lumen_formatting import _md_to_html, _md_to_rich_html
+    from lumen.formatting import _md_to_html, _md_to_rich_html
     assert _md_to_html("**см. https://x.com/a**") == "<b>см. https://x.com/a</b>"
     assert _md_to_html("*https://x.com/a*") == "<i>https://x.com/a</i>"
     assert "https://x.com/a" in _md_to_rich_html("**см. https://x.com/a**")
@@ -1231,7 +1231,7 @@ def test_emphasis_glued_to_a_bare_url_still_works():
 def test_underscores_inside_bold_and_pipe_after_url():
     # Final checker 16.11.2026: "__total_cost__" stopped being bold,
     # and a table-cell link without spaces consumed the "|" separator.
-    from lumen_formatting import _md_to_html, _md_to_rich_html
+    from lumen.formatting import _md_to_html, _md_to_rich_html
     assert _md_to_html("__total_cost__") == "<b>total_cost</b>"
     table = "| a | b |" + chr(10) + "|---|---|" + chr(10) + "| https://x.com/a|z |"
     assert _md_to_rich_html(table).count("<td>") == 2

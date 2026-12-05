@@ -5,7 +5,7 @@ Part of the split into module-specific tests; see test_lumen_security.py for the
 Run:
     pytest test_lumen_model_speed.py -v
 """
-import lumen_model_speed
+from lumen import model_speed as lumen_model_speed
 
 
 def _reset():
