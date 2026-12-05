@@ -39,6 +39,12 @@ test("private addresses cover the usual ranges", () => {
   assert.equal(isPrivateAddress("2606:2800:220:1::1"), false);
 });
 
+test("both NAT64 prefixes are private", () => {
+  for (const ip of ["64:ff9b::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe"]) {
+    assert.equal(isPrivateAddress(ip), true, ip);
+  }
+});
+
 test("read target rejects literals, ports and private DNS answers", async () => {
   assert.equal((await resolveReadTarget("http://example.com/")).ok, false);
   assert.equal((await resolveReadTarget("https://127.0.0.1/")).ok, false);
