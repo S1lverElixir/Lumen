@@ -823,6 +823,10 @@ _OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
     "фифайн": ("FIFINE", ("fifine.com",)),
     "fifine": ("FIFINE", ("fifine.com",)),
     "джбл": ("JBL", ("jbl.com",)),
+    "shure": ("Shure", ("shure.com",)),
+    "шур": ("Shure", ("shure.com",)),
+    "rode": ("RØDE", ("rode.com",)),
+    "podmic": ("RØDE", ("rode.com",)),
     "jbl": ("JBL", ("jbl.com",)),
     "оппо": ("OPPO", ("oppo.com",)),
     "oppo": ("OPPO", ("oppo.com",)),
@@ -927,6 +931,31 @@ def official_search_form(text: str) -> tuple[str, list[str]]:
     # "3х"/"3x" are the same version in product names.
     form = re.sub(r"(?<=\d)[хx](?![0-9a-zа-яё])", "X", form, flags=re.IGNORECASE)
     return " ".join(form.split())[:200], domains[:2]
+
+
+def official_search_targets(text: str) -> list[tuple[str, list[str]]]:
+    """One site-scoped query per comparison object, or one for a single product.
+
+    A combined "compare A and B" query with two include_domains returns the
+    manufacturers' home pages, not the two product pages. Splitting per object
+    gives Tavily/Exa an unambiguous query and domain.
+    """
+    objects = comparison_objects(text)
+    sources = objects or [text]
+    targets: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for source in sources:
+        form, domains = official_search_form(source)
+        if not form or not domains:
+            continue
+        key = form.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        targets.append((form, domains))
+        if len(targets) >= 3:
+            break
+    return targets
 
 
 _ENTITY_RE = re.compile(
@@ -2261,6 +2290,19 @@ async def _steam_snippets(session: aiohttp.ClientSession, query: str, deadline: 
     return out
 
 
+def _code_search_query(text: str) -> str:
+    """Latin identifiers and error names from a mixed-language code question.
+
+    Stack Overflow's index is English; a Russian sentence around
+    "runtimeerror event loop is closed" otherwise ranks finance news.
+    """
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9_.]{2,}", text or "")
+    stop = {"the", "and", "for", "with", "from", "this", "that", "why", "how", "what",
+            "when", "where", "does", "did", "not", "you", "your", "error", "exception"}
+    kept = [token for token in tokens if token.lower() not in stop]
+    return " ".join(dict.fromkeys(kept))[:160]
+
+
 async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
                                   limit: int) -> list[dict]:
     """Stack Exchange search: 300 requests/day keyless, enough for this bot's volume."""
@@ -2392,12 +2434,15 @@ def _dedupe(items: list[dict]) -> list[dict]:
 
 
 def _merge_web_groups(groups: list[list[dict]], *, wants_fresh: bool,
-                      wants_entity: bool, wants_game_wiki: bool) -> list[dict]:
+                      wants_entity: bool, wants_game_wiki: bool,
+                      wants_code: bool = False, wants_video: bool = False,
+                      wants_game: bool = False) -> list[dict]:
     """Merging results: rank first, then the publisher cap. The reverse order left two OLD Reuters items and discarded fresh ones (review 17.11.2026)."""
     ranked = _rank(
         _dedupe([item for group in groups for item in group]),
         wants_fresh=wants_fresh, wants_entity=wants_entity,
-        wants_game_wiki=wants_game_wiki,
+        wants_game_wiki=wants_game_wiki, wants_code=wants_code,
+        wants_video=wants_video, wants_game=wants_game,
     )
     return _limit_per_publisher(ranked)
 
@@ -2420,7 +2465,8 @@ def _limit_per_publisher(items: list[dict], cap: int = 2) -> list[dict]:
 
 
 def _rank(items: list[dict], *, wants_fresh: bool, wants_entity: bool,
-          wants_game_wiki: bool = False) -> list[dict]:
+          wants_game_wiki: bool = False, wants_code: bool = False,
+          wants_video: bool = False, wants_game: bool = False) -> list[dict]:
     """Live figures (price, exchange rate, weather) first, then a reference fact, then fresh dated items, then the rest. For \"now/latest\" queries, stale articles are filtered out: a 2022 Binance page is a wrong answer to a price question, not a source (measurement 11.11.2026)."""
     filtered: list[dict] = []
     for item in items:
@@ -2432,6 +2478,15 @@ def _rank(items: list[dict], *, wants_fresh: bool, wants_entity: bool,
     def sort_key(item: dict):
         kind_rank = {"live": 0, "fact": 1, "official": 1, "news": 2, "code": 2,
                      "video": 2, "game": 2, "web": 3}.get(item.get("kind") or "web", 3)
+        # The intent decides the source class, not the generic dead-reckoning:
+        # a code answer must not sit below a finance article that merely shares
+        # the words "event loop".
+        if wants_code and item.get("kind") == "code":
+            kind_rank = 0
+        if wants_video and item.get("kind") == "video":
+            kind_rank = 1
+        if wants_game and item.get("kind") == "game":
+            kind_rank = 1
         # Demote news/web on an entity question, for people and organizations. A game
         # question (“theoneprobe wiki”) lives in the wiki, not the news: with a wiki signal
         # the web tier (news is still suppressed as before), fandom hosts get a bonus.
@@ -2532,11 +2587,18 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
         if intents["game"]:
             jobs.append(_task("steam", _steam_snippets(session, main_query, deadline, limit)))
         if intents["code"]:
-            jobs.append(_task("stackexchange", _stackexchange_snippets(session, main_query, deadline, limit)))
-        official_form, official_domains = official_search_form(text)
-        if official_form and official_domains:
+            jobs.append(_task("stackexchange", _stackexchange_snippets(
+                session, _code_search_query(text) or main_query, deadline, limit)))
+        official_targets = official_search_targets(text)
+        official_domains_all: list[str] = []
+        for index, (official_form, official_domains) in enumerate(official_targets[:2], start=1):
+            for domain in official_domains:
+                if domain not in official_domains_all:
+                    official_domains_all.append(domain)
             jobs.append(_task(
-                "official", _official_snippets(session, official_form, official_domains, deadline, limit)))
+                f"official_{index}",
+                _official_snippets(session, official_form, official_domains, deadline, limit),
+            ))
 
         async def _web_tier() -> list[dict]:
             # The keyed provider may return empty (daily ceiling, stale
@@ -2587,10 +2649,11 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
 
         merged = _merge_web_groups(
             groups, wants_fresh=wants_fresh, wants_entity=intents["entity"],
-            wants_game_wiki=_wants_game_wiki(text))
+            wants_game_wiki=_wants_game_wiki(text), wants_code=intents["code"],
+            wants_video=intents["video"], wants_game=intents["game"])
         if intents["weather"]:
             merged = _filter_other_city(merged, text)
-        if official_domains:
+        if official_domains_all:
             # Even when the site-scoped query is blocked, the general layer may
             # already have the manufacturer page. Promote it instead of leaving
             # it behind a shop or a review.
@@ -2599,13 +2662,14 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
                 url_host = urllib.parse.urlparse(item.get("url") or "").netloc.lower().removeprefix("www.")
                 if any(
                     host == domain or host.endswith("." + domain)
-                    for domain in official_domains
+                    for domain in official_domains_all
                     for host in (publisher, url_host) if host
                 ):
                     item["kind"] = "official"
             merged = _rank(
                 merged, wants_fresh=wants_fresh, wants_entity=intents["entity"],
-                wants_game_wiki=_wants_game_wiki(text),
+                wants_game_wiki=_wants_game_wiki(text), wants_code=intents["code"],
+                wants_video=intents["video"], wants_game=intents["game"],
             )
         if merged:
             log.info("[web-search] Snippets: %s (query_forms=%d)",
