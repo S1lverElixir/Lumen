@@ -282,7 +282,7 @@ and `owner decision`.
 | Surface | Claude | Lumen | Status |
 |---|---|---|---|
 | Search decision | By question class (current events, prices, changed facts, requests); threshold controlled by the prompt | Regex + zone 2, where the model decides + `[[SEARCH]]` marker; corpus: 35/35 search, 0/20 false positives, zone 2: 0 unnecessary searches out of 20 (`eval/RESULTS.md`, 16.11) | parity in results; architecture differs |
-| Number of searches | Simple fact: 1-3; comparison: 10+ | medium 2, high 2, xhigh 3, phase 45 s | accepted difference: 10+ does not fit the 90 s budget and free-tier limits |
+| Number of searches | Simple fact: 1-3; comparison: 10+ | medium 2, high 3, xhigh 3, phase 45 s | accepted difference: 10+ does not fit the 90 s budget and free-tier limits |
 | Queries | Written by the model; refined after results | Same (`lumen_agent`); refinement 11/12 (measurement, 12.11) | parity |
 | Page reading | Full page text and PDF, truncated by tokens, URL provenance | `read_page` through the protected `/read` route (public https, SSRF checks, no redirects, text, 2 MB), same provenance as Claude | parity in code; live run after proxy deployment |
 | Citations | Inline, tied to claims, `cited_text` ≤150 characters | “Sources” block at the end, 1-3 links; only URLs actually seen. Inline citations were tried on 16.11: 48/50 and 46/50 versus 50/50 — reverted | gap in form; measurement recorded in `eval/RESULTS.md` |

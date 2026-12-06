@@ -53,7 +53,8 @@ for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE
                       "MUNITO_API_KEY", "MUNITO_ENABLED", "MUNITO_KEEP_FALLBACKS", "MUNITO_REASONING_EFFORT",
                       "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
                       # Agent-search keys: with a local .env, the test would call a paid API.
-                      "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "SEARCH_API_PROVIDER"):
+                      "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
+                      "SEARCH_API_PROVIDER"):
     os.environ[_provider_key] = ""
 # Круг 13 (панель test-infra): снятый STATE_DIR даёт дефолт /app, а на Windows это C:\app —
 # тесты писали реальное состояние владельца вне репозитория. Пути форсируем в temp, а не
@@ -80,6 +81,8 @@ for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN
                     "SPACE_HOST", "SPACE_ID", "SPACE_REPO_NAME", "SPACE_AUTHOR_NAME",
                     # Лимиты и флаги: часть проверок сравнивает значения по умолчанию.
                     "GEMINI_DAILY_LIMITS", "SEARCH_API_DAILY_LIMIT", "SEARCH_API_USER_DAILY_LIMIT",
+                    "SEARCH_API_MONTHLY_LIMIT", "WEB_SEARCH_AGENT_MAX_RESULTS", "READ_PAGE_AUTO",
+                    "DEV_TRACE_SALT", "YOUTUBE_DAILY_LIMIT", "YOUTUBE_USER_DAILY_LIMIT",
                     "MODEL_QUARANTINE_BAD_LIMIT", "QUARANTINE_WINDOW_SEC", "READ_PAGE_ENABLED",
                     "READ_PAGE_DAILY_LIMIT", "READ_PAGE_USER_DAILY_LIMIT", "READ_PAGE_MAX_CHARS",
                     "READ_PAGE_MAX_PER_TURN", "READ_PAGE_TIMEOUT_SEC", "WEB_SEARCH_ENABLED",

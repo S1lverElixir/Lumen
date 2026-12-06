@@ -2729,6 +2729,12 @@ async def cmd_stats(message: Message) -> None:
     _search_calls = lumen_search.search_calls_today()
     _search_limit = lumen_search.WEB_SEARCH_DAILY_LIMIT
     _search_on = lumen_search.web_search_is_enabled()
+    _keyed_text = ""
+    if lumen_search.search_api_provider():
+        _keyed_text = (
+            f"Поиск по ключу: {lumen_search.search_api_calls_today()}/{lumen_search._search_api_limit()} за сутки, "
+            f"{lumen_search.search_api_calls_this_month()}/{lumen_search._search_api_month_limit()} за месяц\n"
+        )
 
     quota_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day") or "—"
     webhook_text = await _webhook_task
@@ -2747,7 +2753,8 @@ async def cmd_stats(message: Message) -> None:
         f"Попыток к моделям: {_day_stats.get('model_attempts', 0)}, "
         f"пустых: {_day_stats.get('model_failures', 0)}\n"
         f"Внешний поиск: {_search_calls}/{_search_limit} обращений за сутки, "
-        f"свитч {'включён' if _search_on else 'выключен'}\n\n"
+        f"свитч {'включён' if _search_on else 'выключен'}\n"
+        f"{_keyed_text}\n"
         f"<b>Gemini — запросов по моделям (лимит провайдера справочно):</b>\n{gemini_text}\n\n"
         f"{munito_block}"
         f"{image_block}"
@@ -2834,6 +2841,7 @@ once per minute. Successful probes are counted against quota."""
         f" · обращений сегодня {lumen_search.search_calls_today()}"
         f"/{lumen_search.WEB_SEARCH_DAILY_LIMIT}"
         + (f" · по ключу {lumen_search.search_api_calls_today()}/{lumen_search._search_api_limit()}"
+           f" ({lumen_search.search_api_calls_this_month()}/{lumen_search._search_api_month_limit()} за месяц)"
            if lumen_search.search_api_provider() else "")
         + (f" · страниц {lumen_read_page.read_page_calls_today()}/{lumen_read_page.read_page_daily_limit()}"
            if lumen_read_page.proxy_origin() else "")
