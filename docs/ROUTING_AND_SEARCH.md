@@ -44,6 +44,7 @@ The freshness classifier (`lumen/router_config.py`) decides whether a message ne
 - Named-version entities: a proper noun next to a version token (5.2, GPT-6, iPhone 19 Pro, a Roman numeral, a generation word) or next to an artifact or event class word (model, season, game, election, resignation).
 - English release phrasings such as "is out", "came out", "release date", "any news about", "did it drop", "latest version", "what's new".
 - Date-dependent astronomy (sunrise, sunset, moon) triggers it as well.
+- An explicit product comparison («сравни … и …», «что лучше … или …») triggers it when the question names a product or carries a version number; a syntax comparison of two languages stays a knowledge question. Video requests («найди видеообзор») and programming-error questions (`RuntimeError`, `traceback`) are explicit search intents too.
 
 Questions about the bot's own model or version are suppressed: the answer is not from the web, and search would push the model toward naming a provider. Freshness prompts additionally carry today's date (Europe/Moscow) so relative days are not guessed.
 
