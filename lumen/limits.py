@@ -43,6 +43,10 @@ MAX_RATE_LIMIT_KEYS = _env_number("MAX_RATE_LIMIT_KEYS", 20000, cast=int, min_va
 user_rate_limits: dict[int, list[float]] = {}
 # The privacy switch must not be blocked by a busy conversation: its own window is separate.
 settings_rate_limits: dict[int, list[float]] = {}
+# Navigation is not a chat message: a wider separate window keeps a three-screen
+# walk (open, section, back) usable. Hardcoded on purpose; see docs/ENVIRONMENT.md.
+SETTINGS_VIEW_MAX_REQUESTS = 15
+settings_view_rate_limits: dict[int, list[float]] = {}
 
 
 def _cleanup_bucket(bucket: dict[int, list[float]]) -> None:
@@ -56,6 +60,7 @@ def _cleanup_rate_limit_dict() -> None:
     """Cleanup once an hour. Empty keys accumulated forever and caused a slow leak."""
     _cleanup_bucket(user_rate_limits)
     _cleanup_bucket(settings_rate_limits)
+    _cleanup_bucket(settings_view_rate_limits)
 
 
 def _check_window(
@@ -95,6 +100,11 @@ def _check_and_register_rate_limit(user_id: int | None) -> bool:
 def _check_and_register_settings_rate_limit(user_id: int | None) -> bool:
     """A separate 5/30 s window: a long conversation must not block the privacy switch."""
     return _check_window(settings_rate_limits, user_id, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
+
+
+def _check_and_register_settings_view_rate_limit(user_id: int | None) -> bool:
+    """A wider window for settings navigation; mutations keep the 5/30 s one."""
+    return _check_window(settings_view_rate_limits, user_id, SETTINGS_VIEW_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
 
 
 PICK_TTL_SEC = _env_number("PICK_TTL_SEC", 300, min_value=1)

@@ -7,14 +7,14 @@ golden freezes the observed order; changing it must be an explicit, reviewed edi
 """
 
 
-# 2026-12-03, pin after A2/A4/B0: (kind, callback qualname). Order and count are the contract.
+# 2026-12-06, after the settings redesign: (kind, callback qualname). Order and count are the contract.
 GOLDEN = [
     ("msg", "cmd_start"),
     ("msg", "cmd_draw"),
     ("msg", "chat_locked.<locals>._run"),
     ("msg", "chat_locked.<locals>._run"),
     ("msg", "cmd_stop"),
-    ("msg", "cmd_lang"),
+    ("msg", "cmd_lang_moved"),
     ("msg", "cmd_settings"),
     ("msg", "cmd_logs"),
     ("msg", "cmd_stats"),
@@ -25,7 +25,7 @@ GOLDEN = [
     ("msg", "handle_message"),
     ("cb", "handle_draw_more_callback"),
     ("cb", "handle_stop_callback"),
-    ("cb", "handle_lang_callback"),
+    ("cb", "handle_lang_moved_callback"),
     ("cb", "handle_settings_callback"),
     ("cb", "handle_pick_callback"),
 ]

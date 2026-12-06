@@ -51,7 +51,7 @@ Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelin
 
 The bot name, "About" one-liner, long description and `/` menu are registered from `lumen/lang.py` on every startup, so BotFather edits are overwritten by the next deploy and the texts stay translated and tested.
 
-- `setMyCommands` registers the six menu commands for the default locale plus one call per locale in `COMMAND_LOCALES`.
+- `setMyCommands` registers the five menu commands for the default locale plus one call per locale in `COMMAND_LOCALES`.
 - `_register_bot_profile` (`bot.py`) sends `setMyName`, `setMyShortDescription` and `setMyDescription` for `profile_name`, `profile_short` and `profile_description` in the default locale plus `PROFILE_LANGS` (24 locales; `fil` has no ISO 639-1 code and is skipped).
 - Calls are queued one at a time with a 0.6 s gap. The startup pass sends only the first `_PROFILE_STARTUP_FIELDS`; an hourly maintenance loop drains the rest. A localized field whose text equals the default is not sent at all, and each payload is compared with the paired `getMy*` read first, so an unchanged redeploy sends nothing and a cold profile sends 49 fields.
 - Field lengths follow the Bot API caps (64 / 120 / 500 characters). Registration is not on the message path: a failure is logged and startup still serves `/webhook`.
@@ -73,7 +73,7 @@ Chat memory is one chronological log per chat (`<chat_id>.json`, or `lumen:chat:
 - A failed snapshot read blocks only that chat's writes; an unreadable index is retried at most once a minute before a write, and recovered remote ids are merged with local ones rather than replacing them.
 - Startup reads fan out in a bounded thread pool (`_PARALLEL_CHAT_READS`, 8 workers); reading chats in sequence made a cold start with thousands of chats last minutes.
 - The log keeps group background, messages addressed to the bot and its answers, each with author and time; the bot's entries also record whom they answered. Group summaries require every durable fact to name its `@username`.
-- The cap is 200 messages. At 201 the oldest 51 go through `_summarize_text`; the last 150 stay verbatim and the summary is injected as long-term memory. A failed summary keeps messages in `memory_pending` for retry.
+- The cap is 200 messages. At 201 the oldest 51 go through `_summarize_text`; the last 150 stay verbatim and the summary is injected as long-term memory. A failed summary keeps messages in `memory_pending` for retry. A chat can pause memory in `/settings`: `memory_enabled=False` stops using and creating summaries, trims history without queueing it, and cancels a summary in flight through `memory_epoch`; reset clears the saved summary and queue without touching history. The pause flag lives in the chat snapshot: eviction or a lost snapshot resets it to on, like the language choice.
 - Photos are stored as Telegram `file_id` references, never bytes. Up to two recent photos are attached as context, four when the message references a photo.
 - Without Upstash everything is on the container's ephemeral disk and resets on redeploy. The old `chat_state.json` and `ctx` field are migration sources only.
 

@@ -1051,8 +1051,11 @@ def test_startup_registers_settings_in_every_command_menu(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(bot._webhook_startup())
     assert payloads
+    expected = {"start", "draw", "tts", "reset", "settings"}
     for payload in payloads:
-        assert "settings" in {command["command"] for command in payload["commands"]}
+        commands = {command["command"] for command in payload["commands"]}
+        assert commands == expected
+        assert "lang" not in commands
 
 
 def test_message_mentions_bot_without_chat_returns_false():
