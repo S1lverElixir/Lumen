@@ -796,7 +796,7 @@ _ADVICE_RE = re.compile(
 # only when the query actually asks for that class: the general web index often
 # buries a YouTube tutorial, a Steam page or an accepted Stack Overflow answer.
 _VIDEO_INTENT_RE = re.compile(
-    r"\bвидео\b|\bролик\w*|\byoutube\b|\bютуб\w*|\bтрейлер\w*|\btrailer\b"
+    r"\bвидеообзор\w*|\bвидео\b|\bролик\w*|\byoutube\b|\bютуб\w*|\bтрейлер\w*|\btrailer\b"
     r"|\bобзор\w*\b|\breview\w*|\bтуториал\w*|\btutorial\w*|\bгайд\w*|\bguide\w*"
     r"|как\s+сделать|\bhow\s+to\b|\bwalkthrough\b|\bgameplay\b",
     re.IGNORECASE,
@@ -841,6 +841,21 @@ _OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
     "sony": ("Sony", ("sony.com",)),
     "эпл": ("Apple", ("apple.com",)),
     "apple": ("Apple", ("apple.com",)),
+    "iphone": ("Apple", ("apple.com",)),
+    "айфон": ("Apple", ("apple.com",)),
+    "ipad": ("Apple", ("apple.com",)),
+    "macbook": ("Apple", ("apple.com",)),
+    "galaxy": ("Samsung", ("samsung.com",)),
+    "pixel": ("Google", ("store.google.com", "google.com")),
+    "lenovo": ("Lenovo", ("lenovo.com",)),
+    "легион": ("Lenovo", ("lenovo.com",)),
+    "legion": ("Lenovo", ("lenovo.com",)),
+    "dell": ("Dell", ("dell.com",)),
+    "alienware": ("Alienware", ("dell.com",)),
+    "hp": ("HP", ("hp.com",)),
+    "omen": ("HP", ("hp.com",)),
+    "acer": ("Acer", ("acer.com",)),
+    "predator": ("Acer", ("acer.com",)),
     "логітек": ("Logitech", ("logitech.com",)),
     "логитек": ("Logitech", ("logitech.com",)),
     "logitech": ("Logitech", ("logitech.com",)),

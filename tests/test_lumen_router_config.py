@@ -1086,3 +1086,14 @@ def test_a_statement_starting_with_today_is_not_freshness():
     assert lumen_router_config._looks_like_freshness_query("сегодня погода в Москве") is True
     assert lumen_router_config._looks_like_freshness_query("сегодня кто президент") is True
     assert lumen_router_config._looks_like_freshness_query("что нового сегодня") is True
+
+
+def test_explicit_comparison_and_video_and_code_errors_arm_search():
+    assert lumen_router_config._looks_like_freshness_query(
+        "сравни фифайн аш9 и хатор хайперпанк 3х") is True
+    assert lumen_router_config._looks_like_freshness_query(
+        "найди видеообзор HATOR Hyperpunk 3X") is True
+    assert lumen_router_config._looks_like_freshness_query(
+        "почему Python выдаёт RuntimeError event loop is closed") is True
+    assert lumen_router_config._looks_like_freshness_query("объясни причины Ялтинской конференции") is False
+    assert lumen_router_config._looks_like_freshness_query("привет, как дела") is False
