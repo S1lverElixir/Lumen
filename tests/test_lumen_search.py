@@ -1413,3 +1413,46 @@ def test_youtube_daily_and_per_user_caps(monkeypatch):
         assert lumen_search.youtube_budget_left() is True
     finally:
         lumen_search.reset_search_actor(own)
+
+
+def test_official_search_form_normalizes_brand_and_model():
+    form, domains = lumen_search.official_search_form(
+        "сравни фифайн аш9 и хатор хайперпанк 3х")
+    assert "FIFINE H9" in form
+    assert "HATOR Hyperpunk 3X" in form
+    assert "hator.com" in domains and "fifine.com" in domains
+
+
+def test_official_site_query_is_sent_to_tavily_as_include_domains(monkeypatch):
+    lumen_search.reset_search_counters_for_tests()
+    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    payload = {"results": [{"title": "HATOR Hyperpunk 3X",
+                            "url": "https://hator.com/products/hyperpunk-3x-evo-wireless",
+                            "content": "40 mm drivers"}]}
+
+    class _Capture:
+        def __init__(self):
+            self.body = None
+
+        def post(self, url, **kwargs):
+            self.body = kwargs.get("json")
+            return _StubResp(200, json.dumps(payload))
+
+    session = _Capture()
+    out = asyncio.run(lumen_search._api_provider_snippets(
+        session, "HATOR Hyperpunk 3X", 5, time.monotonic() + 5.0,
+        include_domains=["hator.com", "hator.gg"]))
+    assert session.body["include_domains"] == ["hator.com", "hator.gg"]
+    assert out[0]["url"].startswith("https://hator.com/")
+
+
+def test_official_rows_rank_above_ordinary_web():
+    rows = [
+        {"title": "review", "url": "https://shop.example/x", "snippet": "s",
+         "publisher": "shop.example", "date": "2026-12-01", "kind": "web"},
+        {"title": "official", "url": "https://hator.com/x", "snippet": "s",
+         "publisher": "hator.com", "date": "", "kind": "official"},
+    ]
+    ranked = lumen_search._rank(rows, wants_fresh=False, wants_entity=False)
+    assert ranked[0]["kind"] == "official"
