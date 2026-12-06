@@ -98,6 +98,14 @@ def web_search_timeout_sec() -> float:
 # silent empty responses (measurement 11.11.2026). After the cap, search returns empty and the
 # person sees an honest "no live search" note instead of a fabricated answer.
 WEB_SEARCH_DAILY_LIMIT = 300
+# YouTube Data API gives 100 search.list calls per day in its own free bucket.
+# The general 300-call ceiling is higher than that, so the video layer needs its
+# own counter; 80 leaves a reserve for retries and for the owner's checks.
+YOUTUBE_DAILY_LIMIT = 80
+_youtube_day = ""
+_youtube_calls = 0
+_youtube_user_day = ""
+_youtube_user_calls: dict[int, int] = {}
 _search_day = ""
 _search_calls = 0
 
@@ -137,10 +145,13 @@ decides who hits the cap."""
     global _search_day, _search_calls, _search_api_day, _search_api_calls
     global _search_api_month, _search_api_month_calls
     global _search_api_user_day, _search_api_user_calls
+    global _youtube_day, _youtube_calls, _youtube_user_day, _youtube_user_calls
     _search_day, _search_calls = "", 0
     _search_api_day, _search_api_calls = "", 0
     _search_api_month, _search_api_month_calls = "", 0
     _search_api_user_day, _search_api_user_calls = "", {}
+    _youtube_day, _youtube_calls = "", 0
+    _youtube_user_day, _youtube_user_calls = "", {}
     try:
         from lumen import chat_state as lumen_chat_state
         from lumen import quotas as lumen_quotas
@@ -239,6 +250,51 @@ def reset_search_actor(token) -> None:
 def _actor_is_owner() -> bool:
     user_id = _SEARCH_ACTOR.get()
     return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
+
+
+def _roll_youtube_day() -> None:
+    from lumen import state_storage as lumen_state_storage
+    global _youtube_day, _youtube_calls, _youtube_user_day, _youtube_user_calls
+    today = lumen_state_storage._current_quota_day()
+    if today != _youtube_day:
+        _youtube_day, _youtube_calls = today, 0
+    if today != _youtube_user_day:
+        _youtube_user_day, _youtube_user_calls = today, {}
+
+
+def _youtube_user_limit() -> int:
+    try:
+        return max(1, int((os.getenv("YOUTUBE_USER_DAILY_LIMIT", "") or "5").strip()))
+    except (TypeError, ValueError):
+        return 5
+
+
+def youtube_daily_limit() -> int:
+    try:
+        return max(0, int((os.getenv("YOUTUBE_DAILY_LIMIT", "") or str(YOUTUBE_DAILY_LIMIT)).strip()))
+    except (TypeError, ValueError):
+        return YOUTUBE_DAILY_LIMIT
+
+
+def youtube_budget_left() -> bool:
+    _roll_youtube_day()
+    if _youtube_calls >= youtube_daily_limit():
+        return False
+    if _actor_is_owner():
+        return True
+    user_id = _SEARCH_ACTOR.get()
+    if user_id is None:
+        return True
+    return _youtube_user_calls.get(user_id, 0) < _youtube_user_limit()
+
+
+def _note_youtube_call() -> None:
+    _roll_youtube_day()
+    global _youtube_calls
+    _youtube_calls += 1
+    user_id = _SEARCH_ACTOR.get()
+    if user_id is not None and not _actor_is_owner():
+        _youtube_user_calls[user_id] = _youtube_user_calls.get(user_id, 0) + 1
 
 
 def _search_api_user_limit() -> int:
@@ -2003,6 +2059,10 @@ async def _youtube_snippets(session: aiohttp.ClientSession, query: str, deadline
     key = (os.getenv("YOUTUBE_API_KEY", "") or "").strip()
     if not key:
         return []
+    if not youtube_budget_left():
+        log.info("[web-search] youtube daily/per-user ceiling reached")
+        return []
+    _note_youtube_call()
     params = {
         "part": "snippet", "type": "video", "maxResults": min(5, max(1, limit)),
         "q": query, "key": key,
