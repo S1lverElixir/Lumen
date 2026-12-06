@@ -812,6 +812,108 @@ _CODE_INTENT_RE = re.compile(
     r"|\bкод\s+на\s+\w+|\bфункци\w*\s+возвраща\w*",
     re.IGNORECASE,
 )
+# Manufacturer sites for common brands. A general web index often returns a
+# shop or a review and misses the official spec page, especially when the person
+# writes the brand in Cyrillic transliteration ("хатор хайперпанк 3х"). When a
+# known alias is present, one extra site-scoped query targets the manufacturer.
+# Values are (canonical Latin brand, domains).
+_OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "хатор": ("HATOR", ("hator.com",)),
+    "hator": ("HATOR", ("hator.com",)),
+    "фифайн": ("FIFINE", ("fifine.com",)),
+    "fifine": ("FIFINE", ("fifine.com",)),
+    "джбл": ("JBL", ("jbl.com",)),
+    "jbl": ("JBL", ("jbl.com",)),
+    "оппо": ("OPPO", ("oppo.com",)),
+    "oppo": ("OPPO", ("oppo.com",)),
+    "ванплас": ("OnePlus", ("oneplus.com",)),
+    "oneplus": ("OnePlus", ("oneplus.com",)),
+    "сяоми": ("Xiaomi", ("mi.com",)),
+    "xiaomi": ("Xiaomi", ("mi.com",)),
+    "редми": ("Redmi", ("mi.com",)),
+    "redmi": ("Redmi", ("mi.com",)),
+    "хуавей": ("Huawei", ("huawei.com",)),
+    "huawei": ("Huawei", ("huawei.com",)),
+    "самсунг": ("Samsung", ("samsung.com",)),
+    "samsung": ("Samsung", ("samsung.com",)),
+    "соні": ("Sony", ("sony.com",)),
+    "сони": ("Sony", ("sony.com",)),
+    "sony": ("Sony", ("sony.com",)),
+    "эпл": ("Apple", ("apple.com",)),
+    "apple": ("Apple", ("apple.com",)),
+    "логітек": ("Logitech", ("logitech.com",)),
+    "логитек": ("Logitech", ("logitech.com",)),
+    "logitech": ("Logitech", ("logitech.com",)),
+    "рейзер": ("Razer", ("razer.com",)),
+    "razer": ("Razer", ("razer.com",)),
+    "гиперкс": ("HyperX", ("hyperx.com",)),
+    "hyperx": ("HyperX", ("hyperx.com",)),
+    "стилсириес": ("SteelSeries", ("steelseries.com",)),
+    "steelseries": ("SteelSeries", ("steelseries.com",)),
+    "асус": ("ASUS", ("asus.com",)),
+    "asus": ("ASUS", ("asus.com",)),
+    "мси": ("MSI", ("msi.com",)),
+    "msi": ("MSI", ("msi.com",)),
+    "нивидиа": ("NVIDIA", ("nvidia.com",)),
+    "nvidia": ("NVIDIA", ("nvidia.com",)),
+    "интел": ("Intel", ("intel.com",)),
+    "intel": ("Intel", ("intel.com",)),
+    "нинтендо": ("Nintendo", ("nintendo.com",)),
+    "nintendo": ("Nintendo", ("nintendo.com",)),
+    "плейстейшн": ("PlayStation", ("playstation.com",)),
+    "playstation": ("PlayStation", ("playstation.com",)),
+    "xbox": ("Xbox", ("xbox.com",)),
+    "marshall": ("Marshall", ("marshall.com",)),
+    "маршалл": ("Marshall", ("marshall.com",)),
+    "anker": ("Anker", ("anker.com",)),
+    "анкер": ("Anker", ("anker.com",)),
+    "baseus": ("Baseus", ("baseus.com",)),
+    "базеус": ("Baseus", ("baseus.com",)),
+    "ugreen": ("UGREEN", ("ugreen.com",)),
+    "ugreen": ("UGREEN", ("ugreen.com",)),
+}
+# Product-line transliterations seen in real chats. The brand layer normalizes
+# only known words; an unknown model keeps the person's spelling.
+_OFFICIAL_MODEL_ALIASES: dict[str, str] = {
+    "хайперпанк": "Hyperpunk",
+    "хайперганг": "Hypergang",
+    "феникс": "Phoenix",
+    "аш9": "H9",
+    "аш 9": "H9",
+    "норд бадс": "Nord Buds",
+    "вейв бим": "Wave Beam",
+}
+
+
+def official_search_form(text: str) -> tuple[str, list[str]]:
+    """A site-scoped query for a known manufacturer, or ('', [])."""
+    source = (text or "").strip()
+    if not source:
+        return "", []
+    domains: list[str] = []
+    form = source
+    for alias, (canonical, hosts) in _OFFICIAL_SITES.items():
+        if not _alias_present(alias, source):
+            continue
+        for host in hosts:
+            if host not in domains:
+                domains.append(host)
+        form = re.sub(
+            r"(?<![0-9a-zа-яё])" + re.escape(alias) + r"(?![0-9a-zа-яё])",
+            canonical, form, flags=re.IGNORECASE,
+        )
+    if not domains:
+        return "", []
+    for alias, latin in _OFFICIAL_MODEL_ALIASES.items():
+        form = re.sub(
+            r"(?<![0-9a-zа-яё])" + re.escape(alias) + r"(?![0-9a-zа-яё])",
+            latin, form, flags=re.IGNORECASE,
+        )
+    # "3х"/"3x" are the same version in product names.
+    form = re.sub(r"(?<=\d)[хx](?![0-9a-zа-яё])", "X", form, flags=re.IGNORECASE)
+    return " ".join(form.split())[:200], domains[:2]
+
+
 _ENTITY_RE = re.compile(
     # "who currently heads the central bank": an adverb can stand between "who" and the
     # predicate, so a three-word window is mandatory for the most common entity-intent form.
@@ -1871,7 +1973,7 @@ def search_api_provider() -> str:
 
 
 async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, limit: int,
-                                 deadline: float) -> list[dict]:
+                                 deadline: float, *, include_domains: list[str] | None = None) -> list[dict]:
     """Tavily/Brave/Exa: the same (title,url,snippet), but with real URLs and short
     quotes. Without a key, the source is silently absent; keyless layers still work."""
     provider = search_api_provider()
@@ -1900,11 +2002,16 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
     budget = aiohttp.ClientTimeout(total=max(0.2, deadline - time.monotonic()))
     try:
         if provider == "tavily" and os.getenv("TAVILY_API_KEY"):
+            tavily_body = {
+                "query": query, "max_results": limit, "search_depth": "basic",
+                "topic": "general", "include_answer": False,
+            }
+            if include_domains:
+                tavily_body["include_domains"] = include_domains[:3]
             async with session.post("https://api.tavily.com/search",
                                     headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}",
                                              "Content-Type": "application/json"},
-                                    json={"query": query, "max_results": limit, "search_depth": "basic",
-                                          "topic": "general", "include_answer": False},
+                                    json=tavily_body,
                                     allow_redirects=False, timeout=budget) as resp:
                 resp.raise_for_status()
                 _payload = json.loads(await _read_search_text(resp)) or {}
@@ -1943,13 +2050,16 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
                      "date": (r.get("page_age") or "")[:10], "kind": "web"}
                     for r in results if r.get("url")]
         if provider == "exa" and os.getenv("EXA_API_KEY"):
+            exa_body = {"query": query, "numResults": limit, "type": "lite",
+                        "contents": {"highlights": True}}
+            if include_domains:
+                exa_body["includeDomains"] = include_domains[:3]
             async with session.post("https://api.exa.ai/search",
                                     headers={"x-api-key": os.environ["EXA_API_KEY"],
                                              "Content-Type": "application/json"},
                                     # Lite is the cheap cached mode; without contents the API
                                     # returned no text and every snippet was empty.
-                                    json={"query": query, "numResults": limit, "type": "lite",
-                                          "contents": {"highlights": True}},
+                                    json=exa_body,
                                     allow_redirects=False, timeout=budget) as resp:
                 resp.raise_for_status()
                 results = (json.loads(await _read_search_text(resp)) or {}).get("results") or []
@@ -2181,6 +2291,27 @@ async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, de
     return out
 
 
+async def _official_snippets(session: aiohttp.ClientSession, query: str, domains: list[str],
+                             deadline: float, limit: int) -> list[dict]:
+    """Official manufacturer page first, then a free site-scoped search."""
+    items: list[dict] = []
+    if search_api_provider():
+        items = await _api_provider_snippets(
+            session, query, limit, deadline, include_domains=domains)
+    if not items and domains:
+        site_query = f"site:{domains[0]} {query}"
+        items = await _ddg_source(session, site_query, deadline, limit)
+        if not items:
+            items = await _bing_web_snippets(
+                session, site_query, max(0.5, deadline - time.monotonic()), limit)
+    out: list[dict] = []
+    for item in items:
+        row = dict(item)
+        row["kind"] = "official"
+        out.append(row)
+    return out[:limit]
+
+
 # Merging and ranking
 _AUTHORITY_HOSTS = (
     "wikipedia.org", "cbr.ru", "kremlin.ru", "government.by", "predsite.gov.by",
@@ -2284,8 +2415,8 @@ def _rank(items: list[dict], *, wants_fresh: bool, wants_entity: bool,
         filtered.append(item)
 
     def sort_key(item: dict):
-        kind_rank = {"live": 0, "fact": 1, "news": 2, "code": 2, "video": 2,
-                     "game": 2, "web": 3}.get(item.get("kind") or "web", 3)
+        kind_rank = {"live": 0, "fact": 1, "official": 1, "news": 2, "code": 2,
+                     "video": 2, "game": 2, "web": 3}.get(item.get("kind") or "web", 3)
         # Demote news/web on an entity question, for people and organizations. A game
         # question (“theoneprobe wiki”) lives in the wiki, not the news: with a wiki signal
         # the web tier (news is still suppressed as before), fandom hosts get a bonus.
@@ -2387,6 +2518,10 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
             jobs.append(_task("steam", _steam_snippets(session, main_query, deadline, limit)))
         if intents["code"]:
             jobs.append(_task("stackexchange", _stackexchange_snippets(session, main_query, deadline, limit)))
+        official_form, official_domains = official_search_form(text)
+        if official_form and official_domains:
+            jobs.append(_task(
+                "official", _official_snippets(session, official_form, official_domains, deadline, limit)))
 
         async def _web_tier() -> list[dict]:
             # The keyed provider may return empty (daily ceiling, stale
@@ -2440,6 +2575,23 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
             wants_game_wiki=_wants_game_wiki(text))
         if intents["weather"]:
             merged = _filter_other_city(merged, text)
+        if official_domains:
+            # Even when the site-scoped query is blocked, the general layer may
+            # already have the manufacturer page. Promote it instead of leaving
+            # it behind a shop or a review.
+            for item in merged:
+                publisher = (item.get("publisher") or "").lower().removeprefix("www.")
+                url_host = urllib.parse.urlparse(item.get("url") or "").netloc.lower().removeprefix("www.")
+                if any(
+                    host == domain or host.endswith("." + domain)
+                    for domain in official_domains
+                    for host in (publisher, url_host) if host
+                ):
+                    item["kind"] = "official"
+            merged = _rank(
+                merged, wants_fresh=wants_fresh, wants_entity=intents["entity"],
+                wants_game_wiki=_wants_game_wiki(text),
+            )
         if merged:
             log.info("[web-search] Snippets: %s (query_forms=%d)",
                      " ".join(f"{name}={count}" for name, count in sorted(diagnostics.items())),
