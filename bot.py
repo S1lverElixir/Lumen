@@ -69,6 +69,7 @@ from google.genai import types  # tests need it as bot.types (Content/Part assem
 from lumen.lang import (
     t as _lang_t,
 )
+from lumen import devtrace as lumen_devtrace
 
 # setMyCommands accepts only two-letter ISO 639-1 codes (production incident:
 # "fil" broke registration with 400 Bad Request). Filipino has no such code
@@ -993,6 +994,43 @@ async def _inject_app_context(handler, event, data):
     """B3: handlers may declare workflow_data["app_ctx"] instead of importing bot."""
     wf = data.setdefault("workflow_data", {})
     wf["app_ctx"] = lumen_app_context.APP
+    return await handler(event, data)
+
+
+@dp.message.outer_middleware()
+async def _trace_inbound_message(handler, event, data):
+    """Record every incoming message or command once, before dispatch.
+
+    The answer record alone missed commands and messages that never reached a
+    model; the ingress event makes the trace complete without touching routing.
+    The write is offloaded: the trace file is on the event loop's critical path
+    only through this await, never through a direct blocking call.
+    """
+    try:
+        msg = event
+        chat = getattr(msg, "chat", None)
+        if chat is not None:
+            text = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+            media = ""
+            for name in ("photo", "video", "audio", "voice", "document", "sticker", "animation"):
+                if getattr(msg, name, None):
+                    media = name
+                    break
+            if text or media:
+                author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
+                await asyncio.to_thread(
+                    lumen_devtrace.record_inbound,
+                    chat.id,
+                    getattr(author, "id", None) if author is not None else None,
+                    text,
+                    message_id=getattr(msg, "message_id", None),
+                    is_group=getattr(chat, "type", None) != ChatType.PRIVATE,
+                    command=text.startswith("/"),
+                    media=media,
+                )
+    except Exception:
+        # Diagnostics must never cost a message.
+        pass
     return await handler(event, data)
 
 
