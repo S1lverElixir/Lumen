@@ -90,6 +90,8 @@ Before publishing, configure the same `LUMEN_PROXY_SECRET` on HF and every Deno 
 | `SEARCH_API_MONTHLY_LIMIT` | provider default | Monthly hard ceiling for the keyed provider (`tavily` 900, `brave` 900, `exa` 1,200). The free plans are monthly, so a daily cap alone either leaves credits unused or exhausts the month early. The counter is stored in `GLOBAL_QUOTA.search_api_usage` and survives a redeploy; the owner is not exempt from this shared ceiling. |
 | `SEARCH_API_USER_DAILY_LIMIT` | 5 | Per-person daily ceiling for the keyed provider, on top of the daily and monthly caps. Five queries cover a two-object comparison and one refinement; the owner (`OWNER_ID`) bypasses this personal cap but not the shared day or month. In memory, resets with the quota day. |
 | `SEARCH_API_PROVIDER` | empty | Which keyed agentic search API to use: `tavily`, `brave` or `exa`. Empty means auto-detect from whichever key is present; no key means the scraping layers only. On the owner's Space it is set to `tavily` with `TAVILY_API_KEY` in Secrets (16.11.2026). |
+| `YOUTUBE_DAILY_LIMIT` | `80` | Shared daily cap on the YouTube `search.list` layer. The free bucket is 100 calls/day; 80 leaves a reserve for retries and owner checks. |
+| `YOUTUBE_USER_DAILY_LIMIT` | `5` | Per-person daily cap on the YouTube layer; the owner bypasses it but not the shared 80. |
 
 ## Timeouts, rate limiting & routing budgets
 
