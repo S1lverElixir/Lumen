@@ -1,0 +1,106 @@
+name: Trace backup
+
+# Cursor export of the owner-only diagnostic trace into the same private
+# repository as the state backup. The Space disk is ephemeral, so without this
+# step a redeploy silently loses the evidence used to diagnose search failures.
+#
+# Required repository secrets (shared with State backup):
+#   SPACE_HOST, ADMIN_PANEL_KEY, STATE_BACKUP_REPO, STATE_BACKUP_TOKEN
+# Optional alert secrets: STATE_ALERT_TOKEN, STATE_ALERT_CHAT.
+#
+# The export contains user text and is therefore written only to a private
+# repository. Logs print counts and timestamps, never event bodies.
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trace-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch trace since the stored cursor
+        env:
+          ADMIN_PANEL_KEY: ${{ secrets.ADMIN_PANEL_KEY }}
+          SPACE_HOST: ${{ secrets.SPACE_HOST }}
+          STATE_BACKUP_TOKEN: ${{ secrets.STATE_BACKUP_TOKEN }}
+          STATE_BACKUP_REPO: ${{ secrets.STATE_BACKUP_REPO }}
+        run: |
+          set -euo pipefail
+          visibility="$(GH_TOKEN="${STATE_BACKUP_TOKEN}" gh repo view "${STATE_BACKUP_REPO}" --json visibility -q .visibility)"
+          if [ "${visibility}" != "PRIVATE" ]; then
+            echo "Refusing trace backup: ${STATE_BACKUP_REPO} is not PRIVATE (got: ${visibility})" >&2
+            exit 1
+          fi
+          askpass="$RUNNER_TEMP/lumen-askpass.sh"
+          printf '#!/bin/sh\nprintf "%%s\\n" "$STATE_BACKUP_TOKEN"\n' > "$askpass"
+          chmod +x "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 \
+            git clone "https://x-access-token@github.com/${STATE_BACKUP_REPO}.git" backup-repo
+          mkdir -p backup-repo/devtrace
+          cursor=""
+          if [ -f backup-repo/devtrace/cursor.txt ]; then
+            cursor="$(tr -d '\r\n' < backup-repo/devtrace/cursor.txt)"
+          fi
+          curl -sS --retry 3 --max-time 120 \
+            -H "Authorization: Bearer ${ADMIN_PANEL_KEY}" \
+            "https://${SPACE_HOST}/devtrace/export?since=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "${cursor}")&limit=5000" \
+            -o trace_export.json
+          jq -e '(.count | type == "number") and (.entries | type == "array")' trace_export.json >/dev/null
+          count="$(jq '.count' trace_export.json)"
+          echo "Fetched ${count} trace events after cursor ${cursor:0:32}"
+          if [ "${count}" -ge 5000 ]; then
+            # A full page may leave events with the same timestamp on the other
+            # side of the cursor; fail loudly instead of silently losing them.
+            echo "Trace batch reached the 5000-event limit; reduce the interval or raise the limit" >&2
+            exit 1
+          fi
+          if [ "${count}" -gt 0 ]; then
+            month="$(date -u +%Y-%m)"
+            jq -c '.entries[]' trace_export.json >> "backup-repo/devtrace/${month}.jsonl"
+            jq -r '.last_ts // empty' trace_export.json > backup-repo/devtrace/cursor.txt
+          fi
+          # Retention: drop month files older than 90 days. Git history keeps
+          # their older revisions, so this is a working-tree limit, not a purge.
+          find backup-repo/devtrace -name '*.jsonl' -mtime +90 -delete
+          cd backup-repo
+          git config --global user.name "lumen-backup"
+          git config --global user.email "lumen-backup@local"
+          git add -A devtrace
+          if ! git diff --cached --quiet; then
+            git commit -m "Trace $(date -u +%Y-%m-%dT%H:%MZ)"
+            GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 git push origin main
+          fi
+
+      - name: Alert backup failure to Telegram
+        if: failure()
+        env:
+          STATE_ALERT_TOKEN: ${{ secrets.STATE_ALERT_TOKEN }}
+          STATE_ALERT_CHAT: ${{ secrets.STATE_ALERT_CHAT }}
+        run: |
+          if [ -z "${STATE_ALERT_TOKEN}" ] || [ -z "${STATE_ALERT_CHAT}" ]; then
+            echo "alert secrets not set - skipping Telegram alert" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl -sf --retry 2 --max-time 20 -X POST \
+            "https://api.telegram.org/bot${STATE_ALERT_TOKEN}/sendMessage" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -nc --arg c "$STATE_ALERT_CHAT" \
+                   --arg t "Lumen: trace backup FAILED. Check the Actions tab." \
+                   '{chat_id:$c, text:$t}')" \
+            || echo "Telegram alert failed" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report backup failure
+        if: failure()
+        run: |
+          echo "## Trace backup FAILED - check Actions" >> "$GITHUB_STEP_SUMMARY"
+          exit 1

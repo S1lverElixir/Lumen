@@ -79,8 +79,8 @@ def test_devtrace_keeps_collecting_other_chats_when_one_opted_out(monkeypatch, t
     assert lumen_devtrace.record_passive(42, "hidden") is False
     assert lumen_devtrace.record_passive(43, "visible") is True
     entries = lumen_devtrace.read_tail(10)
-    assert [entry["chat_id"] for entry in entries] == [43]
-    assert entries[0]["text"] == "visible"
+    assert [entry.get("chat_id") for entry in entries] == [None]
+    assert entries[0]["chat_hash"] and entries[0]["text"] == "visible"
 
 
 def test_devtrace_fails_closed_when_consent_store_unavailable(monkeypatch, tmp_path):
@@ -374,3 +374,65 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
     assert entries and entries[-1]["kind"] == "passive"
     assert "фоновый" in entries[-1]["text"]
     lumen_chat_state.chat_state.pop(777002, None)
+
+
+def test_inbound_event_hashes_ids_and_scrubs_handles(monkeypatch, tmp_path):
+    _enable_trace(monkeypatch, tmp_path)
+    assert lumen_devtrace.record_inbound(
+        12345, 67890, "привет @real_username, пиши на a@b.com", message_id=9,
+        is_group=False, command=False,
+    ) is True
+    entry = lumen_devtrace.read_tail(1)[0]
+    assert entry["kind"] == "inbound"
+    assert entry["v"] == 2
+    assert entry["event_id"]
+    assert entry["chat_hash"] and entry["chat_hash"] != "12345"
+    assert entry["user_hash"] and entry["user_hash"] != "67890"
+    assert entry["message_id"] == 9
+    assert "@real_username" not in entry["text"]
+    assert "a@b.com" not in entry["text"]
+
+
+def test_answer_event_links_to_the_inbound_message(monkeypatch, tmp_path):
+    _enable_trace(monkeypatch, tmp_path)
+    lumen_devtrace.record_answer(
+        1, user_text="q", reply="a", provider="munito", model="m",
+        user_id=2, message_id=3, is_group=False,
+        flags={"search_diagnostics": {"web": 2}},
+    )
+    entry = lumen_devtrace.read_tail(1)[0]
+    assert entry["kind"] == "answer"
+    assert entry["message_id"] == 3
+    assert entry["chat_hash"] and entry["user_hash"]
+    assert entry["flags"]["search_diagnostics"] == {"web": 2}
+
+
+def test_read_since_returns_only_newer_events(monkeypatch, tmp_path):
+    _enable_trace(monkeypatch, tmp_path)
+    lumen_devtrace.record_inbound(1, 2, "first", message_id=1)
+    first_ts = lumen_devtrace.read_tail(1)[0]["ts"]
+    lumen_devtrace.record_inbound(1, 2, "second", message_id=2)
+    newer = lumen_devtrace.read_since(first_ts, 10)
+    assert [e["text"] for e in newer] == ["second"]
+
+
+def test_export_skips_legacy_raw_lines_and_scrubs_v2_text(monkeypatch, tmp_path):
+    _enable_trace(monkeypatch, tmp_path)
+    with open(tmp_path / "trace.jsonl", "w", encoding="utf-8") as f:
+        f.write('{"kind":"answer","chat_id":42,"user":"@legacy_handle","ts":"2026-12-06T10:00:00+00:00","v":1}\n')
+    lumen_devtrace.record_inbound(43, 44, "hello @current_handle", message_id=1)
+    exported = lumen_devtrace.read_since("", 10)
+    assert len(exported) == 1
+    assert exported[0]["v"] == 2
+    assert "@current_handle" not in exported[0]["text"]
+    assert "@legacy_handle" not in str(exported)
+
+
+def test_trace_hash_uses_the_derived_secret(monkeypatch):
+    from lumen import config as lumen_config
+    monkeypatch.delenv("DEV_TRACE_SALT", raising=False)
+    monkeypatch.setattr(lumen_config, "_ADMIN_SECRET_SEED", "first-seed")
+    first = lumen_devtrace._hash_id(42)
+    monkeypatch.setattr(lumen_config, "_ADMIN_SECRET_SEED", "second-seed")
+    second = lumen_devtrace._hash_id(42)
+    assert first and second and first != second
