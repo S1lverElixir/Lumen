@@ -513,3 +513,27 @@ async def devtrace(request: Request, n: str = "200") -> Any:
         "count": len(entries),
         "entries": entries,
     }
+
+
+@app.get("/devtrace/export")
+async def devtrace_export(request: Request, since: str = "", limit: str = "5000") -> Any:
+    """Owner-only cursor export for the private archive; not a live diagnostic.
+
+    The cursor is the last `ts` the caller stored. The endpoint returns at most
+    `limit` events, oldest first, so a workflow can append them without gaps.
+    """
+    if not _check_admin_key(request):
+        _log_denied(request, "GET /devtrace/export")
+        return _forbidden()
+    import lumen.devtrace as _devtrace
+    try:
+        count = int(limit)
+    except (TypeError, ValueError):
+        count = 5000
+    entries = await asyncio.to_thread(_devtrace.read_since, since, count)
+    return {
+        "count": len(entries),
+        "since": since,
+        "last_ts": (entries[-1].get("ts") if entries else since),
+        "entries": entries,
+    }

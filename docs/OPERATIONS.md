@@ -62,12 +62,15 @@ All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>`, except `/admin_
 | `GET /webhook_url` | Computed webhook URL and a ready registration link. |
 | `GET /export_state` | All chat histories and quota counters as JSON, for manual backup. |
 | `GET /devtrace?n=200` | Tails the diagnostic trace as JSON. Consent rules are in [SECURITY_MODEL.md](SECURITY_MODEL.md#logging-and-error-tracking). |
+| `GET /devtrace/export?since=<ts>&limit=5000` | Owner-only cursor export for the private archive; returns events newer than `since`, oldest first. The trace workflow calls it every six hours and stores the cursor in the backup repository. |
 
 `/logs` (owner-only Telegram command) sends `bot.log` with secrets redacted. These endpoints expose keys or chat content, so they are never called from outside an authorized check.
 
 ## Backup and restore
 
 Chat state and quota counters survive redeploys only when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are both set; otherwise they live on the container's ephemeral disk and reset on rebuild. `/export_state` produces a manual JSON backup. The scheduled backup workflow is owner plumbing, not an agent command.
+
+The diagnostic trace is ephemeral for the same reason. `trace-backup.yml` exports it every six hours through `/devtrace/export`, appends NDJSON to `devtrace/YYYY-MM.jsonl` in the private backup repository and stores the last exported `ts` in `devtrace/cursor.txt`. It shares `SPACE_HOST`, `ADMIN_PANEL_KEY`, `STATE_BACKUP_REPO` and `STATE_BACKUP_TOKEN` with the state backup, refuses a non-private repository, and prints only counts and timestamps. Only schema v2 records are exported (v1 lines were written before handle folding), month files older than 90 days are deleted from the working tree, and a batch that reaches the 5,000-event page fails loudly instead of advancing a lossy cursor. `/settings` stops new records; it does not rewrite records already archived. Git history still keeps older revisions of a deleted month file, so the working-tree limit is not a cryptographic purge. If the state backup fails, the trace backup fails for the same secret drift; fix the two secrets first. Raw trace files are never shipped in the Docker image or git.
 
 Local state files are per-chat JSON plus `chat_index.json` and `global_quota.json`; `chats/`, `devtrace*.jsonl*`, `export_state.json*` and their rotation files are excluded from the Docker image and from git. Restore with the storage protections intact: chat writers honor `_state_load_failed` and `_chat_snapshot_unloaded`, index writes honor `_state_load_failed`, quota writers honor `_quota_load_failed`, and deletion goes through the protected deletion queue.
 

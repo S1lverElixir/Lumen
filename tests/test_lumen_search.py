@@ -1241,3 +1241,151 @@ def test_intent_terms_reach_beyond_cyrillic_and_latin():
     assert not lumen_search_terms.matches("weather", "the Windows update")
     assert not lumen_search_terms.matches("fx", "neurology exam results")
     assert not lumen_search_terms.matches("crypto", "bitcoiner meme")
+
+
+def test_comparison_objects_split_only_explicit_frames():
+    assert lumen_search.comparison_objects("Сравни Shure SM58 и Rode PodMic") == ["Shure SM58", "Rode PodMic"]
+    assert lumen_search.comparison_objects("Что лучше: iPhone 16 или Samsung S25") == ["iPhone 16", "Samsung S25"]
+    # A bare conjunction is one topic, not two searches.
+    assert lumen_search.comparison_objects("Sony и Microsoft") == []
+    assert lumen_search.comparison_objects("research and development") == []
+    assert lumen_search.comparison_objects("Том и Джерри") == []
+
+
+def test_plan_search_queries_adds_one_form_per_comparison_object():
+    forms = lumen_search.plan_search_queries("сравни Shure SM58 и Rode PodMic")
+    assert "Shure SM58" in forms
+    assert "Rode PodMic" in forms
+
+
+def test_expanded_block_keeps_more_rows_than_the_default():
+    rows = [
+        {"title": f"T{i}", "url": f"https://example.com/{i}", "snippet": "s" * 350,
+         "publisher": "example.com", "date": "2026-12-06", "kind": "web"}
+        for i in range(8)
+    ]
+    default_block = lumen_search.format_snippets_for_prompt(rows)
+    expanded_block = lumen_search.format_snippets_for_prompt(rows, expanded=True)
+    assert default_block.count("\n• ") <= 5
+    assert expanded_block.count("\n• ") == 8
+
+
+def test_keyed_provider_monthly_and_daily_caps(monkeypatch):
+    lumen_search.reset_search_counters_for_tests()
+    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
+    monkeypatch.delenv("SEARCH_API_DAILY_LIMIT", raising=False)
+    monkeypatch.delenv("SEARCH_API_MONTHLY_LIMIT", raising=False)
+    lumen_search._roll_search_api_day()
+    assert lumen_search._search_api_limit() == 30
+    assert lumen_search._search_api_month_limit() == 900
+    lumen_search._search_api_calls = 29
+    assert lumen_search.search_api_budget_left() is True
+    lumen_search.note_search_api_call()
+    assert lumen_search.search_api_budget_left() is False
+    # The month is a shared ceiling; a new day does not reset it.
+    lumen_search._search_api_calls = 0
+    lumen_search._search_api_month_calls = 900
+    assert lumen_search.search_api_budget_left() is False
+
+
+def test_owner_is_not_exempt_from_the_shared_monthly_cap(monkeypatch):
+    lumen_search.reset_search_counters_for_tests()
+    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
+    monkeypatch.delenv("SEARCH_API_MONTHLY_LIMIT", raising=False)
+    lumen_search._roll_search_api_day()
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 42)
+    token = lumen_search.set_search_actor(42)
+    try:
+        lumen_search._search_api_month_calls = lumen_search._search_api_month_limit()
+        assert lumen_search.search_api_budget_left() is False
+    finally:
+        lumen_search.reset_search_actor(token)
+
+
+def test_exa_request_asks_for_highlights_so_snippets_are_not_empty(monkeypatch):
+    lumen_search.reset_search_counters_for_tests()
+    monkeypatch.setenv("SEARCH_API_PROVIDER", "exa")
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    payload = {"results": [{"title": "T", "url": "https://example.com/a",
+                            "highlights": ["The relevant paragraph."],
+                            "publishedDate": "2026-12-01T00:00:00Z"}]}
+
+    class _Capture:
+        def __init__(self):
+            self.body = None
+
+        def post(self, url, **kwargs):
+            self.body = kwargs.get("json")
+            return _StubResp(200, json.dumps(payload))
+
+    session = _Capture()
+    out = asyncio.run(lumen_search._api_provider_snippets(
+        session, "q", 5, time.monotonic() + 5.0))
+    assert session.body["type"] == "lite"
+    assert session.body["contents"] == {"highlights": True}
+    assert out[0]["snippet"] == "The relevant paragraph."
+
+
+def test_youtube_source_returns_video_rows(monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", "test-key")
+    payload = {"items": [{"id": {"videoId": "abc123"}, "snippet": {
+        "title": "Review", "channelTitle": "C", "description": "D",
+        "publishedAt": "2026-12-01T10:00:00Z"}}]}
+    out = asyncio.run(lumen_search._youtube_snippets(
+        _StubSession(_StubResp(200, json.dumps(payload))), "обзор", time.monotonic() + 5.0, 5))
+    assert out[0]["url"] == "https://www.youtube.com/watch?v=abc123"
+    assert out[0]["kind"] == "video"
+    assert out[0]["date"] == "2026-12-01"
+
+
+def test_steam_source_returns_price_and_app_url():
+    payload = {"items": [{"id": 620, "name": "Portal 2",
+                          "price": {"final": 999, "currency": "RUB"},
+                          "platforms": {"windows": True, "linux": True}}]}
+    out = asyncio.run(lumen_search._steam_snippets(
+        _StubSession(_StubResp(200, json.dumps(payload))), "portal", time.monotonic() + 5.0, 5))
+    assert out[0]["url"] == "https://store.steampowered.com/app/620"
+    assert "9.99 RUB" in out[0]["snippet"]
+    assert out[0]["kind"] == "game"
+
+
+def test_stackexchange_source_returns_answer_metadata():
+    payload = {"items": [{"title": "Why?", "link": "https://stackoverflow.com/q/1",
+                          "score": 7, "answer_count": 2, "is_answered": True}]}
+    out = asyncio.run(lumen_search._stackexchange_snippets(
+        _StubSession(_StubResp(200, json.dumps(payload))), "python error", time.monotonic() + 5.0, 5))
+    assert out[0]["url"] == "https://stackoverflow.com/q/1"
+    assert "score 7" in out[0]["snippet"]
+    assert out[0]["kind"] == "code"
+
+
+def test_comparison_parser_handles_polite_forms_and_titles():
+    assert lumen_search.comparison_objects("Сравните Shure SM58 и Rode PodMic") == ["Shure SM58", "Rode PodMic"]
+    assert lumen_search.comparison_objects("Сравни, что лучше Sony или Microsoft") == ["Sony", "Microsoft"]
+    # A game title with "vs" is not an instruction to split.
+    assert lumen_search.comparison_objects("Mortal Kombat vs DC Universe") == []
+    # But a decision around "vs" is.
+    assert lumen_search.comparison_objects("Что лучше: Shure vs Rode") == ["Shure", "Rode"]
+
+
+def test_three_video_rows_survive_the_publisher_cap():
+    rows = [{"title": f"v{i}", "url": f"https://youtube.com/watch?v={i}",
+             "publisher": "youtube.com", "kind": "video"} for i in range(4)]
+    kept = lumen_search._limit_per_publisher(rows)
+    assert len(kept) == 3
+
+
+def test_monthly_keyed_counter_survives_a_restart(monkeypatch):
+    from lumen import chat_state as lumen_chat_state
+    from lumen import quotas as lumen_quotas
+    lumen_search.reset_search_counters_for_tests()
+    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
+    lumen_search._roll_search_api_day()
+    lumen_search._search_api_month_calls = 7
+    lumen_search._persist_search_month()
+    # Simulate a fresh process: the in-memory month is empty, the store is not.
+    lumen_search._search_api_month = ""
+    lumen_search._search_api_month_calls = 0
+    lumen_search._roll_search_api_day()
+    assert lumen_search.search_api_calls_this_month() == 7
+    assert lumen_chat_state.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 7
