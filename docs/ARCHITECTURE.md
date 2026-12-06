@@ -1,6 +1,6 @@
 # Architecture
 
-Lumen is one Python 3.13 process: a FastAPI server that receives Telegram updates over a webhook and an aiogram client that talks back to the Bot API. It runs as a Docker image on Hugging Face Spaces. A Deno pass-through proxy and a Cloudflare Worker port live in the same repository; the relay has its own deploy contract and the Worker needs a reachable host. Chat state lives on local disk or in Upstash Redis; there is no database, queue or scheduler.
+Lumen is one Python 3.13 process: a FastAPI server that receives Telegram updates over a webhook and an aiogram client that talks back to the Bot API. It runs as a Docker image on Hugging Face Spaces. A Deno pass-through proxy and a Cloudflare Worker port live in the same repository; the relay has its own deploy contract and the Worker needs a reachable host. Chat state lives on local disk or in Upstash Redis; there is no database, external queue or scheduler service.
 
 Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelines](PIPELINES.md), [security model](SECURITY_MODEL.md), [operations](OPERATIONS.md), [regression invariants](INVARIANTS.md), [environment reference](ENVIRONMENT.md), and the [documentation index](README.md).
 
