@@ -22,7 +22,7 @@ archive linked under Measurement history.
 |---|---|---|---|---|
 | 2026-09-17 | before changes (v1, simple questions) | 42 | ~50 (partial run) | Failures: Q1 rambling, Q8 list, Q17 no clarification, Q21 invented photo, Q22 no caveat |
 | 2026-10-05 | v2: questions replaced with difficult ones; scores cannot be compared directly with v1 | | | |
-| 2026-10-22 | v2, provider-backed measurement through eval/ (see below) | see “Historical provider measurement” | | Groq was not measured in a live run (measurement planned) |
+| 2026-10-22 | v2, provider-backed measurement through eval/ (narrative in the archive) | see the archived “Historical provider measurement” | | Groq was not measured in a live run (measurement planned) |
 | 2026-11-11 | v2 + response polishing layer | 46 | | Remaining deductions: “No.” without the name on “are you gemini?”, a one-word fact, a seven-item list about being fired, sunrise recalled from model memory with hedging about “sources found” |
 | 2026-11-11 | same + three prompt rules (midnight) | 50 | | The same 25 questions: refusal to name the model now starts with “I am Lumen”; the fact is a sentence; personal trouble gets a short response with one question; sunrise comes from open-meteo (weather=1 in the run log) |
 | 2026-11-12 | same persona + clarified emoji policy | 50 (after 48) | | The wholesale removal of decorations recommended by the review failed the “birthday greeting with emojis” question: zero emojis despite an explicit request, and joined sentences. Prose now removes only excess emojis; all emojis are reserved for list markers |

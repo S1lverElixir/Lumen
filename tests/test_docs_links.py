@@ -1,12 +1,14 @@
-"""Documentation structure: relative links and anchors resolve, the docs index is complete, policy stays compact."""
+"""Documentation structure: relative links, image paths and anchors resolve, the docs index is complete, policy stays compact."""
 
 import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 IGNORED_DIRS = {".git", ".venv", ".qoder", "__pycache__", "node_modules", ".pytest_cache"}
-SKIP_PREFIXES = ("http://", "https://", "mailto:")
+SKIP_PREFIXES = ("http://", "https://", "mailto:", "data:")
 LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
+IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
+HTML_IMG_RE = re.compile(r"<img\b[^>]*\bsrc=[\"']([^\"']+)[\"']", re.I)
 FENCE_RE = re.compile(r"```.*?```", re.S)
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$")
@@ -51,25 +53,34 @@ def _target(path, link):
     return (path.parent / target).resolve() if target else path
 
 
+def _check(path, link, anchor_cache, broken, check_anchor):
+    if link.startswith(SKIP_PREFIXES):
+        return
+    target = _target(path, link)
+    if not target.exists():
+        broken.append(f"{path.relative_to(REPO)}: missing {link}")
+        return
+    if not check_anchor:
+        return
+    fragment = link.partition("#")[2]
+    if fragment and target.suffix == ".md":
+        if target not in anchor_cache:
+            anchor_cache[target] = _anchors(target)
+        if fragment not in anchor_cache[target]:
+            broken.append(f"{path.relative_to(REPO)}: missing anchor {link}")
+
+
 def test_relative_markdown_links_resolve():
     anchor_cache = {}
     broken = []
     for path in _markdown_files():
         text = _strip_code(path.read_text(encoding="utf-8"))
         for match in LINK_RE.finditer(text):
-            link = match.group(1)
-            if link.startswith(SKIP_PREFIXES):
-                continue
-            target = _target(path, link)
-            if not target.exists():
-                broken.append(f"{path.relative_to(REPO)}: missing {link}")
-                continue
-            fragment = link.partition("#")[2]
-            if fragment and target.suffix == ".md":
-                if target not in anchor_cache:
-                    anchor_cache[target] = _anchors(target)
-                if fragment not in anchor_cache[target]:
-                    broken.append(f"{path.relative_to(REPO)}: missing anchor {link}")
+            _check(path, match.group(1), anchor_cache, broken, check_anchor=True)
+        for match in IMAGE_RE.finditer(text):
+            _check(path, match.group(1), anchor_cache, broken, check_anchor=False)
+        for match in HTML_IMG_RE.finditer(text):
+            _check(path, match.group(1), anchor_cache, broken, check_anchor=False)
     assert not broken, "\n".join(broken)
 
 
