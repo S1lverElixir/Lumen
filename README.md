@@ -50,8 +50,8 @@ A Telegram bot with Claude's tone and personality: direct, warm, light on hedgin
 - **TikTok downloads** without watermarks where possible: video, slideshows and original sound, with music titles resolved through the iTunes Lookup API.
 - **Text-to-speech** through Gemini TTS; `/draw` and `/tts` also work as plain phrases at the start of a message.
 - **Clarifying buttons** for short taste requests without details («посоветуй фильм» → genre buttons instead of a guess).
-- **Captionless media** receives a description or summary in the chat's language.
-- **Bot language** (`/lang`) switches system messages across 25 languages; AI answers always follow the user's own language. The Telegram profile (name, About line, long description) is registered from code in 24 locales.
+- **Captionless media** receives a description or summary in the chat's language; new chats fall back to Telegram's client language until a language is chosen in `/settings`.
+- **Bot language** (`/settings` → Language) switches system messages across 25 languages; AI answers always follow the user's own language. The Telegram profile (name, About line, long description) is registered from code in 24 locales.
 - **Persistent state.** Optional Upstash Redis keeps chat history and quota counters alive across redeploys.
 - **Error tracking** through an optional Sentry integration that scrubs secrets and user content before sending anything.
 
@@ -120,7 +120,7 @@ All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys` u
 
 ## Commands
 
-`/start`, `/reset`, `/draw`, `/tts`, `/lang` and `/settings` show up in Telegram's command menu:
+`/start`, `/reset`, `/draw`, `/tts` and `/settings` show up in Telegram's command menu:
 
 | Command | Access | Purpose |
 |---|---|---|
@@ -128,8 +128,7 @@ All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys` u
 | `/reset` | anyone in DMs; group admins/owner in groups | Clears the chat's conversation history. |
 | `/draw [description]` | anyone | Generates an image. |
 | `/tts [text]` | anyone | Reads text out loud. |
-| `/lang` | anyone in DMs; group admins/owner in groups | Bot language menu. AI answers always follow your language. |
-| `/settings` | menu visible to anyone; in groups only admins/owner change it | Per-chat settings, including the diagnostic-trace switch. |
+| `/settings` | menu visible to anyone; in groups only admins/creator/owner change it | Per-chat settings: Language, Memory (pause keeps the saved summary unused; reset deletes it) and Privacy (the diagnostic trace is on by default; turning it off stops new records and leaves saved ones). AI answers always follow your language. |
 
 `/stop` and `/help` are also absent from the menu; `/stop` works for the author of the running answer or the bot owner and is handled outside the chat lock.
 

@@ -158,6 +158,7 @@ def _bot_global_state_guard():
     quarantine_snapshot = copy.deepcopy(lumen_router_config._QUARANTINE)
     dirty_snapshot = set(_chat_state_module._dirty_chat_ids)
     settings_rate_snapshot = copy.deepcopy(lumen_limits.settings_rate_limits)
+    settings_view_snapshot = copy.deepcopy(lumen_limits.settings_view_rate_limits)
     # Флаги «состояние не загружено» переживают тест и молча глушат запись квоты и
     # снимка чата в следующих тестах (круг 9, критик по тестам).
     state_failed_snapshot = _chat_state_module._state_load_failed
@@ -252,6 +253,8 @@ def _bot_global_state_guard():
     lumen_limits._pending_picks.update(pending_picks_snapshot)
     lumen_limits.settings_rate_limits.clear()
     lumen_limits.settings_rate_limits.update(settings_rate_snapshot)
+    lumen_limits.settings_view_rate_limits.clear()
+    lumen_limits.settings_view_rate_limits.update(settings_view_snapshot)
     _search_module._search_api_user_calls.clear()
     _search_module._search_api_user_calls.update(search_user_calls_snapshot)
     _search_module._reference_cache.clear()
