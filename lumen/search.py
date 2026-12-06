@@ -652,7 +652,12 @@ def _is_thin_or_anaphoric(core: str) -> bool:
 # must never become two searches (regression cases in the tests).
 _COMPARE_FRAME_RE = re.compile(
     r"\b(?:сравни(?:ть|те)?|сравнени\w*|что\s+лучше|кто\s+лучше|какой\s+лучше|какая\s+лучше"
+    r"|что\s+(?:брать|взять|выбрать)|посоветуй\s+что"
     r"|compare|which\s+is\s+better|what\s+is\s+better)\b",
+    re.IGNORECASE,
+)
+_COMPARE_TRAIL_RE = re.compile(
+    r"\b(?:что\s+(?:брать|взять|выбрать|лучше)|посоветуй\s+что\s+(?:брать|взять|выбрать))\b[\s?!.,]*$",
     re.IGNORECASE,
 )
 _COMPARE_DECISION_RE = re.compile(
@@ -661,6 +666,7 @@ _COMPARE_VS_RE = re.compile(r"\bvs\.?\b", re.IGNORECASE)
 _COMPARE_SPLIT_RE = re.compile(r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+|\s+или\s+|\s+и\s+)\s*", re.IGNORECASE)
 _COMPARE_NOISE_RE = re.compile(
     r"^\s*(?:сравни(?:ть|те)?|compare|что\s+лучше|кто\s+лучше|какой\s+лучше|какая\s+лучше"
+    r"|что\s+(?:брать|взять|выбрать)(?:\s+из)?|посоветуй\s+что(?:\s+(?:брать|взять|выбрать)\s+из)?"
     r"|which\s+is\s+better|what\s+is\s+better|между\s+собой|эти\s+два|эти\s+три)\b[\s,:;-]*",
     re.IGNORECASE,
 )
@@ -682,6 +688,7 @@ def comparison_objects(text: str) -> list[str]:
     if not source or not framed:
         return []
     body = source.split(":", 1)[1] if ":" in source else source
+    body = _COMPARE_TRAIL_RE.sub("", body).strip(" ,:;-")
     for _ in range(2):
         cleaned = _COMPARE_NOISE_RE.sub("", body).strip(" ,:;-")
         if cleaned == body:
@@ -826,7 +833,6 @@ _OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
     "shure": ("Shure", ("shure.com",)),
     "шур": ("Shure", ("shure.com",)),
     "rode": ("RØDE", ("rode.com",)),
-    "podmic": ("RØDE", ("rode.com",)),
     "jbl": ("JBL", ("jbl.com",)),
     "оппо": ("OPPO", ("oppo.com",)),
     "oppo": ("OPPO", ("oppo.com",)),
@@ -899,6 +905,8 @@ _OFFICIAL_MODEL_ALIASES: dict[str, str] = {
     "феникс": "Phoenix",
     "аш9": "H9",
     "аш 9": "H9",
+    "podmic": "PodMic",
+    "подмик": "PodMic",
     "норд бадс": "Nord Buds",
     "вейв бим": "Wave Beam",
 }
@@ -930,6 +938,7 @@ def official_search_form(text: str) -> tuple[str, list[str]]:
         )
     # "3х"/"3x" are the same version in product names.
     form = re.sub(r"(?<=\d)[хx](?![0-9a-zа-яё])", "X", form, flags=re.IGNORECASE)
+    form = re.sub(r"\b([\wØø]+)\s+\1\b", r"\1", form, flags=re.IGNORECASE)
     return " ".join(form.split())[:200], domains[:2]
 
 
@@ -2345,7 +2354,19 @@ async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, de
         })
         if len(out) >= limit:
             break
-    return out
+    if out:
+        return out
+    # The keyless API is IP-throttled; when it is empty, a site-scoped web
+    # search still reaches the same accepted answers.
+    fallback = await _ddg_source(
+        session, f"site:stackoverflow.com {query}", deadline, limit)
+    if not fallback:
+        fallback = await _bing_web_snippets(
+            session, f"site:stackoverflow.com {query}",
+            max(0.5, deadline - time.monotonic()), limit)
+    for item in fallback:
+        item["kind"] = "code"
+    return fallback[:limit]
 
 
 async def _official_snippets(session: aiohttp.ClientSession, query: str, domains: list[str],
@@ -2363,6 +2384,16 @@ async def _official_snippets(session: aiohttp.ClientSession, query: str, domains
                 session, site_query, max(0.5, deadline - time.monotonic()), limit)
     out: list[dict] = []
     for item in items:
+        publisher = (item.get("publisher") or "").lower().removeprefix("www.")
+        url_host = urllib.parse.urlparse(item.get("url") or "").netloc.lower().removeprefix("www.")
+        if not any(
+            host == domain or host.endswith("." + domain)
+            for domain in domains
+            for host in (publisher, url_host) if host
+        ):
+            # A failed site query can return completely unrelated pages; they
+            # are not official sources and must not be promoted as such.
+            continue
         row = dict(item)
         row["kind"] = "official"
         out.append(row)
