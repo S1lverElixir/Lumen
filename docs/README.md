@@ -1,6 +1,6 @@
 # Documentation index
 
-Living documentation for Lumen. Every file has one purpose; when behavior changes, update the owning file in the same task. Files under [archive/](archive/README.md) are frozen historical reports and are not maintained.
+Living documentation for Lumen. Each file covers one area of the system; when behavior changes, update the owning file in the same task. Files under [archive/](archive/README.md) are frozen historical reports and are not maintained.
 
 | Document | Purpose | Read before |
 |---|---|---|
