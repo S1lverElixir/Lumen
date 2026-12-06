@@ -1456,3 +1456,27 @@ def test_official_rows_rank_above_ordinary_web():
     ]
     ranked = lumen_search._rank(rows, wants_fresh=False, wants_entity=False)
     assert ranked[0]["kind"] == "official"
+
+
+def test_code_query_keeps_latin_identifiers():
+    q = lumen_search._code_search_query("почему питон пишет runtimeerror event loop is closed")
+    assert "runtimeerror" in q and "event loop closed" in q
+    assert "пишет" not in q
+
+
+def test_code_rows_rank_above_generic_news_for_a_code_question():
+    rows = [
+        {"title": "finance", "url": "https://finance.example/x", "snippet": "s",
+         "publisher": "finance.example", "date": "2026-12-06", "kind": "news"},
+        {"title": "answer", "url": "https://stackoverflow.com/q/1", "snippet": "s",
+         "publisher": "stackoverflow.com", "date": "", "kind": "code"},
+    ]
+    ranked = lumen_search._rank(rows, wants_fresh=True, wants_entity=False, wants_code=True)
+    assert ranked[0]["kind"] == "code"
+
+
+def test_official_targets_are_one_per_comparison_object():
+    targets = lumen_search.official_search_targets("сравни хатор хайперпанк 3х и фифайн аш9")
+    assert len(targets) == 2
+    domains = {domain for _form, hosts in targets for domain in hosts}
+    assert domains == {"hator.com", "fifine.com"}
