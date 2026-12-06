@@ -46,7 +46,10 @@ Contracts that reviews found the hard way. Each one must not regress; tests pin 
 
 ## Search and quotas
 
-- Keyed search (Tavily in production): the global daily ceiling is derived from the tariff (2 credits per search, 12 per day) and a per-person cap applies on top (`SEARCH_API_USER_DAILY_LIMIT`, default 2). The owner is limited by neither; the provider tariff is the real limit. A credit is charged only for a successful request; the actor is set in the chat-lock context.
+- Keyed search (Tavily in production): basic search costs one credit; the free plan is 1,000/month, so the shared caps are 30/day and 900/month, with a per-person cap on top (`SEARCH_API_USER_DAILY_LIMIT`, default 5). The owner bypasses the personal cap but not the shared day or month. A credit is charged only for a successful request; the actor is set in the chat-lock context.
+- An empty search result spends one of two retry tokens, not a real search slot; after both tokens are gone the slot is charged. A comparison with an explicit frame is split into one query per object (at most three), and the evidence phase adds a missing object itself.
+- The agent loop's evidence block is wider (8 rows / 3,600 chars) than the default (5 / 2,000). One automatic page read is allowed only with thin evidence, at least 12 seconds left and a free personal read slot.
+- The diagnostic trace stores salted id hashes and placeholders instead of usernames; `read_since` is owner-only and the archive lives in a private repository.
 - Once the keyed layer is exhausted, the same turn falls through to the free layers: the person gets search, not silence.
 - A `[[SEARCH]]` request never reaches rate-limit marks, unavailable marks, quota marks, the empty-answer quarantine counter or the `model_failures` stat.
 - Page-reading attempt and per-person shares are reserved synchronously before the first await; failure or cancellation refunds the personal share while the global attempt continues to protect relay traffic.

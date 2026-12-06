@@ -1042,8 +1042,10 @@ def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
         assert ls.search_api_budget_left() is False, "общий потолок действует"
         token3 = ls.set_search_actor(999)
         try:
-            assert ls.search_api_budget_left() is True
+            assert ls.search_api_budget_left() is False, "общий потолок действует и для владельца"
             assert ls.search_api_user_budget_left() is True
+            ls._search_api_calls = 0
+            ls._search_api_month_calls = 0
             for _ in range(20):
                 ls.note_search_api_call()
             assert ls.search_api_user_budget_left() is True

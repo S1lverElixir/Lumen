@@ -965,7 +965,7 @@ def test_munito_payload_extras_drops_field_for_unsupported_model(monkeypatch):
 
 
 @pytest.mark.parametrize(("effort", "expected"), [
-    ("low", 0), ("medium", 2), ("high", 2), ("xhigh", 3), (None, 0),
+    ("low", 0), ("medium", 2), ("high", 3), ("xhigh", 3), (None, 0),
 ])
 def test_agent_max_searches_follows_effort(monkeypatch, effort, expected):
     monkeypatch.delenv("AGENT_MAX_SEARCHES", raising=False)
@@ -1070,3 +1070,19 @@ def test_build_route_classifies_pdf_and_sticker(monkeypatch):
     sticker = _route_for(media_mime="image/webp")
     assert sticker == ([("munito", m) for m in _MUNITO_ORDER_FIXED]
                        + [("gemini", m) for m in _GEMINI_HEAVY_FIXED])
+
+
+def test_scenic_sunset_is_not_a_freshness_request():
+    # Offline corpus 06.12.2026: a picture description armed the weather layer.
+    assert lumen_router_config._looks_like_freshness_query("панорамный закат над морем") is False
+    assert lumen_router_config._looks_like_freshness_query("красивый закат") is False
+    # A real astronomy question keeps its time, place or question marker.
+    assert lumen_router_config._looks_like_freshness_query("во сколько закат в Москве") is True
+    assert lumen_router_config._looks_like_freshness_query("закат сегодня") is True
+
+
+def test_a_statement_starting_with_today_is_not_freshness():
+    assert lumen_router_config._looks_like_freshness_query("Сегодня самый обычный день") is False
+    assert lumen_router_config._looks_like_freshness_query("сегодня погода в Москве") is True
+    assert lumen_router_config._looks_like_freshness_query("сегодня кто президент") is True
+    assert lumen_router_config._looks_like_freshness_query("что нового сегодня") is True
