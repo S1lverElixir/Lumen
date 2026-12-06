@@ -1195,8 +1195,8 @@ dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_tts), Command(
 dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_reset), Command("reset"))
 dp.message.register(lumen_commands.cmd_stop, Command("stop"))
 dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
-dp.message.register(lumen_commands.cmd_lang, Command("lang"))
-dp.callback_query.register(lumen_commands.handle_lang_callback, F.data.startswith("lang:"))
+dp.message.register(lumen_commands.cmd_lang_moved, Command("lang"))
+dp.callback_query.register(lumen_commands.handle_lang_moved_callback, F.data.startswith("lang:"))
 dp.message.register(lumen_commands.cmd_settings, Command("settings"))
 dp.callback_query.register(lumen_commands.handle_settings_callback, F.data.startswith("settings:"))
 dp.message.register(lumen_commands.cmd_logs, Command("logs"))
@@ -1509,7 +1509,6 @@ async def _webhook_startup() -> None:
         BotCommand(command="draw", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_draw")),
         BotCommand(command="tts", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_tts")),
         BotCommand(command="reset", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_reset")),
-        BotCommand(command="lang", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_lang")),
         BotCommand(command="settings", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_settings")),
     ]
     # Command descriptions in the client’s language; one language failing does not break the others.
@@ -1521,7 +1520,6 @@ async def _webhook_startup() -> None:
                 BotCommand(command="draw", description=_lang_t(code, "cmd_desc_draw")),
                 BotCommand(command="tts", description=_lang_t(code, "cmd_desc_tts")),
                 BotCommand(command="reset", description=_lang_t(code, "cmd_desc_reset")),
-                BotCommand(command="lang", description=_lang_t(code, "cmd_desc_lang")),
                 BotCommand(command="settings", description=_lang_t(code, "cmd_desc_settings")),
             ],
         )

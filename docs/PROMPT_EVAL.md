@@ -258,7 +258,7 @@ from the main corpus (acknowledging a mistake in two and three turns, a photo wi
 attachment, and the Bitcoin price) — `script_ok` is true in all four, `style_flags` are
 empty, and in the last question the model requested a search and responded with a date and source.
 
-## Languages (extension for /lang)
+## Languages (extension for /settings → Language)
 
 The full run above is in Russian. For a language A/B test: questions 1, 6, 12, 21, and 24
 are translated into EN/BE/UK as they are (same meaning), responses are scored on the same

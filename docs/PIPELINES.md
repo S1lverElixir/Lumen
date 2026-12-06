@@ -59,4 +59,4 @@ Voice notes and audio attachments are transcribed by Groq Whisper first, because
 
 ## Captionless media
 
-A photo, video or voice note sent without text receives a description or summary in the chat's language. With no `/lang` set, Telegram's client language is used; unsupported codes fall back to the model's own choice. A captionless photo sent after a pending request ("I'll send a photo, which one suits me?") answers that request instead of describing the photo.
+A photo, video or voice note sent without text receives a description or summary in the chat's language. New chats with no language chosen in `/settings` fall back to Telegram's client language; unsupported codes fall back to the model's own choice. A captionless photo sent after a pending request ("I'll send a photo, which one suits me?") answers that request instead of describing the photo.

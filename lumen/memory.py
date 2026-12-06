@@ -411,7 +411,9 @@ def pending_instruction(
 
 def system_prompt_with_memory(base: str, state: dict[str, Any]) -> str:
     """System prompt with long-term memory: data, not a new request."""
-    summary = state.get("memory_summary") if isinstance(state, dict) else ""
+    if not isinstance(state, dict) or state.get("memory_enabled", True) is False:
+        return base
+    summary = state.get("memory_summary")
     if not isinstance(summary, str) or not summary.strip():
         return base
     return (

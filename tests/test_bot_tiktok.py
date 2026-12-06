@@ -128,7 +128,7 @@ def test_tiktok_video_candidates_empty_when_nothing_available():
     (None, None, "Original sound"),
     ("", None, "Original sound"),
     ("RU", None, "Оригинальный звук"),
-    # Chain: sender language → chat language (/lang) → English.
+    # Chain: sender language → chat language (/settings) → English.
     ("de", "uk", "Originalton"),
     (None, "uk", "Оригінальний звук"),
     ("sw", "kk", "Түпнұсқа дыбыс"),

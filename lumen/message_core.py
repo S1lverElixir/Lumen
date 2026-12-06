@@ -123,7 +123,7 @@ _SEARCH_UNAVAILABLE_NOTE = (
 
 def _media_prompt_lang(message: Any, state: dict | None) -> str | None:
     """Select the saved locale, then the Telegram client language.
-    Return None when neither is supported; /lang itself is handled outside this media path."""
+    Return None when neither is supported; the chat language in /settings is handled outside this media path."""
     saved = (state or {}).get("lang")
     if saved:
         return saved
@@ -644,6 +644,10 @@ def _queue_passive_history(history: list[dict[str, Any]], state: dict[str, Any])
     """Queue passive overflow for a later active summary without calling a provider."""
     from lumen.chat_state import HISTORY_SUMMARIZE_KEEP, MAX_MEMORY_PENDING, MAX_TOTAL_MEMORY_MESSAGES
 
+    if state.get("memory_enabled", True) is False:
+        if len(history) > MAX_TOTAL_MEMORY_MESSAGES:
+            del history[:-HISTORY_SUMMARIZE_KEEP]
+        return
     if len(history) <= MAX_TOTAL_MEMORY_MESSAGES:
         return
     pending = state.get("memory_pending")
