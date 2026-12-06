@@ -131,6 +131,8 @@ All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys` u
 | `/lang` | anyone in DMs; group admins/owner in groups | Bot language menu. AI answers always follow your language. |
 | `/settings` | menu visible to anyone; in groups only admins/owner change it | Per-chat settings, including the diagnostic-trace switch. |
 
+`/stop` and `/help` are also absent from the menu; `/stop` works for the author of the running answer or the bot owner and is handled outside the chat lock.
+
 Owner-only commands stay out of the menu on purpose:
 
 | Command | Access | Purpose |
