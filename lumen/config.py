@@ -16,7 +16,8 @@ _SECRET_NAMES = (
     "UPSTASH_REDIS_REST_TOKEN", "LUMEN_PROXY_SECRET", "CLOUDFLARE_API_TOKEN",
     # Читаются из окружения и уходят в заголовки/URL, но здесь их не было — AGENTS.md
     # требует регистрировать каждую секретную переменную (review 30.11.2026).
-    "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY",
+    "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
+    "DEV_TRACE_SALT",
     "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
 )
 # Порог отсекает только совсем короткие значения: токен в один символ съедал обычные
