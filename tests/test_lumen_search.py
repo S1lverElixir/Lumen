@@ -1389,3 +1389,27 @@ def test_monthly_keyed_counter_survives_a_restart(monkeypatch):
     lumen_search._roll_search_api_day()
     assert lumen_search.search_api_calls_this_month() == 7
     assert lumen_chat_state.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 7
+
+
+def test_youtube_daily_and_per_user_caps(monkeypatch):
+    lumen_search.reset_search_counters_for_tests()
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 999)
+    crown = lumen_search.set_search_actor(501)
+    try:
+        lumen_search._roll_youtube_day()
+        lumen_search._youtube_user_calls[501] = lumen_search._youtube_user_limit()
+        assert lumen_search.youtube_budget_left() is False
+        lumen_search._youtube_calls = lumen_search.youtube_daily_limit()
+        assert lumen_search.youtube_budget_left() is False
+    finally:
+        lumen_search.reset_search_actor(crown)
+    # The owner bypasses the personal cap but not the shared free bucket.
+    own = lumen_search.set_search_actor(999)
+    try:
+        lumen_search._youtube_calls = lumen_search.youtube_daily_limit()
+        assert lumen_search.youtube_budget_left() is False
+        lumen_search._youtube_calls = 0
+        lumen_search._youtube_user_calls[999] = 99
+        assert lumen_search.youtube_budget_left() is True
+    finally:
+        lumen_search.reset_search_actor(own)
