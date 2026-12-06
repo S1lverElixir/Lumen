@@ -1480,3 +1480,28 @@ def test_official_targets_are_one_per_comparison_object():
     assert len(targets) == 2
     domains = {domain for _form, hosts in targets for domain in hosts}
     assert domains == {"hator.com", "fifine.com"}
+
+
+def test_comparison_parser_accepts_natural_choice_phrasing():
+    assert lumen_search.comparison_objects(
+        "jbl wave beam или oppo enco air 4 что брать") == ["jbl wave beam", "oppo enco air 4"]
+    assert lumen_search.comparison_objects(
+        "посоветуй что взять из shure sm58 или rode podmic") == ["shure sm58", "rode podmic"]
+
+
+def test_official_targets_do_not_duplicate_the_brand_alias():
+    targets = lumen_search.official_search_targets("сравни shure sm58 и rode podmic")
+    forms = [form.lower() for form, _domains in targets]
+    assert forms == ["shure sm58", "røde podmic"]
+
+
+def test_official_layer_drops_unrelated_fallback_results(monkeypatch):
+    async def fake_ddg(session, query, deadline, limit):
+        return [{"title": "nonsense", "url": "https://unrelated.example/x",
+                 "snippet": "s", "publisher": "unrelated.example", "kind": "web"}]
+
+    monkeypatch.setattr(lumen_search, "search_api_provider", lambda: "")
+    monkeypatch.setattr(lumen_search, "_ddg_source", fake_ddg)
+    out = asyncio.run(lumen_search._official_snippets(
+        None, "JBL Wave Beam", ["jbl.com"], time.monotonic() + 5, 5))
+    assert out == []
