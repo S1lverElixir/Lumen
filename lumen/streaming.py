@@ -1267,7 +1267,7 @@ async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, 
     state = lumen_chat_state.get_state(chat_id)
     contents = await lumen_routes._build_gemini_turn_contents(chat_id, user_text, history_meta=history_meta)
     call_contents, gconfig = lumen_routes._build_gemini_call_config(
-        model_id, contents, memory_summary=state.get("memory_summary") or "", effort=effort,
+        model_id, contents, memory_summary=lumen_chat_state._prompt_memory_summary(state), effort=effort,
     )
     piece_agen = _gemini_stream_pieces(model_id, call_contents, gconfig, deadline=deadline)
     return await _run_streaming_reply(chat_id, user_text, message, provider="gemini", model_id=model_id, piece_agen=piece_agen, deadline=deadline, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta)

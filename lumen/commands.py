@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,7 +35,7 @@ from lumen.images import (
     ImageRateLimitedError,
     image_filename,
 )
-from lumen.lang import SUPPORTED_LANGS, LANG_NAMES, normalize_lang, pick_texts, t as _lang_t
+from lumen.lang import SUPPORTED_LANGS, LANG_NAMES, pick_texts, t as _lang_t
 from lumen.message_parse import (
     EDIT_TRIGGER_PREFIXES,
     _match_trigger_prefix,
@@ -866,7 +867,7 @@ async def inline_draw(
     if not lumen_chat_state._is_owner(uid) and lumen_chat_state._image_budget_exhausted():
         log.info("[draw] Refused: global daily image budget exhausted (chat=%s).", cid)
         lumen_quotas._record_stats_event("daily_limit_denials")
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_day_over", limit=bot.IMAGE_DAILY_LIMIT))
+        await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_day_over"))
         return False
     # User daily limits: overall and a separate one for images. The reserve is atomic and
     # BEFORE the first await — checking at the start and charging after generation allowed
@@ -2232,105 +2233,141 @@ async def cmd_reset(message: Message) -> None:
         lumen_chat_state._t(message.chat.id, "reset_done")
     )
 
-# ── System-message language (/lang) — does not affect AI responses (see RESPONSE LANGUAGE in system_prompt.py). Permissions match /reset; buttons have no flags, emoji, or checkmarks; the current language appears in the header; the menu is alphabetical by code.
-async def cmd_lang(message: Message) -> None:
-    from lumen import message_core as lumen_message_core
-    from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
-        return
-    # A 26-button menu for every spammer message = a Telegram round trip + a new record
-    # of the chat (see the limit in cmd_start, audit 01.11.2026).
-    if await lumen_message_core._reject_rate_limited_message(message):
-        return
-    lang = lumen_chat_state._chat_lang(message.chat.id)
+# ── Settings (/settings): language, memory and privacy in one Claude-style panel. ──
+# Buttons carry no flags or decorative emoji; the only marker is ✓ on the current language.
+
+_SETTINGS_BACK = "settings:open"
+
+
+def _settings_button(text: str, callback_data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=callback_data)
+
+
+def _settings_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    lang = lumen_chat_state._peek_chat_lang(chat_id)
+    memory_on = lumen_chat_state._memory_enabled(chat_id)
+    text = lumen_chat_state._t_no_create(chat_id, "settings_title")
+    rows = [
+        [_settings_button(
+            lumen_chat_state._t_no_create(chat_id, "settings_row_lang", current=LANG_NAMES[lang]) + " ›",
+            "settings:lang",
+        )],
+        [_settings_button(
+            lumen_chat_state._t_no_create(
+                chat_id, "settings_row_memory_on" if memory_on else "settings_row_memory_off") + " ›",
+            "settings:mem",
+        )],
+        [_settings_button(
+            lumen_chat_state._t_no_create(chat_id, "settings_row_privacy") + " ›",
+            "settings:privacy",
+        )],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _settings_lang_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    current = lumen_chat_state._peek_chat_lang(chat_id)
     rows = []
     codes = list(SUPPORTED_LANGS)
     for i in range(0, len(codes), 2):
         row = []
         for code in codes[i:i + 2]:
-            row.append(InlineKeyboardButton(
-                text=LANG_NAMES[code],
-                callback_data=f"lang:{code}",
-            ))
+            label = LANG_NAMES[code]
+            if code == current:
+                label = "✓ " + label
+            row.append(_settings_button(label, f"settings:lang:{code}"))
         rows.append(row)
-    await lumen_transport._tg_call(
-        message.reply,
-        lumen_chat_state._t(message.chat.id, "lang_title", current=LANG_NAMES[lang]),
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    rows.append([_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), _SETTINGS_BACK)])
+    text = (
+        lumen_chat_state._t_no_create(chat_id, "settings_lang_title")
+        + "\n\n"
+        + lumen_chat_state._t_no_create(chat_id, "settings_lang_note")
     )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def handle_lang_callback(query: CallbackQuery) -> None:
-    """Language button ("lang:<code>", within the 64-byte limit): permissions, saving, and confirmation in the new language."""
-    from lumen import chat_state as lumen_chat_state
-    if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
-        with contextlib.suppress(Exception):
-            await query.answer()
-        return
-    data = query.data or ""
-    if not data.startswith("lang:"):
-        return
-    parts = data.split(":")
-    if len(parts) != 2:
-        with contextlib.suppress(Exception):
-            await query.answer()
-        return
-    code = normalize_lang(parts[1])
-    question_msg = query.message
-    if question_msg is None or question_msg.chat is None:
-        with contextlib.suppress(Exception):
-            await query.answer()
-        return
-    chat = question_msg.chat
-    requester_id = query.from_user.id if query.from_user else None
-    # Each tap is a Telegram edit plus a chat write: without a window, a spammer would drive
-    # edit_text on every tap (review 17.11.2026, the same gate as draw:more).
-    if lumen_limits._check_and_register_rate_limit(requester_id if requester_id is not None else chat.id):
-        with contextlib.suppress(Exception):
-            await query.answer(lumen_chat_state._t(chat.id, "rate_limited"), show_alert=False)
-        return
-    if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
-        with contextlib.suppress(Exception):
-            await query.answer(lumen_chat_state._t(chat.id, "lang_deny"), show_alert=True)
-        return
-    state = lumen_chat_state.get_state(chat.id)
-    state["lang"] = code
-    lumen_chat_state.mark_state_dirty(chat.id)
-    with contextlib.suppress(Exception):
-        await query.answer()
-    with contextlib.suppress(Exception):
-        await lumen_transport._tg_call(
-            question_msg.edit_text,
-            _lang_t(code, "lang_done"),
-            parse_mode=None, call_timeout=15.0,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-        )
+def _settings_memory_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    enabled = lumen_chat_state._memory_enabled(chat_id)
+    text = (
+        lumen_chat_state._t_no_create(chat_id, "settings_memory_title")
+        + "\n\n"
+        + lumen_chat_state._t_no_create(
+            chat_id, "settings_memory_note_on" if enabled else "settings_memory_note_off")
+    )
+    rows = [
+        [_settings_button(
+            lumen_chat_state._t_no_create(
+                chat_id, "settings_memory_pause" if enabled else "settings_memory_resume"),
+            "settings:mem:pause" if enabled else "settings:mem:resume",
+        )],
+        [_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_memory_reset"), "settings:mem:reset")],
+        [_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), _SETTINGS_BACK)],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
-# ── /settings — one privacy switch for the diagnostic trace; future settings join this menu. ──
-def _settings_view(chat_id: int, *, warning: str = "") -> tuple[str, InlineKeyboardMarkup]:
-    # Consent is global metadata now, so an unloaded chat snapshot is irrelevant here.
+
+def _settings_memory_reset_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        lumen_chat_state._t_no_create(chat_id, "settings_memory_title")
+        + "\n\n"
+        + lumen_chat_state._t_no_create(chat_id, "settings_memory_reset_confirm")
+    )
+    rows = [
+        [_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_memory_reset"), "settings:mem:reset:yes")],
+        [_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), "settings:mem")],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _settings_privacy_view(chat_id: int, *, warning: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    title = lumen_chat_state._t_no_create(chat_id, "settings_row_privacy")
+    if not lumen_chat_state._collection_settings_available():
+        text = title + "\n\n" + lumen_chat_state._t_no_create(chat_id, "settings_unavailable")
+        rows = [[_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), _SETTINGS_BACK)]]
+        return text, InlineKeyboardMarkup(inline_keyboard=rows)
     if not warning and lumen_chat_state._consent_save_pending_for(chat_id):
         warning = lumen_chat_state._t_no_create(chat_id, "settings_save_failed")
     enabled = lumen_chat_state._collection_enabled(chat_id)
-    state_text = lumen_chat_state._t_no_create(chat_id, "settings_state_on" if enabled else "settings_state_off")
+    state_text = lumen_chat_state._t_no_create(
+        chat_id, "settings_data_on" if enabled else "settings_data_off")
     text = (
-        lumen_chat_state._t_no_create(chat_id, "settings_title", state=state_text)
+        title
         + "\n\n"
-        + lumen_chat_state._t_no_create(chat_id, "settings_data_desc")
+        + lumen_chat_state._t_no_create(chat_id, "settings_privacy_note")
         + "\n\n"
-        + lumen_chat_state._t_no_create(chat_id, "settings_scope_note")
+        + state_text
     )
     if warning:
         text += "\n\n" + warning
-    action_key = "settings_action_off" if enabled else "settings_action_on"
-    callback_data = "settings:data:off" if enabled else "settings:data:on"
-    markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(
-            text=lumen_chat_state._t_no_create(chat_id, action_key),
-            callback_data=callback_data,
-        )
-    ]])
-    return text, markup
+    action_key = "settings_data_action_off" if enabled else "settings_data_action_on"
+    rows = [
+        [_settings_button(lumen_chat_state._t_no_create(chat_id, action_key),
+                          "settings:data:off" if enabled else "settings:data:on")],
+        [_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), _SETTINGS_BACK)],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _settings_edit_expired(message: Message) -> bool:
+    """Bot API refuses edits 48 hours after sending; only then a new reply is the fix."""
+    sent = getattr(message, "date", None)
+    if not isinstance(sent, datetime):
+        return True
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    return sent <= datetime.now(timezone.utc) - timedelta(hours=48)
+
+
+async def _settings_show(message: Message, text: str, markup: InlineKeyboardMarkup) -> None:
+    """Edit the panel in place; an expired message that Bot API refuses is re-sent as a reply."""
+    result = await lumen_transport._tg_call(
+        message.edit_text, text, parse_mode=None, call_timeout=15.0, reply_markup=markup,
+    )
+    if result is not None or not _settings_edit_expired(message):
+        return
+    sender = getattr(message, "answer", None) or getattr(message, "reply", None)
+    if sender is not None:
+        await lumen_transport._tg_call(sender, text, parse_mode=None, reply_markup=markup)
 
 
 def _settings_author_id(message: Any, fallback_chat_id: int) -> int:
@@ -2339,16 +2376,12 @@ def _settings_author_id(message: Any, fallback_chat_id: int) -> int:
 
 
 async def cmd_settings(message: Message) -> None:
-    # Read-only menu: consent lives outside chat state, so it must not wait for a busy answer.
+    # Read-only menu: language and memory live in chat state, consent outside it; none of
+    # them should wait for a busy answer.
     author_id = _settings_author_id(message, message.chat.id)
     if lumen_chat_state._is_banned(author_id):
         return
-    if not lumen_chat_state._collection_settings_available():
-        await lumen_transport._tg_call(
-            message.reply, lumen_chat_state._t_no_create(message.chat.id, "settings_unavailable")
-        )
-        return
-    if lumen_limits._check_and_register_settings_rate_limit(author_id):
+    if lumen_limits._check_and_register_settings_view_rate_limit(author_id):
         await lumen_transport._tg_call(
             message.reply, lumen_chat_state._t_no_create(message.chat.id, "rate_limited")
         )
@@ -2358,17 +2391,9 @@ async def cmd_settings(message: Message) -> None:
 
 
 async def handle_settings_callback(query: CallbackQuery) -> None:
-    """Toggle "settings:data:on|off" for the whole chat; group changes stay admin-only."""
+    """settings:* navigation and toggles; mutating branches require chat privileges."""
     data = query.data or ""
-    if not data.startswith("settings:data:"):
-        # The filter routes every settings:* callback here; answer so the spinner stops.
-        with contextlib.suppress(Exception):
-            await query.answer()
-        return
-    desired = data.rsplit(":", 1)[-1]
-    if desired not in ("on", "off"):
-        with contextlib.suppress(Exception):
-            await query.answer()
+    if not data.startswith("settings:"):
         return
     question_msg = query.message
     if question_msg is None or question_msg.chat is None:
@@ -2381,31 +2406,139 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         with contextlib.suppress(Exception):
             await query.answer()
         return
-    if not lumen_chat_state._collection_settings_available():
+    limiter_id = requester_id or chat.id
+
+    async def _deny(key: str, *, alert: bool = True) -> None:
         with contextlib.suppress(Exception):
-            await query.answer(lumen_chat_state._t_no_create(chat.id, "settings_unavailable"), show_alert=True)
-        return
-    if lumen_limits._check_and_register_settings_rate_limit(requester_id or chat.id):
+            await query.answer(lumen_chat_state._t_no_create(chat.id, key), show_alert=alert)
+
+    # Views: navigation is cheaper than a mutation and has its own wider window.
+    if data in ("settings:open", "settings:lang", "settings:mem", "settings:privacy") or data == "settings:mem:reset":
+        if lumen_limits._check_and_register_settings_view_rate_limit(limiter_id):
+            await _deny("rate_limited", alert=False)
+            return
+        if data == "settings:mem:reset":
+            if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+                await _deny("settings_deny")
+                return
+            text, markup = _settings_memory_reset_view(chat.id)
+        elif data == "settings:open":
+            text, markup = _settings_view(chat.id)
+        elif data == "settings:lang":
+            text, markup = _settings_lang_view(chat.id)
+        elif data == "settings:mem":
+            text, markup = _settings_memory_view(chat.id)
+        else:
+            text, markup = _settings_privacy_view(chat.id)
+    # Mutations: language pick, memory pause/resume/reset, privacy toggle.
+    elif data.startswith("settings:lang:"):
+        code = data.rsplit(":", 1)[-1]
+        if code not in LANG_NAMES:
+            with contextlib.suppress(Exception):
+                await query.answer()
+            return
+        if code == lumen_chat_state._peek_chat_lang(chat.id):
+            with contextlib.suppress(Exception):
+                await query.answer()
+            return
+        if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
+            await _deny("rate_limited", alert=False)
+            return
+        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+            await _deny("settings_deny")
+            return
+        if code != lumen_chat_state._peek_chat_lang(chat.id):
+            state = lumen_chat_state.get_state(chat.id)
+            state["lang"] = code
+            lumen_chat_state.mark_state_dirty(chat.id)
+        text, markup = _settings_lang_view(chat.id)
+    elif data in ("settings:mem:pause", "settings:mem:resume"):
+        if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
+            await _deny("rate_limited", alert=False)
+            return
+        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+            await _deny("settings_deny")
+            return
+        lumen_chat_state._set_memory_enabled(chat.id, data == "settings:mem:resume")
+        text, markup = _settings_memory_view(chat.id)
+    elif data == "settings:mem:reset:yes":
+        if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
+            await _deny("rate_limited", alert=False)
+            return
+        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+            await _deny("settings_deny")
+            return
+        lumen_chat_state._reset_memory_summary(chat.id)
+        text, markup = _settings_memory_view(chat.id)
+    elif data in ("settings:data:on", "settings:data:off"):
+        if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
+            await _deny("rate_limited", alert=False)
+            return
+        if not lumen_chat_state._collection_settings_available():
+            await _deny("settings_unavailable")
+            return
+        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+            await _deny("settings_deny")
+            return
+        saved = await lumen_chat_state._set_collection_enabled(
+            chat.id, data == "settings:data:on", force=True)
+        warning = "" if saved else lumen_chat_state._t_no_create(chat.id, "settings_save_failed")
+        text, markup = _settings_privacy_view(chat.id, warning=warning)
+    else:
         with contextlib.suppress(Exception):
-            await query.answer(lumen_chat_state._t_no_create(chat.id, "rate_limited"), show_alert=False)
-        return
-    if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
-        with contextlib.suppress(Exception):
-            await query.answer(lumen_chat_state._t_no_create(chat.id, "settings_deny"), show_alert=True)
+            await query.answer()
         return
 
     with contextlib.suppress(Exception):
         await query.answer()
-    # Consent is global quota metadata, not chat state: its own write lock keeps it durable
-    # and responsive even while a long answer holds the chat lock.
-    saved = await lumen_chat_state._set_collection_enabled(chat.id, desired == "on", force=True)
-    warning = "" if saved else lumen_chat_state._t_no_create(chat.id, "settings_save_failed")
-    text, markup = _settings_view(chat.id, warning=warning)
-    with contextlib.suppress(Exception):
-        await lumen_transport._tg_call(
-            question_msg.edit_text, text,
-            parse_mode=None, call_timeout=15.0, reply_markup=markup,
+    await _settings_show(question_msg, text, markup)
+
+
+async def cmd_lang_moved(message: Message) -> None:
+    """A one-release redirect: /lang and old lang: buttons point at /settings instead of dying."""
+    from lumen import message_core as lumen_message_core
+    chat_id = message.chat.id
+    author = getattr(message, "from_user", None)
+    if author is not None and lumen_chat_state._is_banned(author.id):
+        return
+    if await lumen_message_core._reject_rate_limited_message(message):
+        return
+    lang = lumen_chat_state._peek_chat_lang(chat_id)
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        _settings_button(
+            lumen_chat_state._t_no_create(chat_id, "settings_row_lang", current=LANG_NAMES[lang]) + " ›",
+            "settings:lang",
         )
+    ]])
+    await lumen_transport._tg_call(
+        message.reply, lumen_chat_state._t_no_create(chat_id, "lang_moved"), reply_markup=markup
+    )
+
+
+async def handle_lang_moved_callback(query: CallbackQuery) -> None:
+    """Old messages with lang:<code> buttons open the new language screen."""
+    data = query.data or ""
+    if not data.startswith("lang:"):
+        return
+    question_msg = query.message
+    if question_msg is None or question_msg.chat is None:
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return
+    chat = question_msg.chat
+    requester_id = getattr(query.from_user, "id", None)
+    if lumen_chat_state._is_banned(requester_id):
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return
+    if lumen_limits._check_and_register_settings_view_rate_limit(requester_id or chat.id):
+        with contextlib.suppress(Exception):
+            await query.answer(lumen_chat_state._t_no_create(chat.id, "rate_limited"), show_alert=False)
+        return
+    text, markup = _settings_lang_view(chat.id)
+    with contextlib.suppress(Exception):
+        await query.answer()
+    await _settings_show(question_msg, text, markup)
 
 
 def chat_locked(handler):

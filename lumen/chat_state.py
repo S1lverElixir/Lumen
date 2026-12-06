@@ -158,6 +158,7 @@ class ChatState(TypedDict, total=False):
     memory_pending: list[dict[str, Any]]
     # Memory generation: /reset during summarization must not bring old facts back.
     memory_epoch: int
+    memory_enabled: bool
     recent_media_ids: dict[str, "deque[tuple[str, str]]"]
     user_names: dict[str, dict[str, str]]
     last_activity: float
@@ -744,10 +745,12 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         [item for item in raw_pending if isinstance(item, dict)][-MAX_MEMORY_PENDING:]
         if isinstance(raw_pending, list) else []
     )
+    memory_enabled = s.get("memory_enabled", True) is not False
     # Reading/updating counters is also a write: merging must include those chats,
     #     not just add ours.
     if len(history) > MAX_TOTAL_MEMORY_MESSAGES:
-        pending = (pending + history[:-MEMORY_KEEP_MESSAGES])[-MAX_MEMORY_PENDING:]
+        if memory_enabled:
+            pending = (pending + history[:-MEMORY_KEEP_MESSAGES])[-MAX_MEMORY_PENDING:]
         del history[:-MEMORY_KEEP_MESSAGES]
     chat_state[cid] = {
         "history": history,
@@ -759,8 +762,9 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         # chats as “active” in /stats. Snapshots without a marker get 0: such a chat is inactive.
         "last_activity": _restore_last_activity(s),
         # The language survives a restart: the serializer writes it, and restoration
-        # previously lost (production bug: /lang reset on every deploy).
+        # previously lost (production bug: the language reset on every deploy).
         "lang": normalize_lang(s.get("lang")),
+        "memory_enabled": memory_enabled,
         # Язык переживает рестарт по той же причине; старые снапшоты без поля дают False,
         # а полностью завершённый ход сбрасывает флаг ещё до записи снапшота (r33A).
         "interrupted": bool(s.get("interrupted", False)),
@@ -2068,6 +2072,7 @@ def get_state(chat_id: int) -> dict[str, Any]:
             "memory_summary": "",
             "memory_pending": [],
             "memory_epoch": 0,
+            "memory_enabled": True,
             "recent_media_ids": {},
             "user_names": {},
             # Wall-clock time: monotonic resets on restart and broke /stats.
@@ -2342,6 +2347,46 @@ def _t_no_create(chat_id: int | None, key: str, **kwargs: Any) -> str:
     """The same localization as _t, but without side effects for storage."""
     return _lang_t(_peek_chat_lang(chat_id), key, **kwargs)
 
+
+def _memory_enabled(chat_id: int | None) -> bool:
+    """Whether chat memory is used and updated, without creating a state entry."""
+    try:
+        if chat_id is None:
+            return True
+        entry = chat_state.get(chat_id) or {}
+        return entry.get("memory_enabled", True) is not False
+    except Exception:
+        return True
+
+
+def _prompt_memory_summary(state: dict[str, Any]) -> str:
+    """The summary that may enter a system prompt; empty while memory is paused."""
+    if not isinstance(state, dict) or state.get("memory_enabled", True) is False:
+        return ""
+    summary = state.get("memory_summary")
+    return summary if isinstance(summary, str) else ""
+
+
+def _set_memory_enabled(chat_id: int, enabled: bool) -> None:
+    """Pause or resume memory. Pausing cancels summaries in flight and keeps the saved one."""
+    state = get_state(chat_id)
+    state["memory_enabled"] = bool(enabled)
+    if not enabled:
+        state["memory_epoch"] = int(state.get("memory_epoch") or 0) + 1
+        state.pop("memory_retry_at", None)
+    mark_state_dirty(chat_id)
+
+
+def _reset_memory_summary(chat_id: int) -> None:
+    """Forget the saved summary; chat history and the pause state stay."""
+    state = get_state(chat_id)
+    state["memory_summary"] = ""
+    state["memory_pending"] = []
+    state["memory_epoch"] = int(state.get("memory_epoch") or 0) + 1
+    state.pop("memory_trimming", None)
+    state.pop("memory_retry_at", None)
+    mark_state_dirty(chat_id)
+
 _DELETED_CHAT_IDS_CAP = 5000
 
 
@@ -2550,6 +2595,10 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     from lumen import streaming as lumen_streaming
     import bot
     state = state if isinstance(state, dict) else {}
+    if state.get("memory_enabled", True) is False:
+        if len(history) > MAX_TOTAL_MEMORY_MESSAGES:
+            del history[:-HISTORY_SUMMARIZE_KEEP]
+        return
     pending = state.get("memory_pending")
     pending = list(pending) if isinstance(pending, list) else []
     over = len(history) > MAX_TOTAL_MEMORY_MESSAGES
