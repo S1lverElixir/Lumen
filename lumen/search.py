@@ -298,15 +298,16 @@ def _note_youtube_call() -> None:
 
 
 def _search_api_user_limit() -> int:
-    """Daily keyed queries per person. Default 5: a comparison needs two or three
-    separate queries, and a 2-query cap forced the model to spend both on one item."""
+    """Daily keyed queries per person. Default 10: a product comparison uses two
+    general queries and up to two official-site queries, so a 5-query cap was
+    exhausted by a single careful comparison."""
     raw = (os.getenv("SEARCH_API_USER_DAILY_LIMIT", "") or "").strip()
     if raw:
         try:
             return max(1, int(raw))
         except (TypeError, ValueError):
             pass
-    return 5
+    return 10
 
 
 _search_api_user_day = ""
