@@ -64,7 +64,7 @@ Install dev dependencies only when missing or requirements changed:
 
 Python gate:
 
-`pyflakes bot.py lumen/*.py tests/*.py`
+`pyflakes bot.py lumen/*.py tests/*.py eval/*.py`
 
 `pytest -q`
 

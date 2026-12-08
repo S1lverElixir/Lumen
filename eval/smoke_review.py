@@ -46,7 +46,6 @@ def review(item: dict) -> dict:
     a = item.get("answer", "") or ""
     meta = classify(q)
     urls = URL_RE.findall(a)
-    official = [name for name in meta["products"] if "hator.com" in a.lower() and name == "hator"]
     return {
         "q": q,
         "len": len(a),
