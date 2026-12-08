@@ -89,6 +89,7 @@ def _docker_ignored(path: str) -> bool:
     "global_quota.tmp",
     "export_state.json",
     "audit/engineering-audit.jsonl",
+    "eval/.env",
 ])
 def test_docker_context_excludes_private_runtime_state(path):
     # COPY . /app must not bake in conversation texts, history, or service indexes.
