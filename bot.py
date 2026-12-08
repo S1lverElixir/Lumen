@@ -1471,8 +1471,13 @@ async def _recover_quota_before_serving() -> None:
     manual check would not notice. Recovery is idempotent and throttled on its own."""
     if not lumen_chat_state._quota_load_failed:
         return
-    with contextlib.suppress(Exception):
+    try:
         await lumen_quotas.recover_global_quota_async()
+    except Exception as exc:
+        # Recovery must not kill startup, but a silent failure would leave the refusal
+        # window open with no evidence: its own `except` covers only the storage read,
+        # while apply/merge run outside it.
+        log.warning("[quota] Startup recovery attempt failed: %s", exc)
 
 
 async def _webhook_startup() -> None:

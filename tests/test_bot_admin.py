@@ -1636,7 +1636,7 @@ def test_recover_quota_before_serving_skips_a_loaded_quota(monkeypatch):
     assert calls == []
 
 
-def test_recover_quota_before_serving_attempts_once_and_survives_errors(monkeypatch):
+def test_recover_quota_before_serving_attempts_once_and_survives_errors(monkeypatch, caplog):
     calls = []
 
     async def _boom():
@@ -1645,8 +1645,12 @@ def test_recover_quota_before_serving_attempts_once_and_survives_errors(monkeypa
 
     monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
     monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _boom)
-    asyncio.run(bot._recover_quota_before_serving())
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot._recover_quota_before_serving())
     assert calls == ["recover"]
+    # Startup must not die on recovery, but the failure cannot vanish: the internal
+    # handler covers only the storage read, not apply/merge.
+    assert "Startup recovery attempt failed" in caplog.text
 
 
 def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
