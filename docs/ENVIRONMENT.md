@@ -22,7 +22,7 @@ Hugging Face Spaces' outbound IPs are blocked by Telegram's API and rejected (`4
 | Variable | Default | Purpose |
 |---|---|---|
 | `LUMEN_PROXY_SECRET` | — | Required on every Deno proxy and the bot when using proxies. Use the same independently generated secret for primary and fallback instances: at least 32 printable ASCII characters without spaces (random bytes encoded as hex are recommended). Sent only in `X-Lumen-Proxy-Secret`, never in URLs or `Authorization`. |
-| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | Base URL for the Telegram Bot API. In production this points at the proxy. |
+| `TELEGRAM_API_BASE_URL` | `https://api.telegram.org` | Base URL for the Telegram Bot API. In production this points at the proxy. A bare host gets `https://`, and a plain `http://` origin is upgraded to `https://` unless the host is loopback (`127.0.0.1`, `localhost`, `::1`): the proxy secret travels on this origin, so plaintext to a remote relay is not allowed. Applies to the fallbacks below too. |
 | `TELEGRAM_API_BASE_URL_FALLBACKS` | — | Comma-separated backup proxy addresses. On a circuit-breaker trip the bot rotates through these before pausing. |
 | `TELEGRAM_API_SMALL_BODY_HOSTS` | — | Comma-separated proxy hostnames allowed to serve the aiogram session for small Telegram requests. Leave empty to use the normal large-body relay selection. |
 | `TELEGRAM_PROXY_COOLDOWN_SEC` | `20` | Pause (seconds) after the circuit breaker trips, i.e. the proxy is judged unavailable. Renamed from `TG_PROXY_COOLDOWN_SEC` (Sept 2026) for a single `TELEGRAM_*` prefix — update the platform entry too, the old name is no longer read. |
