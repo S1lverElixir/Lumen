@@ -1,6 +1,6 @@
-"""py handles TikTok downloader mechanics without direct Telegram: captions,
+"""lumen/tiktok.py handles TikTok downloader mechanics without direct Telegram: captions,
 slideshows, URL/quality selection, sound-link parsing, MP3 tags, and ffmpeg probing.
-Send orchestration is in lumen_tiktok_flow.py.
+Send orchestration is in lumen/tiktok_flow.py.
 """
 
 from __future__ import annotations

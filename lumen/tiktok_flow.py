@@ -1,4 +1,4 @@
-"""py — orchestration of TikTok downloads (music/video/slideshow). Mechanics live in lumen_tiktok.py; links to bot.py are only through a deferred `import bot`.
+"""lumen/tiktok_flow.py — orchestration of TikTok downloads (music/video/slideshow). Mechanics live in lumen/tiktok.py; links to bot.py are only through a deferred `import bot`.
 """
 from __future__ import annotations
 

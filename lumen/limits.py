@@ -1,4 +1,4 @@
-"""py. Sliding-window rate limiting and a queue of clarification buttons.
+"""lumen/limits.py. Sliding-window rate limiting and a queue of clarification buttons.
 Split out from bot.py (P2 audit). Storage is in process memory, with no Telegram or LLM.
 bot.py re-exports the names, so tests using bot.X did not change.
 """

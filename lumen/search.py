@@ -1,4 +1,4 @@
-"""py — external web search: query preparation, source layers, and a snippet block for the prompt.
+"""lumen/search.py — external web search: query preparation, source layers, and a snippet block for the prompt.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def web_search_timeout_sec() -> float:
 
 # Daily ceiling on external-search calls per process. Derived from load: 250 responses per day,
 # 15–20% fresh (corpus measurement 12.11.2026). A freshness request also adds a repeat after
-# the [[SEARCH]] marker (lumen_message_core.py:1484), bringing a typical day to 40–100 calls.
+# the [[SEARCH]] marker (lumen/message_core.py:1484), bringing a typical day to 40–100 calls.
 # 300 gives 3–7x headroom; beyond it, DuckDuckGo/Bing start treating us as abusers and return
 # silent empty responses (measurement 11.11.2026). After the cap, search returns empty and the
 # person sees an honest "no live search" note instead of a fabricated answer.
@@ -455,10 +455,6 @@ _STOPWORDS_RE = re.compile(
     r"\b",
     re.IGNORECASE,
 )
-_QUESTION_WORDS_RE = re.compile(
-    r"\b(?:кто|что|где|когда|почему|какой|какая|какие|сколько|котор\w*|who|what|where|when|why|which|how\s+much)\b",
-    re.IGNORECASE,
-)
 
 
 def clean_search_text(text: str) -> str:
@@ -587,7 +583,6 @@ _SKY_ASK_RE = re.compile(
 )
 _FX_RE = re.compile(r"\bкурс\w*\s+(?:валют|доллара|евро|рубл\w*|юаня|лиры|тенге|гривн\w*)|сколько\s+стоит\s+(доллар|евро|юань|валюта)|обмен\w*\s+(валют|доллара)|exchange\s+rate|currency\s+rate", re.IGNORECASE)
 _CRYPTO_RE = re.compile(r"\b(?:биткоин|bitcoin|btc|эфир|ethereum|eth|крипт\w*|токен\w*|монета|solana|toncoin|xrp|doge|лайткоин|cardano|tron)\b", re.IGNORECASE)
-_PRICE_RE = re.compile(r"\b(?:цена|цен\w*|стоимост\w*|сколько\s+стоит|price|cost)\b", re.IGNORECASE)
 # "what to buy / best in 2026": the answer lives in fresh reviews, so this query
 # send to news feeds alongside the news.
 _ADVICE_RE = re.compile(

@@ -63,7 +63,7 @@ from aiogram.types import (
 from google import genai
 from google.genai import types  # tests need it as bot.types (Content/Part assembly)
 
-# language of the bot system messages (see lumen_lang.py): fixed strings,
+# language of the bot system messages (see lumen/lang.py): fixed strings,
 # that the bot sends itself (/start, hints, errors, statuses). AI answers
 # do not touch it — the model answers in the interlocutor's language.
 from lumen.lang import (
@@ -83,48 +83,6 @@ _LOG_QUEUE: queue.SimpleQueue[logging.LogRecord] = queue.SimpleQueue()
 _LOG_QUEUE_HANDLER = logging.handlers.QueueHandler(_LOG_QUEUE)
 _LOG_LISTENER: logging.handlers.QueueListener | None = None
 
-
-
-def _exc_struct_status(exc: BaseException) -> int | None:
-    """Только целое из атрибутов: текст узла не должен управлять логом (круг 23, W-B L3)."""
-    # status раньше code: у aiohttp ClientResponseError .code — deprecated alias, и его
-    # чтение поднимает DeprecationWarning в проде (проверено на aiohttp 3.14.5).
-    for attr in ("_lumen_http_status", "status_code", "status", "code"):
-        try:
-            value = getattr(exc, attr, None)
-        except BaseException:
-            continue
-        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
-            return value
-    return None
-
-
-def _exc_struct_label(exc: BaseException) -> str:
-    """Имя класса + число: 400/403/409/429 различимы, текст узла в лог не уходит.
-    Строже, чем транспортный _tg_log_text: старт (круг 22) и загрузка медиа (круг 25)
-    печатают только имя класса, диагностику возвращают атрибуты."""
-    name = type(exc).__name__
-    try:
-        code = getattr(exc, "_lumen_tg_error_code", None)
-    except BaseException:
-        code = None
-    status = lumen_errors._exc_struct_status(exc)
-    tail = f" HTTP {status}" if status else ""
-    if isinstance(code, int) and not isinstance(code, bool):
-        tail += f" error_code={code}"
-    # Круг 26 (панель PB, критик C2): TelegramRetryAfter несёт паузу в атрибуте, и без неё
-    # 429 в логе переставал быть полезным - не видно, сколько мы собирались ждать. Целое из
-    # атрибута, текста узла в строке не появляется.
-    try:
-        retry_after = getattr(exc, "retry_after", None)
-    except BaseException:
-        retry_after = None
-    if (
-        isinstance(retry_after, int) and not isinstance(retry_after, bool)
-        and 0 <= retry_after <= 86400
-    ):
-        tail += f" retry_after={retry_after}"
-    return f"{name}{tail}" if tail else name
 
 
 def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
@@ -796,7 +754,7 @@ TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MA
 TIKTOK_GROUP_REQUIRE_MENTION = os.getenv("TIKTOK_GROUP_REQUIRE_MENTION", "0") == "1"
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
 STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
-# ── "Live typing" pattern during streaming (see lumen_typing_pace.py) ──
+# ── "Live typing" pattern during streaming (see lumen/typing_pace.py) ──
 # Edits are drawn on a timer (the painter), not when a chunk arrives; the edit interval
 # one per chat for both the status ticker and the stream (review 11.11.2026).
 # STREAM_EDIT_MIN_INTERVAL_SEC — the shared budget in private chats: the ticker (0.3) uses it
@@ -843,7 +801,6 @@ STREAM_ROUTE_STALL_GRACE_SEC = lumen_limits._env_number("STREAM_ROUTE_STALL_GRAC
 # then a frame every _DOTS_TICK_SEC (within Telegram edit limit).
 _DOTS_START_AFTER_SEC = 0.5
 _DOTS_TICK_SEC = 0.3
-_DOTS_FRAMES = (".", "..", "…")
 # Text length limit for /tts — without it, the user could send a huge
 # text that would trigger a very long Gemini TTS + ffmpeg run for a single request.
 TTS_MAX_CHARS = lumen_limits._env_number("TTS_MAX_CHARS", 800, cast=int, min_value=1)
@@ -976,13 +933,13 @@ _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCU
 # container for all chats (audit D1, 30.09.2026). An ordinary post weighs up to 50MB.
 TIKTOK_SLIDESHOW_MAX_BYTES = lumen_limits._env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 1024 * 1024, cast=int, min_value=1024 * 1024)
 
-# State/quotas/locks live in lumen_chat_state.py (P2): here only the re-export
+# State/quotas/locks live in lumen/chat_state.py (P2): here only the re-export
 # of names (the same objects — tests mutate lumen_chat_state.chat_state/lumen_chat_state.GLOBAL_QUOTA as before).
 from lumen import chat_state as lumen_chat_state
 from lumen import state_storage as lumen_state_storage
 
 # The simple rate-limit tracker and the clarification-button queue live in
-# lumen_limits.py (P2): read scalars from their owning module rather than copying them—
+# lumen/limits.py (P2): read scalars from their owning module rather than copying them—
 # copy in bot.X would silently diverge from test patches (audit A5-8).
 
 # Initialize clients inside the event-processing loop (fixes RuntimeError).
@@ -1000,15 +957,15 @@ async def _inject_app_context(handler, event, data):
 
 
 
-# Transport chain lives in lumen_transport_calls.py (B2.2a); here only re-exports.
+# Transport chain lives in lumen/transport_calls.py (B2.2a); here only re-exports.
 from lumen import transport_calls as lumen_transport_calls
 from lumen import message_core as lumen_message_core
-# Transport belongs in lumen_transport_calls.py.
+# Transport belongs in lumen/transport_calls.py.
 
 
 # Markdown-to-HTML conversion, JSON utilities
 
-# Conversion of markdown/LaTeX/tables to Telegram HTML — pure functions in lumen_formatting.py.
+# Conversion of markdown/LaTeX/tables to Telegram HTML — pure functions in lumen/formatting.py.
 
 _PRUNE_SENTINEL = object()
 
@@ -1026,19 +983,19 @@ def _json_prune_defaults(val: Any) -> Any:
         return [v for v in (_json_prune_defaults(i) for i in val) if v is not _PRUNE_SENTINEL]
     return val
 
-# Transport calls live in lumen_transport_calls.py (P2).
+# Transport calls live in lumen/transport_calls.py (P2).
 
-# Sending (rich/guests/ch-text) lives in lumen_rich.py, media downloading in
-# lumen_media_flow.py (P2): here it is only a re-export of names.
+# Sending (rich/guests/ch-text) lives in lumen/rich.py, media downloading in
+# lumen/media_flow.py (P2): here it is only a re-export of names.
 
 # error parsing
 
 # model list
 #
-# Model configuration and routing live in lumen_router_config.py (imported where the former GEMINI_MODELS was; only names actually used).
-# The error layer lives in lumen_errors.py (P2): only name re-exports are here.
+# Model configuration and routing live in lumen/router_config.py (imported where the former GEMINI_MODELS was; only names actually used).
+# The error layer lives in lumen/errors.py (P2): only name re-exports are here.
 
-# The shape of chat_state[chat_id] is the ChatState TypedDict in lumen_chat_state.py.
+# The shape of chat_state[chat_id] is the ChatState TypedDict in lumen/chat_state.py.
 
 # Buffers for albums/media groups
 _mg_buffers: dict[str, list[Message]] = {}
@@ -1071,7 +1028,7 @@ def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
     return task
 
 # HTTP layer (app, secret gates, /healthz, /admin_keys, /webhook_url, /webhook,
-# /diag, /export_state) lives in lumen_admin.py (P2): here only the names are re-exported,
+# /diag, /export_state) lives in lumen/admin.py (P2): here only the names are re-exported,
 # so that `bot.X` in tests and main() do not change. Secrets are printed here below —
 # tests patch bot.WEBHOOK_SECRET/bot.ADMIN_PANEL_KEY directly.
 
@@ -1090,11 +1047,11 @@ log.info(
     "Upstash Redis" if lumen_config.USE_UPSTASH else f"локальный файл в {lumen_chat_state._STATE_DIR} (см. README про эфемерность на HF Spaces)"
 )
 
-# Storage is in lumen_state_storage.py + lumen_chat_state.py.
+# Storage is in lumen/state_storage.py + lumen/chat_state.py.
 
 
 # `_urllib_request` is no longer used in bot.py — the Upstash client moved to
-# lumen_state_storage.py. Kept for tests that patch `bot._urllib_request.urlopen`
+# lumen/state_storage.py. Kept for tests that patch `bot._urllib_request.urlopen`
 # (Like CHAT_STATE_SCHEMA_VERSION; see the explanation of __all__ in the first block at the top of the file.)
 
 # Throttling for notifying the owner that the Gemini quota is fully exhausted (see
@@ -1106,10 +1063,10 @@ GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 
 # image generation (Cloudflare Workers AI + Pollinations reserve)
 #
-# Image generation belongs in lumen_images.py (pure functions; the caller passes the session).
+# Image generation belongs in lumen/images.py (pure functions; the caller passes the session).
 
 
-# Pure media utilities belong in lumen_media.py; the network part remains here
+# Pure media utilities belong in lumen/media.py; the network part remains here
 # (it needs a session, BOT_TOKEN, and bot.get_file).
 # (import lumen_lang is at the top of the file, next to system_prompt: _MODEL_ERROR_MESSAGES
 # already uses it at module level above in the file),
@@ -1118,33 +1075,33 @@ GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 
 
 
-# Model lists and route health live in lumen_router_config.py — here only
+# Model lists and route health live in lumen/router_config.py — here only
 # the code that actually calls the API.
 
 # ─────────────────── protection against provider/model leaks and prompt injection ───────────────────
-# Leak/injection detectors are pure functions in lumen_security.py (import only what
+# Leak/injection detectors are pure functions in lumen/security.py (import only what
 #     is used).
 # (_INJECTION_PROBE_REPLY is no longer imported here: the response to provocations
-# is now taken from lumen_lang.py according to the chat language — see the injection_probe_reply key)
+# is now taken from lumen/lang.py according to the chat language — see the injection_probe_reply key)
 
 
-# LLM routing lives in lumen_routes.py (P2): this is only a re-export
+# LLM routing lives in lumen/routes.py (P2): this is only a re-export
 # names, so `bot.X` in tests and `_handle_message_core` do not change.
 
 # downloading TikTok
 #
-# Downloader mechanics — in lumen_tiktok.py, orchestration — in lumen_tiktok_flow.py.
+# Downloader mechanics — in lumen/tiktok.py, orchestration — in lumen/tiktok_flow.py.
 # The names below are needed as `bot.X` by existing tests, so they are here too.
 
 
-# TikTok orchestration lives in lumen_tiktok_flow.py (P2); here there is only a re-export
+# TikTok orchestration lives in lumen/tiktok_flow.py (P2); here there is only a re-export
 # names, so that `bot.X` in tests and `_handle_message_core` do not change.
 
 
 from lumen import streaming as lumen_streaming
 
 # Text delivery speed is a backend property, not a model property, so measure it directly
-# on every stream + EMA (see lumen_typing_pace.py). A new model is calibrated
+# on every stream + EMA (see lumen/typing_pace.py). A new model is calibrated
 # learns them from the first answers; nothing needs manual updating.
 
 
@@ -1164,10 +1121,10 @@ def clean_mention(text: str) -> str:
     return re.sub(rf"@{re.escape(BOT_USERNAME)}", "", text, flags=re.IGNORECASE).strip()
 
 # Triggers, reply markers, media categories, and the "no file" mark live in
-# lumen_message_parse.py (imported above) — only clean_mention remains here
+# lumen/message_parse.py (imported above) — only clean_mention remains here
 # (requires BOT_USERNAME) and message_mentions_bot below.
 
-# Prompt-injection protection (input prefilter) has been moved to lumen_security.py together
+# Prompt-injection protection (input prefilter) has been moved to lumen/security.py together
 # with protection against identity leaks (see the import next to _detect_identity_leak above).
 
 def message_mentions_bot(message: Message) -> bool:
@@ -1214,10 +1171,10 @@ dp.callback_query.register(lumen_commands.handle_pick_callback, F.data.startswit
 
 # ── Clarification buttons (pick scenarios) ──
 # A question with buttons instead of model guesswork for taste requests without details
-# ("recommend a movie"). Options are defined in code (PICK_TABLE in lumen_lang.py); the model
+# ("recommend a movie"). Options are defined in code (PICK_TABLE in lumen/lang.py); the model
 # does not generate options — weak verbs mangle them. No emoji in buttons.
 PICK_BUTTONS_ENABLED = os.getenv("PICK_BUTTONS_ENABLED", "1") == "1"
-# PICK_TTL_SEC/MAX_PENDING_PICKS/_pending_picks/_purge/_enforce are in lumen_limits.py,
+# PICK_TTL_SEC/MAX_PENDING_PICKS/_pending_picks/_purge/_enforce are in lumen/limits.py,
 # imported above next to rate limit (P2); they are used directly here.
 
 
@@ -1227,7 +1184,7 @@ PICK_BUTTONS_ENABLED = os.getenv("PICK_BUTTONS_ENABLED", "1") == "1"
 
 # message handling
 
-# Message handling core lives in lumen_message_core.py (P2).
+# Message handling core lives in lumen/message_core.py (P2).
 
 @dp.errors()
 async def global_error_handler(event: Any) -> bool:
