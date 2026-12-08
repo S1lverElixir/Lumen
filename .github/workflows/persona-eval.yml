@@ -8,14 +8,6 @@ name: Persona eval
 on:
   workflow_dispatch:
     inputs:
-      mode:
-        description: "run (замер) или probe-tools (проверка поиска у модели)"
-        required: false
-        default: "run"
-      model:
-        description: "модель для probe-tools (без префикса провайдера)"
-        required: false
-        default: "deepseek-ai/deepseek-v4.1-flash-1017"
       models:
         description: "Модели через запятую: provider:model (provider: gemini|munito)"
         required: false
@@ -50,8 +42,9 @@ jobs:
         with:
           python-version: "3.13"
 
-      # Только google-genai: замер не поднимает бота, нужен клиент Gemini.
-      - run: pip install google-genai==2.27.0
+      # Тот же набор зависимостей, что в проде и CI: отдельный пин google-genai
+      # разъезжался с requirements.txt (аудит 08.12.2026).
+      - run: pip install -r requirements.txt
 
       - name: Persona eval
         env:
@@ -60,22 +53,14 @@ jobs:
           # ключ не передавался — eval падал на первом таргете. Секрет обязан
           # существовать в репозитории (имена смотрят gh secret list).
           MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           # Входы workflow_dispatch идут в окружение, а не в текст скрипта:
           # подстановка ${{ inputs.* }} в run позволяла инъекцию команд рядом
           # с ключами провайдеров (аудит 26.10.2026).
-          EVAL_MODE: ${{ inputs.mode }}
-          EVAL_MODEL: ${{ inputs.model }}
           EVAL_MODELS: ${{ inputs.models }}
           EVAL_JUDGE: ${{ inputs.judge }}
           EVAL_ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail
-          if [ "$EVAL_MODE" = "probe-tools" ]; then
-            python eval/persona_models.py probe-tools --model "$EVAL_MODEL"
-            exit 0
-          fi
           if [ -n "$EVAL_ONLY" ]; then
             python eval/persona_models.py run \
               --models "$EVAL_MODELS" \

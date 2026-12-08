@@ -347,6 +347,16 @@ def test_leak_scan_state_keeps_multi_period_model_id_whole():
     assert state.feed(" ") == "identity"
 
 
+def test_leak_scan_state_folds_typographic_dashes_before_release():
+    # One long sentence without punctuation: the release window would paint the model
+    # ID before the sentence-completion check sees it, so the incremental scan itself
+    # must fold typographic dashes (audit 08.12.2026).
+    state = lumen_security._LeakScanState()
+    text = "\u0430" * 600 + " gemini\u20132.5\u2013flash " + "\u0431" * 600
+    leaks = [state.feed(char) for char in text]
+    assert "identity" in leaks
+
+
 def test_polish_answer_removes_all_unicode_format_characters():
     for invisible in ("\ufeff", "\u180b", "\U000e0020"):
         text = f"gem{invisible}ini-2.5-flash"
@@ -836,6 +846,37 @@ def test_scrub_uses_nfkc_offsets_after_normalization():
 ])
 def test_self_use_patterns_do_not_flag_third_person_or_other_products(phrase):
     assert lumen_security._detect_identity_leak(phrase) is False
+
+
+@pytest.mark.parametrize("text", [
+    "I\u2019m Gemini",
+    "\u042f \u2013 Gemini",
+    "I\u2019m an AI model made by Google",
+    "\u042f \u2014 Gemini",
+])
+def test_identity_leak_detection_folds_typographic_punctuation(text):
+    # The model writes a typographic apostrophe and en/em dashes, while the patterns
+    # expect ASCII: without folding, the leak reaches the user and sticks in history
+    # (audit 08.12.2026).
+    assert lumen_security._leak_kind(text) == "identity"
+
+
+@pytest.mark.parametrize("quoted", [
+    "\u201cGemini\u201d", "\u201eGemini\u201c", "\u00abGemini\u00bb",
+])
+def test_detection_copy_folds_paired_quotes_to_ascii(quoted):
+    # A pattern written against ASCII double quotes must see the same shape when the
+    # model answers in typographic quotes; the fold stays one-to-one, so raw offsets
+    # into the visible text remain valid.
+    folded = lumen_security._detection_copy("my model is " + quoted)
+    assert "my model is \"Gemini\"" == folded
+
+
+def test_typographic_fold_table_is_one_to_one():
+    # Detection copies are mapped back onto the original text by offset.
+    table = lumen_security._TYPOGRAPHIC_FOLD_TABLE
+    assert all(isinstance(source, int) and 0 < source <= 0x10FFFF for source in table)
+    assert all(isinstance(target, str) and len(target) == 1 for target in table.values())
 
 
 def test_clean_text_is_not_normalized_or_folded():

@@ -132,6 +132,7 @@ def _chat_storage_path(cfg: StorageConfig, chat_id: int) -> Path:
 
 def _serialize_chat_state(
     state: dict[str, Any], *, replacement_generation: str | None = None,
+    trace_optout: float | None = None, trace_clean_after: float | None = None,
 ) -> dict[str, Any]:
     """Builds a JSON-serializable snapshot of ONE chat, sharing logic between
     persistence and manual export (see /export_state in bot.py).
@@ -152,7 +153,11 @@ def _serialize_chat_state(
     read. Actual quota accounting lives entirely in the module-level
     GLOBAL_QUOTA (bot.py); per-chat quota was never actually used. Old records
     with this field in storage are silently ignored on read, like the other
-    removed fields above."""
+    removed fields above.
+
+    "trace_optout"/"trace_clean_after" mirror the chat's consent from the quota maps, so a
+    restore of chats alone keeps an opt-out; both are omitted when the choice is absent or
+    explicitly on."""
     # Lazy import: lumen_chat_state imports this module; a top-level import would create a cycle.
     from lumen.memory import MAX_MEMORY_PENDING
     raw_pending = state.get("memory_pending")
@@ -172,7 +177,7 @@ def _serialize_chat_state(
         # Wall clock for counting active chats in /stats: monotonic resets
         # on restart and made all chats “active”; time.time() survives it.
         "last_activity": state.get("last_activity", 0.0),
-        # The chat's system-message language (see lumen_lang.py, /settings in bot.py).
+        # The chat's system-message language (see lumen/lang.py, /settings in bot.py).
         # Old snapshots without the field correspond to “en” — see _chat_lang in bot.py.
         "lang": state.get("lang", "en"),
         "memory_enabled": bool(state.get("memory_enabled", True)),
@@ -198,6 +203,13 @@ def _serialize_chat_state(
     }
     if replacement_generation is not None:
         snapshot["replacement_generation"] = replacement_generation
+    # Consent mirrors here so restoring chats alone keeps their opt-outs: the quota
+    # snapshot stays the durable store and the authority for removals. Absent choice or
+    # an explicit "on" leaves the field out, so old snapshots keep their exact shape.
+    if _is_finite_positive_number(trace_optout):
+        snapshot["trace_optout"] = trace_optout
+    if _is_finite_positive_number(trace_clean_after):
+        snapshot["trace_clean_after"] = trace_clean_after
     return snapshot
 
 
@@ -233,6 +245,16 @@ def _validate_replacement_journal(value: Any) -> dict[int, ChatJournalEntry] | N
             return None
         result[chat_id] = parsed_entry
     return result
+
+
+def _is_finite_positive_number(value: Any) -> bool:
+    """Consent stamps are finite positive wall-clock seconds; 0 and negatives mean "none"."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
 
 
 def _is_json_integer(value: Any) -> bool:
@@ -308,6 +330,10 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
     replacement_generation = snapshot.get("replacement_generation")
     if replacement_generation is not None and not _is_replacement_generation(replacement_generation):
         return False
+    for field in ("trace_optout", "trace_clean_after"):
+        value = snapshot.get(field)
+        if value is not None and not _is_finite_positive_number(value):
+            return False
     for field in ("last_activity", "last_drawn_at"):
         value = snapshot.get(field)
         if (not isinstance(value, (int, float)) or isinstance(value, bool)

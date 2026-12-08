@@ -47,14 +47,16 @@ async def main() -> None:
 
     import aiohttp
 
-    import bot
     from lumen import agent as lumen_agent
+    from lumen import config as lumen_config
+    from lumen import errors as lumen_errors
+    from lumen import routes as lumen_routes
     from search_trigger_corpus import SHOULD_NOT_SEARCH
     from lumen.router_config import _MUNITO_ORDER
 
     base = _env("MUNITO_BASE_URL", BASE_DEFAULT).rstrip("/")
-    bot.MUNITO_API_KEY = key
-    bot.MUNITO_BASE_URL = base
+    lumen_config.MUNITO_API_KEY = key
+    lumen_config.MUNITO_BASE_URL = base
     stats = {"requests": 0, "errors": 0}
 
     async def fake_request(path: str, method: str = "GET", *, json_body: dict | None = None, deadline=None):
@@ -69,16 +71,16 @@ async def main() -> None:
                 raw = await resp.text()
                 if resp.status >= 400:
                     stats["errors"] += 1
-                    raise bot.MunitoAPIError(f"HTTP {resp.status}: {raw[:160]}", status_code=resp.status)
+                    raise lumen_routes.MunitoAPIError(f"HTTP {resp.status}: {raw[:160]}", status_code=resp.status)
                 data = json.loads(raw)
         return data
 
     async def fake_build(chat_id, user_text, model_id, *, history_meta=None, current_parts=None):
-        return [{"role": "system", "content": bot.get_system_prompt(model_id)},
+        return [{"role": "system", "content": lumen_errors.get_system_prompt(model_id)},
                 {"role": "user", "content": user_text}]
 
-    bot._munito_request = fake_request
-    bot._build_openai_turn_messages = fake_build
+    lumen_routes._munito_request = fake_request
+    lumen_routes._build_openai_turn_messages = fake_build
 
     from lumen.router_config import agent_max_searches as _prod_max_searches
     head = _MUNITO_ORDER[0]

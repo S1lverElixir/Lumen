@@ -1,4 +1,4 @@
-"""py — agentic search on the Gemini fallback: the model writes queries, and the bot executes web_search."""
+"""lumen/agent_gemini.py — agentic search on the Gemini fallback: the model writes queries, and the bot executes web_search."""
 from __future__ import annotations
 
 import asyncio
@@ -13,6 +13,9 @@ from google.genai import types
 from lumen.agent import (
     AgentTurnResult,
     WEB_SEARCH_TOOL,
+    _MAX_STEPS,
+    _MIN_STEP_BUDGET_SEC,
+    _STEP_CALL_MAX_SEC,
     _clean_preamble,
     _parse_arguments,
     _safe_query_text,
@@ -21,12 +24,6 @@ from lumen.search import (fetch_web_snippets, format_snippets_for_prompt,
                          web_search_max_results, web_search_timeout_sec)
 
 log = logging.getLogger("bot")
-
-# The same boundaries as the Munito loop: a step is a planning call; searches
-# are counted separately; the planning call does not take the entire remainder of the phase.
-_MAX_STEPS = 3
-_STEP_CALL_MAX_SEC = 16.0
-_MIN_STEP_BUDGET_SEC = 5.0
 
 
 def gemini_agent_enabled() -> bool:

@@ -27,6 +27,9 @@ GLOBAL_QUOTA: dict[str, Any] = {
     "gemini": {},
     # Reset used/exhausted at LA midnight: otherwise they grow indefinitely and leave "limit exhausted" stuck (calibration 25.07.2026).
     "quota_day": None,
+    # Present from the start: _note_storage_write runs in worker threads, and the first
+    # insertion would resize the dict while the event loop serializes it (audit 08.12.2026).
+    "last_storage_write_ts": 0.0,
 }
 # The only provider list with daily counters: a new provider must
 # be here, otherwise its counter does not reset on a new day and is not loaded from a snapshot.
@@ -291,6 +294,9 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
                 except (TypeError, ValueError, OverflowError):
                     continue
         GLOBAL_QUOTA[consent_key] = clean_consent
+    # Unknown consent is a persisted fact, not a transient flag: a restart must not
+    # silently fall back to the default "trace on" (audit 08.12.2026).
+    GLOBAL_QUOTA[CONSENT_UNKNOWN_KEY] = bool(loaded.get(CONSENT_UNKNOWN_KEY))
     raw_ts = loaded.get("last_storage_write_ts")
     try:
         ts_value = float(raw_ts)
@@ -597,6 +603,27 @@ async def recover_global_quota_async() -> bool:
         return False
     if result is None:
         _reset_quota_if_new_day()
+        if lcs._quota_load_failed:
+            # The key is provably absent (None, not an exception). Whether that leaves
+            # consent unknown depends on chat state, not on how the startup read failed:
+            # gating on the startup flag left the block in place forever when a transport
+            # error was followed by a missing key (review 08.12.2026).
+            lcs._quota_load_failed = False
+            if lumen_chat_state._chat_state_present():
+                # Chats may hold opt-outs we cannot see. Keep the trace off with an
+                # explicit marker, persist it, but let the bot serve and write a fresh
+                # snapshot again.
+                GLOBAL_QUOTA[CONSENT_UNKNOWN_KEY] = True
+                lumen_chat_state.mark_quota_dirty()
+                log.warning(
+                    '[quota] Quota snapshot is absent: serving again with trace consent kept off '
+                    '(%s) until a snapshot is restored.', CONSENT_UNKNOWN_KEY,
+                )
+            # Without chats there is nothing to lose and nothing to persist: writing a fresh
+            # snapshot here would present an empty consent map as authoritative, and chats
+            # restored later without the quota key would not fail closed. The key stays
+            # absent, so a restore before the first real quota write still fails closed.
+            return True
         return not lcs._quota_load_failed
     if not isinstance(result, dict):
         lcs._quota_load_failed = True
@@ -640,13 +667,13 @@ def save_global_quota() -> bool:
     try:
         with lcs._quota_write_lock:
             # Invalidate any periodic payload already queued in to_thread.
-            lcs._quota_generation += 1
-            started_generation = lcs._quota_generation
+            started_generation = lcs._bump_quota_generation()
             payload = json.dumps(GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
             lumen_chat_state._storage_write_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE, payload)
             lcs._note_storage_write()
-            if lcs._quota_generation == started_generation:
-                lcs._quota_dirty = False
+            with lcs._quota_meta_lock:
+                if lcs._quota_generation == started_generation:
+                    lcs._quota_dirty = False
         return True
     except Exception as exc:
         log.warning("[quota] Failed to save global quota: %s", exc)
@@ -856,6 +883,10 @@ def _note_image_budget_exhausted(provider: str) -> None:
 # They live inside GLOBAL_QUOTA: the same file/key and the same flush, with no separate entry
 # per message. Day boundaries are the same (quota_day, PT).
 STATS_KEY = "stats"
+# Set when the quota snapshot was provably absent while chats existed: consent is
+# unknown. The trace stays off until the owner restores a snapshot, but the bot may
+# serve and write a fresh snapshot again (audit 08.12.2026).
+CONSENT_UNKNOWN_KEY = "consent_unknown"
 # Monthly counter for the keyed search provider. It lives in the same persistent
 # object as the model quotas so a redeploy cannot hand out a second free month.
 SEARCH_USAGE_KEY = "search_api_usage"

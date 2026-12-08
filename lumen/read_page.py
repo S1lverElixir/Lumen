@@ -1,4 +1,4 @@
-"""py reads a whole page through the guarded proxy route (READ_PAGE_ENABLED)."""
+"""lumen/read_page.py reads a whole page through the guarded proxy route (READ_PAGE_ENABLED)."""
 from __future__ import annotations
 
 import asyncio
@@ -205,9 +205,8 @@ def reset_relay_state_for_tests() -> None:
 
 
 def _read_pages_available() -> bool:
-    """Try to recover a readable page: if normal parsing produced nothing,
-    try Jina Reader. Then verify that it is really a page, not a
-    browser, login, or CAPTCHA stub."""
+    """Whether a page can be read now: feature enabled, global and per-user budget left,
+    and a relay origin with a configured secret."""
     from lumen import config as lumen_config
     if (not read_page_enabled() or not read_page_budget_left()
             or not _user_reads_left() or not _relay_readable()):

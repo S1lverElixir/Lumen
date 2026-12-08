@@ -1,4 +1,4 @@
-"""py — provider-agnostic streaming (placeholder, dots, edit throttling, per-chunk leak scrubbing, catch-up). The only connection to bot.py is a deferred `import bot`; test seams are read through `bot.` at call time.
+"""lumen/streaming.py — provider-agnostic streaming (placeholder, dots, edit throttling, per-chunk leak scrubbing, catch-up). The only connection to bot.py is a deferred `import bot`; test seams are read through `bot.` at call time.
 """
 from __future__ import annotations
 
@@ -58,6 +58,7 @@ from lumen.typing_pace import (
     blend_arrival_speed as _typing_arrival_update,
     display_speed_for as _typing_display_speed,
     arm_edit_gate as _pace_arm_edit_gate,
+    clear_edit_gate as _pace_clear_edit_gate,
     take_edit_slot as _pace_take_edit_slot,
 )
 from lumen.status import _spinner_glyph
@@ -466,7 +467,7 @@ async def _run_streaming_reply(
     # the first edit, while at Claude it does not disappear (item 8, review 11.11.2026);
     # empty when sec < 1 (item 11). Calculated once on the first chunk.
     header_md = ""
-    # Speed/latency measurements — see lumen_typing_pace.py (overall is measured once for the whole answer, arrival anew for each new message).
+    # Speed/latency measurements — see lumen/typing_pace.py (overall is measured once for the whole answer, arrival anew for each new message).
     pace_key = _typing_speed_key(provider, model_id)
     overall_start_ts = time.monotonic()
     # reveal_base_ts is the time of the FIRST chunk, not the stream start: otherwise,
@@ -1233,6 +1234,11 @@ async def _run_streaming_reply(
         if _stop_control is not None:
             with contextlib.suppress(Exception):
                 await lumen_transport._tg_call(_stop_control.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+        # The gate dicts are process-lifetime state: a finished stream must not leave
+        # stale throttle entries behind (audit 08.12.2026). A live placeholder hands
+        # over to the next pass, which re-arms the gate on its first chunk.
+        if not keep_placeholder_live:
+            _pace_clear_edit_gate(chat_id)
 
     # Empty full_text never reaches here — there is no "Empty response" branch.
     # The scrub has already been applied before the final edit (see above).

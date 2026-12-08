@@ -1,4 +1,4 @@
-"""py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
+"""lumen/admin.py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
 The connection to bot.py is only through a deferred `import bot` inside functions.
 """
 
@@ -263,7 +263,10 @@ async def probe_url(
     try:
         async with session.get(
             url, timeout=aiohttp.ClientTimeout(total=timeout_sec), headers=headers or None,
-            # Круг 33 (r33D): aiohttp повторяет кастомные заголовки уже другому хосту, поэтому             # здесь тот же гейт, что в lumen_transport_calls._probe_telegram_base (круг 29); 3xx остаётся зелёным             # по формуле выше. Маскирование реестровых секретов в тексте ошибки не добавлялось:             # средний голос панели (r33Dc2/r33Dc3) — дублирование лог-маски и Sentry-скраба.
+            # Круг 33 (r33D): aiohttp повторяет кастомные заголовки уже другому хосту, поэтому
+            # здесь тот же гейт, что в lumen_transport_calls._probe_telegram_base (круг 29); 3xx остаётся зелёным
+            # по формуле выше. Маскирование реестровых секретов в тексте ошибки не добавлялось:
+            # средний голос панели (r33Dc2/r33Dc3) — дублирование лог-маски и Sentry-скраба.
             allow_redirects=False,
         ) as resp:
             status = int(resp.status)
@@ -383,11 +386,16 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     # Storage state lives here too: a "frozen" chat record after a failure
     # of the index is otherwise visible only in the log (16.11.2026 audit).
     import lumen.chat_state as lcs
+    import lumen.quotas as lq
     state_info = {
         "ready": bool(getattr(bot, "_state_ready", True)),
         "index_unreadable": bool(lcs._state_load_failed),
         "quota_unreadable": bool(lcs._quota_load_failed),
         "persist_frozen_chats": len(lcs._chat_snapshot_unloaded),
+        # Persisted, not a transient flag: the quota snapshot was provably absent while
+        # chats existed, so trace consent is unknown and collection stays off until an
+        # operator restores a snapshot (audit 08.12.2026).
+        "consent_unknown": bool(lq.GLOBAL_QUOTA.get(lq.CONSENT_UNKNOWN_KEY)),
     }
     return {"diagnostics": results, "state": state_info,
             "telegram_api_base_configured": lumen_transport_calls.TELEGRAM_API_BASE_URL}
@@ -466,7 +474,12 @@ async def export_state(request: Request) -> Any:
         # Snapshot of live structures: export returned references to mutable objects:
         # a write between the return and response serialization produced an inconsistent
         # backup.
-        chats = {str(cid): _serialize_chat_state(state) for cid, state in list(lumen_chat_state.chat_state.items())}
+        chats = {}
+        for cid, state in list(lumen_chat_state.chat_state.items()):
+            optout, clean_after = lumen_chat_state._chat_consent_mirror(cid, state)
+            chats[str(cid)] = _serialize_chat_state(
+                state, trace_optout=optout, trace_clean_after=clean_after,
+            )
         # The quota is nested (per-model counters) — only deepcopy detaches it completely.
         quota = copy.deepcopy(dict(lumen_quotas.GLOBAL_QUOTA))
         payload = {

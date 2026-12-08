@@ -107,11 +107,12 @@ In groups the bot can be addressed by @mention or by a wake word at the start of
 
 ## Diagnostics
 
-All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys` uses `BOT_TOKEN` instead):
+Except for the unauthenticated `GET /` readiness check, all endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys`, covered in the deploy steps above, uses `BOT_TOKEN` instead):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /diag` | Checks outbound reachability (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations) from inside the container. |
+| `GET /` | Unauthenticated in-memory readiness check (`{"status", "ready"}`); the container healthcheck uses it. |
+| `GET /diag` | Checks outbound network reachability (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations, etc.) from inside the container. |
 | `GET /webhook_url` | Shows the computed webhook URL and a ready-to-open registration link. |
 | `GET /export_state` | Dumps all chat histories and quota counters as JSON, for manual backup. |
 | `GET /devtrace?n=200` | Tails the diagnostic trace as JSON. Collection is on by default; `/settings` stops new records per chat. |

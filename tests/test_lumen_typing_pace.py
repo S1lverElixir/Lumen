@@ -156,3 +156,55 @@ def test_catchup_splits_long_tail_into_small_even_steps():
     sizes = [steps[0]] + [steps[i] - steps[i - 1] for i in range(1, len(steps))]
     assert max(sizes) <= lumen_typing_pace._CATCHUP_SMOOTH_MIN_CHARS
     assert len(steps) >= 5
+
+
+# ─────────────────────────── edit gate ───────────────────────────
+
+def test_edit_gate_unarmed_chat_is_not_throttled():
+    chat_id = 990000001
+    lumen_typing_pace.clear_edit_gate(chat_id)
+    assert lumen_typing_pace.take_edit_slot(chat_id) is True
+    assert lumen_typing_pace.take_edit_slot(chat_id) is True
+
+
+def test_edit_gate_allows_one_slot_per_interval_and_force(monkeypatch):
+    from types import SimpleNamespace
+
+    chat_id = 990000002
+    now = [100.0]
+    monkeypatch.setattr(lumen_typing_pace, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    try:
+        lumen_typing_pace.arm_edit_gate(chat_id, 1.0)
+        # First frame takes the slot; ordinary frames inside the window are skipped.
+        assert lumen_typing_pace.take_edit_slot(chat_id) is True
+        assert lumen_typing_pace.take_edit_slot(chat_id) is False
+        # A mandatory edit (first frame, final) always passes and re-arms the window.
+        assert lumen_typing_pace.take_edit_slot(chat_id, force=True) is True
+        assert lumen_typing_pace.take_edit_slot(chat_id) is False
+        # Interval expired: the slot re-opens.
+        now[0] += 1.0
+        assert lumen_typing_pace.take_edit_slot(chat_id) is True
+    finally:
+        lumen_typing_pace.clear_edit_gate(chat_id)
+
+
+def test_edit_gate_zero_or_negative_interval_disables_throttling():
+    chat_id = 990000003
+    try:
+        lumen_typing_pace.arm_edit_gate(chat_id, 0)
+        assert lumen_typing_pace.take_edit_slot(chat_id) is True
+        assert lumen_typing_pace.take_edit_slot(chat_id) is True
+        lumen_typing_pace.arm_edit_gate(chat_id, -5)
+        assert lumen_typing_pace._edit_gate_interval[chat_id] == 0.0
+        assert lumen_typing_pace.take_edit_slot(chat_id) is True
+    finally:
+        lumen_typing_pace.clear_edit_gate(chat_id)
+
+
+def test_clear_edit_gate_removes_timestamp_and_interval():
+    chat_id = 990000004
+    lumen_typing_pace.arm_edit_gate(chat_id, 1.0)
+    lumen_typing_pace.take_edit_slot(chat_id)
+    lumen_typing_pace.clear_edit_gate(chat_id)
+    assert chat_id not in lumen_typing_pace._edit_gate_ts
+    assert chat_id not in lumen_typing_pace._edit_gate_interval

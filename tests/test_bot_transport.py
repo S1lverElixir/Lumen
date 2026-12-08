@@ -802,3 +802,22 @@ def test_proxy_middleware_sends_secret_to_the_read_route():
     assert "X-Lumen-Proxy-Secret" not in seen["sent"]
     _, _, seen = _run_proxy_middleware("https://proxy.example/read/extra")
     assert "X-Lumen-Proxy-Secret" not in seen["sent"]
+
+
+def test_normalize_telegram_base_url_keeps_https_and_fixes_bare_host():
+    normalize = lumen_transport_calls._normalize_telegram_base_url
+    assert normalize("https://relay.example/fetch/api.telegram.org/") == "https://relay.example/fetch/api.telegram.org"
+    assert normalize("relay.example") == "https://relay.example"
+
+
+def test_normalize_telegram_base_url_upgrades_remote_plaintext_http():
+    # The shared proxy secret rides on this origin: plaintext http to a remote host must not survive.
+    normalize = lumen_transport_calls._normalize_telegram_base_url
+    assert normalize("http://relay.example/fetch/api.telegram.org") == "https://relay.example/fetch/api.telegram.org"
+
+
+def test_normalize_telegram_base_url_keeps_loopback_http():
+    # A local relay cannot be sniffed off-host; dev and tests keep plain http.
+    normalize = lumen_transport_calls._normalize_telegram_base_url
+    for url in ("http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080"):
+        assert normalize(url) == url

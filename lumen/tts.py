@@ -1,4 +1,4 @@
-"""py — TTS: Gemini TTS (the only branch since 05.11.2026: the Fish Audio mirror on OpenRouter was removed with the provider), plus pcm_to_wav.
+"""lumen/tts.py — TTS: Gemini TTS (the only branch since 05.11.2026: the Fish Audio mirror on OpenRouter was removed with the provider), plus pcm_to_wav.
 
 Extracted from bot.py (tech-debt audit). External state (session, keys, client, quota, error classification) is not duplicated — it is passed as parameters and callbacks; bot.py keeps thin wrappers with the same names, and the interface and tests are unchanged.
 """

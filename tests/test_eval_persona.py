@@ -1,8 +1,8 @@
-"""Cross-check the persona measurement questions (eval/persona_questions.json) against the PROMPT_EVAL.md rubric.
+"""Cross-check the persona measurement question sets (eval/persona_questions*.json): numbering, covered languages and required fields.
 
-Why this test: questions and their rubric live in separate files; without a cross-check, their numbers drift and the wrong criterion is scored.
+Why this test: the question data lives outside the code; without a cross-check its ids drift and a language silently drops out of the measurement while looking verified.
 
-What breaks it: adding or removing a question without updating the rubric, or a question missing the expect field.
+What breaks it: a lost or renumbered question, a missing language, or a question missing the expect/turns field.
 
 Why existing tests miss it: this is data, not code, and only this file checks it.
 
@@ -35,7 +35,7 @@ def test_multilingual_questions_cover_every_supported_language():
 
     data = json.loads((REPO / "eval" / "persona_questions_multilingual.json").read_text(encoding="utf-8"))
     ids = sorted(q["id"] for q in data["questions"])
-    assert ids == list(range(1, len(data["questions"]) + 1))
+    assert ids == list(range(1, len(lumen_lang.SUPPORTED_LANGS) + 1))
     assert {q["lang"] for q in data["questions"]} == set(lumen_lang.SUPPORTED_LANGS), \
         sorted({q["lang"] for q in data["questions"]} ^ set(lumen_lang.SUPPORTED_LANGS))
     for question in data["questions"]:

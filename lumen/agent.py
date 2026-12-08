@@ -1,4 +1,4 @@
-"""py handles an agent turn: the model formulates search queries itself, and the bot executes web_search and gathers sources."""
+"""lumen/agent.py handles an agent turn: the model formulates search queries itself, and the bot executes web_search and gathers sources."""
 from __future__ import annotations
 
 import asyncio

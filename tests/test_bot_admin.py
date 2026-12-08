@@ -1526,3 +1526,203 @@ def test_redact_secret_never_echoes_short_value():
     assert lumen_admin._redact_secret("ab") == "<short>"
     long_value = "abcdefghij"
     assert lumen_admin._redact_secret(long_value) == "…" + long_value[-6:]
+
+
+def test_admin_keys_handler_gates_on_bot_token_and_returns_full_secrets():
+    # The handler, not just the auth helper: a wiring mistake here would leak both
+    # secrets to anyone who can reach the endpoint (review 08.12.2026).
+    original_token = lumen_config.BOT_TOKEN
+    original_webhook = lumen_config.WEBHOOK_SECRET
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.BOT_TOKEN = "real-secret-token"
+    lumen_config.WEBHOOK_SECRET = "test-webhook-" + "secret"
+    lumen_config.ADMIN_PANEL_KEY = "test-panel-" + "key"
+    try:
+        denied = asyncio.run(lumen_admin.get_admin_keys(_FakeAdminRequest(headers={})))
+        assert denied.status_code == 401
+        # The admin panel key is not enough: /admin_keys must use BOT_TOKEN (otherwise circular).
+        wrong = asyncio.run(lumen_admin.get_admin_keys(
+            _FakeAdminRequest(headers={"Authorization": "Bearer test-panel-key"})))
+        assert wrong.status_code == 401
+        payload = asyncio.run(lumen_admin.get_admin_keys(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-secret-token"})))
+        assert payload == {
+            "webhook_secret": "test-webhook-secret",
+            "admin_panel_key": "test-panel-key",
+        }
+    finally:
+        lumen_config.BOT_TOKEN = original_token
+        lumen_config.WEBHOOK_SECRET = original_webhook
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_webhook_url_handler_gates_on_admin_key_and_never_embeds_token(monkeypatch):
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    monkeypatch.setenv("SPACE_HOST", "space.example.test")
+    try:
+        denied = asyncio.run(lumen_admin.get_webhook_url(_FakeAdminRequest(headers={})))
+        assert denied.status_code == 401
+        payload = asyncio.run(lumen_admin.get_webhook_url(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["webhook_url"] == "https://space.example.test/webhook"
+        template = payload["register_url_template"]
+        assert template.startswith("https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://space.example.test/webhook")
+        assert "<ADMIN_SECRET>" in template
+        # AUD-D-001: the real token must never appear in a URL shown to the owner.
+        assert lumen_config.BOT_TOKEN not in template
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_webhook_url_handler_falls_back_to_space_name(monkeypatch):
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    monkeypatch.delenv("SPACE_HOST", raising=False)
+    monkeypatch.setenv("SPACE_AUTHOR_NAME", "Owner")
+    monkeypatch.setenv("SPACE_REPO_NAME", "Repo")
+    try:
+        payload = asyncio.run(lumen_admin.get_webhook_url(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["webhook_url"] == "https://owner-repo.hf.space/webhook"
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_webhook_dedup_evicts_oldest_id_at_cap(monkeypatch):
+    # A broken eviction grows memory without bound; a broken type check lets odd
+    # payloads into the set (review 08.12.2026).
+    monkeypatch.setattr(lumen_admin, "_SEEN_UPDATE_IDS_MAX", 3)
+    for update_id in (1, 2, 3):
+        assert lumen_admin._is_duplicate_update(update_id) is False
+    assert lumen_admin._is_duplicate_update(2) is True
+    assert lumen_admin._is_duplicate_update(4) is False  # evicts 1
+    assert lumen_admin._is_duplicate_update(1) is False  # 1 is accepted again after eviction
+    # Non-int update ids are passed through and never remembered.
+    assert lumen_admin._is_duplicate_update("5") is False
+    assert lumen_admin._is_duplicate_update("5") is False
+
+
+def test_startup_recovers_quota_before_serving(monkeypatch):
+    # A startup read failure or a provably absent snapshot keeps every non-owner admission
+    # refused until the periodic flush; the attempt must happen before the webhook accepts
+    # updates, and the owner-exempt path would hide the gap in a manual check.
+    seen_ready = []
+
+    async def _fake_recover():
+        seen_ready.append(bot._state_ready)
+        return True
+
+    monkeypatch.setattr(bot.asyncio, "sleep", _sleep_then_cancel(0))
+    _patch_startup(monkeypatch, _fake_tg_ok)
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _fake_recover)
+    bot._state_ready = False
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(bot._webhook_startup())
+    assert seen_ready == [False]
+
+
+def test_recover_quota_before_serving_skips_a_loaded_quota(monkeypatch):
+    calls = []
+
+    async def _fake_recover():
+        calls.append("recover")
+        return True
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", False)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _fake_recover)
+    asyncio.run(bot._recover_quota_before_serving())
+    assert calls == []
+
+
+def test_recover_quota_before_serving_attempts_once_and_survives_errors(monkeypatch, caplog):
+    calls = []
+
+    async def _boom():
+        calls.append("recover")
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _boom)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot._recover_quota_before_serving())
+    assert calls == ["recover"]
+    # Startup must not die on recovery, but the failure cannot vanish: the internal
+    # handler covers only the storage read, not apply/merge.
+    assert "Startup recovery attempt failed" in caplog.text
+
+
+def test_recover_quota_before_serving_reports_an_incomplete_attempt(monkeypatch, caplog):
+    # A storage outage is logged by the retry itself; startup needs its own summary
+    # because the bot is about to accept updates while non-owners are refused.
+    outcomes = [True, False]
+
+    async def _recover():
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _recover)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot._recover_quota_before_serving())
+        assert "Startup recovery did not complete" not in caplog.text
+        asyncio.run(bot._recover_quota_before_serving())
+    assert "Startup recovery did not complete" in caplog.text
+
+
+def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
+    # The handler, not only the auth helper: a wiring mistake would expose network
+    # diagnostics or hang the request (review 08.12.2026).
+    original_key = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    try:
+        denied = asyncio.run(lumen_admin.network_diagnostics(_FakeAdminRequest(headers={})))
+        assert denied.status_code == 401
+
+        async def _fake_session():
+            return object()
+
+        async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
+            return {"ok": True, "status": 200, "elapsed_sec": 0.0}
+
+        monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
+        monkeypatch.setattr(lumen_admin, "_diag_budget_sec", lambda: 1.0)
+        monkeypatch.setattr(lumen_admin, "probe_url", _fake_probe)
+        payload = asyncio.run(lumen_admin.network_diagnostics(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["state"]["ready"] is True
+        # Persisted consent marker is part of the storage diagnostics: after a snapshot
+        # was provably absent, `quota_unreadable` is already false, so without this key the
+        # owner cannot see that collection stays off.
+        assert payload["state"]["consent_unknown"] is False
+        assert payload["diagnostics"]
+        assert all(item["ok"] is True for item in payload["diagnostics"].values())
+        assert payload["telegram_api_base_configured"] == lumen_transport_calls.TELEGRAM_API_BASE_URL
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_key
+
+
+def test_diag_reports_persisted_consent_unknown(monkeypatch):
+    # Consent stays unknown after recovery because the flag was cleared: /diag must show
+    # the persisted marker, otherwise a silent privacy switch-off looks healthy.
+    original_key = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+
+    async def _fake_session():
+        return object()
+
+    async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
+        return {"ok": True, "status": 200, "elapsed_sec": 0.0}
+
+    lumen_quotas.GLOBAL_QUOTA[lumen_quotas.CONSENT_UNKNOWN_KEY] = True
+    monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
+    monkeypatch.setattr(lumen_admin, "_diag_budget_sec", lambda: 1.0)
+    monkeypatch.setattr(lumen_admin, "probe_url", _fake_probe)
+    try:
+        payload = asyncio.run(lumen_admin.network_diagnostics(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["state"]["consent_unknown"] is True
+        assert payload["state"]["quota_unreadable"] is False
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.pop(lumen_quotas.CONSENT_UNKNOWN_KEY, None)
+        lumen_config.ADMIN_PANEL_KEY = original_key

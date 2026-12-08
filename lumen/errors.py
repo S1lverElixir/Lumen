@@ -1,4 +1,4 @@
-"""py parses model errors and provides user-facing text:
+"""lumen/errors.py parses model errors and provides user-facing text:
     rate_limit/paid/forbidden classification, localized templates, and a dated prompt.
 """
 from __future__ import annotations

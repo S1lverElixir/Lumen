@@ -40,7 +40,6 @@ from lumen.state_storage import (
     _validate_replacement_journal,
     _upstash_set as _lumen_upstash_set,
     _upstash_get as _lumen_upstash_get,
-    _upstash_delete as _lumen_upstash_delete,
     _storage_write_text as _lumen_storage_write_text,
     _storage_read_text as _lumen_storage_read_text,
     _storage_delete_text as _lumen_storage_delete_text,
@@ -163,6 +162,10 @@ class ChatState(TypedDict, total=False):
     user_names: dict[str, dict[str, str]]
     last_activity: float
     lang: str
+    # Consent mirror cached from the quota maps / the restored snapshot: a quota read
+    # failure must not drop an opt-out from the next chat save.
+    trace_optout: float
+    trace_clean_after: float
 
 chat_state: dict[int, ChatState] = {}
 
@@ -200,9 +203,6 @@ def _upstash_set(key: str, value: str) -> None:
 
 def _upstash_get(key: str) -> str | None:
     return _lumen_upstash_get(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
-
-def _upstash_delete(key: str) -> None:
-    _lumen_upstash_delete(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _storage_write_text(key: str, path: Path, text: str) -> None:
     _lumen_storage_write_text(_storage_config(), key, path, text)
@@ -454,7 +454,7 @@ def _finish_chat_deletions(
     order: _StateWriteOrder | None = None, delete_snapshots: bool = False,
 ) -> set[int]:
     """Publish durable index exclusions before releasing replacement journals."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     if not chat_ids:
         return set()
     if _state_load_failed:
@@ -475,8 +475,7 @@ def _finish_chat_deletions(
                 log.warning("[state] Removing interrupted chat snapshot(s) failed: %s", exc)
                 return set()
         _index_dirty = True
-        _index_generation += 1
-        started_generation = _index_generation
+        started_generation = _bump_index_generation()
         try:
             payload = json.dumps(_index_document(exclude=chat_ids))
             saved = _save_chat_index_payload(payload, generation=started_generation)
@@ -604,7 +603,11 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
         # Круг 19 (R-F2, критик B): тот же контракт, что у записи квоты. Dumps с NaN пишет
         # литерал, который следующий load отвергает, и чат уходит в _chat_snapshot_unloaded
         # до перезапуска. Отклонить запись дешевле, чем испортить снимок.
-        payload = json.dumps(_serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
+        optout, clean_after = _chat_consent_mirror(chat_id, state)
+        payload = json.dumps(
+            _serialize_chat_state(state, trace_optout=optout, trace_clean_after=clean_after),
+            ensure_ascii=False, allow_nan=False,
+        )
         _order, generation = _reserve_state_write(chat_id)
         return _save_chat_payload(chat_id, payload, generation=generation, order=_order)
     except Exception as exc:
@@ -734,7 +737,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
                 entry["sender"] = ctx_sender
             history.append(entry)
     # Круг 26 (критики C8/C9): роль "model" проходит валидатор v2
-    # (lumen_state_storage.py:280) и в сборщике payload читается как ход пользователя -
+    # (lumen/state_storage.py:280) и в сборщике payload читается как ход пользователя -
     # провайдер получает выдуманную реплику. Нормализация идемпотентна для чистых
     # записей, поэтому вызываем её для любой схемы, а не только для легаси v0/v1.
     history = _normalize_legacy_history(history)
@@ -776,6 +779,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         "draw_versions": _restore_draw_versions(s.get("draw_versions")),
         "draw_redo": _restore_draw_versions(s.get("draw_redo")),
     }
+    _merge_chat_consent_from_snapshot(cid, s)
 
 
 def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
@@ -1174,7 +1178,7 @@ def _save_chat_index_payload(payload: str, *, generation: int | None = None) -> 
 
 def _publish_recreated_chats(saved_ids: set[int]) -> bool:
     """Publish durable replacements, then clear their journals and barriers."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     with _replacement_state_lock:
         candidates = saved_ids & _recreated_chat_ids & set(chat_state)
         candidates -= _pending_chat_deletions | _deleted_chat_ids
@@ -1200,8 +1204,7 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
             log.warning("[state] Replacement journal is missing a saved chat; keeping barriers.")
             return False
         _index_dirty = True
-        _index_generation += 1
-        started_generation = _index_generation
+        started_generation = _bump_index_generation()
         payload = json.dumps(_index_document(include_recreated=candidates))
         if not _save_chat_index_payload(payload, generation=started_generation):
             log.warning("[state] Republishing recreated chat(s) failed, keeping index dirty.")
@@ -1222,7 +1225,7 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
 
 async def _persist_migration_progress(saved_ids: set[int]) -> None:
     """Publish snapshot completion before allowing legacy-backed chats to be deleted."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
         return
@@ -1232,8 +1235,7 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
     newer_dirty = completed & _dirty_chat_ids
     _dirty_chat_ids.difference_update(completed - newer_dirty)
     _index_dirty = True
-    _index_generation += 1
-    started_generation = _index_generation
+    started_generation = _bump_index_generation()
     payload = json.dumps(_index_document(remaining))
     try:
         saved = await asyncio.to_thread(
@@ -1253,15 +1255,14 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
 
 def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
     """Synchronous shutdown counterpart of _persist_migration_progress."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
         return
     remaining = _legacy_migration_pending_ids - completed
     _dirty_chat_ids.difference_update(completed)
     _index_dirty = True
-    _index_generation += 1
-    started_generation = _index_generation
+    started_generation = _bump_index_generation()
     saved = _save_chat_index_payload(
         json.dumps(_index_document(remaining)), generation=started_generation
     )
@@ -1313,15 +1314,48 @@ _quota_dirty = False
 # changed”: the flush resets the flag only if the generation has not increased during
 # record, otherwise the change would be lost before the next mutation.
 _index_generation = 0
+
+
+def _bump_index_generation() -> int:
+    """Increment and return the index generation under one lock.
+
+    `+=` on a global int is load/add/store: the event loop and an executor thread can
+    interleave and lose one increment, after which the fence in _save_chat_index_payload
+    cannot tell an older payload from a newer one (audit 08.12.2026). The lock is a leaf:
+    it never wraps I/O or another lock."""
+    global _index_generation
+    with _index_meta_lock:
+        _index_generation += 1
+        return _index_generation
 # periodic and shutdown index writes share one lock; a cancelled to_thread worker
 # otherwise can commit its older payload after the final flush.
 _index_write_lock = threading.Lock()
+# Guards _index_generation increments: the event loop and executor threads both bump it,
+# and a lost increment lets the index fence accept an older payload (audit 08.12.2026).
+_index_meta_lock = threading.Lock()
 _quota_write_lock = threading.Lock()
+# Guards _quota_generation and its dirty fences: marks come from the load thread, fences
+# from the event loop and executor threads (audit 08.12.2026).
+_quota_meta_lock = threading.Lock()
 _quota_generation = 0
+
+
+def _bump_quota_generation() -> int:
+    """Increment and return the quota generation under the same leaf lock as its fences."""
+    global _quota_generation
+    with _quota_meta_lock:
+        _quota_generation += 1
+        return _quota_generation
+
+
+
 # Startup load failure: while this is set, do not overwrite the index or quota,
 # otherwise the first flush would overwrite good remote data with an empty
 # snapshot (audit A5-2).
 _state_load_failed = False
+# True while load_state_from_disk runs in its worker thread: the periodic flush
+# must not write partially loaded state (audit 08.12.2026).
+_state_loading = False
 _replacement_journal_load_failed = False
 # A QUOTA READ failure has its own flag: lifting index protection after a successful
 # a retry must not unblock a write of an empty quota over bans and
@@ -1401,7 +1435,13 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
         # and live state in to_thread could mutate between iterations (broken snapshot).
         try:
-            payload = json.dumps(lumen_state_storage._serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
+            optout, clean_after = _chat_consent_mirror(chat_id, state)
+            payload = json.dumps(
+                lumen_state_storage._serialize_chat_state(
+                    state, trace_optout=optout, trace_clean_after=clean_after,
+                ),
+                ensure_ascii=False, allow_nan=False,
+            )
         except Exception as exc:
             log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
             return False
@@ -1466,7 +1506,7 @@ def mark_state_dirty(chat_id: int | None = None) -> None:
 An explicit chat_id (the preferred path for new code) marks ONLY
 that chat 'dirty', nothing else. A call WITHOUT chat_id (migration from the old
 shared blob) marks ALL current chats and the entire index 'dirty'."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     if chat_id is not None:
         with _replacement_state_lock:
             _replacement_publication_dirty.discard(chat_id)
@@ -1476,7 +1516,7 @@ shared blob) marks ALL current chats and the entire index 'dirty'."""
             _replacement_publication_dirty.clear()
             _dirty_chat_ids.update(chat_state.keys())
         _index_dirty = True
-        _index_generation += 1
+        _bump_index_generation()
 
 def _begin_chat_replacement_locked(chat_id: int) -> None:
     """Hide the ID from the index until the snapshot is durable; journal before writing."""
@@ -1494,7 +1534,7 @@ def _mark_new_chat_id(chat_id: int) -> None:
     Index-first publication made a crash durable as an ID without a snapshot.
     The journal now precedes the snapshot, and the index is published only after it.
     """
-    global _index_dirty, _index_generation
+    global _index_dirty
     with _replacement_state_lock:
         _begin_chat_replacement_locked(chat_id)
         _replacement_publication_dirty.discard(chat_id)
@@ -1502,12 +1542,12 @@ def _mark_new_chat_id(chat_id: int) -> None:
         _unindexed_chat_ids.discard(chat_id)
     _reserve_state_write(chat_id)
     _index_dirty = True
-    _index_generation += 1
+    _bump_index_generation()
 
 
 def _cancel_chat_deletion(chat_id: int) -> None:
     """A returning chat invalidates queued and in-flight pruning deletes."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     with _replacement_state_lock:
         _begin_chat_replacement_locked(chat_id)
         _pending_chat_deletions.discard(chat_id)
@@ -1518,20 +1558,25 @@ def _cancel_chat_deletion(chat_id: int) -> None:
         _deleting_chat_ids.add(chat_id)
     _reserve_state_write(chat_id)
     _index_dirty = True
-    _index_generation += 1
+    _bump_index_generation()
 
 
 def mark_quota_dirty() -> None:
-    global _quota_dirty, _quota_generation
+    global _quota_dirty
     _quota_dirty = True
-    _quota_generation += 1
+    _bump_quota_generation()
 
 async def _flush_dirty_state_once() -> None:
     """The body of ONE iteration of periodic state flushing — extracted from
     _flush_dirty_state (which now only sleeps and calls this function in a loop)
     into a separate function so it can be tested directly without waiting for
     the real FLUSH_INTERVAL_SEC in tests."""
-    global _index_dirty, _index_generation, _quota_dirty
+    global _index_dirty, _quota_dirty
+    if _state_loading:
+        # Startup loading is still running in its thread: a flush now would publish a
+        # partial index (not-yet-read chats silently vanish) and could dump a half-filled
+        # quota (audit 08.12.2026). The webhook already answers 503 until loading ends.
+        return
     attempted_ids: list[int] = []
     failed_ids: set[int] = set()
     try:
@@ -1583,7 +1628,7 @@ async def _flush_dirty_state_once() -> None:
                     # The previous index may have retained these IDs while deletion failed.
                     # A successful retry must schedule their removal even if _index_dirty was cleared.
                     _index_dirty = True
-                    _index_generation += 1
+                    _bump_index_generation()
                 if failed_deletes:
                     _pending_chat_deletions.update(failed_deletes)
                     log.warning(
@@ -1691,8 +1736,9 @@ async def _flush_dirty_state_once() -> None:
                     quota_payload,
                     generation=started_quota_generation,
                 ):
-                    if _quota_generation == started_quota_generation:
-                        _quota_dirty = False
+                    with _quota_meta_lock:
+                        if _quota_generation == started_quota_generation:
+                            _quota_dirty = False
     except Exception as exc:
         log.warning('[state] Periodic state flush failed: %s', exc, exc_info=True)
 
@@ -1703,7 +1749,14 @@ async def _flush_dirty_state() -> None:
         await _flush_dirty_state_once()
 def _flush_state_now() -> None:
     """Synchronously flushes all "dirty" state at shutdown; used only when stopping the process (main(), finally): the event loop is stopping anyway, so blocking calls are not a problem, but losing unsaved changes between the last periodic flush tick and container shutdown is."""
-    global _index_dirty, _index_generation
+    global _index_dirty
+    if _state_loading:
+        # Startup loading runs in a thread and shutdown only cancels the await, so its
+        # view is partial and still mutating. Nothing user-visible changed during the
+        # load (the webhook answers 503), so skipping keeps remote state intact instead
+        # of overwriting it with a partial index (audit 08.12.2026).
+        log.warning('[state] Shutdown during startup load: skipping the final flush.')
+        return
     # Failure goes back into the queue with a loud log, as in the async flush: silently
     # clearing queues on shutdown would silently lose records (audit A5-1).
     for cid in list(_pending_chat_deletions):
@@ -1728,7 +1781,7 @@ def _flush_state_now() -> None:
             _pending_chat_deletions.discard(cid)
             _recreated_chat_ids.discard(cid)
             _index_dirty = True
-            _index_generation += 1
+            _bump_index_generation()
         else:
             log.warning('[state] Chat %s deletion failed, keeping it queued.', cid)
     if _state_load_failed or (_index_dirty and not (_recreated_chat_ids & _dirty_chat_ids)):
@@ -1780,7 +1833,7 @@ def _flush_state_now() -> None:
 
 def _restore_pending_replacement_chats() -> set[int]:
     """Recover matching snapshots and identify journaled interrupted deletions."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     interrupted_deletions: set[int] = set()
     for cid in list(_journal_deletion_ids):
         chat_state.pop(cid, None)
@@ -1815,9 +1868,18 @@ def _restore_pending_replacement_chats() -> set[int]:
         _replacement_publication_dirty.add(cid)
         _dirty_chat_ids.add(cid)
         _index_dirty = True
-        _index_generation += 1
+        _bump_index_generation()
         log.info("[state] Recovered replacement chat %s from its journal.", cid)
     return interrupted_deletions
+
+
+def _chat_state_present() -> bool:
+    """Whether chats exist in memory, only remotely, or behind an unreadable index.
+
+    Both consent decisions read this one condition: startup fails closed and recovery
+    marks consent unknown. Keeping the three sources in a single place stops them from
+    drifting apart."""
+    return bool(chat_state or _chat_snapshot_unloaded or _state_load_failed)
 
 
 def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
@@ -1825,8 +1887,11 @@ def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
     global _quota_load_failed
     if quota_loaded or not getattr(lumen_quotas, "_quota_snapshot_missing", False):
         return
-    if chat_state or _chat_snapshot_unloaded or _state_load_failed:
+    if _chat_state_present():
         _quota_load_failed = True
+        # Let the periodic flush attempt the documented recovery: if the key is provably
+        # absent, it clears the service block while keeping consent off.
+        mark_quota_dirty()
         log.warning(
             "[quota] Quota snapshot is missing while chat state exists; "
             "trace consent is unknown, recording stays off until storage is restored."
@@ -1834,6 +1899,16 @@ def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
 
 
 def load_state_from_disk() -> None:
+    """Load persisted state; the periodic flush waits until this returns (see _state_loading)."""
+    global _state_loading
+    _state_loading = True
+    try:
+        _load_state_from_disk()
+    finally:
+        _state_loading = False
+
+
+def _load_state_from_disk() -> None:
     global _state_load_failed, _quota_load_failed, _index_retry_last_ts
     global _replacement_journal_load_failed
     # A new attempt clears the old refusal; a failure below will set it again.
@@ -2092,6 +2167,9 @@ TRACE_CLEAN_AFTER_KEY = "devtrace_clean_after"
 
 
 MAX_TRACE_CONSENT_ENTRIES = 5000
+# A restored "on" stamp further in the future than this cannot be trusted: a snapshot from
+# a host with a fast clock must not lift a live opt-out.
+_CONSENT_CLOCK_SKEW_SEC = 300.0
 _consent_save_pending: set[int] = set()
 _PENDING_MIGRATIONS_FILE = _STATE_DIR / "devtrace_consent_migrations.jsonl"
 _pending_migrations_lock = threading.Lock()
@@ -2134,9 +2212,99 @@ def _trace_clean_after_map(*, create: bool = False) -> dict[str, Any]:
     return _consent_map(TRACE_CLEAN_AFTER_KEY, create=create)
 
 
+def _chat_consent_mirror(
+    chat_id: int, state: dict[str, Any] | None = None,
+) -> tuple[float | None, float | None]:
+    """Consent stamps to keep inside the chat snapshot.
+
+    The quota snapshot is the durable store and the authority for removals, but a restore
+    of chats without it must not re-enable collection for a chat that opted out. The chat
+    state caches the last effective stamps so a quota read failure cannot drop the mirror
+    on the next save. Reading the live maps is O(1) and never creates an entry."""
+    key = str(chat_id)
+    try:
+        optout = _consent_stamp(_trace_optout_map().get(key))
+    except Exception:
+        optout = 0.0
+    try:
+        clean = _consent_stamp(_trace_clean_after_map().get(key))
+    except Exception:
+        clean = 0.0
+    if isinstance(state, dict):
+        optout = max(optout, _consent_stamp(state.get("trace_optout")))
+        clean = max(clean, _consent_stamp(state.get("trace_clean_after")))
+    if (clean and optout and optout < clean
+            and clean <= time.time() + _CONSENT_CLOCK_SKEW_SEC):
+        # The last effective choice is "on": a stale opt-out would read as a contradiction
+        # in the snapshot, and the merge would skip it anyway. A future stamp is not
+        # trusted here: the merge ignores it and must still see the opt-out.
+        optout = 0.0
+    return (optout or None, clean or None)
+
+
+def _sync_chat_consent_state(chat_id: int) -> None:
+    """Cache the effective consent in the chat state (see _chat_consent_mirror)."""
+    state = chat_state.get(chat_id)
+    if state is None:
+        return
+    key = str(chat_id)
+    optout = _consent_stamp(_trace_optout_map().get(key))
+    clean = _consent_stamp(_trace_clean_after_map().get(key))
+    if optout:
+        state["trace_optout"] = optout
+    else:
+        state.pop("trace_optout", None)
+    if clean:
+        state["trace_clean_after"] = clean
+    else:
+        state.pop("trace_clean_after", None)
+
+
+def _merge_chat_consent_from_snapshot(chat_id: int, snapshot: dict[str, Any]) -> None:
+    """Apply an opt-out that travelled with the chat snapshot.
+
+    The later of the snapshot's and the live clean-after stamp is the last explicit "on",
+    so a stale backup cannot undo a choice made after it, while a lost quota map gets its
+    opt-outs back. A future stamp is ignored: a snapshot from a host with a fast clock
+    must not lift a real opt-out and turn collection back on."""
+    try:
+        optout = _consent_stamp(snapshot.get("trace_optout"))
+        clean = _consent_stamp(snapshot.get("trace_clean_after"))
+        if clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
+            clean = 0.0
+        if optout or clean:
+            key = str(chat_id)
+            changed = False
+            live_clean = _consent_stamp(_trace_clean_after_map().get(key))
+            if clean > live_clean:
+                _trace_clean_after_map(create=True)[key] = clean
+                live_clean = clean
+                changed = True
+            live_optout = _consent_stamp(_trace_optout_map().get(key))
+            if optout and optout >= live_clean:
+                if optout > live_optout:
+                    _trace_optout_map(create=True)[key] = optout
+                    changed = True
+            elif live_optout and live_clean > live_optout:
+                # A later explicit "on" wins over an older opt-out, exactly as /settings did.
+                _trace_optout_map(create=True).pop(key, None)
+                log.info(
+                    '[state] Chat %s: a newer opt-in in the snapshot supersedes the stored opt-out.',
+                    chat_id,
+                )
+                changed = True
+            if changed:
+                _trim_consent_map(_trace_optout_map(create=True))
+                _trim_consent_map(_trace_clean_after_map(create=True))
+                mark_quota_dirty()
+        _sync_chat_consent_state(chat_id)
+    except Exception as exc:
+        log.warning('[state] Restoring consent for chat %s failed: %s', chat_id, exc)
+
+
 def _collection_settings_available() -> bool:
     """Consent lives in the quota store; without a successful load a choice cannot be trusted."""
-    return not _quota_load_failed
+    return not _quota_load_failed and not lumen_quotas.GLOBAL_QUOTA.get(lumen_quotas.CONSENT_UNKNOWN_KEY)
 
 
 def _consent_save_pending_for(chat_id: int) -> bool:
@@ -2251,8 +2419,9 @@ async def _save_quota_snapshot_now() -> bool:
         ok = await asyncio.to_thread(_save_quota_payload, payload, generation=generation)
     except Exception:
         return False
-    if ok and _quota_generation == generation:
-        _quota_dirty = False
+    with _quota_meta_lock:
+        if ok and _quota_generation == generation:
+            _quota_dirty = False
     return ok
 
 
@@ -2278,6 +2447,11 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
         _trim_consent_map(optout)
         _trim_consent_map(_trace_clean_after_map(create=True))
         mark_quota_dirty()
+        if chat_id in chat_state:
+            # Mirror the choice into the chat snapshot and its in-memory cache: a later
+            # restore of chats alone must not lose this opt-out or bring back a stale one.
+            _sync_chat_consent_state(chat_id)
+            mark_state_dirty(chat_id)
         if not _collection_settings_available():
             _consent_save_pending.add(chat_id)
             return False
@@ -2303,6 +2477,9 @@ async def _migrate_chat_consent(old_chat_id: int, new_chat_id: int) -> bool:
         if not changed:
             return True
         mark_quota_dirty()
+        if new_chat_id in chat_state:
+            _sync_chat_consent_state(new_chat_id)
+            mark_state_dirty(new_chat_id)
         if await _save_quota_snapshot_now():
             return True
         _queue_consent_migration(old_chat_id, new_chat_id)
@@ -2326,7 +2503,7 @@ def _chat_lang(chat_id: int | None) -> str:
         return DEFAULT_LANG
 
 def _t(chat_id: int | None, key: str, **kwargs: Any) -> str:
-    """A localized key utterance in the chat language (see lumen_lang.py)."""
+    """A localized key utterance in the chat language (see lumen/lang.py)."""
     return _lang_t(_chat_lang(chat_id), key, **kwargs)
 
 
@@ -2393,7 +2570,7 @@ _DELETED_CHAT_IDS_CAP = 5000
 def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     from lumen.app_context import APP
     import bot
-    global _index_dirty, _index_generation
+    global _index_dirty
     sorted_ids = sorted(chat_state.keys(), key=lambda cid: chat_state[cid].get("last_activity", 0))
     # Lock BUSY = a reply is in progress in the chat. Such a chat cannot be evicted: the active route
     # would keep writing to the detached state, while the next message would create
@@ -2452,7 +2629,7 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     if removed_ids:
         # Do not dirty unchanged chats; otherwise the next flush would rewrite thousands of extra keys.
         _index_dirty = True
-        _index_generation += 1
+        _bump_index_generation()
 
 def get_chat_lock(chat_id: int) -> asyncio.Lock:
     from lumen.app_context import APP

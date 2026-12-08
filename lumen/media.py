@@ -1,7 +1,7 @@
-"""py contains pure media utilities: MIME types, file_id, file suffixes,
+"""lumen/media.py contains pure media utilities: MIME types, file_id, file suffixes,
 a media source from a message, and prompt text for an attachment without a caption.
 
-The network part deliberately stays in lumen_media_flow.py
+The network part deliberately stays in lumen/media_flow.py
 (_download_telegram_file_bytes, _fetch_media, _save_media_to_history): it depends
 on the runtime, and moving it would cause a circular import or require passing
 half of bot.py as parameters.
