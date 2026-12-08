@@ -1846,6 +1846,9 @@ def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
         return
     if chat_state or _chat_snapshot_unloaded or _state_load_failed:
         _quota_load_failed = True
+        # Let the periodic flush attempt the documented recovery: if the key is provably
+        # absent, it clears the service block while keeping consent off.
+        mark_quota_dirty()
         log.warning(
             "[quota] Quota snapshot is missing while chat state exists; "
             "trace consent is unknown, recording stays off until storage is restored."
@@ -2164,7 +2167,7 @@ def _trace_clean_after_map(*, create: bool = False) -> dict[str, Any]:
 
 def _collection_settings_available() -> bool:
     """Consent lives in the quota store; without a successful load a choice cannot be trusted."""
-    return not _quota_load_failed
+    return not _quota_load_failed and not lumen_quotas.GLOBAL_QUOTA.get(lumen_quotas.CONSENT_UNKNOWN_KEY)
 
 
 def _consent_save_pending_for(chat_id: int) -> bool:

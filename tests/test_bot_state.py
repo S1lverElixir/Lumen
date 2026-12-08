@@ -9145,3 +9145,27 @@ def test_shutdown_flush_is_skipped_while_startup_load_runs(monkeypatch):
         lcs._index_dirty = original_index_dirty
         lcs._dirty_chat_ids.discard(424243)
         lcs.chat_state.pop(424243, None)
+
+
+def test_absent_quota_snapshot_keeps_trace_off_but_restores_service(monkeypatch):
+    # A crash between chat and quota writes leaves chats but no quota snapshot. The bot
+    # must serve again, while trace consent stays unknown (off) and survives a restart
+    # through the persisted marker (audit 08.12.2026).
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    monkeypatch.setattr(lq, "_quota_snapshot_missing", True)
+    monkeypatch.setattr(lq, "_quota_recovery_due", lambda: True)
+    monkeypatch.setattr(lcs, "recover_global_quota", lambda: None)
+    lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+    lcs._quota_load_failed = True
+    try:
+        assert asyncio.run(lq.recover_global_quota_async()) is True
+        assert lcs._quota_load_failed is False
+        assert lq.GLOBAL_QUOTA[lq.CONSENT_UNKNOWN_KEY] is True
+        assert lcs._collection_enabled(1) is False
+        # The marker is part of the snapshot: a restart keeps consent unknown.
+        lq._apply_loaded_quota({lq.CONSENT_UNKNOWN_KEY: True})
+        assert lcs._collection_enabled(1) is False
+    finally:
+        lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
