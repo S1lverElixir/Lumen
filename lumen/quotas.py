@@ -624,13 +624,13 @@ def save_global_quota() -> bool:
     try:
         with lcs._quota_write_lock:
             # Invalidate any periodic payload already queued in to_thread.
-            lcs._quota_generation += 1
-            started_generation = lcs._quota_generation
+            started_generation = lcs._bump_quota_generation()
             payload = json.dumps(GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
             lumen_chat_state._storage_write_text("lumen:global_quota", lcs.GLOBAL_QUOTA_FILE, payload)
             lcs._note_storage_write()
-            if lcs._quota_generation == started_generation:
-                lcs._quota_dirty = False
+            with lcs._quota_meta_lock:
+                if lcs._quota_generation == started_generation:
+                    lcs._quota_dirty = False
         return True
     except Exception as exc:
         log.warning("[quota] Failed to save global quota: %s", exc)
