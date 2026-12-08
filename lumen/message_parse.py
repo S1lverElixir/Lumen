@@ -1,4 +1,4 @@
-"""py parses incoming messages: links, trigger phrases
+"""lumen/message_parse.py parses incoming messages: links, trigger phrases
 /draw and /tts without a slash, reply markers, media references, and the
 \"no file\" marker. Pure functions and configuration, with no dependency on the
 bot runtime.
@@ -148,7 +148,6 @@ def _strip_variants_phrase(text: str) -> str:
         return src
     cleaned = re.sub(r"\s{2,}", " ", cleaned)
     return re.sub(r"(?:,\s*)+", ", ", cleaned).strip(" ,")
-    return re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
 
 
 # Wake word in groups: "Lumen, ..." instead of an @mention

@@ -1,4 +1,4 @@
-"""py — bot commands, TTS/Draw pipelines, and clarification buttons. Links with bot.py are only through a deferred `import bot`; bot.py re-exports names and registers handlers.
+"""lumen/commands.py — bot commands, TTS/Draw pipelines, and clarification buttons. Links with bot.py are only through a deferred `import bot`; bot.py re-exports names and registers handlers.
 """
 from __future__ import annotations
 
@@ -1549,6 +1549,15 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     return True
 
 
+async def _reply_to_question(chat_id: int, message_id: Any, text: str, **kwargs: Any) -> Any:
+    """Service reply under the message that asked the question (draw/pick callbacks)."""
+    from lumen.app_context import APP
+    return await lumen_transport._tg_call(
+        APP.bot.send_message, chat_id=chat_id, text=text,
+        reply_to_message_id=message_id, **kwargs,
+    )
+
+
 async def handle_draw_more_callback(query: CallbackQuery) -> None:
     """“Another option” button: repeats the last generation with the same description.
     Another person's tap spends neither their slot nor the provider budget."""
@@ -1569,12 +1578,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
     chat = question_msg.chat
 
     async def _cb_reply(text: str, **kwargs: Any) -> Any:
-        from lumen.app_context import APP
-        return await lumen_transport._tg_call(
-            APP.bot.send_message, chat_id=chat.id, text=text,
-            reply_to_message_id=getattr(question_msg, "message_id", None),
-            **kwargs,
-        )
+        return await _reply_to_question(chat.id, getattr(question_msg, "message_id", None), text, **kwargs)
 
     ns = SimpleNamespace(
         text=None, caption=None, chat=chat, from_user=query.from_user,
@@ -2232,7 +2236,7 @@ async def cmd_reset(message: Message) -> None:
         lumen_chat_state._t(message.chat.id, "reset_done")
     )
 
-# ── System-message language (/lang) — does not affect AI responses (see RESPONSE LANGUAGE in system_prompt.py). Permissions match /reset; buttons have no flags, emoji, or checkmarks; the current language appears in the header; the menu is alphabetical by code.
+# ── System-message language (/lang) — does not affect AI responses (see RESPONSE LANGUAGE in system_prompt.py). The menu opens for anyone, changing the language is limited to group admins/owner in groups (the callback checks); buttons have no flags, emoji, or checkmarks; the current language appears in the header; the menu is alphabetical by code.
 async def cmd_lang(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
@@ -3055,12 +3059,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
     from_user = query.from_user
 
     async def _pick_reply(text: str, **kwargs: Any) -> Any:
-        from lumen.app_context import APP
-        return await lumen_transport._tg_call(
-            APP.bot.send_message, chat_id=chat.id, text=text,
-            reply_to_message_id=getattr(question_msg, "message_id", None),
-            **kwargs,
-        )
+        return await _reply_to_question(chat.id, getattr(question_msg, "message_id", None), text, **kwargs)
 
     ns = SimpleNamespace(
         text=augmented, caption=None, chat=chat, from_user=from_user,

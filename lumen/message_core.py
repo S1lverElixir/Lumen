@@ -1,4 +1,4 @@
-"""py is the incoming message processing core: albums, passive
+"""lumen/message_core.py is the incoming message processing core: albums, passive
 group background, rate limiting, attachment parsing, and _handle_message_core.
 Album buffers live in bot.py; communication with it uses deferred imports inside
 functions.
@@ -2296,7 +2296,7 @@ async def _handle_message_core(
         else:
             # Круг 11 (панель Sentry): санитайзер не тотален — он пробрасывает CancelledError и
             # читает чужие свойства. Вызов стоит внутри except до ответа пользователю, поэтому
-            # без обёртки человек оставался вообще без сообщения (тот же wrap в lumen_tts.py).
+            # без обёртки человек оставался вообще без сообщения (тот же wrap в lumen/tts.py).
             try:
                 safe = bot._safe_exception(exc, "Chat AI processing failed")
                 log.error(
@@ -2393,7 +2393,7 @@ def _exc_for_log(exc: BaseException) -> str:
         # Круг 23 (L5, голоса Y1/Y2): враждебный __str__, сломанный errors() и не-dict элемент
         # вылетали из хелпера, и в except-блоке исходный текст узла попадал в traceback
         # (21 строка) и дальше в Sentry. Отмену не глотаем: «503 retry» панели опровергнут
-        # (lumen_admin.py:215 — detached create_task), но таск отмены это не меняет.
+        # (lumen/admin.py:215 — detached create_task), но таск отмены это не меняет.
         return name
     try:
         # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.

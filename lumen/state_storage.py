@@ -172,7 +172,7 @@ def _serialize_chat_state(
         # Wall clock for counting active chats in /stats: monotonic resets
         # on restart and made all chats “active”; time.time() survives it.
         "last_activity": state.get("last_activity", 0.0),
-        # The chat's system-message language (see lumen_lang.py, /lang in bot.py).
+        # The chat's system-message language (see lumen/lang.py, /lang in bot.py).
         # Old snapshots without the field correspond to “en” — see _chat_lang in bot.py.
         "lang": state.get("lang", "en"),
         # Флаг оборванного хода: без него после деплоя «продолжи» отрицает ответ,

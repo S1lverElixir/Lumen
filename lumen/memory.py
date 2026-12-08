@@ -1,4 +1,4 @@
-"""py provides shared chat memory: author/media logs, formatting and past-photo selection."""
+"""lumen/memory.py provides shared chat memory: author/media logs, formatting and past-photo selection."""
 from __future__ import annotations
 
 import os
@@ -17,9 +17,6 @@ MAX_MEMORY_MESSAGES = 200
 MEMORY_KEEP_MESSAGES = 150
 # How many old messages may await summarization after a failure: without a cap, state would grow forever.
 MAX_MEMORY_PENDING = 400
-# The model sees photos while they are in the last 30 messages; the baseline is 2, an explicit link
-# on media raises the cap to 4 (the Claude reference sees all images in the conversation,
-# for us, the cost is input tokens plus downloading the file for every message, audit 16.11.2026).
 def _env_positive(name: str, default: int) -> int:
     try:
         return max(0, int((os.getenv(name, "") or str(default)).strip()))
@@ -27,6 +24,9 @@ def _env_positive(name: str, default: int) -> int:
         return default
 
 
+# The model sees photos while they are in the last 30 messages; the baseline is 2, an explicit link
+# on media raises the cap to 4 (the Claude reference sees all images in the conversation,
+# for us, the cost is input tokens plus downloading the file for every message, audit 16.11.2026).
 PHOTO_CONTEXT_WINDOW = _env_positive("PHOTO_CONTEXT_WINDOW", 30)
 PHOTO_CONTEXT_MAX = _env_positive("PHOTO_CONTEXT_MAX", 2)
 PHOTO_CONTEXT_MAX_REFERENCED = _env_positive("PHOTO_CONTEXT_MAX_REFERENCED", 4)

@@ -1,6 +1,6 @@
-"""py is a self-contained low-level Telegram transport: a TCP
+"""lumen/telegram_transport.py is a self-contained low-level Telegram transport: a TCP
     connector, an IPv4 session with caching, a \"proxy returned garbage\" detector, and a circuit
-    breaker class; mutating wrappers (_tg_call and others) live in lumen_transport_calls.py."""
+    breaker class; mutating wrappers (_tg_call and others) live in lumen/transport_calls.py."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiogram.client.session.aiohttp import AiohttpSession
 
-# Use the shared "bot" logger (not __name__) — the same approach as in lumen_router_config.py/
-# in lumen_security.py, so caplog.at_level(..., logger="bot") in tests and real logs
+# Use the shared "bot" logger (not __name__) — the same approach as in lumen/router_config.py/
+# in lumen/security.py, so caplog.at_level(..., logger="bot") in tests and real logs
 # continued working independently of which physical file contained the code.
 log = logging.getLogger("bot")
 

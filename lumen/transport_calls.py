@@ -1,4 +1,4 @@
-"""py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
+"""lumen/transport_calls.py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
 from __future__ import annotations
 
 import asyncio
@@ -760,7 +760,7 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
             # повторяет кастомные заголовки уже другому хосту - то есть отдаёт
             # LUMEN_PROXY_SECRET туда, куда релея перенаправили. Для продакшена
             # редирект аутентифицированного релея = узел недоступен
-            # (lumen_telegram_transport.py), поэтому и здесь no-redirect.
+            # (lumen/telegram_transport.py), поэтому и здесь no-redirect.
             async with probe.get(url, headers={PROXY_AUTH_HEADER: lumen_config.LUMEN_PROXY_SECRET},
                                  allow_redirects=False) as resp:
                 return resp.status == 200

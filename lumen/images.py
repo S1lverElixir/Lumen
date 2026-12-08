@@ -1,4 +1,4 @@
-"""py — text-to-image: Cloudflare Workers AI is the primary provider, Pollinations.ai the fallback.
+"""lumen/images.py — text-to-image: Cloudflare Workers AI is the primary provider, Pollinations.ai the fallback.
 The module is isolated: it does not write chat_state/quotas or call Telegram, and receives the session as a parameter.
 """
 

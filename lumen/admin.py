@@ -1,4 +1,4 @@
-"""py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
+"""lumen/admin.py — HTTP layer: FastAPI app, secret gates, admin/diag/export.
 The connection to bot.py is only through a deferred `import bot` inside functions.
 """
 
@@ -263,7 +263,10 @@ async def probe_url(
     try:
         async with session.get(
             url, timeout=aiohttp.ClientTimeout(total=timeout_sec), headers=headers or None,
-            # Круг 33 (r33D): aiohttp повторяет кастомные заголовки уже другому хосту, поэтому             # здесь тот же гейт, что в lumen_transport_calls._probe_telegram_base (круг 29); 3xx остаётся зелёным             # по формуле выше. Маскирование реестровых секретов в тексте ошибки не добавлялось:             # средний голос панели (r33Dc2/r33Dc3) — дублирование лог-маски и Sentry-скраба.
+            # Круг 33 (r33D): aiohttp повторяет кастомные заголовки уже другому хосту, поэтому
+            # здесь тот же гейт, что в lumen_transport_calls._probe_telegram_base (круг 29); 3xx остаётся зелёным
+            # по формуле выше. Маскирование реестровых секретов в тексте ошибки не добавлялось:
+            # средний голос панели (r33Dc2/r33Dc3) — дублирование лог-маски и Sentry-скраба.
             allow_redirects=False,
         ) as resp:
             status = int(resp.status)
