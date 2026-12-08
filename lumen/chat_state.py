@@ -162,6 +162,10 @@ class ChatState(TypedDict, total=False):
     user_names: dict[str, dict[str, str]]
     last_activity: float
     lang: str
+    # Consent mirror cached from the quota maps / the restored snapshot: a quota read
+    # failure must not drop an opt-out from the next chat save.
+    trace_optout: float
+    trace_clean_after: float
 
 chat_state: dict[int, ChatState] = {}
 
@@ -599,7 +603,11 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
         # Круг 19 (R-F2, критик B): тот же контракт, что у записи квоты. Dumps с NaN пишет
         # литерал, который следующий load отвергает, и чат уходит в _chat_snapshot_unloaded
         # до перезапуска. Отклонить запись дешевле, чем испортить снимок.
-        payload = json.dumps(_serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
+        optout, clean_after = _chat_consent_mirror(chat_id, state)
+        payload = json.dumps(
+            _serialize_chat_state(state, trace_optout=optout, trace_clean_after=clean_after),
+            ensure_ascii=False, allow_nan=False,
+        )
         _order, generation = _reserve_state_write(chat_id)
         return _save_chat_payload(chat_id, payload, generation=generation, order=_order)
     except Exception as exc:
@@ -771,6 +779,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         "draw_versions": _restore_draw_versions(s.get("draw_versions")),
         "draw_redo": _restore_draw_versions(s.get("draw_redo")),
     }
+    _merge_chat_consent_from_snapshot(cid, s)
 
 
 def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
@@ -1426,7 +1435,13 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
         # and live state in to_thread could mutate between iterations (broken snapshot).
         try:
-            payload = json.dumps(lumen_state_storage._serialize_chat_state(state), ensure_ascii=False, allow_nan=False)
+            optout, clean_after = _chat_consent_mirror(chat_id, state)
+            payload = json.dumps(
+                lumen_state_storage._serialize_chat_state(
+                    state, trace_optout=optout, trace_clean_after=clean_after,
+                ),
+                ensure_ascii=False, allow_nan=False,
+            )
         except Exception as exc:
             log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
             return False
@@ -1858,12 +1873,21 @@ def _restore_pending_replacement_chats() -> set[int]:
     return interrupted_deletions
 
 
+def _chat_state_present() -> bool:
+    """Whether chats exist in memory, only remotely, or behind an unreadable index.
+
+    Both consent decisions read this one condition: startup fails closed and recovery
+    marks consent unknown. Keeping the three sources in a single place stops them from
+    drifting apart."""
+    return bool(chat_state or _chat_snapshot_unloaded or _state_load_failed)
+
+
 def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
     """A live bot without a quota snapshot has unknown trace consent; never guess "opt-in"."""
     global _quota_load_failed
     if quota_loaded or not getattr(lumen_quotas, "_quota_snapshot_missing", False):
         return
-    if chat_state or _chat_snapshot_unloaded or _state_load_failed:
+    if _chat_state_present():
         _quota_load_failed = True
         # Let the periodic flush attempt the documented recovery: if the key is provably
         # absent, it clears the service block while keeping consent off.
@@ -2143,6 +2167,9 @@ TRACE_CLEAN_AFTER_KEY = "devtrace_clean_after"
 
 
 MAX_TRACE_CONSENT_ENTRIES = 5000
+# A restored "on" stamp further in the future than this cannot be trusted: a snapshot from
+# a host with a fast clock must not lift a live opt-out.
+_CONSENT_CLOCK_SKEW_SEC = 300.0
 _consent_save_pending: set[int] = set()
 _PENDING_MIGRATIONS_FILE = _STATE_DIR / "devtrace_consent_migrations.jsonl"
 _pending_migrations_lock = threading.Lock()
@@ -2183,6 +2210,96 @@ def _trace_optout_map(*, create: bool = False) -> dict[str, Any]:
 
 def _trace_clean_after_map(*, create: bool = False) -> dict[str, Any]:
     return _consent_map(TRACE_CLEAN_AFTER_KEY, create=create)
+
+
+def _chat_consent_mirror(
+    chat_id: int, state: dict[str, Any] | None = None,
+) -> tuple[float | None, float | None]:
+    """Consent stamps to keep inside the chat snapshot.
+
+    The quota snapshot is the durable store and the authority for removals, but a restore
+    of chats without it must not re-enable collection for a chat that opted out. The chat
+    state caches the last effective stamps so a quota read failure cannot drop the mirror
+    on the next save. Reading the live maps is O(1) and never creates an entry."""
+    key = str(chat_id)
+    try:
+        optout = _consent_stamp(_trace_optout_map().get(key))
+    except Exception:
+        optout = 0.0
+    try:
+        clean = _consent_stamp(_trace_clean_after_map().get(key))
+    except Exception:
+        clean = 0.0
+    if isinstance(state, dict):
+        optout = max(optout, _consent_stamp(state.get("trace_optout")))
+        clean = max(clean, _consent_stamp(state.get("trace_clean_after")))
+    if (clean and optout and optout < clean
+            and clean <= time.time() + _CONSENT_CLOCK_SKEW_SEC):
+        # The last effective choice is "on": a stale opt-out would read as a contradiction
+        # in the snapshot, and the merge would skip it anyway. A future stamp is not
+        # trusted here: the merge ignores it and must still see the opt-out.
+        optout = 0.0
+    return (optout or None, clean or None)
+
+
+def _sync_chat_consent_state(chat_id: int) -> None:
+    """Cache the effective consent in the chat state (see _chat_consent_mirror)."""
+    state = chat_state.get(chat_id)
+    if state is None:
+        return
+    key = str(chat_id)
+    optout = _consent_stamp(_trace_optout_map().get(key))
+    clean = _consent_stamp(_trace_clean_after_map().get(key))
+    if optout:
+        state["trace_optout"] = optout
+    else:
+        state.pop("trace_optout", None)
+    if clean:
+        state["trace_clean_after"] = clean
+    else:
+        state.pop("trace_clean_after", None)
+
+
+def _merge_chat_consent_from_snapshot(chat_id: int, snapshot: dict[str, Any]) -> None:
+    """Apply an opt-out that travelled with the chat snapshot.
+
+    The later of the snapshot's and the live clean-after stamp is the last explicit "on",
+    so a stale backup cannot undo a choice made after it, while a lost quota map gets its
+    opt-outs back. A future stamp is ignored: a snapshot from a host with a fast clock
+    must not lift a real opt-out and turn collection back on."""
+    try:
+        optout = _consent_stamp(snapshot.get("trace_optout"))
+        clean = _consent_stamp(snapshot.get("trace_clean_after"))
+        if clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
+            clean = 0.0
+        if optout or clean:
+            key = str(chat_id)
+            changed = False
+            live_clean = _consent_stamp(_trace_clean_after_map().get(key))
+            if clean > live_clean:
+                _trace_clean_after_map(create=True)[key] = clean
+                live_clean = clean
+                changed = True
+            live_optout = _consent_stamp(_trace_optout_map().get(key))
+            if optout and optout >= live_clean:
+                if optout > live_optout:
+                    _trace_optout_map(create=True)[key] = optout
+                    changed = True
+            elif live_optout and live_clean > live_optout:
+                # A later explicit "on" wins over an older opt-out, exactly as /settings did.
+                _trace_optout_map(create=True).pop(key, None)
+                log.info(
+                    '[state] Chat %s: a newer opt-in in the snapshot supersedes the stored opt-out.',
+                    chat_id,
+                )
+                changed = True
+            if changed:
+                _trim_consent_map(_trace_optout_map(create=True))
+                _trim_consent_map(_trace_clean_after_map(create=True))
+                mark_quota_dirty()
+        _sync_chat_consent_state(chat_id)
+    except Exception as exc:
+        log.warning('[state] Restoring consent for chat %s failed: %s', chat_id, exc)
 
 
 def _collection_settings_available() -> bool:
@@ -2330,6 +2447,11 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
         _trim_consent_map(optout)
         _trim_consent_map(_trace_clean_after_map(create=True))
         mark_quota_dirty()
+        if chat_id in chat_state:
+            # Mirror the choice into the chat snapshot and its in-memory cache: a later
+            # restore of chats alone must not lose this opt-out or bring back a stale one.
+            _sync_chat_consent_state(chat_id)
+            mark_state_dirty(chat_id)
         if not _collection_settings_available():
             _consent_save_pending.add(chat_id)
             return False
@@ -2355,6 +2477,9 @@ async def _migrate_chat_consent(old_chat_id: int, new_chat_id: int) -> bool:
         if not changed:
             return True
         mark_quota_dirty()
+        if new_chat_id in chat_state:
+            _sync_chat_consent_state(new_chat_id)
+            mark_state_dirty(new_chat_id)
         if await _save_quota_snapshot_now():
             return True
         _queue_consent_migration(old_chat_id, new_chat_id)

@@ -603,17 +603,26 @@ async def recover_global_quota_async() -> bool:
         return False
     if result is None:
         _reset_quota_if_new_day()
-        if _quota_snapshot_missing and lcs._quota_load_failed:
-            # The key is provably absent, not unreadable: there is no remote consent to
-            # preserve. Keep the trace off with an explicit marker, but let the bot serve
-            # and write a fresh snapshot again (audit 08.12.2026).
-            GLOBAL_QUOTA[CONSENT_UNKNOWN_KEY] = True
+        if lcs._quota_load_failed:
+            # The key is provably absent (None, not an exception). Whether that leaves
+            # consent unknown depends on chat state, not on how the startup read failed:
+            # gating on the startup flag left the block in place forever when a transport
+            # error was followed by a missing key (review 08.12.2026).
             lcs._quota_load_failed = False
-            lumen_chat_state.mark_quota_dirty()
-            log.warning(
-                '[quota] Quota snapshot is absent: serving again with trace consent kept off '
-                '(%s) until a snapshot is restored.', CONSENT_UNKNOWN_KEY,
-            )
+            if lumen_chat_state._chat_state_present():
+                # Chats may hold opt-outs we cannot see. Keep the trace off with an
+                # explicit marker, persist it, but let the bot serve and write a fresh
+                # snapshot again.
+                GLOBAL_QUOTA[CONSENT_UNKNOWN_KEY] = True
+                lumen_chat_state.mark_quota_dirty()
+                log.warning(
+                    '[quota] Quota snapshot is absent: serving again with trace consent kept off '
+                    '(%s) until a snapshot is restored.', CONSENT_UNKNOWN_KEY,
+                )
+            # Without chats there is nothing to lose and nothing to persist: writing a fresh
+            # snapshot here would present an empty consent map as authoritative, and chats
+            # restored later without the quota key would not fail closed. The key stays
+            # absent, so a restore before the first real quota write still fails closed.
             return True
         return not lcs._quota_load_failed
     if not isinstance(result, dict):

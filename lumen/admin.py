@@ -474,7 +474,12 @@ async def export_state(request: Request) -> Any:
         # Snapshot of live structures: export returned references to mutable objects:
         # a write between the return and response serialization produced an inconsistent
         # backup.
-        chats = {str(cid): _serialize_chat_state(state) for cid, state in list(lumen_chat_state.chat_state.items())}
+        chats = {}
+        for cid, state in list(lumen_chat_state.chat_state.items()):
+            optout, clean_after = lumen_chat_state._chat_consent_mirror(cid, state)
+            chats[str(cid)] = _serialize_chat_state(
+                state, trace_optout=optout, trace_clean_after=clean_after,
+            )
         # The quota is nested (per-model counters) — only deepcopy detaches it completely.
         quota = copy.deepcopy(dict(lumen_quotas.GLOBAL_QUOTA))
         payload = {
