@@ -1598,3 +1598,31 @@ def test_webhook_dedup_evicts_oldest_id_at_cap(monkeypatch):
     # Non-int update ids are passed through and never remembered.
     assert lumen_admin._is_duplicate_update("5") is False
     assert lumen_admin._is_duplicate_update("5") is False
+
+
+def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
+    # The handler, not only the auth helper: a wiring mistake would expose network
+    # diagnostics or hang the request (review 08.12.2026).
+    original_key = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    try:
+        denied = asyncio.run(lumen_admin.network_diagnostics(_FakeAdminRequest(headers={})))
+        assert denied.status_code == 401
+
+        async def _fake_session():
+            return object()
+
+        async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
+            return {"ok": True, "status": 200, "elapsed_sec": 0.0}
+
+        monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
+        monkeypatch.setattr(lumen_admin, "_diag_budget_sec", lambda: 1.0)
+        monkeypatch.setattr(lumen_admin, "probe_url", _fake_probe)
+        payload = asyncio.run(lumen_admin.network_diagnostics(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["state"]["ready"] is True
+        assert payload["diagnostics"]
+        assert all(item["ok"] is True for item in payload["diagnostics"].values())
+        assert payload["telegram_api_base_configured"] == lumen_transport_calls.TELEGRAM_API_BASE_URL
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_key
