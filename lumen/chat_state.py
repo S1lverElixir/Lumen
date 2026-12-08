@@ -449,7 +449,7 @@ def _finish_chat_deletions(
     order: _StateWriteOrder | None = None, delete_snapshots: bool = False,
 ) -> set[int]:
     """Publish durable index exclusions before releasing replacement journals."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     if not chat_ids:
         return set()
     if _state_load_failed:
@@ -470,8 +470,7 @@ def _finish_chat_deletions(
                 log.warning("[state] Removing interrupted chat snapshot(s) failed: %s", exc)
                 return set()
         _index_dirty = True
-        _index_generation += 1
-        started_generation = _index_generation
+        started_generation = _bump_index_generation()
         try:
             payload = json.dumps(_index_document(exclude=chat_ids))
             saved = _save_chat_index_payload(payload, generation=started_generation)
@@ -1166,7 +1165,7 @@ def _save_chat_index_payload(payload: str, *, generation: int | None = None) -> 
 
 def _publish_recreated_chats(saved_ids: set[int]) -> bool:
     """Publish durable replacements, then clear their journals and barriers."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     with _replacement_state_lock:
         candidates = saved_ids & _recreated_chat_ids & set(chat_state)
         candidates -= _pending_chat_deletions | _deleted_chat_ids
@@ -1192,8 +1191,7 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
             log.warning("[state] Replacement journal is missing a saved chat; keeping barriers.")
             return False
         _index_dirty = True
-        _index_generation += 1
-        started_generation = _index_generation
+        started_generation = _bump_index_generation()
         payload = json.dumps(_index_document(include_recreated=candidates))
         if not _save_chat_index_payload(payload, generation=started_generation):
             log.warning("[state] Republishing recreated chat(s) failed, keeping index dirty.")
@@ -1214,7 +1212,7 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
 
 async def _persist_migration_progress(saved_ids: set[int]) -> None:
     """Publish snapshot completion before allowing legacy-backed chats to be deleted."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
         return
@@ -1224,8 +1222,7 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
     newer_dirty = completed & _dirty_chat_ids
     _dirty_chat_ids.difference_update(completed - newer_dirty)
     _index_dirty = True
-    _index_generation += 1
-    started_generation = _index_generation
+    started_generation = _bump_index_generation()
     payload = json.dumps(_index_document(remaining))
     try:
         saved = await asyncio.to_thread(
@@ -1245,15 +1242,14 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
 
 def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
     """Synchronous shutdown counterpart of _persist_migration_progress."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
         return
     remaining = _legacy_migration_pending_ids - completed
     _dirty_chat_ids.difference_update(completed)
     _index_dirty = True
-    _index_generation += 1
-    started_generation = _index_generation
+    started_generation = _bump_index_generation()
     saved = _save_chat_index_payload(
         json.dumps(_index_document(remaining)), generation=started_generation
     )
@@ -1305,9 +1301,25 @@ _quota_dirty = False
 # changed”: the flush resets the flag only if the generation has not increased during
 # record, otherwise the change would be lost before the next mutation.
 _index_generation = 0
+
+
+def _bump_index_generation() -> int:
+    """Increment and return the index generation under one lock.
+
+    `+=` on a global int is load/add/store: the event loop and an executor thread can
+    interleave and lose one increment, after which the fence in _save_chat_index_payload
+    cannot tell an older payload from a newer one (audit 08.12.2026). The lock is a leaf:
+    it never wraps I/O or another lock."""
+    global _index_generation
+    with _index_meta_lock:
+        _index_generation += 1
+        return _index_generation
 # periodic and shutdown index writes share one lock; a cancelled to_thread worker
 # otherwise can commit its older payload after the final flush.
 _index_write_lock = threading.Lock()
+# Guards _index_generation increments: the event loop and executor threads both bump it,
+# and a lost increment lets the index fence accept an older payload (audit 08.12.2026).
+_index_meta_lock = threading.Lock()
 _quota_write_lock = threading.Lock()
 _quota_generation = 0
 # Startup load failure: while this is set, do not overwrite the index or quota,
@@ -1461,7 +1473,7 @@ def mark_state_dirty(chat_id: int | None = None) -> None:
 An explicit chat_id (the preferred path for new code) marks ONLY
 that chat 'dirty', nothing else. A call WITHOUT chat_id (migration from the old
 shared blob) marks ALL current chats and the entire index 'dirty'."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     if chat_id is not None:
         with _replacement_state_lock:
             _replacement_publication_dirty.discard(chat_id)
@@ -1471,7 +1483,7 @@ shared blob) marks ALL current chats and the entire index 'dirty'."""
             _replacement_publication_dirty.clear()
             _dirty_chat_ids.update(chat_state.keys())
         _index_dirty = True
-        _index_generation += 1
+        _bump_index_generation()
 
 def _begin_chat_replacement_locked(chat_id: int) -> None:
     """Hide the ID from the index until the snapshot is durable; journal before writing."""
@@ -1489,7 +1501,7 @@ def _mark_new_chat_id(chat_id: int) -> None:
     Index-first publication made a crash durable as an ID without a snapshot.
     The journal now precedes the snapshot, and the index is published only after it.
     """
-    global _index_dirty, _index_generation
+    global _index_dirty
     with _replacement_state_lock:
         _begin_chat_replacement_locked(chat_id)
         _replacement_publication_dirty.discard(chat_id)
@@ -1497,12 +1509,12 @@ def _mark_new_chat_id(chat_id: int) -> None:
         _unindexed_chat_ids.discard(chat_id)
     _reserve_state_write(chat_id)
     _index_dirty = True
-    _index_generation += 1
+    _bump_index_generation()
 
 
 def _cancel_chat_deletion(chat_id: int) -> None:
     """A returning chat invalidates queued and in-flight pruning deletes."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     with _replacement_state_lock:
         _begin_chat_replacement_locked(chat_id)
         _pending_chat_deletions.discard(chat_id)
@@ -1513,7 +1525,7 @@ def _cancel_chat_deletion(chat_id: int) -> None:
         _deleting_chat_ids.add(chat_id)
     _reserve_state_write(chat_id)
     _index_dirty = True
-    _index_generation += 1
+    _bump_index_generation()
 
 
 def mark_quota_dirty() -> None:
@@ -1526,7 +1538,7 @@ async def _flush_dirty_state_once() -> None:
     _flush_dirty_state (which now only sleeps and calls this function in a loop)
     into a separate function so it can be tested directly without waiting for
     the real FLUSH_INTERVAL_SEC in tests."""
-    global _index_dirty, _index_generation, _quota_dirty
+    global _index_dirty, _quota_dirty
     if _state_loading:
         # Startup loading is still running in its thread: a flush now would publish a
         # partial index (not-yet-read chats silently vanish) and could dump a half-filled
@@ -1583,7 +1595,7 @@ async def _flush_dirty_state_once() -> None:
                     # The previous index may have retained these IDs while deletion failed.
                     # A successful retry must schedule their removal even if _index_dirty was cleared.
                     _index_dirty = True
-                    _index_generation += 1
+                    _bump_index_generation()
                 if failed_deletes:
                     _pending_chat_deletions.update(failed_deletes)
                     log.warning(
@@ -1703,7 +1715,7 @@ async def _flush_dirty_state() -> None:
         await _flush_dirty_state_once()
 def _flush_state_now() -> None:
     """Synchronously flushes all "dirty" state at shutdown; used only when stopping the process (main(), finally): the event loop is stopping anyway, so blocking calls are not a problem, but losing unsaved changes between the last periodic flush tick and container shutdown is."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     if _state_loading:
         # Startup loading runs in a thread and shutdown only cancels the await, so its
         # view is partial and still mutating. Nothing user-visible changed during the
@@ -1735,7 +1747,7 @@ def _flush_state_now() -> None:
             _pending_chat_deletions.discard(cid)
             _recreated_chat_ids.discard(cid)
             _index_dirty = True
-            _index_generation += 1
+            _bump_index_generation()
         else:
             log.warning('[state] Chat %s deletion failed, keeping it queued.', cid)
     if _state_load_failed or (_index_dirty and not (_recreated_chat_ids & _dirty_chat_ids)):
@@ -1787,7 +1799,7 @@ def _flush_state_now() -> None:
 
 def _restore_pending_replacement_chats() -> set[int]:
     """Recover matching snapshots and identify journaled interrupted deletions."""
-    global _index_dirty, _index_generation
+    global _index_dirty
     interrupted_deletions: set[int] = set()
     for cid in list(_journal_deletion_ids):
         chat_state.pop(cid, None)
@@ -1822,7 +1834,7 @@ def _restore_pending_replacement_chats() -> set[int]:
         _replacement_publication_dirty.add(cid)
         _dirty_chat_ids.add(cid)
         _index_dirty = True
-        _index_generation += 1
+        _bump_index_generation()
         log.info("[state] Recovered replacement chat %s from its journal.", cid)
     return interrupted_deletions
 
@@ -2369,7 +2381,7 @@ _DELETED_CHAT_IDS_CAP = 5000
 def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     from lumen.app_context import APP
     import bot
-    global _index_dirty, _index_generation
+    global _index_dirty
     sorted_ids = sorted(chat_state.keys(), key=lambda cid: chat_state[cid].get("last_activity", 0))
     # Lock BUSY = a reply is in progress in the chat. Such a chat cannot be evicted: the active route
     # would keep writing to the detached state, while the next message would create
@@ -2428,7 +2440,7 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     if removed_ids:
         # Do not dirty unchanged chats; otherwise the next flush would rewrite thousands of extra keys.
         _index_dirty = True
-        _index_generation += 1
+        _bump_index_generation()
 
 def get_chat_lock(chat_id: int) -> asyncio.Lock:
     from lumen.app_context import APP
