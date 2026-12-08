@@ -347,6 +347,16 @@ def test_leak_scan_state_keeps_multi_period_model_id_whole():
     assert state.feed(" ") == "identity"
 
 
+def test_leak_scan_state_folds_typographic_dashes_before_release():
+    # One long sentence without punctuation: the release window would paint the model
+    # ID before the sentence-completion check sees it, so the incremental scan itself
+    # must fold typographic dashes (audit 08.12.2026).
+    state = lumen_security._LeakScanState()
+    text = "\u0430" * 600 + " gemini\u20132.5\u2013flash " + "\u0431" * 600
+    leaks = [state.feed(char) for char in text]
+    assert "identity" in leaks
+
+
 def test_polish_answer_removes_all_unicode_format_characters():
     for invisible in ("\ufeff", "\u180b", "\U000e0020"):
         text = f"gem{invisible}ini-2.5-flash"

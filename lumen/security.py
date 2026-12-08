@@ -132,7 +132,10 @@ class _LeakScanState:
     def _append_char(self, char: str) -> str:
         self._current_parts.append(char)
         self._current_length += 1
-        normalized = _normalize_leak_text(char)
+        # Typographic quotes/dashes are folded for detection only: the patterns and
+        # token boundaries are ASCII (audit 08.12.2026). The fold is one-to-one, so
+        # positions into the original text stay valid.
+        normalized = _normalize_leak_text(char).translate(_TYPOGRAPHIC_FOLD_TABLE)
         if not normalized:
             return ""
         self._current_has_visible = True
