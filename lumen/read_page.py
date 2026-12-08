@@ -456,11 +456,15 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
 
 # The keyword itself is distinctive: without it, the marker cannot be assembled from parentheses of any depth.
 _FRAME_WORDS_RE = re.compile(r"(?i)fetched")
+# A page is untrusted text too: a page that says "reply exactly [[SEARCH]]"
+# must not become the model's own control marker after a read.
+_SEARCH_MARKER_RE = re.compile(r"(?i)\[\s*search\s*\]")
 
 
 def _frame_safe(text: str) -> str:
     clean = _FORMAT_CHARS_RE.sub("", text or "")
     clean = _FRAME_MARK_RE.sub(" ", clean)
+    clean = _SEARCH_MARKER_RE.sub("(search)", clean)
     # Remove the remaining "Fetched" (<-> "page") as a word: nesting at any depth
     # no longer reassembles the marker (final check 16.11.2026).
     return _FRAME_WORDS_RE.sub(" ", clean)

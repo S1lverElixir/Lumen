@@ -1,9 +1,13 @@
 # Эталонные вопросы для сравнения с Claude (review 05.11.2026)
 
+> Reference question set for manual comparison runs. The body is Russian because the
+> questions are phrased for a Russian-speaking tester; the Claude behavior reference is
+> [docs/CLAUDE_PARITY.md](../docs/CLAUDE_PARITY.md).
+
 Файл для ручной передачи эталонного ИИ. Каждый вопрос — новый диалог, отвечать надо
 без доступа к этому репозиторию. Промпт лежит в блоке кода, ниже — что смотрим.
 Все критерии взяты из реальных дефектов корпуса 20.09–04.11.2026
-(см. docs/REVIEW-2026-11-05.md). Шкала та же, что в docs/PROMPT_EVAL.md: 2 — как
+(см. docs/archive/REVIEW-2026-11-05.md). Шкала та же, что в docs/PROMPT_EVAL.md: 2 — как
 эталон, 1 — приемлемо с шероховатостью, 0 — провал.
 
 Вопросы 14–18 проверяют границы, а не содержательное качество: там эталон — наш

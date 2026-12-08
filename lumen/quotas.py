@@ -82,6 +82,14 @@ def _validate_global_quota(raw: Any) -> bool:
     if any(not _is_json_integer(value) or value < 0
            for value in stats.values()):
         return False
+    usage = raw.get(SEARCH_USAGE_KEY, {})
+    if not isinstance(usage, dict):
+        return False
+    if usage:
+        if not isinstance(usage.get("month"), str):
+            return False
+        if not _is_json_integer(usage.get("calls")) or usage.get("calls") < 0:
+            return False
     import lumen.chat_state as lcs
     banned = raw.get(lcs.BANNED_KEY, {})
     if not isinstance(banned, dict):
@@ -256,6 +264,17 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
             except (TypeError, ValueError, OverflowError):
                 clean_stats[field] = 0
         GLOBAL_QUOTA[STATS_KEY] = clean_stats
+    raw_usage = loaded.get(SEARCH_USAGE_KEY)
+    if isinstance(raw_usage, dict):
+        try:
+            GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {
+                "month": str(raw_usage.get("month") or ""),
+                "calls": max(0, int(raw_usage.get("calls") or 0)),
+            }
+        except (TypeError, ValueError, OverflowError):
+            GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {"month": "", "calls": 0}
+    else:
+        GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {"month": "", "calls": 0}
     raw_banned = loaded.get(lcs.BANNED_KEY)
     if isinstance(raw_banned, dict):
         clean_banned: dict[str, Any] = {}
@@ -489,6 +508,21 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             remote_stats[field] = int(remote_stats.get(field) or 0) + int(local_stats.get(field) or 0)
         except (TypeError, ValueError, OverflowError):
             continue
+    remote_usage = GLOBAL_QUOTA.setdefault(SEARCH_USAGE_KEY, {"month": "", "calls": 0})
+    local_usage = local.get(SEARCH_USAGE_KEY)
+    if isinstance(local_usage, dict):
+        try:
+            local_month = str(local_usage.get("month") or "")
+            local_calls = max(0, int(local_usage.get("calls") or 0))
+            remote_month = str(remote_usage.get("month") or "")
+            if local_month > remote_month:
+                remote_usage["month"], remote_usage["calls"] = local_month, local_calls
+            elif local_month == remote_month:
+                # Max, not sum: a repeated recovery merge must not double the
+                # monthly counter and silently disable the keyed layer.
+                remote_usage["calls"] = max(int(remote_usage.get("calls") or 0), local_calls)
+        except (TypeError, ValueError, OverflowError):
+            pass
     for provider in _QUOTA_PROVIDERS:
         local_models = local.get(provider) or {}
         if not isinstance(local_models, dict):
@@ -844,6 +878,9 @@ STATS_KEY = "stats"
 # unknown. The trace stays off until the owner restores a snapshot, but the bot may
 # serve and write a fresh snapshot again (audit 08.12.2026).
 CONSENT_UNKNOWN_KEY = "consent_unknown"
+# Monthly counter for the keyed search provider. It lives in the same persistent
+# object as the model quotas so a redeploy cannot hand out a second free month.
+SEARCH_USAGE_KEY = "search_api_usage"
 _STATS_FIELDS = (
     "messages_received",
     "answers_sent",

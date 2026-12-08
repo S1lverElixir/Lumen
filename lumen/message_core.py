@@ -70,6 +70,7 @@ from lumen.router_config import (
 )
 from lumen.search import (
     _SearchRequested,
+    comparison_objects,
     search_daily_budget_left,
     answered_with_live_search,
     clean_publisher,
@@ -123,7 +124,7 @@ _SEARCH_UNAVAILABLE_NOTE = (
 
 def _media_prompt_lang(message: Any, state: dict | None) -> str | None:
     """Select the saved locale, then the Telegram client language.
-    Return None when neither is supported; /lang itself is handled outside this media path."""
+    Return None when neither is supported; the chat language in /settings is handled outside this media path."""
     saved = (state or {}).get("lang")
     if saved:
         return saved
@@ -279,6 +280,52 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
         phase_deadline = deadline if deadline is not None else lumen_streaming._deadline_within_message(
             lumen_agent.evidence_phase_budget_sec(max_searches)
         )
+
+    async def _complete_comparison(snippets: list[dict], queries: list[str], stats: dict,
+                                   limit: int) -> list[dict]:
+        """A comparison names two or three objects; search each one the model skipped.
+
+        The model usually writes one query, gets the first item and stops. The
+        second item is then answered from memory, which is exactly the failure this
+        path exists to prevent. Extra queries are bounded by the searches left in
+        the turn and by two, and share the phase deadline.
+        """
+        objects = comparison_objects(clean_prompt)
+        if not objects or limit <= 0:
+            return snippets
+        covered = " ".join(queries).lower()
+        missing = [obj for obj in objects if obj.lower() not in covered]
+        if not missing:
+            return snippets
+        by_url = {(item.get("url") or "").strip(): item for item in snippets}
+        for obj in missing[:min(2, max(0, limit))]:
+            if lumen_streaming._stream_stop_requested(chat_id):
+                break
+            budget = web_search_timeout_sec()
+            if phase_deadline is not None:
+                left = max(0.0, phase_deadline - time.monotonic())
+                if left < 1.0:
+                    break
+                budget = min(budget, left)
+            try:
+                extra = await fetch_web_snippets(
+                    obj, timeout_sec=budget, max_results=web_search_max_results(),
+                    context=previous,
+                )
+            except Exception as exc:
+                log.warning("[web-search] comparison object fetch failed: %s", exc.__class__.__name__)
+                continue
+            queries.append(obj)
+            stats["searches"] = int(stats.get("searches") or 0) + 1
+            diag = getattr(extra, "diagnostics", None)
+            if isinstance(diag, dict):
+                bucket = stats.setdefault("diagnostics", {})
+                for name, count in diag.items():
+                    bucket[name] = int(bucket.get(name) or 0) + int(count or 0)
+            for item in extra:
+                by_url.setdefault((item.get("url") or "").strip(), item)
+        return list(by_url.values())
+
     if head is not None and lumen_agent.agent_turn_enabled():
         turn = None
         try:
@@ -297,9 +344,12 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
             stats = {"steps": turn.steps, "planning_ms": turn.planning_ms,
                      "searches": turn.searches, "failed": turn.failed,
                      "pages": list(getattr(turn, "pages", []) or []),
-                     "reads": int(getattr(turn, "reads", 0) or 0)}
+                     "reads": int(getattr(turn, "reads", 0) or 0),
+                     "diagnostics": dict(getattr(turn, "diagnostics", {}) or {})}
             if turn.has_evidence:
-                return turn.snippets, queries, True, stats
+                remaining = max(0, max_searches - int(stats.get("searches") or 0))
+                snippets = await _complete_comparison(list(turn.snippets), queries, stats, remaining)
+                return snippets, queries, True, stats
 
     # Gemini fallback: the same loop if the Munito head is unavailable (absent from the route,
     # disabled or selected a cap) and the loop is allowed by a Space variable.
@@ -320,9 +370,13 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
         if _gturn is not None:
             _gstats = {"steps": _gturn.steps, "planning_ms": _gturn.planning_ms,
                        "searches": _gturn.searches, "failed": _gturn.failed,
-                       "pages": [], "reads": 0}
+                       "pages": [], "reads": 0,
+                       "diagnostics": dict(getattr(_gturn, "diagnostics", {}) or {})}
             if _gturn.has_evidence:
-                return _gturn.snippets, list(_gturn.queries), True, _gstats
+                _gqueries = list(_gturn.queries)
+                _remaining = max(0, max_searches - int(_gstats.get("searches") or 0))
+                _gsnippets = await _complete_comparison(list(_gturn.snippets), _gqueries, _gstats, _remaining)
+                return _gsnippets, _gqueries, True, _gstats
 
     budget = _snippet_fetch_budget_sec(deadline)
     snippets: list[dict] = []
@@ -334,7 +388,8 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
             )
         except Exception as exc:
             log.warning("[web-search] Snippet fetch failed, answering with a no-search note: %s", exc.__class__.__name__)
-    return snippets, queries, False, {}
+    diag = getattr(snippets, "diagnostics", None)
+    return snippets, queries, False, ({"diagnostics": dict(diag)} if isinstance(diag, dict) else {})
 
 
 def _initial_status(needs_youtube: bool, needs_website: bool, media_mime: str | None,
@@ -644,6 +699,10 @@ def _queue_passive_history(history: list[dict[str, Any]], state: dict[str, Any])
     """Queue passive overflow for a later active summary without calling a provider."""
     from lumen.chat_state import HISTORY_SUMMARIZE_KEEP, MAX_MEMORY_PENDING, MAX_TOTAL_MEMORY_MESSAGES
 
+    if state.get("memory_enabled", True) is False:
+        if len(history) > MAX_TOTAL_MEMORY_MESSAGES:
+            del history[:-HISTORY_SUMMARIZE_KEEP]
+        return
     if len(history) <= MAX_TOTAL_MEMORY_MESSAGES:
         return
     pending = state.get("memory_pending")
@@ -1820,6 +1879,7 @@ async def _handle_message_core(
         agent_used = False
         agent_steps = 0
         agent_planning_ms = 0
+        agent_stats: dict = {}
         if search_will_run or agent_zone2:
             # Snippets go to every provider; otherwise the answer would rely on memory (prod 11.10.2026).
             # Collection finishes before the route budget starts and has its own budget: 22 seconds for one
@@ -1848,7 +1908,7 @@ async def _handle_message_core(
             agent_pages = list(agent_stats.get("pages") or [])
             if snippets or agent_pages:
                 if snippets:
-                    turn_reference += format_snippets_for_prompt(snippets)
+                    turn_reference += format_snippets_for_prompt(snippets, expanded=agent_used)
                 if agent_pages:
                     # Read pages are the same kind of untrusted text, but more complete
                     # snippet: they go in a separate block after the results (audit 16.11.2026).
@@ -2070,7 +2130,7 @@ async def _handle_message_core(
             mark_pages = list(mark_stats.get("pages") or [])
             if mark_snippets or mark_pages:
                 if mark_snippets:
-                    turn_reference += format_snippets_for_prompt(mark_snippets)
+                    turn_reference += format_snippets_for_prompt(mark_snippets, expanded=mark_agent)
                 if mark_pages:
                     from lumen.read_page import format_pages_for_prompt
                     turn_reference += format_pages_for_prompt(mark_pages)
@@ -2262,6 +2322,9 @@ async def _handle_message_core(
             reply="" if trace_redact_payload else ans,
             # The background tail comes from the shared log: there is no separate ctx anymore.
             ctx_tail=_trace_ctx_tail(message.chat.id, state),
+            user_id=getattr(message.from_user, "id", None),
+            message_id=getattr(message, "message_id", None),
+            is_group=not is_private,
             flags={"fresh": bool(needs_freshness), "snippets": bool(snippets_injected),
                    "grounded": bool(answered_grounded), "streamed": bool(reply_already_sent),
                    "truncated": _truncated, "partial": bool(state.get("interrupted")),
@@ -2270,7 +2333,8 @@ async def _handle_message_core(
                    # Search loop: who brought the sources, how many steps and how much time
                    # went to planning — these fields make the branch visible in the trace.
                    "effort": effort or "auto-off", "agent": bool(agent_used),
-                   "agent_steps": agent_steps, "agent_planning_ms": agent_planning_ms},
+                   "agent_steps": agent_steps, "agent_planning_ms": agent_planning_ms,
+                   "search_diagnostics": dict(agent_stats.get("diagnostics") or {})},
         )
     except asyncio.CancelledError:
         status_failed = True
@@ -2289,6 +2353,9 @@ async def _handle_message_core(
             route=route,
             error=type(exc).__name__ if trace_redact_payload else _err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
+            user_id=getattr(message.from_user, "id", None),
+            message_id=getattr(message, "message_id", None),
+            is_group=not is_private,
         )
         if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, lumen_routes.RouteBudgetExceededError, lumen_errors.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).

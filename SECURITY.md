@@ -1,5 +1,8 @@
 # Security Policy
 
+Supported versions: current `main` only. Lumen deploys continuously from `main`; older revisions are
+not maintained.
+
 Found a vulnerability? Please use GitHub's private vulnerability reporting
 (**Security → Report a vulnerability**). If private reporting is unavailable,
 contact the maintainer directly. Do not post exploit details in a public issue.

@@ -789,7 +789,7 @@ async def ask_gemini(
         tried_models.add(curr_model_id)
         lumen_quotas._record_stats_event("model_attempts")
         call_contents, gconfig = _build_gemini_call_config(
-            curr_model_id, contents, memory_summary=state.get("memory_summary") or "",
+            curr_model_id, contents, memory_summary=lumen_chat_state._prompt_memory_summary(state),
             effort=effort,
         )
 

@@ -44,9 +44,15 @@ Project policy for AI coding agents. This file is plain Markdown and is the sing
 
 - `bot.py` is the composition root; `lumen/admin.py` owns FastAPI; `lumen/*.py` contain feature modules. Names ending in `_flow` or `_calls` are Telegram-touching halves.
 - Runtime is one Python 3.13 FastAPI + aiogram webhook process in Docker, with a Deno relay and a Workers port. `.dockerignore` defines what actually ships.
-- Before routing, provider, search, page-read, image, streaming or deploy work, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Start from the [documentation index](docs/README.md); it maps every living document to the work it covers.
+- Before routing, provider, search or page-read work, read [docs/ROUTING_AND_SEARCH.md](docs/ROUTING_AND_SEARCH.md).
+- Before image, TikTok, speech or voice work, read [docs/PIPELINES.md](docs/PIPELINES.md).
+- Before streaming, storage, transport or webhook work, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the smoke checklist in [docs/OPERATIONS.md](docs/OPERATIONS.md#manual-smoke-test).
+- Before deploy, proxy or relay work, read [docs/OPERATIONS.md](docs/OPERATIONS.md).
+- Before security, privacy or auth work, read [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md).
+- Before changing state, quota, streaming, TTS, drawing, search or logging behavior, read [docs/INVARIANTS.md](docs/INVARIANTS.md).
 - Before environment, default or limit changes, read [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) and verify the value in code.
-- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_REFERENCE.md](docs/CLAUDE_REFERENCE.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
+- Before user-visible behavior changes, read the relevant sections of [README.md](README.md). For Telegram layout, formatting or parity work, read [docs/CLAUDE_PARITY.md](docs/CLAUDE_PARITY.md); copy-only localization fixes need only `lumen/lang.py` and its tests.
 - For persona/eval work, read [docs/PROMPT_EVAL.md](docs/PROMPT_EVAL.md); live/paid probes require explicit authorization.
 - CI/deploy truth lives in [.github/workflows/](.github/workflows/), [Dockerfile](Dockerfile) and [.dockerignore](.dockerignore), not in prose.
 
@@ -92,12 +98,12 @@ Conditional gates:
 ## High-risk invariants
 
 - Keep the `sys.modules.setdefault("bot", ...)` alias in `bot.py` and function-level `import bot` in modules. Removing either can create two module instances with separate state.
-- New chat handlers and changes to chat concurrency or concurrent Telegram writes MUST use `_run_under_chat_lock`; passive group background uses `background=True`. Cancellation/Stop controls that must interrupt running work stay outside the lock and keep their regression tests. Non-chat state and quota writers keep their own protections. `/settings` is a consent/quota writer, not a chat turn: it stays outside the chat lock and keeps its own quota write lock so a busy answer cannot block the privacy switch. Audit existing handlers, but do not expand unrelated copy-only fixes.
+- New chat handlers and changes to chat concurrency or concurrent Telegram writes MUST use `_run_under_chat_lock`; passive group background uses `background=True`. Cancellation/Stop controls that must interrupt running work stay outside the lock and keep their regression tests. Non-chat state and quota writers keep their own protections. `/settings` is a consent/quota writer and also changes the per-chat language and memory flag; it stays outside the chat lock and keeps its own quota write lock so a busy answer cannot block the privacy switch, while chat-state writes go through `mark_state_dirty`. Audit existing handlers, but do not expand unrelated copy-only fixes.
 - Chat writers honor `_state_load_failed` and `_chat_snapshot_unloaded`; index writes honor `_state_load_failed`; quota writers separately honor `_quota_load_failed`. New deletion paths MUST use the protected deletion queue; the low-level `_delete_chat_storage` helper is unguarded and does not provide retry, cancellation or index-tombstone semantics. Never merge these protections.
 - Replies to non-owner users and user-facing errors MUST NOT name a provider or model. Owner-only routing diagnostics such as `/stats` and `/selftest` are the explicit exception. `lumen/system_prompt.py` and `lumen/security.py` are the sources of truth.
 - Routing changes need dated evidence in a comment next to the affected chain. Do not remove a model because of a transient 429/503 or empty answer.
 - Code that ships in the Python container MUST NOT depend on files excluded by `.dockerignore`, including tests, docs, proxy and CI files. The Deno relay and Workers port are separate runtimes with their own contracts.
-- Real streaming transport and failover are not covered by automated tests. Before merge or deploy, give the owner the `docs/ARCHITECTURE.md` smoke checklist and record confirmation or explicit risk acceptance; never drive the live bot yourself.
+- Real streaming transport and failover are not covered by automated tests. Before merge or deploy, give the owner the `docs/OPERATIONS.md` smoke checklist and record confirmation or explicit risk acceptance; never drive the live bot yourself.
 - Limits follow provider budget and existing per-feature families. Document arithmetic and whether a limit is an env variable or hardcoded.
 
 ## Maintenance
