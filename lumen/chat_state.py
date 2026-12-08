@@ -1321,7 +1321,21 @@ _index_write_lock = threading.Lock()
 # and a lost increment lets the index fence accept an older payload (audit 08.12.2026).
 _index_meta_lock = threading.Lock()
 _quota_write_lock = threading.Lock()
+# Guards _quota_generation and its dirty fences: marks come from the load thread, fences
+# from the event loop and executor threads (audit 08.12.2026).
+_quota_meta_lock = threading.Lock()
 _quota_generation = 0
+
+
+def _bump_quota_generation() -> int:
+    """Increment and return the quota generation under the same leaf lock as its fences."""
+    global _quota_generation
+    with _quota_meta_lock:
+        _quota_generation += 1
+        return _quota_generation
+
+
+
 # Startup load failure: while this is set, do not overwrite the index or quota,
 # otherwise the first flush would overwrite good remote data with an empty
 # snapshot (audit A5-2).
@@ -1529,9 +1543,9 @@ def _cancel_chat_deletion(chat_id: int) -> None:
 
 
 def mark_quota_dirty() -> None:
-    global _quota_dirty, _quota_generation
+    global _quota_dirty
     _quota_dirty = True
-    _quota_generation += 1
+    _bump_quota_generation()
 
 async def _flush_dirty_state_once() -> None:
     """The body of ONE iteration of periodic state flushing — extracted from
@@ -1703,8 +1717,9 @@ async def _flush_dirty_state_once() -> None:
                     quota_payload,
                     generation=started_quota_generation,
                 ):
-                    if _quota_generation == started_quota_generation:
-                        _quota_dirty = False
+                    with _quota_meta_lock:
+                        if _quota_generation == started_quota_generation:
+                            _quota_dirty = False
     except Exception as exc:
         log.warning('[state] Periodic state flush failed: %s', exc, exc_info=True)
 
@@ -2282,8 +2297,9 @@ async def _save_quota_snapshot_now() -> bool:
         ok = await asyncio.to_thread(_save_quota_payload, payload, generation=generation)
     except Exception:
         return False
-    if ok and _quota_generation == generation:
-        _quota_dirty = False
+    with _quota_meta_lock:
+        if ok and _quota_generation == generation:
+            _quota_dirty = False
     return ok
 
 
