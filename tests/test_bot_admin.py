@@ -1603,6 +1603,52 @@ def test_webhook_dedup_evicts_oldest_id_at_cap(monkeypatch):
     assert lumen_admin._is_duplicate_update("5") is False
 
 
+def test_startup_recovers_quota_before_serving(monkeypatch):
+    # A startup read failure or a provably absent snapshot keeps every non-owner admission
+    # refused until the periodic flush; the attempt must happen before the webhook accepts
+    # updates, and the owner-exempt path would hide the gap in a manual check.
+    seen_ready = []
+
+    async def _fake_recover():
+        seen_ready.append(bot._state_ready)
+        return True
+
+    monkeypatch.setattr(bot.asyncio, "sleep", _sleep_then_cancel(0))
+    _patch_startup(monkeypatch, _fake_tg_ok)
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _fake_recover)
+    bot._state_ready = False
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(bot._webhook_startup())
+    assert seen_ready == [False]
+
+
+def test_recover_quota_before_serving_skips_a_loaded_quota(monkeypatch):
+    calls = []
+
+    async def _fake_recover():
+        calls.append("recover")
+        return True
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", False)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _fake_recover)
+    asyncio.run(bot._recover_quota_before_serving())
+    assert calls == []
+
+
+def test_recover_quota_before_serving_attempts_once_and_survives_errors(monkeypatch):
+    calls = []
+
+    async def _boom():
+        calls.append("recover")
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _boom)
+    asyncio.run(bot._recover_quota_before_serving())
+    assert calls == ["recover"]
+
+
 def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
     # The handler, not only the auth helper: a wiring mistake would expose network
     # diagnostics or hang the request (review 08.12.2026).
@@ -1624,8 +1670,38 @@ def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
         payload = asyncio.run(lumen_admin.network_diagnostics(
             _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
         assert payload["state"]["ready"] is True
+        # Persisted consent marker is part of the storage diagnostics: after a snapshot
+        # was provably absent, `quota_unreadable` is already false, so without this key the
+        # owner cannot see that collection stays off.
+        assert payload["state"]["consent_unknown"] is False
         assert payload["diagnostics"]
         assert all(item["ok"] is True for item in payload["diagnostics"].values())
         assert payload["telegram_api_base_configured"] == lumen_transport_calls.TELEGRAM_API_BASE_URL
     finally:
+        lumen_config.ADMIN_PANEL_KEY = original_key
+
+
+def test_diag_reports_persisted_consent_unknown(monkeypatch):
+    # Consent stays unknown after recovery because the flag was cleared: /diag must show
+    # the persisted marker, otherwise a silent privacy switch-off looks healthy.
+    original_key = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+
+    async def _fake_session():
+        return object()
+
+    async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
+        return {"ok": True, "status": 200, "elapsed_sec": 0.0}
+
+    lumen_quotas.GLOBAL_QUOTA[lumen_quotas.CONSENT_UNKNOWN_KEY] = True
+    monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
+    monkeypatch.setattr(lumen_admin, "_diag_budget_sec", lambda: 1.0)
+    monkeypatch.setattr(lumen_admin, "probe_url", _fake_probe)
+    try:
+        payload = asyncio.run(lumen_admin.network_diagnostics(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["state"]["consent_unknown"] is True
+        assert payload["state"]["quota_unreadable"] is False
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.pop(lumen_quotas.CONSENT_UNKNOWN_KEY, None)
         lumen_config.ADMIN_PANEL_KEY = original_key
