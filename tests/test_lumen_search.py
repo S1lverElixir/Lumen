@@ -1241,3 +1241,37 @@ def test_intent_terms_reach_beyond_cyrillic_and_latin():
     assert not lumen_search_terms.matches("weather", "the Windows update")
     assert not lumen_search_terms.matches("fx", "neurology exam results")
     assert not lumen_search_terms.matches("crypto", "bitcoiner meme")
+
+
+def test_search_daily_counter_rolls_over_on_a_new_quota_day(monkeypatch):
+    # Without the rollover, midnight left yesterday's count in place and the cap
+    # hit a day early (audit 08.12.2026).
+    lumen_search.reset_search_counters_for_tests()
+    try:
+        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-07")
+        for _ in range(lumen_search.WEB_SEARCH_DAILY_LIMIT):
+            lumen_search.note_search_call()
+        assert lumen_search.search_daily_budget_left() is False
+        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-08")
+        assert lumen_search.search_daily_budget_left() is True
+        assert lumen_search.search_calls_today() == 0
+    finally:
+        lumen_search.reset_search_counters_for_tests()
+
+
+def test_search_api_user_counter_rolls_over_on_a_new_quota_day(monkeypatch):
+    # The per-person map is keyed by user: a stale day would keep a person blocked
+    # after midnight until restart (audit 08.12.2026).
+    lumen_search.reset_search_counters_for_tests()
+    token = lumen_search.set_search_actor(555001)
+    try:
+        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-07")
+        lumen_search._search_api_user_day = "2026-12-07"
+        lumen_search._search_api_user_calls[555001] = lumen_search._search_api_user_limit()
+        assert lumen_search.search_api_user_budget_left() is False
+        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-08")
+        assert lumen_search.search_api_user_budget_left() is True
+        assert lumen_search._search_api_user_calls == {}
+    finally:
+        lumen_search.reset_search_actor(token)
+        lumen_search.reset_search_counters_for_tests()
