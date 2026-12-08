@@ -76,6 +76,8 @@ Local state files are per-chat JSON plus `chat_index.json` and `global_quota.jso
 
 A quota snapshot that is provably absent while chats exist leaves trace consent unknown: collection stays off for every chat and `/settings` cannot change it. The state is persisted as `consent_unknown` in `global_quota` and surfaces as `state.consent_unknown: true` in `/diag`. Restore `lumen:global_quota` from a backup or an `/export_state` file: loading a snapshot without the marker clears it, and the opt-out and ban maps stored in that snapshot become the live ones. A freshly written snapshot that is not a restore keeps the marker, so check `/diag` after a restore.
 
+Quota recovery is attempted once during startup, before the bot reports ready. A failed load is therefore resolved (or the refusal lifted) before the first update arrives; while the storage is unreachable, readiness is delayed by one request timeout (10 s) instead of accepting updates that would be refused.
+
 ## Secret rotation
 
 - `LUMEN_PROXY_SECRET`: rotate on the Space and on both Deno apps together, then redeploy the bot before the protected proxy. `relay-deno.yml` copies the value from GitHub Secrets without printing it.
