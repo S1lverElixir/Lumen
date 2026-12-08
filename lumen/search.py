@@ -85,7 +85,7 @@ def web_search_timeout_sec() -> float:
 
 # Daily ceiling on external-search calls per process. Derived from load: 250 responses per day,
 # 15–20% fresh (corpus measurement 12.11.2026). A freshness request also adds a repeat after
-# the [[SEARCH]] marker (lumen/message_core.py:1484), bringing a typical day to 40–100 calls.
+# the [[SEARCH]] marker (lumen/message_core.py:2010), bringing a typical day to 40–100 calls.
 # 300 gives 3–7x headroom; beyond it, DuckDuckGo/Bing start treating us as abusers and return
 # silent empty responses (measurement 11.11.2026). After the cap, search returns empty and the
 # person sees an honest "no live search" note instead of a fabricated answer.

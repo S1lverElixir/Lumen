@@ -2393,7 +2393,7 @@ def _exc_for_log(exc: BaseException) -> str:
         # Круг 23 (L5, голоса Y1/Y2): враждебный __str__, сломанный errors() и не-dict элемент
         # вылетали из хелпера, и в except-блоке исходный текст узла попадал в traceback
         # (21 строка) и дальше в Sentry. Отмену не глотаем: «503 retry» панели опровергнут
-        # (lumen/admin.py:215 — detached create_task), но таск отмены это не меняет.
+        # (lumen/admin.py:245 — detached create_task), но таск отмены это не меняет.
         return name
     try:
         # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.
