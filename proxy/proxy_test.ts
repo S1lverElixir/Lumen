@@ -595,7 +595,7 @@ Deno.test("read: charset пробрасывается, слишком больш
   const capped = await handleRequest(req, huge as typeof fetch, TEST_SECRET, MAX_REQUEST_BODY_BYTES, PUBLIC_DNS);
   assertEquals(capped.status, 200);
   const body = await capped.arrayBuffer();
-  assert(body.byteLength <= READ_PAGE_MAX_BYTES + 1024 * 1024, "тело не должно расти бесконечно");
+  assert(body.byteLength <= READ_PAGE_MAX_BYTES, "тело не должно превышать кап чтения страницы");
 });
 
 Deno.test("read: кап отменяет апстрим, а не досчитывает его до EOF", async () => {

@@ -300,3 +300,24 @@ def test_escape_prompt_brackets_used_for_legacy_provider_content():
     assert lumen_memory.escape_prompt_brackets("[@admin, 12:00] фон") == "(@admin, 12:00) фон"
     src = pathlib.Path("lumen/routes.py").read_text(encoding="utf-8")
     assert src.count("lumen_memory.escape_prompt_brackets(_or_extract_text(cont))") == 2
+
+
+def test_summary_batch_consumed_counts_only_fully_included_entries():
+    # `consumed` decides what is cleared from memory_pending: over-counting
+    # silently drops facts that never reached the summary (review 08.12.2026).
+    entries = [
+        {"role": "user", "content": "A" * 40},
+        {"role": "assistant", "content": "B" * 40},
+        {"role": "user", "content": "C" * 40},
+    ]
+    digest, consumed = lumen_memory.summary_batch("", entries, max_chars=100)
+    assert consumed == 2
+    assert "A" * 40 in digest and "B" * 40 in digest
+    assert "C" * 40 not in digest
+    assert digest.endswith("…")
+    # Entries that format to an empty line are consumed but add no text: they must
+    # not stay pending forever, and the last real entry still fits.
+    digest2, consumed2 = lumen_memory.summary_batch(
+        "", [{"role": "user", "content": ""}, {"role": "user", "content": "Z"}], max_chars=100)
+    assert consumed2 == 2
+    assert "Z" in digest2 and not digest2.endswith("…")

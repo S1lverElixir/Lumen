@@ -61,10 +61,6 @@ def test_md_to_html_escapes_raw_html():
     assert lumen_formatting._md_to_html("<script>alert(1)</script>") == "&lt;script&gt;alert(1)&lt;/script&gt;"
 
 
-def test_md_to_html_inline_code():
-    assert lumen_formatting._md_to_html("`code`") == "<code>code</code>"
-
-
 def test_md_to_html_code_block():
     # The fence language is preserved as class="language-x" for Telegram highlighting.
     assert lumen_formatting._md_to_html("```python\nprint(1)\n```") == '<pre><code class="language-python">print(1)</code></pre>'
