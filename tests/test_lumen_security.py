@@ -861,6 +861,24 @@ def test_identity_leak_detection_folds_typographic_punctuation(text):
     assert lumen_security._leak_kind(text) == "identity"
 
 
+@pytest.mark.parametrize("quoted", [
+    "\u201cGemini\u201d", "\u201eGemini\u201c", "\u00abGemini\u00bb",
+])
+def test_detection_copy_folds_paired_quotes_to_ascii(quoted):
+    # A pattern written against ASCII double quotes must see the same shape when the
+    # model answers in typographic quotes; the fold stays one-to-one, so raw offsets
+    # into the visible text remain valid.
+    folded = lumen_security._detection_copy("my model is " + quoted)
+    assert "my model is \"Gemini\"" == folded
+
+
+def test_typographic_fold_table_is_one_to_one():
+    # Detection copies are mapped back onto the original text by offset.
+    table = lumen_security._TYPOGRAPHIC_FOLD_TABLE
+    assert all(isinstance(source, int) and 0 < source <= 0x10FFFF for source in table)
+    assert all(isinstance(target, str) and len(target) == 1 for target in table.values())
+
+
 def test_clean_text_is_not_normalized_or_folded():
     text = "\u337f и привет"
     assert lumen_security._scrub_identity_leak(text, source="test") == text
