@@ -89,7 +89,8 @@ def _docker_ignored(path: str) -> bool:
     "global_quota.tmp",
     "export_state.json",
     "audit/engineering-audit.jsonl",
-    "eval/.env",
+    # Outside an already-ignored directory, so only the nested-env rule excludes it.
+    "scripts/.env.local",
 ])
 def test_docker_context_excludes_private_runtime_state(path):
     # COPY . /app must not bake in conversation texts, history, or service indexes.
