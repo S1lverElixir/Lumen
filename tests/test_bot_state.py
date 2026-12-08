@@ -9123,3 +9123,25 @@ def test_note_storage_write_does_not_resize_global_quota():
             lq.GLOBAL_QUOTA.pop("last_storage_write_ts", None)
         else:
             lq.GLOBAL_QUOTA["last_storage_write_ts"] = original_ts
+
+
+def test_shutdown_flush_is_skipped_while_startup_load_runs(monkeypatch):
+    # Shutdown cancels only the await of the load thread: flushing then would write a
+    # partial index over good remote data (audit 08.12.2026).
+    import lumen.chat_state as lcs
+
+    calls = []
+    original_index_dirty = lcs._index_dirty
+    monkeypatch.setattr(lcs, "_state_loading", True)
+    monkeypatch.setattr(lcs, "_save_chat_index", lambda: calls.append("index") or True)
+    monkeypatch.setattr(lcs, "_save_chat_to_storage", lambda cid, st: calls.append(("chat", cid)) or True)
+    lcs._index_dirty = True
+    lcs._dirty_chat_ids.add(424243)
+    lcs.chat_state[424243] = {"history": []}
+    try:
+        lcs._flush_state_now()
+        assert calls == []
+    finally:
+        lcs._index_dirty = original_index_dirty
+        lcs._dirty_chat_ids.discard(424243)
+        lcs.chat_state.pop(424243, None)
