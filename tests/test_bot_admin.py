@@ -1653,6 +1653,23 @@ def test_recover_quota_before_serving_attempts_once_and_survives_errors(monkeypa
     assert "Startup recovery attempt failed" in caplog.text
 
 
+def test_recover_quota_before_serving_reports_an_incomplete_attempt(monkeypatch, caplog):
+    # A storage outage is logged by the retry itself; startup needs its own summary
+    # because the bot is about to accept updates while non-owners are refused.
+    outcomes = [True, False]
+
+    async def _recover():
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_quotas, "recover_global_quota_async", _recover)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(bot._recover_quota_before_serving())
+        assert "Startup recovery did not complete" not in caplog.text
+        asyncio.run(bot._recover_quota_before_serving())
+    assert "Startup recovery did not complete" in caplog.text
+
+
 def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
     # The handler, not only the auth helper: a wiring mistake would expose network
     # diagnostics or hang the request (review 08.12.2026).
