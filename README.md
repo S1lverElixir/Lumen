@@ -105,6 +105,7 @@ All endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_k
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /` | Unauthenticated in-memory readiness check (`{"status", "ready"}`); the container healthcheck uses it. |
 | `GET /diag` | Checks outbound network reachability (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations, etc.) from inside the container. |
 | `GET /webhook_url` | Shows the computed webhook URL and a ready-to-open registration link. |
 | `GET /export_state` | Dumps all chat histories and quota counters as JSON, for manual backup. |
@@ -122,7 +123,7 @@ All endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_k
 | `/reset` | anyone in DMs; group admins/owner in groups | Clears the chat's conversation history. |
 | `/draw [description]` | anyone | Generates an image (see [Features](#features)). |
 | `/tts [text]` | anyone | Reads text out loud. |
-| `/lang` | anyone in DMs; group admins/owner in groups | Bot language menu (system messages; AI answers always follow your language). |
+| `/lang` | menu: anyone; changing the language: group admins/owner in groups | Bot language menu (system messages; AI answers always follow your language). |
 | `/settings` | menu visible to anyone; in groups only admins/owner change it | Per-chat settings. The first switch controls the diagnostic trace: on by default, turning it off stops new records and leaves already saved ones in place. Does not affect answers or chat memory (`/reset` clears that separately). |
 
 The trace consent is stored outside the chat snapshot, so it survives pruning, a failed snapshot read and a restart; quota recovery merges it instead of replacing it. On a group upgrade it is copied before ban and busy-chat checks when Telegram delivers the migration service message. The switch controls only the diagnostic trace: chat history and backups still keep messages, and `/reset` clears chat history. In a group, an anonymous admin may be refused by Telegram's member check; a non-anonymous admin or the bot owner can change the setting.
@@ -146,9 +147,9 @@ pip install -r requirements.txt -r requirements-dev.txt
 pytest -v
 ```
 
-Test files live in `tests/` and follow the module split. Direct module suites cover formatting, security, routing, typing pace, images, media, model speed, search, status, memory, dev trace, page reading and both agent loops; `test_bot_*.py` covers `bot.py` by domain, with shared fakes in `bot_test_helpers.py`. Eval, CI-contract, offline-isolation, state-backup and search-trigger suites protect the tooling and deployment contracts. The authoritative file and test-function inventory is `audit/engineering-audit.jsonl` (1,706 current test functions), not a hand-maintained README list. `conftest.py` stubs required credentials and empties provider keys so a local `.env` cannot send a test to a live API.
+Test files live in `tests/` and follow the module split. Direct module suites cover formatting, security, routing, typing pace, images, media, model speed, search, status, memory, dev trace, page reading and both agent loops; `test_bot_*.py` covers `bot.py` by domain, with shared fakes in `bot_test_helpers.py`. Eval, CI-contract, offline-isolation, state-backup and search-trigger suites protect the tooling and deployment contracts. `audit/engineering-audit.jsonl` keeps a dated snapshot of the file and test-function inventory (1,706 test functions at the 27.11.2026 audit), not a hand-maintained README list. `conftest.py` stubs required credentials and empties provider keys so a local `.env` cannot send a test to a live API.
 
-CI (`.github/workflows/ci.yml`) runs `pyflakes` + `pytest` + `pip-audit` and the proxy checks `deno test` / `deno check` / `deno lint` on every push and pull request, plus a weekly scheduled run; a successful push run triggers `sync-to-hf.yml`, which mirrors the commit to the Hugging Face Space (and refuses to overwrite a direct Space hotfix), and `deploy-proxy.yml`, which runs on every green CI run on `main` but only ships `proxy/` to Deno Deploy once the `DENO_PROXY_DEPLOY` variable is enabled — until then its deploy steps are skipped (see [Proxy setup](#proxy-setup)).
+CI (`.github/workflows/ci.yml`) runs `pyflakes` + `pytest` + `pip-audit`, the proxy checks `deno test` / `deno check` / `deno lint`, the Workers relay tests (`node --test worker/worker.test.ts`) and a Docker image build on every push and pull request, plus a weekly scheduled run; a successful push run triggers `sync-to-hf.yml`, which mirrors the commit to the Hugging Face Space (and refuses to overwrite a direct Space hotfix), and `deploy-proxy.yml`, which runs on every green CI run on `main` but only ships `proxy/` to Deno Deploy once the `DENO_PROXY_DEPLOY` variable is enabled — until then its deploy steps are skipped (see [Proxy setup](#proxy-setup)).
 
 ## Known limitations
 
