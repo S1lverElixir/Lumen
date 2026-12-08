@@ -1,4 +1,4 @@
-"""py — message sending: guests, Rich Messages, chunking.
+"""lumen/rich.py — message sending: guests, Rich Messages, chunking.
 """
 from __future__ import annotations
 

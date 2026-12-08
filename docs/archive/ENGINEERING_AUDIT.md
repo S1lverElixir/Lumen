@@ -8,7 +8,7 @@
 
 The repository inventory and R1-R11 independent reviews are complete, including the coverage-gap follow-up. Remediation batches I1-I30 are closed with independent review; I25 required seven review rounds and I26 four. I30 documentation/source-language corrections and all six post-I30 findings are fixed with `fixed_verified` re-reviews; all earlier findings are fixed or explicitly deferred with a reason. The local eval harness retains one accepted P1 host-access limitation behind a fail-closed acknowledgement; it is not part of production bot runtime.
 
-The current inventory contains 111 changed first-party files and 5,731 elements, plus one deleted tracked file (`README.ru.md`). The earlier whole-repository review cycle closed its code findings with `fixed_verified`; the post-I30 whole-project re-review also returned `fixed_verified`. All available local gates are green. Live Telegram, provider, Docker-build and production-restore behavior remain outside local verification.
+The 27.11.2026 inventory snapshot contains 111 changed first-party files and 5,731 elements, plus one deleted tracked file (`README.ru.md`). The earlier whole-repository review cycle closed its code findings with `fixed_verified`; the post-I30 whole-project re-review also returned `fixed_verified`. All available local gates are green. Live Telegram, provider, Docker-build and production-restore behavior remain outside local verification.
 
 ## Initial state
 

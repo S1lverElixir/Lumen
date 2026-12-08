@@ -2,7 +2,7 @@
 
 Why: the question “which route head answers closer to the persona” is settled by measurement,
 not taste. The script builds requests exactly as the bot does (the system
-prompt from lumen_errors.get_system_prompt and the production payload with `reasoning_effort`
+prompt from lumen.errors.get_system_prompt and the production payload with `reasoning_effort`
 for Munito), sends the answers to an LLM judge using the PROMPT_EVAL.md rubric, and prints
 a “model → total score” table.
 
@@ -49,7 +49,6 @@ MUNITO_BASE_URL = "https://api.munito.ai/inference/v1"
 # Lower bound on the gap between calls: Gemini has 5 RPM and Munito has 30-second windows,
 # but the measurement does not run faster even when the model limits allow it.
 CALL_GAP_SEC = float(os.environ.get("EVAL_CALL_GAP_SEC", "2.0"))
-JUDGE_MAX_TOKENS = 700
 
 # Limits are not cosmetic: without a valid call_gap value, the endpoint is hammered with
 # the minimum gap, the measurement catches 429 and silently loses the entire model.
@@ -328,7 +327,7 @@ def call_munito(target: Target, history: list[dict], user_text: str, *, system_t
     messages.append({"role": "user", "content": user_text})
     payload = {"model": target.model_id, "messages": messages, "stream": False}
     if system_text is None:
-        # The same fields the bot sends (reasoning_effort from lumen_router_config), so that
+        # The same fields the bot sends (reasoning_effort from lumen.router_config), so that
         # the measurement measures the production route. The judge is called with its own system prompt and keeps
         # thinking enabled: a low-effort judge lowers evaluation quality.
         from lumen.router_config import _munito_payload_extras, pick_reasoning_effort
@@ -347,11 +346,7 @@ def call_model_once(target: Target, history: list[dict], user_text: str, *, syst
     return call_munito(target, history, user_text, system_text=system_text)
 
 
-# The “I need search” marker from the system prompt: the offline measurement must handle
-# it exactly like the production route, otherwise the 10-character service line reaches the judge
-# and the question gets zero (measurement 11.11.2026: 43/50, questions 22-24).
-_SEARCH_MARKER = "[[SEARCH]]"
-# The copy must match production (`lumen_message_core._SEARCH_UNAVAILABLE_NOTE`),
+# The copy must match production (`lumen.message_core._SEARCH_UNAVAILABLE_NOTE`),
 # otherwise the persona measurement judges the wrong behavior (review 17.11.2026).
 _NO_SEARCH_NOTE = (
     "\n\n[No web search is available for this turn. Answer from what you already know, "

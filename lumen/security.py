@@ -78,8 +78,12 @@ def _normalize_leak_text(text: str) -> str:
 
 
 def _detection_copy(text: str) -> str:
-    """Detection-only copy with homoglyphs folded; never shown to the user."""
-    return _normalize_leak_text(text).translate(_HOMOGLYPH_FOLD_TABLE)
+    """Detection-only copy with homoglyphs and typographic punctuation folded; never shown to the user."""
+    return (
+        _normalize_leak_text(text)
+        .translate(_TYPOGRAPHIC_FOLD_TABLE)
+        .translate(_HOMOGLYPH_FOLD_TABLE)
+    )
 
 
 class _LeakScanState:
@@ -128,7 +132,10 @@ class _LeakScanState:
     def _append_char(self, char: str) -> str:
         self._current_parts.append(char)
         self._current_length += 1
-        normalized = _normalize_leak_text(char)
+        # Typographic quotes/dashes are folded for detection only: the patterns and
+        # token boundaries are ASCII (audit 08.12.2026). The fold is one-to-one, so
+        # positions into the original text stay valid.
+        normalized = _normalize_leak_text(char).translate(_TYPOGRAPHIC_FOLD_TABLE)
         if not normalized:
             return ""
         self._current_has_visible = True
@@ -899,6 +906,19 @@ _HOMOGLYPH_FOLD_TABLE = str.maketrans({
     "с": "c", "х": "x", "у": "y", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
     "А": "A", "В": "B", "Е": "E", "І": "I", "Ї": "I", "К": "K", "М": "M",
     "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "Ү": "Y",
+})
+
+# Модель в обычной типографике пишет ’ и –/—, а шаблоны утечки ждут ASCII-апостроф
+# и дефис: без свёртки "I’m Gemini" и "Я – Gemini" проходили мимо фильтра
+# (аудит 08.12.2026). NFKC эти знаки не меняет. Парные кавычки свёрнуты к ASCII
+# по той же причине: шаблон, написанный под "...", должен ловить “...”, „...”, «...».
+_TYPOGRAPHIC_FOLD_TABLE = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u02bc": "'", "\u2032": "'",
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
+    "\u2014": "-", "\u2015": "-", "\u2212": "-",
+    "\u201c": "\"", "\u201d": "\"", "\u201e": "\"", "\u201f": "\"",
+    "\u00ab": "\"", "\u00bb": "\"",
 })
 
 def _looks_like_injection_probe(text: str) -> bool:

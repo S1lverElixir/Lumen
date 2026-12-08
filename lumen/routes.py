@@ -1,4 +1,4 @@
-"""py handles LLM routing: Munito with fallback to Gemini, history,
+"""lumen/routes.py handles LLM routing: Munito with fallback to Gemini, history,
 configs, and _run_route. Replaceable names are called through `bot.` in tests
 so monkeypatch sees them as before.
 """
@@ -1035,7 +1035,7 @@ def _reorder_route_by_speed(
     return _speed_reorder_route(route, group_key=_capability)
 
 
-# Routing has been moved to lumen_router_config.py — the order of names for the rest of the code has not changed.
+# Routing has been moved to lumen/router_config.py — the order of names for the rest of the code has not changed.
 
 async def _run_route(
     chat_id: int, ai_prompt: str, route: list[tuple[str, str]], message: Message, *,

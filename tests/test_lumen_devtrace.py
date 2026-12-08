@@ -376,6 +376,19 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
     lumen_chat_state.chat_state.pop(777002, None)
 
 
+def test_record_blocked_writes_reason_and_length_without_prompt_text(monkeypatch, tmp_path):
+    # A blocked turn records why and how long the prompt was: the text itself must
+    # never reach the trace (audit 08.12.2026).
+    _enable_trace(monkeypatch, tmp_path)
+    assert lumen_devtrace.record_blocked(46, reason="injection-probe", prompt_len=1234) is True
+    entry = lumen_devtrace.read_tail(10)[-1]
+    assert entry["kind"] == "blocked"
+    assert "chat_id" not in entry
+    assert entry["chat_hash"] and entry["chat_hash"] != "46"
+    assert entry["reason"] == "injection-probe"
+    assert entry["prompt_len"] == 1234
+    assert "text" not in entry
+
 def test_inbound_event_hashes_ids_and_scrubs_handles(monkeypatch, tmp_path):
     _enable_trace(monkeypatch, tmp_path)
     assert lumen_devtrace.record_inbound(

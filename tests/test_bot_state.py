@@ -9060,6 +9060,379 @@ def test_prompt_with_reference_neutralizes_a_forged_end_mark():
     assert out.index("[@owner]") < out.index(_REFERENCE_END_MARK_LINE)
     assert "[Web search results" in out  # наш доверенный маркер не тронут
 
+@pytest.mark.parametrize("value", [
+    None, "x", [], 5,
+    {"total": 1}, {"gemini": 1}, {"tts": 1}, {"draw": 1}, {"bonus": 1},
+    {"total": "garbage"},
+])
+def test_user_daily_entry_with_usage_or_garbage_is_not_idle(value):
+    # A wrong True would evict an entry with live usage and over-grant quota
+    # (review 08.12.2026).
+    assert lumen_quotas._user_daily_entry_is_idle(value) is False
+
+
+def test_user_daily_entry_without_usage_is_idle():
+    assert lumen_quotas._user_daily_entry_is_idle({}) is True
+    assert lumen_quotas._user_daily_entry_is_idle({"total": 0, "gemini": 0, "bonus": 0}) is True
+    assert lumen_quotas._user_daily_entry_is_idle({"total": "0", "unrelated": 5}) is True
+
+
+def test_flush_dirty_state_once_waits_for_startup_load(monkeypatch):
+    # The flush task starts together with startup loading: a flush over partially
+    # loaded state would publish an index without the chats not read yet and could
+    # dump a half-filled quota over good remote data (audit 08.12.2026).
+    import lumen.chat_state as lcs
+
+    saves = []
+
+    async def _fake_save(cid, snapshot):
+        saves.append(cid)
+        return True
+
+    monkeypatch.setattr(lcs, "_state_loading", True)
+    monkeypatch.setattr(lcs, "_save_chat_to_storage_limited", _fake_save)
+    lcs._dirty_chat_ids.add(424242)
+    lcs.chat_state[424242] = {"history": []}
+    try:
+        asyncio.run(lcs._flush_dirty_state_once())
+        assert saves == []
+        assert 424242 in lcs._dirty_chat_ids
+    finally:
+        lcs._dirty_chat_ids.discard(424242)
+        lcs.chat_state.pop(424242, None)
+
+
+def test_note_storage_write_does_not_resize_global_quota():
+    # _note_storage_write can run in a worker thread while the event loop
+    # serializes GLOBAL_QUOTA with json.dumps: inserting a new key there risks a
+    # corrupted/torn quota payload. The timestamp key must exist from the start
+    # (audit 08.12.2026).
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    missing = object()
+    before_keys = set(lq.GLOBAL_QUOTA)
+    original_ts = lq.GLOBAL_QUOTA.get("last_storage_write_ts", missing)
+    original_last = lcs._LAST_STORAGE_WRITE_TS
+    try:
+        lcs._note_storage_write()
+        assert set(lq.GLOBAL_QUOTA) == before_keys
+    finally:
+        lcs._LAST_STORAGE_WRITE_TS = original_last
+        if original_ts is missing:
+            lq.GLOBAL_QUOTA.pop("last_storage_write_ts", None)
+        else:
+            lq.GLOBAL_QUOTA["last_storage_write_ts"] = original_ts
+
+
+def test_shutdown_flush_is_skipped_while_startup_load_runs(monkeypatch):
+    # Shutdown cancels only the await of the load thread: flushing then would write a
+    # partial index over good remote data (audit 08.12.2026).
+    import lumen.chat_state as lcs
+
+    calls = []
+    original_index_dirty = lcs._index_dirty
+    monkeypatch.setattr(lcs, "_state_loading", True)
+    monkeypatch.setattr(lcs, "_save_chat_index", lambda: calls.append("index") or True)
+    monkeypatch.setattr(lcs, "_save_chat_to_storage", lambda cid, st: calls.append(("chat", cid)) or True)
+    lcs._index_dirty = True
+    lcs._dirty_chat_ids.add(424243)
+    lcs.chat_state[424243] = {"history": []}
+    try:
+        lcs._flush_state_now()
+        assert calls == []
+    finally:
+        lcs._index_dirty = original_index_dirty
+        lcs._dirty_chat_ids.discard(424243)
+        lcs.chat_state.pop(424243, None)
+
+
+def test_absent_quota_snapshot_keeps_trace_off_but_restores_service(monkeypatch):
+    # A crash between chat and quota writes leaves chats but no quota snapshot. The bot
+    # must serve again, while trace consent stays unknown (off) and survives a restart
+    # through the persisted marker (audit 08.12.2026).
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    # The startup read failed with a transport error, so the key was not provably absent
+    # at load time; the absence is learned by this retry. The decision must depend on
+    # chat state, not on that stale flag (review 08.12.2026).
+    monkeypatch.setattr(lq, "_quota_snapshot_missing", False)
+    monkeypatch.setattr(lq, "_quota_recovery_due", lambda: True)
+    monkeypatch.setattr(lcs, "recover_global_quota", lambda: None)
+    monkeypatch.setitem(lcs.chat_state, 424242, {"history": []})
+    lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+    lcs._quota_load_failed = True
+    try:
+        assert asyncio.run(lq.recover_global_quota_async()) is True
+        assert lcs._quota_load_failed is False
+        assert lq.GLOBAL_QUOTA[lq.CONSENT_UNKNOWN_KEY] is True
+        assert lcs._collection_enabled(1) is False
+        # The marker is part of the snapshot: a restart keeps consent unknown.
+        lq._apply_loaded_quota({lq.CONSENT_UNKNOWN_KEY: True})
+        assert lcs._collection_enabled(1) is False
+    finally:
+        lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+
+
+def test_absent_quota_snapshot_without_chats_serves_without_writing_a_snapshot(monkeypatch):
+    # A fresh install whose first quota read failed must not inherit a permanent
+    # "consent unknown" and must not write a snapshot: an empty consent map written here
+    # would look authoritative, so chats restored later without the quota key would not
+    # fail closed. Serving with the default is enough; the first real quota write creates
+    # the snapshot.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    monkeypatch.setattr(lq, "_quota_recovery_due", lambda: True)
+    monkeypatch.setattr(lq, "_reset_quota_if_new_day", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lcs, "recover_global_quota", lambda: None)
+    monkeypatch.setattr(lcs, "_state_load_failed", False)
+    monkeypatch.setattr(lcs, "_chat_snapshot_unloaded", set())
+    dirty_calls = []
+    monkeypatch.setattr(lcs, "mark_quota_dirty", lambda: dirty_calls.append(1))
+    assert not lcs.chat_state
+    lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+    lcs._quota_load_failed = True
+    try:
+        assert asyncio.run(lq.recover_global_quota_async()) is True
+        assert lcs._quota_load_failed is False
+        assert lq.CONSENT_UNKNOWN_KEY not in lq.GLOBAL_QUOTA
+        assert dirty_calls == []
+        assert lcs._collection_enabled(1) is True
+    finally:
+        lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+
+
+@pytest.mark.parametrize("state_failed, unloaded_ids", [
+    (True, []),
+    (False, [424243]),
+])
+def test_absent_quota_snapshot_with_invisible_chats_keeps_trace_off(
+    monkeypatch, state_failed, unloaded_ids,
+):
+    # Chats may exist without a loaded snapshot: an unreadable index or frozen records.
+    # Both feed the shared "chat state present" condition, so recovery must keep the trace
+    # off instead of guessing the default.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    monkeypatch.setattr(lq, "_quota_recovery_due", lambda: True)
+    monkeypatch.setattr(lcs, "recover_global_quota", lambda: None)
+    monkeypatch.setattr(lcs, "_state_load_failed", state_failed)
+    monkeypatch.setattr(lcs, "_chat_snapshot_unloaded", set(unloaded_ids))
+    assert not lcs.chat_state
+    lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+    lcs._quota_load_failed = True
+    try:
+        assert asyncio.run(lq.recover_global_quota_async()) is True
+        assert lcs._quota_load_failed is False
+        assert lq.GLOBAL_QUOTA[lq.CONSENT_UNKNOWN_KEY] is True
+        assert lcs._collection_enabled(1) is False
+    finally:
+        lq.GLOBAL_QUOTA.pop(lq.CONSENT_UNKNOWN_KEY, None)
+
+
+def test_chat_snapshot_carries_the_current_consent(monkeypatch):
+    # Consent must travel with the chat: a restore of chats without the quota key would
+    # otherwise enable collection for a chat that opted out.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+    from lumen import state_storage as lss
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {"424244": 100.0})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    assert lcs._chat_consent_mirror(424244) == (100.0, None)
+    assert lcs._chat_consent_mirror(424245) == (None, None)
+    snapshot = lss._serialize_chat_state({"history": []}, trace_optout=100.0)
+    assert snapshot["trace_optout"] == 100.0
+    assert "trace_clean_after" not in snapshot
+
+
+def test_consent_mirror_drops_an_optout_older_than_its_opt_in(monkeypatch):
+    # The snapshot must read as "on": a stale opt-out superseded by a later clean stamp
+    # would look contradictory, and the merge skips it anyway.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {"424244": 100.0})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {"424244": 200.0})
+    assert lcs._chat_consent_mirror(424244) == (None, 200.0)
+    lq.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY]["424244"] = 300.0
+    assert lcs._chat_consent_mirror(424244) == (300.0, 200.0)
+    state = {"trace_optout": 100.0, "trace_clean_after": 200.0}
+    assert lcs._chat_consent_mirror(424245, state) == (None, 200.0)
+
+
+def test_consent_mirror_keeps_the_optout_under_a_future_opt_in(monkeypatch):
+    # A future "on" from a host with a fast clock must not suppress the opt-out: the merge
+    # ignores that stamp and restores the opt-out, so the snapshot has to carry it.
+    import time
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    future = time.time() + 3600
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {"424244": 100.0})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {"424244": future})
+    assert lcs._chat_consent_mirror(424244) == (100.0, future)
+
+
+def test_save_chat_to_storage_writes_the_consent_mirror(monkeypatch):
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {"424248": 100.0})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    captured = {}
+
+    def _capture(chat_id, payload, *, generation=None, order=None):
+        captured["payload"] = payload
+        return True
+
+    monkeypatch.setattr(lcs, "_save_chat_payload", _capture)
+    try:
+        assert lcs._save_chat_to_storage(424248, {"history": []}) is True
+        assert json.loads(captured["payload"])["trace_optout"] == 100.0
+    finally:
+        lcs._state_write_orders.pop(424248, None)
+
+
+def test_restore_merges_the_snapshot_optout_into_an_empty_quota(monkeypatch):
+    # The quota snapshot is lost, the chats are restored with their own opt-out: the
+    # choice must come back, and collection must stay off for that chat.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+    from lumen import state_storage as lss
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    snapshot = lss._serialize_chat_state({"history": []}, trace_optout=100.0)
+    try:
+        lcs._restore_single_chat(424244, snapshot)
+        assert lq.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY]["424244"] == 100.0
+        assert lcs._collection_enabled(424244) is False
+    finally:
+        lcs.chat_state.pop(424244, None)
+
+
+def test_restore_does_not_revive_an_optout_after_a_later_opt_in(monkeypatch):
+    # A backup older than the user's last explicit "on" must not switch collection off
+    # again or hide the newer choice from /settings.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+    from lumen import state_storage as lss
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {"424244": 200.0})
+    snapshot = lss._serialize_chat_state({"history": []}, trace_optout=100.0)
+    try:
+        lcs._restore_single_chat(424244, snapshot)
+        assert "424244" not in lq.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY]
+        assert lcs._collection_enabled(424244) is True
+    finally:
+        lcs.chat_state.pop(424244, None)
+
+
+def test_set_collection_enabled_marks_the_chat_for_resave(monkeypatch):
+    # The mirror is derived at save time, so a consent change must schedule that save.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    async def _saved():
+        return True
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    monkeypatch.setattr(lcs, "_save_quota_snapshot_now", _saved)
+    lcs.chat_state[424247] = {"history": []}
+    try:
+        assert asyncio.run(lcs._set_collection_enabled(424247, False, force=True)) is True
+        assert 424247 in lcs._dirty_chat_ids
+    finally:
+        lcs.chat_state.pop(424247, None)
+        lcs._dirty_chat_ids.discard(424247)
+
+
+@pytest.mark.parametrize("value, expected", [
+    (100.0, True), (None, True), ("x", False), (-1, False), (float("inf"), False),
+])
+def test_validate_chat_snapshot_checks_the_consent_mirror(value, expected):
+    from lumen import state_storage as lss
+
+    snapshot = lss._serialize_chat_state({"history": []})
+    if value is not None:
+        snapshot["trace_optout"] = value
+    assert lss._validate_chat_snapshot(
+        snapshot, expected_version=lss.CHAT_STATE_SCHEMA_VERSION,
+    ) is expected
+
+
+def test_restore_ignores_a_future_opt_in_stamp(monkeypatch):
+    # A snapshot from a host with a fast clock must not lift a real opt-out: that would
+    # turn collection back on. Both the stamp and its effect are ignored.
+    import time
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+    from lumen import state_storage as lss
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {"424244": 100.0})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    snapshot = lss._serialize_chat_state({"history": []}, trace_clean_after=time.time() + 3600)
+    try:
+        lcs._restore_single_chat(424244, snapshot)
+        assert lq.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY]["424244"] == 100.0
+        assert "424244" not in lq.GLOBAL_QUOTA[lcs.TRACE_CLEAN_AFTER_KEY]
+        assert lcs._collection_enabled(424244) is False
+    finally:
+        lcs.chat_state.pop(424244, None)
+
+
+def test_consent_mirror_survives_an_unreadable_quota_map(monkeypatch):
+    # The quota read failed, so the live maps are empty; the cached stamp must still be
+    # written, otherwise a chat restored from that window would come back with collection on.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    state = {"history": [], "trace_optout": 100.0}
+    captured = {}
+
+    def _capture(chat_id, payload, *, generation=None, order=None):
+        captured["payload"] = payload
+        return True
+
+    monkeypatch.setattr(lcs, "_save_chat_payload", _capture)
+    try:
+        assert lcs._chat_consent_mirror(424249, state) == (100.0, None)
+        assert lcs._save_chat_to_storage(424249, state) is True
+        assert json.loads(captured["payload"])["trace_optout"] == 100.0
+    finally:
+        lcs._state_write_orders.pop(424249, None)
+
+
+def test_set_collection_enabled_updates_the_consent_cache(monkeypatch):
+    # The chat state mirrors the last effective choice, so an opt-in must clear the cached
+    # opt-out; otherwise the next save would resurrect it.
+    import lumen.chat_state as lcs
+    import lumen.quotas as lq
+
+    async def _saved():
+        return True
+
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_OPTOUT_KEY, {"424250": 100.0})
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lcs.TRACE_CLEAN_AFTER_KEY, {})
+    monkeypatch.setattr(lcs, "_save_quota_snapshot_now", _saved)
+    lcs.chat_state[424250] = {"history": [], "trace_optout": 100.0}
+    try:
+        assert asyncio.run(lcs._set_collection_enabled(424250, True, force=True)) is True
+        assert "trace_optout" not in lcs.chat_state[424250]
+        assert lcs.chat_state[424250]["trace_clean_after"] > 0
+        assert lcs._chat_consent_mirror(424250, lcs.chat_state[424250])[0] is None
+    finally:
+        lcs.chat_state.pop(424250, None)
+        lcs._dirty_chat_ids.discard(424250)
+
 
 def test_serialize_chat_state_persists_memory_enabled():
     from lumen import state_storage as lumen_state_storage

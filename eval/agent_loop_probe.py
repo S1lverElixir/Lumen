@@ -70,13 +70,15 @@ async def main() -> None:
 
     import aiohttp
 
-    import bot
     from lumen import agent as lumen_agent
+    from lumen import config as lumen_config
+    from lumen import errors as lumen_errors
+    from lumen import routes as lumen_routes
     from lumen.router_config import _MUNITO_ORDER, agent_max_searches, pick_reasoning_effort
 
     base = _env("MUNITO_BASE_URL", BASE_DEFAULT).rstrip("/")
-    bot.MUNITO_API_KEY = key
-    bot.MUNITO_BASE_URL = base
+    lumen_config.MUNITO_API_KEY = key
+    lumen_config.MUNITO_BASE_URL = base
     stats = _payload_stats()
 
     async def fake_request(path: str, method: str = "GET", *, json_body: dict | None = None, deadline=None):
@@ -91,7 +93,7 @@ async def main() -> None:
                 raw = await resp.text()
                 if resp.status >= 400:
                     stats["errors"] += 1
-                    raise bot.MunitoAPIError(f"HTTP {resp.status}: {raw[:160]}", status_code=resp.status)
+                    raise lumen_routes.MunitoAPIError(f"HTTP {resp.status}: {raw[:160]}", status_code=resp.status)
                 data = json.loads(raw)
         usage = data.get("usage") or {}
         stats["prompt"] += int(usage.get("prompt_tokens") or 0)
@@ -102,11 +104,11 @@ async def main() -> None:
     async def fake_build(chat_id, user_text, model_id, *, history_meta=None, current_parts=None):
         # The same system text sent in production, but without chat state or photos:
         # the loop is measured, not history assembly.
-        return [{"role": "system", "content": bot.get_system_prompt(model_id)},
+        return [{"role": "system", "content": lumen_errors.get_system_prompt(model_id)},
                 {"role": "user", "content": user_text}]
 
-    bot._munito_request = fake_request
-    bot._build_openai_turn_messages = fake_build
+    lumen_routes._munito_request = fake_request
+    lumen_routes._build_openai_turn_messages = fake_build
 
     head = _MUNITO_ORDER[0]
     print(f"голова: {head} · хост {base} · вопросов {len(QUESTIONS)}")

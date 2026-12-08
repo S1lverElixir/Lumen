@@ -1,4 +1,4 @@
-"""py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
+"""lumen/transport_calls.py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
 from __future__ import annotations
 
 import asyncio
@@ -694,7 +694,8 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
 # ── Telegram proxy chain (B2.2a from bot.py): env-derived base URLs, rotation state,
 # breaker instance and the media-relay watchdog. Tests patch these names on this module.
 def _normalize_telegram_base_url(url: str) -> str:
-    """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error."""
+    """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error.
+    Remote plaintext http is upgraded to https: the shared proxy secret rides on this origin."""
     url = url.strip().rstrip("/")
     if url and not url.lower().startswith(("http://", "https://")):
         # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
@@ -702,6 +703,13 @@ def _normalize_telegram_base_url(url: str) -> str:
         # the schema here: cheaper than diagnosing the same typo again.
         log.warning('[setup] Telegram proxy URL given without a scheme (%r) — adding https:// automatically.', url)
         url = "https://" + url
+    parts = urlsplit(url)
+    if parts.scheme == "http" and (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+        # The relay secret is attached to this origin (read_page, probes): over plain http
+        # it would travel in cleartext (audit 08.12.2026).
+        log.warning('[setup] Telegram proxy URL uses plaintext http (%r) — switching to https://: '
+                    'the proxy secret must not travel unencrypted.', url)
+        url = "https://" + url[len("http://"):]
     return url
 
 TELEGRAM_API_BASE_URL = _normalize_telegram_base_url(os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
@@ -760,7 +768,7 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
             # повторяет кастомные заголовки уже другому хосту - то есть отдаёт
             # LUMEN_PROXY_SECRET туда, куда релея перенаправили. Для продакшена
             # редирект аутентифицированного релея = узел недоступен
-            # (lumen_telegram_transport.py), поэтому и здесь no-redirect.
+            # (lumen/telegram_transport.py), поэтому и здесь no-redirect.
             async with probe.get(url, headers={PROXY_AUTH_HEADER: lumen_config.LUMEN_PROXY_SECRET},
                                  allow_redirects=False) as resp:
                 return resp.status == 200

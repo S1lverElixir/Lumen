@@ -1,4 +1,4 @@
-"""py — orchestration of TikTok downloads (music/video/slideshow). Mechanics live in lumen_tiktok.py; links to bot.py are only through a deferred `import bot`.
+"""lumen/tiktok_flow.py — orchestration of TikTok downloads (music/video/slideshow). Mechanics live in lumen/tiktok.py; links to bot.py are only through a deferred `import bot`.
 """
 from __future__ import annotations
 
@@ -342,6 +342,11 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               # muted it, and the handler continued past the budget (review 17.11.2026).
               if asyncio.current_task().cancelling():
                    raise
+         except Exception:
+              # The result was already consumed above: a second await of a failed task
+              # re-raises from finally and would mask a sent message. The task is only
+              # awaited here so it cannot outlive the handler.
+              pass
 
 async def handle_tiktok_sound(message: Message, status: Message | None) -> None:
     """A link to a TikTok audio page (not a video); see the comment above in this file:
