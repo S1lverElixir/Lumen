@@ -1523,3 +1523,78 @@ def test_redact_secret_never_echoes_short_value():
     assert lumen_admin._redact_secret("ab") == "<short>"
     long_value = "abcdefghij"
     assert lumen_admin._redact_secret(long_value) == "…" + long_value[-6:]
+
+
+def test_admin_keys_handler_gates_on_bot_token_and_returns_full_secrets():
+    # The handler, not just the auth helper: a wiring mistake here would leak both
+    # secrets to anyone who can reach the endpoint (review 08.12.2026).
+    original_token = lumen_config.BOT_TOKEN
+    original_webhook = lumen_config.WEBHOOK_SECRET
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.BOT_TOKEN = "real-secret-token"
+    lumen_config.WEBHOOK_SECRET = "test-webhook-" + "secret"
+    lumen_config.ADMIN_PANEL_KEY = "test-panel-" + "key"
+    try:
+        denied = asyncio.run(lumen_admin.get_admin_keys(_FakeAdminRequest(headers={})))
+        assert denied.status_code == 401
+        # The admin panel key is not enough: /admin_keys must use BOT_TOKEN (otherwise circular).
+        wrong = asyncio.run(lumen_admin.get_admin_keys(
+            _FakeAdminRequest(headers={"Authorization": "Bearer test-panel-key"})))
+        assert wrong.status_code == 401
+        payload = asyncio.run(lumen_admin.get_admin_keys(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-secret-token"})))
+        assert payload == {
+            "webhook_secret": "test-webhook-secret",
+            "admin_panel_key": "test-panel-key",
+        }
+    finally:
+        lumen_config.BOT_TOKEN = original_token
+        lumen_config.WEBHOOK_SECRET = original_webhook
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_webhook_url_handler_gates_on_admin_key_and_never_embeds_token(monkeypatch):
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    monkeypatch.setenv("SPACE_HOST", "space.example.test")
+    try:
+        denied = asyncio.run(lumen_admin.get_webhook_url(_FakeAdminRequest(headers={})))
+        assert denied.status_code == 401
+        payload = asyncio.run(lumen_admin.get_webhook_url(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["webhook_url"] == "https://space.example.test/webhook"
+        template = payload["register_url_template"]
+        assert template.startswith("https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://space.example.test/webhook")
+        assert "<ADMIN_SECRET>" in template
+        # AUD-D-001: the real token must never appear in a URL shown to the owner.
+        assert lumen_config.BOT_TOKEN not in template
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_webhook_url_handler_falls_back_to_space_name(monkeypatch):
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    monkeypatch.delenv("SPACE_HOST", raising=False)
+    monkeypatch.setenv("SPACE_AUTHOR_NAME", "Owner")
+    monkeypatch.setenv("SPACE_REPO_NAME", "Repo")
+    try:
+        payload = asyncio.run(lumen_admin.get_webhook_url(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        assert payload["webhook_url"] == "https://owner-repo.hf.space/webhook"
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_webhook_dedup_evicts_oldest_id_at_cap(monkeypatch):
+    # A broken eviction grows memory without bound; a broken type check lets odd
+    # payloads into the set (review 08.12.2026).
+    monkeypatch.setattr(lumen_admin, "_SEEN_UPDATE_IDS_MAX", 3)
+    for update_id in (1, 2, 3):
+        assert lumen_admin._is_duplicate_update(update_id) is False
+    assert lumen_admin._is_duplicate_update(2) is True
+    assert lumen_admin._is_duplicate_update(4) is False  # evicts 1
+    assert lumen_admin._is_duplicate_update(1) is False  # 1 is accepted again after eviction
+    # Non-int update ids are passed through and never remembered.
+    assert lumen_admin._is_duplicate_update("5") is False
+    assert lumen_admin._is_duplicate_update("5") is False
