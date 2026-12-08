@@ -31,11 +31,12 @@ def _step(workflow: dict, job: str, name: str) -> dict:
 
 def test_ci_pyflakes_gate_covers_eval_scripts():
     # eval/ holds the offline probes and their fakes; outside the gate a dead name or a
-    # typo ships unnoticed (audit 08.12.2026). Keep the documented gate in AGENTS.md and
-    # the CI step aligned.
+    # typo ships unnoticed (audit 08.12.2026). The whole command is pinned, so dropping
+    # another directory from the same step fails this test too.
     workflow = _load_workflow("ci.yml")
-    commands = [step.get("run", "") for step in workflow["jobs"]["test"]["steps"]]
-    assert any(cmd.startswith("pyflakes ") and "eval/*.py" in cmd for cmd in commands), commands
+    runs = [step.get("run", "") for step in workflow["jobs"]["test"]["steps"]]
+    gates = [cmd for cmd in runs if cmd.startswith("pyflakes ")]
+    assert gates == ["pyflakes bot.py lumen/*.py tests/*.py eval/*.py"]
 
 
 def test_persona_eval_passes_keys_for_its_default_providers():
