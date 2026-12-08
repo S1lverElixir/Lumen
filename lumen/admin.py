@@ -386,11 +386,16 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     # Storage state lives here too: a "frozen" chat record after a failure
     # of the index is otherwise visible only in the log (16.11.2026 audit).
     import lumen.chat_state as lcs
+    import lumen.quotas as lq
     state_info = {
         "ready": bool(getattr(bot, "_state_ready", True)),
         "index_unreadable": bool(lcs._state_load_failed),
         "quota_unreadable": bool(lcs._quota_load_failed),
         "persist_frozen_chats": len(lcs._chat_snapshot_unloaded),
+        # Persisted, not a transient flag: the quota snapshot was provably absent while
+        # chats existed, so trace consent is unknown and collection stays off until an
+        # operator restores a snapshot (audit 08.12.2026).
+        "consent_unknown": bool(lq.GLOBAL_QUOTA.get(lq.CONSENT_UNKNOWN_KEY)),
     }
     return {"diagnostics": results, "state": state_info,
             "telegram_api_base_configured": lumen_transport_calls.TELEGRAM_API_BASE_URL}

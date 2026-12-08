@@ -1462,10 +1462,25 @@ async def _register_bot_profile(limit: int | None = None) -> int:
     return done
 
 
+async def _recover_quota_before_serving() -> None:
+    """One quota recovery attempt right after the startup load.
+
+    A startup read that failed, or a snapshot that is provably absent while chats exist,
+    keeps `_quota_load_failed` set, and that flag refuses every non-owner admission until
+    the periodic flush runs (up to FLUSH_INTERVAL_SEC later). The owner is exempt, so a
+    manual check would not notice. Recovery is idempotent and throttled on its own."""
+    if not lumen_chat_state._quota_load_failed:
+        return
+    with contextlib.suppress(Exception):
+        await lumen_quotas.recover_global_quota_async()
+
+
 async def _webhook_startup() -> None:
     global _state_ready
     # Synchronous disk read in a thread: otherwise startup blocks /webhook reception.
     await asyncio.to_thread(lumen_chat_state.load_state_from_disk)
+    # Before the webhook starts accepting updates, not after the first periodic flush.
+    await _recover_quota_before_serving()
     _state_ready = True
     log.info("Bot startup: webhook mode.")
     # On Space, the cap can be overridden by env: without this line, the logs do not show

@@ -74,6 +74,8 @@ The diagnostic trace is ephemeral for the same reason. `trace-backup.yml` export
 
 Local state files are per-chat JSON plus `chat_index.json` and `global_quota.json`; `chats/`, `devtrace*.jsonl*`, `export_state.json*` and their rotation files are excluded from the Docker image and from git. Restore with the storage protections intact: chat writers honor `_state_load_failed` and `_chat_snapshot_unloaded`, index writes honor `_state_load_failed`, quota writers honor `_quota_load_failed`, and deletion goes through the protected deletion queue.
 
+A quota snapshot that is provably absent while chats exist leaves trace consent unknown: collection stays off for every chat and `/settings` cannot change it. The state is persisted as `consent_unknown` in `global_quota` and surfaces as `state.consent_unknown: true` in `/diag`. Restore `lumen:global_quota` from a backup or an `/export_state` file: loading a snapshot without the marker clears it, and the opt-out and ban maps stored in that snapshot become the live ones. A freshly written snapshot that is not a restore keeps the marker, so check `/diag` after a restore.
+
 ## Secret rotation
 
 - `LUMEN_PROXY_SECRET`: rotate on the Space and on both Deno apps together, then redeploy the bot before the protected proxy. `relay-deno.yml` copies the value from GitHub Secrets without printing it.
