@@ -275,6 +275,9 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
                 except (TypeError, ValueError, OverflowError):
                     continue
         GLOBAL_QUOTA[consent_key] = clean_consent
+    # Unknown consent is a persisted fact, not a transient flag: a restart must not
+    # silently fall back to the default "trace on" (audit 08.12.2026).
+    GLOBAL_QUOTA[CONSENT_UNKNOWN_KEY] = bool(loaded.get(CONSENT_UNKNOWN_KEY))
     raw_ts = loaded.get("last_storage_write_ts")
     try:
         ts_value = float(raw_ts)
@@ -566,6 +569,18 @@ async def recover_global_quota_async() -> bool:
         return False
     if result is None:
         _reset_quota_if_new_day()
+        if _quota_snapshot_missing and lcs._quota_load_failed:
+            # The key is provably absent, not unreadable: there is no remote consent to
+            # preserve. Keep the trace off with an explicit marker, but let the bot serve
+            # and write a fresh snapshot again (audit 08.12.2026).
+            GLOBAL_QUOTA[CONSENT_UNKNOWN_KEY] = True
+            lcs._quota_load_failed = False
+            lumen_chat_state.mark_quota_dirty()
+            log.warning(
+                '[quota] Quota snapshot is absent: serving again with trace consent kept off '
+                '(%s) until a snapshot is restored.', CONSENT_UNKNOWN_KEY,
+            )
+            return True
         return not lcs._quota_load_failed
     if not isinstance(result, dict):
         lcs._quota_load_failed = True
@@ -825,6 +840,10 @@ def _note_image_budget_exhausted(provider: str) -> None:
 # They live inside GLOBAL_QUOTA: the same file/key and the same flush, with no separate entry
 # per message. Day boundaries are the same (quota_day, PT).
 STATS_KEY = "stats"
+# Set when the quota snapshot was provably absent while chats existed: consent is
+# unknown. The trace stays off until the owner restores a snapshot, but the bot may
+# serve and write a fresh snapshot again (audit 08.12.2026).
+CONSENT_UNKNOWN_KEY = "consent_unknown"
 _STATS_FIELDS = (
     "messages_received",
     "answers_sent",
