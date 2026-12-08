@@ -101,7 +101,7 @@ The proxy only forwards to an explicit host allowlist (`api.telegram.org`, `www.
 
 ## Diagnostics
 
-All endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys`, covered in the deploy steps above, uses `BOT_TOKEN` instead):
+Except for the unauthenticated `GET /` readiness check, all endpoints below require `Authorization: Bearer <ADMIN_PANEL_KEY>` (`/admin_keys`, covered in the deploy steps above, uses `BOT_TOKEN` instead):
 
 | Endpoint | Purpose |
 |---|---|
