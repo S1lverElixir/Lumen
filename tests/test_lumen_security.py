@@ -838,6 +838,19 @@ def test_self_use_patterns_do_not_flag_third_person_or_other_products(phrase):
     assert lumen_security._detect_identity_leak(phrase) is False
 
 
+@pytest.mark.parametrize("text", [
+    "I\u2019m Gemini",
+    "\u042f \u2013 Gemini",
+    "I\u2019m an AI model made by Google",
+    "\u042f \u2014 Gemini",
+])
+def test_identity_leak_detection_folds_typographic_punctuation(text):
+    # The model writes a typographic apostrophe and en/em dashes, while the patterns
+    # expect ASCII: without folding, the leak reaches the user and sticks in history
+    # (audit 08.12.2026).
+    assert lumen_security._leak_kind(text) == "identity"
+
+
 def test_clean_text_is_not_normalized_or_folded():
     text = "\u337f и привет"
     assert lumen_security._scrub_identity_leak(text, source="test") == text
