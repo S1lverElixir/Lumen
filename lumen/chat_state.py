@@ -1704,6 +1704,13 @@ async def _flush_dirty_state() -> None:
 def _flush_state_now() -> None:
     """Synchronously flushes all "dirty" state at shutdown; used only when stopping the process (main(), finally): the event loop is stopping anyway, so blocking calls are not a problem, but losing unsaved changes between the last periodic flush tick and container shutdown is."""
     global _index_dirty, _index_generation
+    if _state_loading:
+        # Startup loading runs in a thread and shutdown only cancels the await, so its
+        # view is partial and still mutating. Nothing user-visible changed during the
+        # load (the webhook answers 503), so skipping keeps remote state intact instead
+        # of overwriting it with a partial index (audit 08.12.2026).
+        log.warning('[state] Shutdown during startup load: skipping the final flush.')
+        return
     # Failure goes back into the queue with a loud log, as in the async flush: silently
     # clearing queues on shutdown would silently lose records (audit A5-1).
     for cid in list(_pending_chat_deletions):
