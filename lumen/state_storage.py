@@ -172,9 +172,10 @@ def _serialize_chat_state(
         # Wall clock for counting active chats in /stats: monotonic resets
         # on restart and made all chats “active”; time.time() survives it.
         "last_activity": state.get("last_activity", 0.0),
-        # The chat's system-message language (see lumen/lang.py, /lang in bot.py).
+        # The chat's system-message language (see lumen/lang.py, /settings in bot.py).
         # Old snapshots without the field correspond to “en” — see _chat_lang in bot.py.
         "lang": state.get("lang", "en"),
+        "memory_enabled": bool(state.get("memory_enabled", True)),
         # Флаг оборванного хода: без него после деплоя «продолжи» отрицает ответ,
         # который человек видел на экране оборванным (круг 33, r33A).
         "interrupted": bool(state.get("interrupted", False)),
@@ -299,6 +300,8 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
     if not isinstance(user_names, dict) or not all(isinstance(value, dict) for value in user_names.values()):
         return False
     if not isinstance(snapshot.get("memory_summary"), str) or not isinstance(snapshot.get("lang"), str):
+        return False
+    if not isinstance(snapshot.get("memory_enabled", True), bool):
         return False
     if not isinstance(snapshot.get("last_draw_prompt"), str):
         return False

@@ -477,8 +477,8 @@ _AGENT_SEARCHES_BY_EFFORT: dict[str, int] = {
     # 9-18 HTTP по 5-6 хостам, поэтому 2 при medium дают то, чего не давал 1:
     # второй, иначе сформулированный запрос по увиденной выдаче (замер 12.11.2026:
     # 11 из 12 вопросов получили второй запрос при потолке 2). Фаза на 2 поиска —
-    # 44 с, потолок 45 с в lumen_agent; 3 при xhigh упираются в него же (аудит 16.11).
-    "minimal": 0, "low": 0, "medium": 2, "high": 2, "xhigh": 3,
+    # 44 с, потолок 45 с в lumen_agent; high/xhigh с тремя поисками упираются в него же (аудит 16.11).
+    "minimal": 0, "low": 0, "medium": 2, "high": 3, "xhigh": 3,
 }
 
 
@@ -1063,10 +1063,6 @@ _SEARCH_REQUEST_RE = re.compile(
     re.IGNORECASE,
 )
 
-def _looks_like_search_request(text: str) -> bool:
-    return bool(text) and bool(_SEARCH_REQUEST_RE.search(text))
-
-
 def _is_bare_question(text: str) -> bool:
     """Реплика без точки в конце — в мессенджере это вопрос по умолчанию:
     «обновление прошивки на телефоне вышло» без вопросительного знака (замер
@@ -1097,12 +1093,91 @@ def _looks_like_office_or_state_query(text: str) -> bool:
     return bool(_STATE_CHANGE_RE.search(text)) and (bool(_QUESTION_MARK_RE.search(text)) or _is_bare_question(text))
 
 
+# A sunrise/sunset word alone is not a request for live data: "панорамный закат
+# над морем" and "красивый закат" are pictures, not astronomy questions (offline
+# corpus 06.12.2026). Moon phases and eclipses are astronomical questions by
+# themselves and are not guarded here.
+_SKY_SCENE_RE = re.compile(
+    r"рассвет|закат|восход|sunrise|sunset",
+    re.IGNORECASE,
+)
+_SKY_CONTEXT_RE = re.compile(
+    r"во\s+сколько|\bкогда\b|сегодня|завтра|вчера|\bв\s+[A-ZА-ЯЁ]|\bin\s+[A-Z]"
+    r"|\btime\b|\bwhen\b|today|tomorrow|yesterday",
+    re.IGNORECASE,
+)
+# "Сегодня самый обычный день" starts with a freshness word but is a statement.
+# A leading time word is only a signal when the rest still asks something or
+# carries another freshness marker ("сегодня погода в Москве").
+_TIME_LEAD_RE = re.compile(
+    r"^\s*(?:сегодня|вчера|завтра|сейчас|today|tomorrow|yesterday|now)\b[\s,.:;-]*",
+    re.IGNORECASE,
+)
+_QUESTION_WORD_RE = re.compile(
+    r"[?？]|\b(?:кто|что|где|когда|почему|зачем|какой|какая|какое|какие|сколько|котор\w*"
+    r"|who|what|where|when|why|which|how)\b",
+    re.IGNORECASE,
+)
+
+
+# Explicit comparisons are a search class of their own: the answer needs both
+# products' current specs/prices, and without a signal the evidence block was
+# attached only by zone 2, which sometimes searched one item and stopped.
+_COMPARISON_TRIGGER_RE = re.compile(
+    r"\b(?:сравни(?:ть|те)?|сравнени\w*|что\s+лучше|кто\s+лучше|какой\s+лучше|какая\s+лучше"
+    r"|vs\.?|versus|compare|which\s+is\s+better)\b",
+    re.IGNORECASE,
+)
+# A comparison of product specs/prices needs the web; a syntax comparison of two
+# programming languages is knowledge and must not spend a search. A digit is a
+# version or a model number and also counts as a product signal.
+_COMPARE_DATA_RE = re.compile(
+    r"цен\w*|стоит|стоимост\w*|характеристик\w*|обзор\w*|купить|выбрать|лучше"
+    r"|верси\w*|модел\w*|процессор\w*|видеокарт\w*|наушник\w*|гарнитур\w*|микрофон\w*"
+    r"|телефон\w*|смартфон\w*|ноутбук\w*|планшет\w*|камер\w*|монитор\w*|клавиатур\w*"
+    r"|мыш\w*|игр\w*|консол\w*|колонк\w*|часы|наушники",
+    re.IGNORECASE,
+)
+# Video and programming-error requests are explicit search intents even when no
+# freshness word is present: the person is asking to find material, not to recall.
+_VIDEO_SEARCH_RE = re.compile(
+    r"\bвидеообзор\w*|\bвидео\s+обзор\w*|найди\s+(?:видео|ролик|обзор)"
+    r"|найди\s+на\s+(?:youtube|ютубе)|\bvideo\s+review\b|find\s+(?:a\s+)?video",
+    re.IGNORECASE,
+)
+_CODE_ERROR_RE = re.compile(
+    r"\btraceback\b|\bexception\b|\bruntimeerror\b|\bstack\s*trace\b|\bsegmentation\s+fault\b"
+    r"|ошибка\s+(?:python|в\s+коде|при\s+запуске)|не\s+работает\s+код",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_comparison_query(text: str) -> bool:
+    return (bool(text) and bool(_COMPARISON_TRIGGER_RE.search(text))
+            and (bool(_COMPARE_DATA_RE.search(text)) or bool(re.search(r"\d", text))))
+
+
+def _looks_like_search_request(text: str) -> bool:
+    return bool(text) and (bool(_SEARCH_REQUEST_RE.search(text))
+                           or bool(_VIDEO_SEARCH_RE.search(text)))
+
+
 def _looks_like_freshness_query(text: str) -> bool:
     if not text:
         return False
-    return bool(_FRESHNESS_QUERY_RE.search(text)) or _looks_like_release_question(text) \
+    keyword = bool(_FRESHNESS_QUERY_RE.search(text))
+    if keyword and _SKY_SCENE_RE.search(text) and not _SKY_CONTEXT_RE.search(text):
+        # Remove the scene word and look for any other fresh signal in what remains.
+        if not _FRESHNESS_QUERY_RE.search(_SKY_SCENE_RE.sub(" ", text)):
+            keyword = False
+    if keyword and _TIME_LEAD_RE.match(text):
+        rest = _TIME_LEAD_RE.sub(" ", text, count=1).strip()
+        if rest and not _QUESTION_WORD_RE.search(rest) and not _FRESHNESS_QUERY_RE.search(rest):
+            keyword = False
+    return keyword or _looks_like_release_question(text) \
         or _looks_like_named_version_query(text) or _looks_like_en_freshness_query(text) \
-        or _looks_like_office_or_state_query(text)
+        or _looks_like_office_or_state_query(text) or _looks_like_comparison_query(text) \
+        or _looks_like_search_request(text) or bool(_CODE_ERROR_RE.search(text))
 
 
 # ── Зона 2 агент-цикла: регекс свежести молчит, но содержательное сообщение

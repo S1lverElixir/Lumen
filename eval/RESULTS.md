@@ -1,5 +1,9 @@
 # Harness-eval results (21.10.2026)
 
+> Dated experiment log: sections are point-in-time records, newest measurements appended at the
+> bottom. They document what was measured and are not current instructions; the live harness method
+> is in [README.md](README.md).
+
 Experiment: does automatically editing `AGENTS.md` help an agent solve tasks
 (the method from google-research/harness2, but without the framework itself).
 
@@ -378,7 +382,7 @@ without network access or keys).
 
 - Intent misses: 0. Regex false positives: 2: id 8 "a panoramic sunset over the sea" and
   id 11 "Today is an ordinary day" — both were documented in advance in
-  `docs/ARCHITECTURE.md` as cases left for the model to decide within the loop; fixing them with a regex
+  `docs/ROUTING_AND_SEARCH.md` as cases left for the model to decide within the loop; fixing them with a regex
   would mean trying to capture semantics with a word list.
 - 10 cases are closed by the agent loop (the regex is silent, the model decides), wiki expectations 4,
   and not one of them contains the word "wiki" in the text — this class is covered by the loop instruction

@@ -95,6 +95,7 @@ async def run_search_turn(
 
     config = None
     searches_left = max_searches
+    empty_retries_left = 2
     while result.steps < _MAX_STEPS and searches_left > 0:
         if lumen_streaming._stream_stop_requested(chat_id):
             log.info("[agent-gemini] stopped by the user during the evidence phase")
@@ -189,24 +190,38 @@ async def run_search_turn(
                 # The same untrusted-data frame and the same cleanup as Munito:
                 # a raw snippet could close the frame and bring in invisible characters
                 # (review 17.11.2026).
-                "results": format_snippets_for_prompt(snippets) or "no results",
+                "results": format_snippets_for_prompt(snippets, expanded=True) or "no results",
             })
             for (_call, query), snippets in zip(planned, [
                 found if isinstance(found, list) else [] for found in got
             ], strict=True)
         ]))
+        found_count = 0
+        empty_count = 0
         for (_call, query), snippets in zip(planned, [
             found if isinstance(found, list) else [] for found in got
         ], strict=True):
             if query not in result.queries:
                 result.queries.append(query)
+            diag = getattr(snippets, "diagnostics", None)
+            if isinstance(diag, dict):
+                for name, count in diag.items():
+                    result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
+            if snippets:
+                found_count += 1
+            else:
+                empty_count += 1
             for item in snippets:
                 url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
                 result.by_url.setdefault(url, item)
             if snippets:
                 result.searched = True
         result.steps += 1
-        searches_left -= len(planned)
+        searches_left = max(0, searches_left - found_count)
+        if empty_count:
+            covered = min(empty_count, empty_retries_left)
+            empty_retries_left -= covered
+            searches_left = max(0, searches_left - (empty_count - covered))
         result.searches += len(planned)
         result.snippets = list(result.by_url.values())
 

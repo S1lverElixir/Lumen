@@ -1,4 +1,8 @@
 # Lumen Engineering Audit
+> **Historical, frozen snapshot.** This document describes the repository at the date in its title and is not maintained. For current documentation, see the [docs index](../README.md).
+
+> The machine-readable ledger it describes was removed from the repository on 2026-12-06; retrieve it with `git show 0a850d9:audit/engineering-audit.jsonl`.
+
 
 ## Status
 

@@ -69,6 +69,7 @@ from google.genai import types  # tests need it as bot.types (Content/Part assem
 from lumen.lang import (
     t as _lang_t,
 )
+from lumen import devtrace as lumen_devtrace
 
 # setMyCommands accepts only two-letter ISO 639-1 codes (production incident:
 # "fil" broke registration with 400 Bad Request). Filipino has no such code
@@ -953,6 +954,43 @@ async def _inject_app_context(handler, event, data):
     return await handler(event, data)
 
 
+@dp.message.outer_middleware()
+async def _trace_inbound_message(handler, event, data):
+    """Record every incoming message or command once, before dispatch.
+
+    The answer record alone missed commands and messages that never reached a
+    model; the ingress event makes the trace complete without touching routing.
+    The write is offloaded: the trace file is on the event loop's critical path
+    only through this await, never through a direct blocking call.
+    """
+    try:
+        msg = event
+        chat = getattr(msg, "chat", None)
+        if chat is not None:
+            text = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+            media = ""
+            for name in ("photo", "video", "audio", "voice", "document", "sticker", "animation"):
+                if getattr(msg, name, None):
+                    media = name
+                    break
+            if text or media:
+                author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
+                await asyncio.to_thread(
+                    lumen_devtrace.record_inbound,
+                    chat.id,
+                    getattr(author, "id", None) if author is not None else None,
+                    text,
+                    message_id=getattr(msg, "message_id", None),
+                    is_group=getattr(chat, "type", None) != ChatType.PRIVATE,
+                    command=text.startswith("/"),
+                    media=media,
+                )
+    except Exception:
+        # Diagnostics must never cost a message.
+        pass
+    return await handler(event, data)
+
+
 
 
 
@@ -1152,8 +1190,8 @@ dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_tts), Command(
 dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_reset), Command("reset"))
 dp.message.register(lumen_commands.cmd_stop, Command("stop"))
 dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
-dp.message.register(lumen_commands.cmd_lang, Command("lang"))
-dp.callback_query.register(lumen_commands.handle_lang_callback, F.data.startswith("lang:"))
+dp.message.register(lumen_commands.cmd_lang_moved, Command("lang"))
+dp.callback_query.register(lumen_commands.handle_lang_moved_callback, F.data.startswith("lang:"))
 dp.message.register(lumen_commands.cmd_settings, Command("settings"))
 dp.callback_query.register(lumen_commands.handle_settings_callback, F.data.startswith("settings:"))
 dp.message.register(lumen_commands.cmd_logs, Command("logs"))
@@ -1466,7 +1504,6 @@ async def _webhook_startup() -> None:
         BotCommand(command="draw", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_draw")),
         BotCommand(command="tts", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_tts")),
         BotCommand(command="reset", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_reset")),
-        BotCommand(command="lang", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_lang")),
         BotCommand(command="settings", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_settings")),
     ]
     # Command descriptions in the client’s language; one language failing does not break the others.
@@ -1478,7 +1515,6 @@ async def _webhook_startup() -> None:
                 BotCommand(command="draw", description=_lang_t(code, "cmd_desc_draw")),
                 BotCommand(command="tts", description=_lang_t(code, "cmd_desc_tts")),
                 BotCommand(command="reset", description=_lang_t(code, "cmd_desc_reset")),
-                BotCommand(command="lang", description=_lang_t(code, "cmd_desc_lang")),
                 BotCommand(command="settings", description=_lang_t(code, "cmd_desc_settings")),
             ],
         )

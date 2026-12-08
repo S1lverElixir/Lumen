@@ -719,3 +719,57 @@ def test_search_turn_refuses_a_page_url_the_model_invented(monkeypatch):
     assert reads == []
     assert result.pages == []
     assert result.failed is True
+
+
+def test_an_empty_search_does_not_spend_the_only_slot(monkeypatch):
+    # The first source returned nothing; the model must get a second attempt
+    # instead of the slot disappearing and the answer falling back to memory.
+    calls, queries = _install(
+        monkeypatch,
+        [
+            _tool_calls_message("пустой запрос"),
+            _tool_calls_message("уточнённый запрос"),
+            _text_message(""),
+        ],
+        snippets_by_query={"пустой запрос": []},
+    )
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="сравни два микрофона", clean_prompt="сравни два микрофона",
+            model_id="m-1", effort="medium", max_searches=1,
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == ["пустой запрос", "уточнённый запрос"]
+    assert result.searches == 2
+    assert result.steps == 2
+    assert len(calls) == 2
+
+
+def test_auto_read_takes_one_top_page_when_snippets_are_thin(monkeypatch):
+    _calls, _queries = _install(
+        monkeypatch,
+        [_tool_calls_message("микрофон shure sm58"), _text_message("")],
+    )
+    read_urls: list[str] = []
+
+    async def fake_read(url, *, timeout=None):
+        read_urls.append(url)
+        return "Full page text with the specification."
+
+    monkeypatch.setattr(lumen_agent, "_auto_read_enabled", lambda: True)
+    monkeypatch.setattr("lumen.read_page._read_pages_available", lambda: True)
+    monkeypatch.setattr("lumen.read_page.read_page", fake_read)
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="характеристики shure sm58", clean_prompt="характеристики shure sm58",
+            model_id="m-1", effort="medium", max_searches=1,
+            deadline=time.monotonic() + 30.0,
+        )
+
+    result = asyncio.run(scenario())
+    assert result.reads == 1
+    assert result.pages and result.pages[0]["text"].startswith("Full page")
+    assert read_urls and read_urls[0].startswith("https://example.org/")

@@ -1042,8 +1042,10 @@ def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
         assert ls.search_api_budget_left() is False, "общий потолок действует"
         token3 = ls.set_search_actor(999)
         try:
-            assert ls.search_api_budget_left() is True
+            assert ls.search_api_budget_left() is False, "общий потолок действует и для владельца"
             assert ls.search_api_user_budget_left() is True
+            ls._search_api_calls = 0
+            ls._search_api_month_calls = 0
             for _ in range(20):
                 ls.note_search_api_call()
             assert ls.search_api_user_budget_left() is True
@@ -1142,20 +1144,24 @@ def test_stop_command_and_callback_ignore_banned_user(monkeypatch):
 # ── F-080: language switching under the shared 5/30s window ──
 
 
-def test_lang_callback_is_rate_limited(monkeypatch):
+def test_settings_language_callback_is_rate_limited(monkeypatch):
     from lumen import commands as lumen_commands
     answers = []
     writes = []
+    lumen_chat_state.chat_state[1] = {"lang": "en"}
     monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: False)
-    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda key: True)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda key: True)
     monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda *a, **k: writes.append(1))
     query = SimpleNamespace(
-        data="lang:en",
+        data="settings:lang:uk",
         from_user=SimpleNamespace(id=77),
         message=SimpleNamespace(chat=SimpleNamespace(id=1, type="private")),
         answer=AsyncMock(side_effect=lambda text=None, **kw: answers.append(text)),
     )
-    asyncio.run(lumen_commands.handle_lang_callback(query))
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(query))
+    finally:
+        lumen_chat_state.chat_state.pop(1, None)
     assert answers and answers[0] == lumen_chat_state._t(1, "rate_limited")
     assert writes == [], "язык не должен меняться при отказе по окну"
 
