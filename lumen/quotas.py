@@ -27,6 +27,9 @@ GLOBAL_QUOTA: dict[str, Any] = {
     "gemini": {},
     # Reset used/exhausted at LA midnight: otherwise they grow indefinitely and leave "limit exhausted" stuck (calibration 25.07.2026).
     "quota_day": None,
+    # Present from the start: _note_storage_write runs in worker threads, and the first
+    # insertion would resize the dict while the event loop serializes it (audit 08.12.2026).
+    "last_storage_write_ts": 0.0,
 }
 # The only provider list with daily counters: a new provider must
 # be here, otherwise its counter does not reset on a new day and is not loaded from a snapshot.

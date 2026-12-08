@@ -40,7 +40,6 @@ from lumen.state_storage import (
     _validate_replacement_journal,
     _upstash_set as _lumen_upstash_set,
     _upstash_get as _lumen_upstash_get,
-    _upstash_delete as _lumen_upstash_delete,
     _storage_write_text as _lumen_storage_write_text,
     _storage_read_text as _lumen_storage_read_text,
     _storage_delete_text as _lumen_storage_delete_text,
@@ -199,9 +198,6 @@ def _upstash_set(key: str, value: str) -> None:
 
 def _upstash_get(key: str) -> str | None:
     return _lumen_upstash_get(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
-
-def _upstash_delete(key: str) -> None:
-    _lumen_upstash_delete(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _storage_write_text(key: str, path: Path, text: str) -> None:
     _lumen_storage_write_text(_storage_config(), key, path, text)
@@ -733,7 +729,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
                 entry["sender"] = ctx_sender
             history.append(entry)
     # Круг 26 (критики C8/C9): роль "model" проходит валидатор v2
-    # (lumen_state_storage.py:280) и в сборщике payload читается как ход пользователя -
+    # (lumen/state_storage.py:280) и в сборщике payload читается как ход пользователя -
     # провайдер получает выдуманную реплику. Нормализация идемпотентна для чистых
     # записей, поэтому вызываем её для любой схемы, а не только для легаси v0/v1.
     history = _normalize_legacy_history(history)
@@ -1318,6 +1314,9 @@ _quota_generation = 0
 # otherwise the first flush would overwrite good remote data with an empty
 # snapshot (audit A5-2).
 _state_load_failed = False
+# True while load_state_from_disk runs in its worker thread: the periodic flush
+# must not write partially loaded state (audit 08.12.2026).
+_state_loading = False
 _replacement_journal_load_failed = False
 # A QUOTA READ failure has its own flag: lifting index protection after a successful
 # a retry must not unblock a write of an empty quota over bans and
@@ -1528,6 +1527,11 @@ async def _flush_dirty_state_once() -> None:
     into a separate function so it can be tested directly without waiting for
     the real FLUSH_INTERVAL_SEC in tests."""
     global _index_dirty, _index_generation, _quota_dirty
+    if _state_loading:
+        # Startup loading is still running in its thread: a flush now would publish a
+        # partial index (not-yet-read chats silently vanish) and could dump a half-filled
+        # quota (audit 08.12.2026). The webhook already answers 503 until loading ends.
+        return
     attempted_ids: list[int] = []
     failed_ids: set[int] = set()
     try:
@@ -1830,6 +1834,16 @@ def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
 
 
 def load_state_from_disk() -> None:
+    """Load persisted state; the periodic flush waits until this returns (see _state_loading)."""
+    global _state_loading
+    _state_loading = True
+    try:
+        _load_state_from_disk()
+    finally:
+        _state_loading = False
+
+
+def _load_state_from_disk() -> None:
     global _state_load_failed, _quota_load_failed, _index_retry_last_ts
     global _replacement_journal_load_failed
     # A new attempt clears the old refusal; a failure below will set it again.
@@ -2321,7 +2335,7 @@ def _chat_lang(chat_id: int | None) -> str:
         return DEFAULT_LANG
 
 def _t(chat_id: int | None, key: str, **kwargs: Any) -> str:
-    """A localized key utterance in the chat language (see lumen_lang.py)."""
+    """A localized key utterance in the chat language (see lumen/lang.py)."""
     return _lang_t(_chat_lang(chat_id), key, **kwargs)
 
 
