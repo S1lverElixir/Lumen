@@ -1472,12 +1472,20 @@ async def _recover_quota_before_serving() -> None:
     if not lumen_chat_state._quota_load_failed:
         return
     try:
-        await lumen_quotas.recover_global_quota_async()
+        recovered = await lumen_quotas.recover_global_quota_async()
     except Exception as exc:
         # Recovery must not kill startup, but a silent failure would leave the refusal
         # window open with no evidence: its own `except` covers only the storage read,
         # while apply/merge run outside it.
         log.warning("[quota] Startup recovery attempt failed: %s", exc)
+        return
+    if not recovered:
+        # The retry itself already logged why; this is the startup-level state the
+        # operator needs, because the bot is about to serve with refusals.
+        log.warning(
+            '[quota] Startup recovery did not complete: non-owner updates stay refused '
+            'until the next retry.'
+        )
 
 
 async def _webhook_startup() -> None:

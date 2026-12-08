@@ -76,7 +76,7 @@ Local state files are per-chat JSON plus `chat_index.json` and `global_quota.jso
 
 A quota snapshot that is provably absent while chats exist leaves trace consent unknown: collection stays off for every chat and `/settings` cannot change it. The state is persisted as `consent_unknown` in `global_quota` and surfaces as `state.consent_unknown: true` in `/diag`. Restore `lumen:global_quota` from a backup or an `/export_state` file: loading a snapshot without the marker clears it, and the opt-out and ban maps stored in that snapshot become the live ones. A freshly written snapshot that is not a restore keeps the marker, so check `/diag` after a restore.
 
-Quota recovery is attempted once during startup, before the bot reports ready. A failed load is therefore resolved (or the refusal lifted) before the first update arrives; while the storage is unreachable, readiness is delayed by one request timeout (10 s) instead of accepting updates that would be refused.
+Quota recovery is attempted once during startup, before the bot reports ready. If the retry succeeds — including the provably absent case, where the refusal is lifted and trace consent stays off — the first update is served normally. While storage is still unreachable, readiness is delayed by one request timeout (10 s), startup logs `[quota] Startup recovery did not complete`, and non-owner updates are refused until the retry window reopens (60 s).
 
 ## Secret rotation
 
