@@ -357,6 +357,12 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     if not isinstance(raw_ts, bool) and math.isfinite(ts_value) and ts_value > 0:
         GLOBAL_QUOTA["last_storage_write_ts"] = ts_value
     # Missing remote buckets are authoritative; recovery merges the live copy afterward.
+    if lcs.BANNED_KEY not in loaded:
+        GLOBAL_QUOTA[lcs.BANNED_KEY] = {}
+    if lcs.BAN_META_KEY not in loaded:
+        # Pruned like consent: annotations without bans are orphans left by a
+        # truncated or edited snapshot and must not outlive it.
+        GLOBAL_QUOTA[lcs.BAN_META_KEY] = {}
     for provider in _QUOTA_PROVIDERS:
         if provider not in loaded:
             GLOBAL_QUOTA[provider] = {}
@@ -475,9 +481,18 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             GLOBAL_QUOTA.setdefault(lcs.BANNED_KEY, {})[uid] = ts
     # Ban annotations follow their ban across an outage exactly like the
     # timestamps: remote wins per user, local-only annotations are restored.
+    # The merged map still has to pass the snapshot cap: an over-cap snapshot
+    # would reject the whole file on the next startup, so overflow loses the
+    # new local annotations (bans themselves still merge).
+    remote_meta = GLOBAL_QUOTA.get(lcs.BAN_META_KEY)
+    meta_room = MAX_BAN_META_ENTRIES - (len(remote_meta) if isinstance(remote_meta, dict) else 0)
     for uid, meta in (local.get(lcs.BAN_META_KEY) or {}).items():
         if uid not in (GLOBAL_QUOTA.get(lcs.BAN_META_KEY) or {}):
+            if meta_room <= 0:
+                log.warning("[quota] Ban annotations exceed capacity after recovery; local annotations dropped")
+                break
             GLOBAL_QUOTA.setdefault(lcs.BAN_META_KEY, {})[uid] = meta
+            meta_room -= 1
     if local.get("quota_day") != GLOBAL_QUOTA.get("quota_day"):
         return True
     remote_daily = GLOBAL_QUOTA.setdefault(USER_DAILY_KEY, {})
@@ -507,8 +522,14 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             if not isinstance(meta_map, dict):
                 meta_map = {}
                 GLOBAL_QUOTA[lcs.BAN_META_KEY] = meta_map
+            room = MAX_BAN_META_ENTRIES - len(meta_map)
             for uid, meta in remote_meta.items():
-                meta_map.setdefault(uid, meta)
+                if uid in meta_map:
+                    continue
+                if room <= 0:
+                    break
+                meta_map[uid] = meta
+                room -= 1
         if remote_consent:
             _merge_consent_maps(remote_consent)
 
