@@ -74,16 +74,47 @@ async def cmd_start(message: Message) -> None:
     # endless responses in a group while consuming proxy traffic (audit 26.09.2026).
     if await lumen_message_core._reject_rate_limited_message(message):
         return
-    text = lumen_chat_state._t(message.chat.id, "start_text")
+    chat_id = message.chat.id
+    if message.chat.type == ChatType.PRIVATE and _needs_first_run_language(chat_id):
+        # A chat with no stored language and no history starts on the picker; the client
+        # language is only pre-marked, and nothing is written until the user taps.
+        hint = _client_lang_hint(message)
+        text, markup = _settings_lang_view(chat_id, marked=hint, client_lang=hint)
+        await lumen_transport._tg_call(
+            lumen_rich._answer_sender(message), text, parse_mode=None, reply_markup=markup
+        )
+        return
+    text = lumen_chat_state._t(chat_id, "start_text")
     if message.chat.type != ChatType.PRIVATE:
         # In groups the context is transparently visible: the chat background (up to 100 messages) goes to providers along with the question.
-        text += "\n\n" + lumen_chat_state._t(message.chat.id, "group_history_notice")
+        text += "\n\n" + lumen_chat_state._t(chat_id, "group_history_notice")
+        # Follow the live switch: a disabled wake word or a renamed one would make the hint lie.
+        from lumen import message_parse as lumen_message_parse
+        if lumen_message_parse.GROUP_WAKE_ENABLED and lumen_message_parse.GROUP_WAKE_WORDS:
+            # Every synonym is named, each escaped: the message is HTML-parsed (review C2/NEW-3).
+            words = ", ".join(html.escape(w) for w in lumen_message_parse.GROUP_WAKE_WORDS)
+            text += "\n\n" + lumen_chat_state._t(chat_id, "group_wake_hint", word=words)
     await lumen_transport._tg_call(
-        message.reply,
+        lumen_rich._answer_sender(message),
         text,
         parse_mode=ParseMode.HTML,
     )
 
+
+def _client_lang_hint(message: Message) -> str | None:
+    """The client language base subtag when supported: the first-run picker pre-mark."""
+    from lumen import message_core as lumen_message_core
+    return lumen_message_core._media_prompt_lang(message, None)
+
+
+def _needs_first_run_language(chat_id: int) -> bool:
+    """A chat that never picked a language and has no history yet sees the picker."""
+    if lumen_chat_state._state_load_failed or chat_id in lumen_chat_state._chat_snapshot_unloaded:
+        return False
+    entry = lumen_chat_state.chat_state.get(chat_id)
+    if not isinstance(entry, dict):
+        return True
+    return "lang" not in entry and not entry.get("history")
 # The provider-function registry is rebuilt on every call: tests replace
 # bot._<provider>_text_to_image, while a copy taken once at import would show
 # replacement bypass (the same error class as bot.X in the A5-8 audit).
@@ -2190,7 +2221,7 @@ async def cmd_reset(message: Message) -> None:
     requester_id = message.from_user.id if message.from_user else None
     if not await lumen_chat_state._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id):
         await lumen_transport._tg_call(
-            message.reply,
+            lumen_rich._answer_sender(message),
             lumen_chat_state._t(message.chat.id, "reset_deny")
         )
         return
@@ -2233,7 +2264,7 @@ async def cmd_reset(message: Message) -> None:
         state.pop(_draw_key, None)
     lumen_chat_state.mark_state_dirty(message.chat.id)
     await lumen_transport._tg_call(
-        message.reply,
+        lumen_rich._answer_sender(message),
         lumen_chat_state._t(message.chat.id, "reset_done")
     )
 
@@ -2247,30 +2278,56 @@ def _settings_button(text: str, callback_data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=callback_data)
 
 
-def _settings_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+def _settings_display_lang(chat_id: int, client_lang: str | None) -> str:
+    """Chrome language: a stored choice wins, else the client hint, else English.
+    Never writes state: the first-run picker must record nothing before the tap."""
+    entry = lumen_chat_state.chat_state.get(chat_id)
+    if isinstance(entry, dict) and entry.get("lang"):
+        return lumen_chat_state._peek_chat_lang(chat_id)
+    return client_lang if client_lang in LANG_NAMES else lumen_chat_state._peek_chat_lang(chat_id)
+
+
+def _query_client_lang(query: CallbackQuery) -> str | None:
+    """The tapper's Telegram language, for pre-marking only (see _media_prompt_lang)."""
+    return _client_lang_hint(SimpleNamespace(from_user=getattr(query, "from_user", None)))
+
+
+def _settings_view(chat_id: int, *, client_lang: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
     lang = lumen_chat_state._peek_chat_lang(chat_id)
+    display = _settings_display_lang(chat_id, client_lang)
     memory_on = lumen_chat_state._memory_enabled(chat_id)
-    text = lumen_chat_state._t_no_create(chat_id, "settings_title")
+    privacy_on = lumen_chat_state._collection_enabled(chat_id)
+    text = (
+        _lang_t(display, "settings_title")
+        + "\n\n"
+        + _lang_t(display, "settings_subtitle")
+    )
     rows = [
         [_settings_button(
-            lumen_chat_state._t_no_create(chat_id, "settings_row_lang", current=LANG_NAMES[lang]) + " ›",
+            _lang_t(display, "settings_row_lang", current=LANG_NAMES[lang]) + " ›",
             "settings:lang",
         )],
         [_settings_button(
-            lumen_chat_state._t_no_create(
-                chat_id, "settings_row_memory_on" if memory_on else "settings_row_memory_off") + " ›",
+            _lang_t(display, "settings_row_memory_on" if memory_on else "settings_row_memory_off") + " ›",
             "settings:mem",
         )],
         [_settings_button(
-            lumen_chat_state._t_no_create(chat_id, "settings_row_privacy") + " ›",
+            _lang_t(display, "settings_row_privacy_on" if privacy_on else "settings_row_privacy_off") + " ›",
             "settings:privacy",
         )],
+        [_settings_button(_lang_t(display, "settings_close"), "settings:close")],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _settings_lang_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    current = lumen_chat_state._peek_chat_lang(chat_id)
+_MARK_CURRENT = object()
+
+
+def _settings_lang_view(
+    chat_id: int, *, marked: object = _MARK_CURRENT, client_lang: str | None = None,
+) -> tuple[str, InlineKeyboardMarkup]:
+    current = lumen_chat_state._peek_chat_lang(chat_id) if marked is _MARK_CURRENT else marked
+    display = _settings_display_lang(chat_id, client_lang)
     rows = []
     codes = list(SUPPORTED_LANGS)
     for i in range(0, len(codes), 2):
@@ -2281,11 +2338,11 @@ def _settings_lang_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
                 label = "✓ " + label
             row.append(_settings_button(label, f"settings:lang:{code}"))
         rows.append(row)
-    rows.append([_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), _SETTINGS_BACK)])
+    rows.append([_settings_button(_lang_t(display, "settings_back"), _SETTINGS_BACK)])
     text = (
-        lumen_chat_state._t_no_create(chat_id, "settings_lang_title")
+        _lang_t(display, "settings_lang_title")
         + "\n\n"
-        + lumen_chat_state._t_no_create(chat_id, "settings_lang_note")
+        + _lang_t(display, "settings_lang_note")
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -2324,7 +2381,7 @@ def _settings_memory_reset_view(chat_id: int) -> tuple[str, InlineKeyboardMarkup
 
 
 def _settings_privacy_view(chat_id: int, *, warning: str = "") -> tuple[str, InlineKeyboardMarkup]:
-    title = lumen_chat_state._t_no_create(chat_id, "settings_row_privacy")
+    title = lumen_chat_state._t_no_create(chat_id, "settings_privacy_title")
     if not lumen_chat_state._collection_settings_available():
         text = title + "\n\n" + lumen_chat_state._t_no_create(chat_id, "settings_unavailable")
         rows = [[_settings_button(lumen_chat_state._t_no_create(chat_id, "settings_back"), _SETTINGS_BACK)]]
@@ -2363,15 +2420,44 @@ def _settings_edit_expired(message: Message) -> bool:
 
 
 async def _settings_show(message: Message, text: str, markup: InlineKeyboardMarkup) -> None:
-    """Edit the panel in place; an expired message that Bot API refuses is re-sent as a reply."""
+    """Edit the panel in place; an expired message that Bot API refuses is re-sent."""
     result = await lumen_transport._tg_call(
         message.edit_text, text, parse_mode=None, call_timeout=15.0, reply_markup=markup,
     )
     if result is not None or not _settings_edit_expired(message):
         return
+    # Drop the stale panel before sending a fresh one so the chat does not keep two. A refused
+    # delete (a group without delete rights) falls back to today's behaviour: just resend.
+    delete = getattr(message, "delete", None)
+    if delete is not None:
+        await lumen_transport._tg_call(delete, call_timeout=15.0)
     sender = getattr(message, "answer", None) or getattr(message, "reply", None)
     if sender is not None:
         await lumen_transport._tg_call(sender, text, parse_mode=None, reply_markup=markup)
+
+
+async def _settings_close(message: Message) -> None:
+    """Dismiss the panel: delete it; when that is refused, replace the body with a closed note."""
+    delete = getattr(message, "delete", None)
+    if delete is not None:
+        removed = await lumen_transport._tg_call(delete, call_timeout=15.0)
+        if removed is not None:
+            return
+    chat_id = getattr(getattr(message, "chat", None), "id", None)
+    note = lumen_chat_state._t_no_create(chat_id, "settings_closed")
+    edit = getattr(message, "edit_text", None)
+    if edit is not None:
+        edited = await lumen_transport._tg_call(
+            edit, note, parse_mode=None, call_timeout=15.0,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+        if edited is not None:
+            return
+    # The Bot API refuses both for a panel older than 48 hours; the tap must still show
+    # the result, so the note goes out as a fresh message (review N1, 08.12.2026).
+    sender = getattr(message, "answer", None) or getattr(message, "reply", None)
+    if sender is not None:
+        await lumen_transport._tg_call(sender, note, parse_mode=None)
 
 
 def _settings_author_id(message: Any, fallback_chat_id: int) -> int:
@@ -2385,13 +2471,14 @@ async def cmd_settings(message: Message) -> None:
     author_id = _settings_author_id(message, message.chat.id)
     if lumen_chat_state._is_banned(author_id):
         return
+    sender = lumen_rich._answer_sender(message)
     if lumen_limits._check_and_register_settings_view_rate_limit(author_id):
         await lumen_transport._tg_call(
-            message.reply, lumen_chat_state._t_no_create(message.chat.id, "rate_limited")
+            sender, lumen_chat_state._t_no_create(message.chat.id, "rate_limited")
         )
         return
-    text, markup = _settings_view(message.chat.id)
-    await lumen_transport._tg_call(message.reply, text, reply_markup=markup)
+    text, markup = _settings_view(message.chat.id, client_lang=_client_lang_hint(message))
+    await lumen_transport._tg_call(sender, text, reply_markup=markup)
 
 
 async def handle_settings_callback(query: CallbackQuery) -> None:
@@ -2416,10 +2503,19 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         with contextlib.suppress(Exception):
             await query.answer(lumen_chat_state._t_no_create(chat.id, key), show_alert=alert)
 
+    toast = None
+    intro = False
     # Views: navigation is cheaper than a mutation and has its own wider window.
-    if data in ("settings:open", "settings:lang", "settings:mem", "settings:privacy") or data == "settings:mem:reset":
+    if data in ("settings:open", "settings:lang", "settings:mem", "settings:privacy",
+                "settings:close", "settings:mem:reset"):
         if lumen_limits._check_and_register_settings_view_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
+            return
+        if data == "settings:close":
+            # Anyone who can see the panel may dismiss it: no privilege check.
+            with contextlib.suppress(Exception):
+                await query.answer()
+            await _settings_close(question_msg)
             return
         if data == "settings:mem:reset":
             if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
@@ -2427,9 +2523,9 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
                 return
             text, markup = _settings_memory_reset_view(chat.id)
         elif data == "settings:open":
-            text, markup = _settings_view(chat.id)
+            text, markup = _settings_view(chat.id, client_lang=_query_client_lang(query))
         elif data == "settings:lang":
-            text, markup = _settings_lang_view(chat.id)
+            text, markup = _settings_lang_view(chat.id, client_lang=_query_client_lang(query))
         elif data == "settings:mem":
             text, markup = _settings_memory_view(chat.id)
         else:
@@ -2441,7 +2537,10 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             with contextlib.suppress(Exception):
                 await query.answer()
             return
-        if code == lumen_chat_state._peek_chat_lang(chat.id):
+        # "Already current" means a stored choice, not the default _peek_chat_lang adds:
+        # a first-run tap on English must still be written (review B1, 08.12.2026).
+        stored = (lumen_chat_state.chat_state.get(chat.id) or {}).get("lang")
+        if code == stored:
             with contextlib.suppress(Exception):
                 await query.answer()
             return
@@ -2451,11 +2550,16 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
             await _deny("settings_deny")
             return
-        if code != lumen_chat_state._peek_chat_lang(chat.id):
-            state = lumen_chat_state.get_state(chat.id)
-            state["lang"] = code
-            lumen_chat_state.mark_state_dirty(chat.id)
-        text, markup = _settings_lang_view(chat.id)
+        # The picker is private-only, so the intro that replaces it must be too (review NEW-2).
+        first_run = chat.type == ChatType.PRIVATE and _needs_first_run_language(chat.id)
+        state = lumen_chat_state.get_state(chat.id)
+        state["lang"] = code
+        lumen_chat_state.mark_state_dirty(chat.id)
+        intro = first_run
+        # The screen re-renders in the new language, which is easy to miss: confirm with a toast.
+        toast = lumen_chat_state._t_no_create(
+            chat.id, "settings_lang_changed", current=LANG_NAMES[code])
+        text, markup = _settings_lang_view(chat.id, client_lang=_query_client_lang(query))
     elif data in ("settings:mem:pause", "settings:mem:resume"):
         if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
@@ -2494,29 +2598,19 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         return
 
     with contextlib.suppress(Exception):
-        await query.answer()
+        if toast is None:
+            await query.answer()
+        else:
+            await query.answer(toast)
     await _settings_show(question_msg, text, markup)
-
-
-async def cmd_lang_moved(message: Message) -> None:
-    """A one-release redirect: /lang and old lang: buttons point at /settings instead of dying."""
-    from lumen import message_core as lumen_message_core
-    chat_id = message.chat.id
-    author = getattr(message, "from_user", None)
-    if author is not None and lumen_chat_state._is_banned(author.id):
-        return
-    if await lumen_message_core._reject_rate_limited_message(message):
-        return
-    lang = lumen_chat_state._peek_chat_lang(chat_id)
-    markup = InlineKeyboardMarkup(inline_keyboard=[[
-        _settings_button(
-            lumen_chat_state._t_no_create(chat_id, "settings_row_lang", current=LANG_NAMES[lang]) + " ›",
-            "settings:lang",
+    if intro:
+        # Answer and re-render come first: a slow intro send must not hold the callback
+        # progress bar, and a cancelled send must not swallow the answer (review NEW-1).
+        await lumen_transport._tg_call(
+            lumen_rich._answer_sender(question_msg),
+            lumen_chat_state._t(chat.id, "start_text"),
+            parse_mode=ParseMode.HTML,
         )
-    ]])
-    await lumen_transport._tg_call(
-        message.reply, lumen_chat_state._t_no_create(chat_id, "lang_moved"), reply_markup=markup
-    )
 
 
 async def handle_lang_moved_callback(query: CallbackQuery) -> None:
@@ -2539,7 +2633,7 @@ async def handle_lang_moved_callback(query: CallbackQuery) -> None:
         with contextlib.suppress(Exception):
             await query.answer(lumen_chat_state._t_no_create(chat.id, "rate_limited"), show_alert=False)
         return
-    text, markup = _settings_lang_view(chat.id)
+    text, markup = _settings_lang_view(chat.id, client_lang=_query_client_lang(query))
     with contextlib.suppress(Exception):
         await query.answer()
     await _settings_show(question_msg, text, markup)
