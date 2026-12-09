@@ -68,8 +68,7 @@ log = logging.getLogger("bot")
 
 async def cmd_start(message: Message) -> None:
     from lumen import message_core as lumen_message_core
-    author_id = lumen_chat_state._moderation_author_id(message)
-    if author_id is not None and lumen_chat_state._is_banned(author_id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     # The limit applies here too: the handler is registered before the general catch-all, so
     # the message never reached _reject_rate_limited_message — the spammer received
@@ -1691,8 +1690,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
 async def cmd_draw(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    author_id = lumen_chat_state._moderation_author_id(message)
-    if author_id is not None and lumen_chat_state._is_banned(author_id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     # A photo caption is also a command: "/draw make it blue" in a reply/caption means an edit.
     text = message.text or message.caption or ""
@@ -2161,8 +2159,7 @@ async def inline_tts(message: Message, text: str) -> None:
 async def cmd_tts(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    author_id = lumen_chat_state._moderation_author_id(message)
-    if author_id is not None and lumen_chat_state._is_banned(author_id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     text = message.text.partition(" ")[2].strip() if message.text else ""
     if not text:
@@ -2203,8 +2200,7 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
-    author_id = lumen_chat_state._moderation_author_id(message)
-    if author_id is not None and lumen_chat_state._is_banned(author_id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     if not bot.STOP_COMMAND_ENABLED:
         return
@@ -2217,8 +2213,7 @@ async def cmd_reset(message: Message) -> None:
     from lumen.app_context import APP
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    author_id = lumen_chat_state._moderation_author_id(message)
-    if author_id is not None and lumen_chat_state._is_banned(author_id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     # Slash commands are registered before the catch-all and did not reach the general limit
     # (the same skip closed for /start — audit 01.11.2026).
@@ -2476,7 +2471,9 @@ async def cmd_settings(message: Message) -> None:
     # Read-only menu: language and memory live in chat state, consent outside it; none of
     # them should wait for a busy answer.
     author_id = _settings_author_id(message, message.chat.id)
-    if lumen_chat_state._is_banned(author_id):
+    if lumen_chat_state._is_banned(author_id) or any(
+        lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)
+    ):
         return
     sender = lumen_rich._answer_sender(message)
     if lumen_limits._check_and_register_settings_view_rate_limit(author_id):
@@ -3323,6 +3320,29 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
             parsed.error = "usage"
             return parsed
 
+    # A target-type entity that does not sit exactly on the first token is a
+    # deliberate target attempt we cannot honour exactly (brackets around the
+    # mention, a leading emoji token): usage, never a silent reply ban with
+    # the target absorbed into the reason. A mention after ordinary reason
+    # words stays reason text, so only decoration-only prefixes count here.
+    if token_match is not None:
+        first_token_end = cmd_end + token_match.end()
+        for entity in entities:
+            if getattr(entity, "type", None) not in _entity_priority:
+                continue
+            span = _entity_text_span(text, entity)
+            if span is None or span[0] <= token_start:
+                continue
+            if span[0] < first_token_end:
+                parsed.error = "usage"
+                return parsed
+            prefix_tokens = text[cmd_end:span[0]].split()
+            if prefix_tokens and all(
+                not any(ch.isalnum() or ch == "@" for ch in tok) for tok in prefix_tokens
+            ):
+                parsed.error = "usage"
+                return parsed
+
     reply_target = _reply_ban_target(message)
     has_reply = reply_target[0] is not None
     if token_match is None:
@@ -3395,6 +3415,74 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
     ):
         parsed.error = "usage"
         return parsed
+    # A bracketed target ("(777001)", "(@user)", "(t.me/name)") is still a
+    # deliberate target attempt: decoration must not turn it into a reply ban
+    # of the replied-to author. A parenthesized reason word stays reason
+    # text in reply mode, so only unambiguous target shapes count here.
+    def _target_shaped(candidate: str) -> bool:
+        if len(candidate) > 1 and candidate[0] in "+-" and not candidate[1].isalnum():
+            candidate = _strip_trailing_decoration(_strip_leading_decoration(candidate[1:]))
+        unsigned = candidate[1:] if candidate.startswith("+") else candidate
+        return bool(
+            (re.fullmatch(r"[0-9]+", unsigned) and len(unsigned) >= 6)
+            or re.fullmatch(r"-100[0-9]+", candidate)
+            or _BAN_TG_USER_LINK_RE.match(candidate)
+            or candidate.lower().startswith("tg://")
+            or _BAN_TME_LINK_RE.match(candidate)
+            or _BAN_TME_LIKE_RE.match(candidate)
+            or candidate.startswith("@")
+            # ID-like garbage the plain path rejects as usage ("777001abc",
+            # "-777"): after decoration it is still a target attempt. Pure
+            # short numbers stay reason-start via the carve-out above.
+            or (bool(candidate) and candidate[0] in "0123456789" and not re.fullmatch(r"[0-9]+", unsigned))
+            or (
+                len(candidate) > 1
+                and candidate[0] in "+-"
+                and candidate[1] in "+-0123456789"
+                and not re.fullmatch(r"[0-9]+", unsigned)
+            )
+        )
+
+    def _strip_trailing_decoration(candidate: str) -> str:
+        while candidate and not candidate[-1].isalnum():
+            candidate = candidate[:-1]
+        return candidate
+
+    def _strip_leading_decoration(candidate: str) -> str:
+        while candidate and not (candidate[0].isalnum() or candidate[0] in "@+-"):
+            candidate = candidate[1:]
+        return candidate
+
+    if core and not (core[0].isalnum() or core[0] == "@") and (
+        core[0] not in "+-" or (len(core) > 1 and not core[1].isalnum())
+    ):
+        candidate = _strip_trailing_decoration(_strip_leading_decoration(core))
+        if len(candidate) > 1 and candidate[0] in "+-" and not candidate[1].isalnum():
+            candidate = _strip_trailing_decoration(_strip_leading_decoration(candidate[1:]))
+        unsigned_candidate = candidate[1:] if candidate.startswith("+") else candidate
+        if _target_shaped(candidate) or re.fullmatch(r"[0-9]+", unsigned_candidate):
+            parsed.error = "usage"
+            return parsed
+    # A decoration-only first token ("😀", "—") in front of an explicit plain
+    # target ("😀 777001", "😀 @user") is a deliberate target attempt too:
+    # usage here as well, not a reply ban absorbing the target into the
+    # reason. A short number stays reason-start, mirroring the carve-out
+    # above, and an ordinary reason word before the target is unaffected.
+    if not any(ch.isalnum() or ch == "@" for ch in core):
+        rest = text[token_end:]
+        while True:
+            nxt = re.search(r"\S+", rest)
+            if not nxt:
+                break
+            tok = nxt.group(0).rstrip(",.;:!?")
+            if not any(ch.isalnum() or ch == "@" for ch in tok):
+                rest = rest[nxt.end():]
+                continue
+            candidate = _strip_trailing_decoration(_strip_leading_decoration(tok))
+            if _target_shaped(candidate):
+                parsed.error = "usage"
+                return parsed
+            break
     if has_reply:
         # No explicit target: the whole remainder is the reason.
         parsed.target, parsed.username, parsed.name = reply_target

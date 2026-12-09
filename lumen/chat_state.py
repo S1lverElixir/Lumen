@@ -2847,12 +2847,19 @@ BAN_REASON_MAX_LEN = 512
 _BAN_SNAPSHOT_MAX_LEN = 64
 
 
+def _drop_lone_surrogates(value: str) -> str:
+    """Remove lone surrogate code points a hand-edited JSON snapshot can
+    carry (``\\ud800`` escapes): they pass length validation but fail the
+    strict UTF-8 encode of every quota flush, bricking persistence."""
+    return "".join(ch for ch in value if not 0xD800 <= ord(ch) <= 0xDFFF)
+
+
 def _clean_ban_reason(reason: Any) -> str:
     """One-line reason, capped with a visible ellipsis: banlist lines stay
     single-line and bounded, and a truncated reason does not look complete."""
     if not isinstance(reason, str):
         return ""
-    collapsed = " ".join(reason.split())
+    collapsed = " ".join(_drop_lone_surrogates(reason).split())
     if len(collapsed) > BAN_REASON_MAX_LEN:
         return collapsed[:BAN_REASON_MAX_LEN - 1] + "…"
     return collapsed
@@ -2862,7 +2869,7 @@ def _clean_ban_snapshot(value: Any) -> str:
     """One-line username/name snapshot for /banlist, capped like user_names."""
     if not isinstance(value, str):
         return ""
-    return " ".join(value.split())[:_BAN_SNAPSHOT_MAX_LEN]
+    return " ".join(_drop_lone_surrogates(value).split())[:_BAN_SNAPSHOT_MAX_LEN]
 
 def _banned_map() -> dict[str, Any]:
     raw = lumen_quotas.GLOBAL_QUOTA.get(BANNED_KEY)
@@ -2918,6 +2925,37 @@ def _moderation_author_id(message: Any) -> int | None:
     if isinstance(author_id, int) and not isinstance(author_id, bool):
         return author_id
     return None
+
+
+def _valid_id(obj: Any) -> int | None:
+    value = getattr(obj, "id", None)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _moderation_author_ids(message: Any) -> tuple[int, ...]:
+    """Every id a ban gate must check: the content author picked by
+    ``_moderation_author_id`` plus the presented sender.
+
+    Checking only the original author lets a banned user forward an innocent
+    (or hidden-origin) message straight into the core; checking only the
+    presented sender lets an innocent forward a banned author's text in.
+    The presented sender is ``sender_chat`` when the message is sent on
+    behalf of a chat (``from_user`` is then Telegram's shared fake), else
+    ``from_user``. Reply-target resolution keeps the single content author.
+    """
+    ids: list[int] = []
+    primary = _moderation_author_id(message)
+    if primary is not None:
+        ids.append(primary)
+    presented = _valid_id(getattr(message, "sender_chat", None))
+    if presented is None:
+        presented = _valid_id(getattr(message, "from_user", None))
+    if presented is not None and presented not in ids:
+        ids.append(presented)
+    return tuple(ids)
+
 
 def _ban_meta_map(create: bool = True) -> dict[str, Any]:
     """The live annotation map. Read paths pass create=False so that merely
@@ -3096,11 +3134,11 @@ def _user_hint_by_id(user_id: int) -> tuple[str | None, str | None]:
         if found_username is None:
             username = entry.get("username")
             if isinstance(username, str) and username.strip():
-                found_username = username.strip().lstrip("@")
+                found_username = _clean_ban_snapshot(username).lstrip("@") or None
         if found_name is None:
             first_name = entry.get("first_name")
             if isinstance(first_name, str) and first_name.strip():
-                found_name = first_name.strip()
+                found_name = _clean_ban_snapshot(first_name) or None
         if found_username is not None and found_name is not None:
             break
     if found_username is None or found_name is None:
