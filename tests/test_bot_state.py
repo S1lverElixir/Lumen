@@ -1876,6 +1876,30 @@ def test_load_global_quota_restores_ban_meta_and_prunes_orphans():
             lumen_quotas.GLOBAL_QUOTA.update(real)
 
 
+def test_load_global_quota_drops_lone_surrogates_from_ban_meta():
+    # A hand-edited snapshot can carry a lone surrogate from a JSON \ud800
+    # escape: lengths pass validation, but the strict UTF-8 encode on every
+    # quota flush fails, so persistence would never recover. Load cleaning
+    # must drop the surrogate code points.
+    import json
+    payload = json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "banned_users": {"42": 1700000000},
+        "ban_meta": {"42": {"reason": "bad\ud800reason", "username": "user\udfffname", "name": "Some\ud800 One"}},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    with patch("lumen.chat_state._storage_read_text", return_value=payload):
+        try:
+            assert lumen_quotas.load_global_quota() is True
+            meta = lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY]
+            assert meta["42"] == {"reason": "badreason", "username": "username", "name": "Some One"}
+            json.dumps(meta, ensure_ascii=False).encode("utf-8")
+        finally:
+            lumen_quotas.GLOBAL_QUOTA.clear()
+            lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
 def test_merge_recovered_quota_preserves_ban_meta_before_day_return():
     # Like bans and consent: annotations merge before the quota-day early
     # return, remote wins per user, local-only annotations are restored.

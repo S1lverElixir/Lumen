@@ -1455,12 +1455,12 @@ async def _handle_message(message: Message) -> None:
     # cut off at the earliest point, including media groups and passive background.
     # A message sent on behalf of a chat (channel post, anonymous admin) is authored
     # by that chat, never by Telegram's shared fake from_user: banning the fake id
-    # would silence every anonymous admin in every chat (review 09.12.2026). A manual
-    # forward is authored by its original author in forward_origin, not the
-    # forwarder, so reply-target and gate read the same fields. The id is the same
-    # one /ban and /banlist store.
-    _author_id = lumen_chat_state._moderation_author_id(message)
-    if _author_id is not None and lumen_chat_state._is_banned(_author_id):
+    # would silence every anonymous admin in every chat (review 09.12.2026). The
+    # gate checks both identities a ban can match — the presented sender and, for
+    # a forward, the original author — so neither a banned forwarder of an
+    # innocent message nor an innocent forwarder of a banned author's text gets
+    # through. The ids are the same ones /ban and /banlist store.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
 
     if message.media_group_id:
