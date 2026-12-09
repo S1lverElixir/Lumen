@@ -2489,6 +2489,11 @@ async def _process_raw_update(raw_update: dict) -> None:
                  if guest_user is not None and lumen_chat_state._is_banned(guest_user.id):
                      # A banned guest is ignored like a regular message.
                      return
+                 # Guest updates bypass the dispatcher and bot.handle_message,
+                 # so the foreign owner-command drop is repeated here.
+                 from lumen import commands as lumen_commands
+                 if lumen_commands._is_foreign_owner_command(msg_obj):
+                     return
                  gq_id = guest.get("guest_query_id")
                  if gq_id is not None and not getattr(msg_obj, "guest_query_id", None):
                      with contextlib.suppress(Exception):

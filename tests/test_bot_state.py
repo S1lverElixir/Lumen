@@ -1848,6 +1848,57 @@ def test_merge_recovered_quota_preserves_consent_before_day_return():
         assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == {"1": 1, "2": 2}
 
 
+def test_load_global_quota_restores_ban_meta_and_prunes_orphans():
+    # Annotations load sanitized (collapsed, capped, @ stripped) and only for
+    # users whose ban survived; an orphan annotation is dropped, not kept.
+    import json
+    long_reason = "токен " * 200
+    payload = json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "banned_users": {"42": 1700000000, "43": 1700000001},
+        "ban_meta": {
+            "42": {"reason": " spam  and\n flood ", "username": "@someone", "name": "Some One"},
+            "43": {"reason": long_reason},
+            "44": {"reason": "orphan without a ban"},
+        },
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    with patch("lumen.chat_state._storage_read_text", return_value=payload):
+        try:
+            assert lumen_quotas.load_global_quota() is True
+            meta = lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY]
+            assert meta["42"] == {"reason": "spam and flood", "username": "someone", "name": "Some One"}
+            assert len(meta["43"]["reason"]) == lumen_chat_state.BAN_REASON_MAX_LEN
+            assert "44" not in meta
+        finally:
+            lumen_quotas.GLOBAL_QUOTA.clear()
+            lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
+def test_merge_recovered_quota_preserves_ban_meta_before_day_return():
+    # Like bans and consent: annotations merge before the quota-day early
+    # return, remote wins per user, local-only annotations are restored.
+    import lumen.chat_state as lcs
+    remote = {
+        "quota_day": "2026-01-01",
+        lcs.BANNED_KEY: {"1": 1},
+        lcs.BAN_META_KEY: {"1": {"reason": "remote reason"}},
+    }
+    local = {
+        "quota_day": "2026-01-02",
+        lcs.BANNED_KEY: {"2": 2},
+        lcs.BAN_META_KEY: {"2": {"reason": "local reason"}, "1": {"reason": "stale local"}},
+    }
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, remote, clear=True):
+        assert lumen_quotas._merge_recovered_quota(local) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == {"1": 1, "2": 2}
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY] == {
+            "1": {"reason": "remote reason"},
+            "2": {"reason": "local reason"},
+        }
+
+
 def test_missing_quota_snapshot_with_existing_chats_fails_closed():
     import lumen.chat_state as lcs
     cid = 999730
@@ -1888,6 +1939,32 @@ def test_validate_global_quota_rejects_bad_trace_consent(key, bucket):
     raw = {
         "gemini": {}, "user_daily": {}, "stats": {}, "banned_users": {},
         key: bucket,
+    }
+    assert lumen_quotas._validate_global_quota(raw) is False
+
+
+def test_validate_global_quota_accepts_ban_meta():
+    raw = {
+        "gemini": {}, "user_daily": {}, "stats": {}, "banned_users": {"42": 1700000000},
+        "ban_meta": {"42": {"reason": "spam", "username": "someone", "name": "Some One"}},
+    }
+    assert lumen_quotas._validate_global_quota(raw) is True
+
+
+@pytest.mark.parametrize("bucket", [
+    [],
+    {"42": "bad"},
+    {"42": {"reason": 7}},
+    {"42": {"username": None}},
+    {"42": {"name": ["bad"]}},
+    {"42": {"reason": "x" * 4097}},
+    {"42": {"username": "x" * 257}},
+    {"42": {"evil": "x" * 5000}},
+])
+def test_validate_global_quota_rejects_bad_ban_meta(bucket):
+    raw = {
+        "gemini": {}, "user_daily": {}, "stats": {}, "banned_users": {"42": 1700000000},
+        "ban_meta": bucket,
     }
     assert lumen_quotas._validate_global_quota(raw) is False
 
@@ -5679,6 +5756,37 @@ def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
     assert events == []
 
 
+def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch):
+    # Guest updates bypass the dispatcher and bot.handle_message, so the
+    # owner-command drop has to happen on this path too.
+    from lumen import message_core as lumen_message_core
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 108002)
+    events = []
+    fake_msg = SimpleNamespace(
+        chat=SimpleNamespace(id=125),
+        guest_query_id="g1",
+        text="/stats",
+        from_user=SimpleNamespace(id=608002),
+    )
+
+    class _StubMessage:
+        @staticmethod
+        def model_validate(data, context=None):
+            return fake_msg
+
+    async def fake_core(message):
+        events.append("core")
+
+    async def fake_acquire(chat_id, timeout):
+        raise AssertionError("lock must not be taken for a foreign owner command")
+
+    monkeypatch.setattr(lumen_message_core, "Message", _StubMessage)
+    monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 3, "guest_query_id": "g1"}}))
+    assert events == []
+
+
 def test_voice_transcription_shares_route_deadline(rate_guard_setup, monkeypatch):
     # Audit A4-03: transcription lived outside the route budget; there is one deadline for both stages.
     message = rate_guard_setup()
@@ -6500,6 +6608,37 @@ def test_quota_recovery_capacity_failure_preserves_remote_bans(monkeypatch):
         assert lumen_chat_state._is_banned(999) is True
         assert lumen_chat_state._is_banned(111) is True
         assert lumen_quotas.GLOBAL_QUOTA[lq.USER_DAILY_KEY] == local[lq.USER_DAILY_KEY]
+
+
+def test_quota_recovery_capacity_failure_preserves_remote_ban_meta(monkeypatch):
+    # The _restore_local path (clear + local update) must re-merge remote
+    # ban annotations instead of losing them with the remote snapshot.
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
+    day = lumen_state_storage._current_quota_day()
+    used = {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
+    local = {
+        "quota_day": day,
+        lq.USER_DAILY_KEY: {"101": dict(used), "102": dict(used)},
+        lcs.BANNED_KEY: {"111": 10},
+        lcs.BAN_META_KEY: {"111": {"reason": "local reason"}},
+    }
+    remote = {
+        "quota_day": day,
+        lq.USER_DAILY_KEY: {"103": dict(used)},
+        lcs.BANNED_KEY: {"999": 20},
+        lcs.BAN_META_KEY: {"999": {"reason": "remote reason", "username": "remoteuser"}},
+    }
+    monkeypatch.setattr(lcs, "_quota_load_failed", True)
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
+        assert lq._apply_recovered_quota(remote) is False
+        assert lumen_chat_state._is_banned(999) is True
+        assert lumen_chat_state._is_banned(111) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY] == {
+            "111": {"reason": "local reason"},
+            "999": {"reason": "remote reason", "username": "remoteuser"},
+        }
 
 
 def test_quota_recovery_reclaims_idle_entries_in_one_scan(monkeypatch):

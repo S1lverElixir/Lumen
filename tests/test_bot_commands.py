@@ -3859,39 +3859,6 @@ def test_user_facing_strings_name_no_provider_or_model():
             assert not _EMOJI_RE.search(cb["q"])
 
 
-# A user without rights reads refusals for service commands (logs_deny/stats_deny).
-# The old wording "No access to this command." confirmed that the command existed
-# and that the bot has an owner — that is, that the bot is not Claude (owner's decision
-# 11.11.2026). Stop words were taken from all 25 previous phrasings, so the test
-# fails on any return to them.
-_DENY_KEYS = ("logs_deny", "stats_deny")
-_DENY_LEAK_WORDS = [
-    # access / permissions
-    r"\bacces", r"accès", r"\bdost", r"\bдост", r"toegang", r"erişim",
-    r"akses", r"สิทธิ์", r"पहुंच", r"প্রবেশাধিকার", r"رسائی", r"دسترسی",
-    r"kirish", r"ilungelo", r"صلاحية", r"қолжетімділік", r"\bправ", r"quyền",
-    # command
-    r"\bcommand", r"\bcomand", r"\bkomand", r"\bкоманд", r"\bкаманд",
-    r"befehl", r"komut", r"perintah", r"คำสั่ง", r"कमांड", r"কমান্ড", r"کمانڈ",
-    r"دستور", r"buyruq", r"myalo", r"الأمر", r"lệnh",
-    # owner/admin: a refusal must not reveal who owns the command
-    r"\bowner", r"\badmin", r"админ", r"владели", r"власник", r"ўладальнік",
-]
-
-
-def test_service_command_deny_reveals_no_internals():
-    from lumen import lang as lumen_lang
-    for key in _DENY_KEYS:
-        en = _string_value(lumen_lang, key, "en")
-        for lang in lumen_lang.SUPPORTED_LANGS:
-            v = _string_value(lumen_lang, key, lang)
-            hits = [w for w in _DENY_LEAK_WORDS if re.search(w, v, re.IGNORECASE)]
-            assert not hits, (key, lang, hits, v)
-            # A calque from English is not a translation: the form must be native.
-            if lang != "en":
-                assert v != en, (key, lang, v)
-
-
 def test_tiktok_processing_phase_matches_the_live_status_family():
     # Review 11.11.2026: this key lives in the spinner just like status_* and
     # progress_*, but downloading TikTok had no ellipsis — in one block
@@ -4831,11 +4798,12 @@ def _setup_selftest_fakes(monkeypatch, fail_heads=()):
 
 def test_cmd_selftest_denies_non_owner_without_probing(monkeypatch):
     # An outsider must not even trigger probes; otherwise anyone could drain quota and see internals.
+    # Silent by design: no deny reply at all, so the command's existence is not confirmed.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 111001)
     calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
     incoming = _make_selftest_message(999701, 222002)
     asyncio.run(lumen_commands.cmd_selftest(incoming))
-    assert fake_tg_call.text == lumen_chat_state._t(999701, "stats_deny")
+    assert not hasattr(fake_tg_call, "text")
     assert calls == []
 
 
@@ -5005,14 +4973,27 @@ def test_cmd_stats_shows_quarantine(monkeypatch):
     assert "qs-model" in sent["text"]
 
 
-def _make_ban_message(chat_id, user_id, text, group=False, reply_to=None):
+def _make_ban_message(chat_id, user_id, text, group=False, reply_to=None, entities=None):
     incoming = _FakeIncomingMessage(chat_id)
     if group:
         incoming.chat.type = bot.ChatType.GROUP
     incoming.from_user = SimpleNamespace(id=user_id)
     incoming.text = text
     incoming.reply_to_message = reply_to
+    incoming.entities = entities or []
     return incoming
+
+
+def _utf16_entity(text, needle, entity_type, user=None, url=None):
+    # Telegram entity offsets/lengths are UTF-16 code units, not code points.
+    start = text.index(needle)
+    return SimpleNamespace(
+        type=entity_type,
+        offset=len(text[:start].encode("utf-16-le")) // 2,
+        length=len(needle.encode("utf-16-le")) // 2,
+        user=user,
+        url=url,
+    )
 
 
 def _capture_replies(monkeypatch):
@@ -5060,14 +5041,774 @@ def test_ban_by_reply_and_usage_and_owner_refuse(monkeypatch):
 
 
 def test_ban_denies_non_owner_and_group(monkeypatch):
-    # Outsider and group: refusal only; the list is unchanged.
+    # Non-owner: total silence in DMs and groups, list unchanged. Owner in a
+    # group: /ban works there (the whole point of group mentions).
     monkeypatch.setattr(lumen_config, "OWNER_ID", 103001)
     sent = _capture_replies(monkeypatch)
     asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999803, 999999, "/ban 123")))
-    assert sent["text"] == lumen_chat_state._t(999803, "stats_deny")
-    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999803, 103001, "/ban 123", group=True)))
-    assert sent["text"] == lumen_chat_state._t(999803, "ban_group_only")
+    assert sent == {}
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999803, 999999, "/ban 123", group=True)))
+    assert sent == {}
     assert lumen_chat_state._is_banned(123) is False
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999803, 103001, "/ban 123", group=True)))
+    assert lumen_chat_state._is_banned(123) is True
+    assert sent["text"] == lumen_chat_state._t(999803, "ban_done", user_id=123)
+
+
+def test_ban_by_id_with_reason_shows_in_banlist(monkeypatch):
+    # Reason after a numeric ID: stored in ban_meta, echoed in the reply and
+    # rendered in /banlist with the @username snapshot and the ban date.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 201001)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999810, 201001, "/ban 777100 спам в личке")))
+    assert sent["text"] == lumen_chat_state._t(
+        999810, "ban_done_reason", user_id=777100, reason="спам в личке",
+    )
+    assert lumen_chat_state._ban_meta(777100)["reason"] == "спам в личке"
+    asyncio.run(lumen_commands.cmd_banlist(_make_ban_message(999810, 201001, "/banlist")))
+    assert "777100" in sent["text"]
+    assert "спам в личке" in sent["text"]
+    assert re.search(r"\d{4}-\d{2}-\d{2}", sent["text"])
+
+
+def test_ban_by_text_mention_without_username(monkeypatch):
+    # A text_mention embeds the full User: this is how a person with no
+    # username is banned by mention, with a multi-word visible name and an
+    # emoji exercising the UTF-16 entity offsets.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 202001)
+    sent = _capture_replies(monkeypatch)
+    mentioned = SimpleNamespace(id=888100, username=None, first_name="\U0001F600 Ivan", last_name="Petrov")
+    text = "/ban \U0001F600 Ivan Petrov потому что спам"
+    entities = [_utf16_entity(text, "\U0001F600 Ivan Petrov", "text_mention", user=mentioned)]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999811, 202001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(888100) is True
+    meta = lumen_chat_state._ban_meta(888100)
+    assert meta["reason"] == "потому что спам"
+    assert meta["name"] == "\U0001F600 Ivan Petrov"
+    assert "username" not in meta
+    assert sent["text"] == lumen_chat_state._t(
+        999811, "ban_done_reason", user_id=888100, reason="потому что спам",
+    ) + " (\U0001F600 Ivan Petrov)"
+
+
+def test_ban_by_tg_user_link_entity_and_token(monkeypatch):
+    # tg://user?id= carries the id: as a text_link entity over any visible
+    # name, and as a plain token.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 203001)
+    sent = _capture_replies(monkeypatch)
+    text = "/ban badguy флуд"
+    entities = [_utf16_entity(text, "badguy", "text_link", url="tg://user?id=888200")]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999812, 203001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(888200) is True
+    assert lumen_chat_state._ban_meta(888200)["reason"] == "флуд"
+    assert sent["text"] == lumen_chat_state._t(
+        999812, "ban_done_reason", user_id=888200, reason="флуд",
+    )
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999812, 203001, "/ban tg://user?id=888201 повтор")))
+    assert lumen_chat_state._is_banned(888201) is True
+    assert lumen_chat_state._ban_meta(888201)["reason"] == "повтор"
+
+
+def test_ban_and_unban_by_username_from_seen_senders(monkeypatch):
+    # @username has no Bot API resolver: the bot matches it exactly against
+    # senders it has already seen in loaded chats. Case does not matter.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 204001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424242] = {
+        "user_names": {"888300": {"username": "BadActor", "first_name": "Bad"}},
+    }
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999813, 204001, "/ban @badactor спам")))
+    assert lumen_chat_state._is_banned(888300) is True
+    assert lumen_chat_state._ban_meta(888300)["username"].lower() == "badactor"
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999813, 204001, "/unban @BADACTOR")))
+    assert lumen_chat_state._is_banned(888300) is False
+    assert sent["text"] == lumen_chat_state._t(999813, "unban_done", user_id=888300) + " (@badactor, Bad)"
+    # A bare token without @ resolves too, when it is not a reply reason.
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999813, 204001, "/ban BadActor")))
+    assert lumen_chat_state._is_banned(888300) is True
+
+
+def test_ban_by_unknown_username_refuses_and_never_falls_back_to_reply(monkeypatch):
+    # Nobody home: an honest refusal, and the replied author is NOT banned
+    # instead — a mistyped target must never silently become someone else.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 205001)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=888400))
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999814, 205001, "/ban @never_seen_1", reply_to=replied),
+    ))
+    assert sent["text"] == lumen_chat_state._t(999814, "ban_unresolved", username="never_seen_1")
+    assert lumen_chat_state._is_banned(888400) is False
+    assert lumen_chat_state._banned_list() == []
+
+
+def test_ban_by_ambiguous_username_refuses(monkeypatch):
+    # The same username recorded for two different ids (a recycled username):
+    # refuse with both ids for the owner to disambiguate, ban nobody.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 206001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424243] = {"user_names": {"888500": {"username": "twinname"}}}
+    lumen_chat_state.chat_state[424244] = {"user_names": {"888501": {"username": "TwinName"}}}
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999815, 206001, "/ban @twinname")))
+    assert sent["text"] == lumen_chat_state._t(
+        999815, "ban_ambiguous", username="twinname",
+        user_ids="888500 (@twinname), 888501 (@TwinName)",
+    )
+    assert lumen_chat_state._is_banned(888500) is False
+    assert lumen_chat_state._is_banned(888501) is False
+
+
+def test_ban_by_reply_with_reason_and_forwarded_authors(monkeypatch):
+    # Reply mode: the whole remainder is the reason. A forwarded message's
+    # original author is the target, not the person who forwarded it here.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 207001)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=888600, username="rep", first_name="Rep"))
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999816, 207001, "/ban первое слово и дальше причина", reply_to=replied),
+    ))
+    assert lumen_chat_state._is_banned(888600) is True
+    assert lumen_chat_state._ban_meta(888600)["reason"] == "первое слово и дальше причина"
+    assert sent["text"] == lumen_chat_state._t(
+        999816, "ban_done_reason", user_id=888600, reason="первое слово и дальше причина",
+    ) + " (@rep, Rep)"
+    forwarded = SimpleNamespace(
+        from_user=SimpleNamespace(id=207001),
+        forward_origin=SimpleNamespace(
+            type="user",
+            sender_user=SimpleNamespace(id=888700, username="orig", first_name="Orig"),
+        ),
+    )
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999816, 207001, "/ban пересланный спам", reply_to=forwarded),
+    ))
+    assert lumen_chat_state._is_banned(888700) is True
+    assert lumen_chat_state._ban_meta(888700)["reason"] == "пересланный спам"
+    legacy = SimpleNamespace(
+        from_user=SimpleNamespace(id=207001),
+        forward_from=SimpleNamespace(id=888701, username="leg", first_name="Leg"),
+    )
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999816, 207001, "/ban", reply_to=legacy)))
+    assert lumen_chat_state._is_banned(888701) is True
+
+
+def test_ban_explicit_target_wins_over_reply(monkeypatch):
+    # A typed target is deliberate: it beats the replied-to author, unlike
+    # the old reply-always-won behaviour.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 208001)
+    _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=888800))
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999817, 208001, "/ban 888801 явная цель", reply_to=replied),
+    ))
+    assert lumen_chat_state._is_banned(888801) is True
+    assert lumen_chat_state._is_banned(888800) is False
+    assert lumen_chat_state._ban_meta(888801)["reason"] == "явная цель"
+
+
+def test_reban_updates_reason_and_keeps_timestamp(monkeypatch):
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 209001)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999818, 209001, "/ban 888900 первая причина")))
+    stamp = lumen_chat_state._banned_map()["888900"]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999818, 209001, "/ban 888900 вторая причина")))
+    assert lumen_chat_state._is_banned(888900) is True
+    assert lumen_chat_state._banned_map()["888900"] == stamp
+    assert lumen_chat_state._ban_meta(888900)["reason"] == "вторая причина"
+    assert "вторая причина" in sent["text"]
+
+
+def test_ban_owner_refused_via_mention(monkeypatch):
+    # The owner shield applies to mention targets too, not only numeric ones.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 210001)
+    sent = _capture_replies(monkeypatch)
+    owner_user = SimpleNamespace(id=210001, username="boss", first_name="Boss")
+    text = "/ban Boss"
+    entities = [_utf16_entity(text, "Boss", "text_mention", user=owner_user)]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999819, 210001, text, entities=entities)))
+    assert sent["text"] == lumen_chat_state._t(999819, "ban_owner_refuse")
+    assert lumen_chat_state._is_banned(210001) is False
+
+
+def test_unban_by_username_from_ban_snapshot(monkeypatch):
+    # After a restart the sender registry is cold, but the snapshot taken at
+    # ban time still resolves the username for /unban.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 211001)
+    sent = _capture_replies(monkeypatch)
+    mentioned = SimpleNamespace(id=889000, username="snapuser", first_name="Snap")
+    text = "/ban Snap"
+    entities = [_utf16_entity(text, "Snap", "text_mention", user=mentioned)]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999820, 211001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(889000) is True
+    lumen_chat_state.chat_state.clear()
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999820, 211001, "/unban @snapuser")))
+    assert lumen_chat_state._is_banned(889000) is False
+    assert lumen_chat_state._ban_meta(889000) == {}
+    assert sent["text"] == lumen_chat_state._t(999820, "unban_done", user_id=889000) + " (@snapuser, Snap)"
+
+
+def test_ban_by_caption_command(monkeypatch):
+    # aiogram's Command filter routes caption commands to the handlers, so a
+    # photo caption "/ban <id> <reason>" bans just like a text command.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 214001)
+    _capture_replies(monkeypatch)
+    incoming = _make_ban_message(999824, 214001, None)
+    incoming.caption = "/ban 889200 подпись причина"
+    asyncio.run(lumen_commands.cmd_ban(incoming))
+    assert lumen_chat_state._is_banned(889200) is True
+    assert lumen_chat_state._ban_meta(889200)["reason"] == "подпись причина"
+
+
+def test_ban_id_wins_over_later_mention_in_reason(monkeypatch):
+    # Only the first token is the target: a mention inside the reason must
+    # not hijack the ban (it belongs to the reason text).
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 216001)
+    _capture_replies(monkeypatch)
+    text = "/ban 999111 @spammer был плохой"
+    entities = [_utf16_entity(text, "@spammer", "mention")]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999825, 216001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(999111) is True
+    assert lumen_chat_state._ban_meta(999111)["reason"] == "@spammer был плохой"
+
+
+def test_ban_forwarded_channel_post_bans_channel_not_forwarder(monkeypatch):
+    # A forwarded channel post targets its channel (the sender_chat the live
+    # ban gate honours), never the person who forwarded it into the chat.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 217001)
+    sent = _capture_replies(monkeypatch)
+    forwarded_channel = SimpleNamespace(
+        from_user=SimpleNamespace(id=424242),
+        forward_origin=SimpleNamespace(
+            type="channel",
+            chat=SimpleNamespace(id=-100999, type="channel", username="chanx", title="Chan X"),
+        ),
+    )
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999826, 217001, "/ban спам канала", reply_to=forwarded_channel),
+    ))
+    assert lumen_chat_state._is_banned(-100999) is True
+    assert lumen_chat_state._is_banned(424242) is False
+    meta = lumen_chat_state._ban_meta(-100999)
+    assert meta["username"] == "chanx"
+    assert meta["name"] == "Chan X"
+    assert meta["reason"] == "спам канала"
+    # A hidden forwarded author has no resolvable id: nobody is banned, and
+    # the forwarder is not banned as a fallback either.
+    hidden = SimpleNamespace(
+        from_user=SimpleNamespace(id=424243),
+        forward_origin=SimpleNamespace(type="hidden_user", sender_user_name="Hidden"),
+    )
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999826, 217001, "/ban", reply_to=hidden)))
+    assert sent["text"] == lumen_chat_state._t(999826, "ban_usage")
+    assert lumen_chat_state._is_banned(424243) is False
+    # A channel post replied to in a discussion group (no from_user at all).
+    post = SimpleNamespace(
+        from_user=None,
+        sender_chat=SimpleNamespace(id=-100555, type="channel", username="dischan", title="Dis Chan"),
+    )
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999826, 217001, "/ban пост канала", group=True, reply_to=post),
+    ))
+    assert lumen_chat_state._is_banned(-100555) is True
+    assert lumen_chat_state._ban_meta(-100555)["reason"] == "пост канала"
+
+
+def test_ban_by_caption_text_mention(monkeypatch):
+    # Caption entities live in caption_entities, not entities.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 218001)
+    _capture_replies(monkeypatch)
+    mentioned = SimpleNamespace(id=889300, username=None, first_name="Ivan")
+    caption = "/ban Ivan причина"
+    incoming = _make_ban_message(999827, 218001, None)
+    incoming.caption = caption
+    incoming.caption_entities = [_utf16_entity(caption, "Ivan", "text_mention", user=mentioned)]
+    asyncio.run(lumen_commands.cmd_ban(incoming))
+    assert lumen_chat_state._is_banned(889300) is True
+    assert lumen_chat_state._ban_meta(889300)["reason"] == "причина"
+
+
+def test_ban_malformed_tg_link_is_usage_not_reply_ban(monkeypatch):
+    # A broken tg:// target must not silently become a ban of the replied
+    # author with the broken link as the "reason".
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 219001)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889400))
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999828, 219001, "/ban tg://user?id=abc", reply_to=replied),
+    ))
+    assert sent["text"] == lumen_chat_state._t(999828, "ban_usage")
+    assert lumen_chat_state._is_banned(889400) is False
+
+
+def test_ban_superscript_digit_token_is_usage_not_crash(monkeypatch):
+    # "²".isdigit() is True but int("²") raises: the token is just usage.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 220001)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999829, 220001, "/ban ²")))
+    assert sent["text"] == lumen_chat_state._t(999829, "ban_usage")
+    assert lumen_chat_state._banned_list() == []
+
+
+def test_ban_unresolvable_first_entity_is_usage_not_fallback(monkeypatch):
+    # A text_link/text_mention sitting on the first token is a deliberate
+    # target attempt: when it does not resolve, the answer is usage — never
+    # a fallback ban of the replied author or of the visible words.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 224001)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889700))
+    text = "/ban badguy причина"
+    entities = [_utf16_entity(text, "badguy", "text_link", url="tg://user?id=abc")]
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999833, 224001, text, reply_to=replied, entities=entities),
+    ))
+    assert sent["text"] == lumen_chat_state._t(999833, "ban_usage")
+    assert lumen_chat_state._is_banned(889700) is False
+    text2 = "/ban Ghost причина"
+    entities2 = [_utf16_entity(text2, "Ghost", "text_mention", user=None)]
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999833, 224001, text2, reply_to=replied, entities=entities2),
+    ))
+    assert sent["text"] == lumen_chat_state._t(999833, "ban_usage")
+    assert lumen_chat_state._is_banned(889700) is False
+    assert lumen_chat_state._banned_list() == []
+
+
+def test_ban_legacy_hidden_forward_has_no_target(monkeypatch):
+    # Legacy shape: a forwarded copy with forward_date but no resolvable
+    # original author. from_user there is the forwarder — not a safe target.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 225001)
+    sent = _capture_replies(monkeypatch)
+    legacy_hidden = SimpleNamespace(
+        from_user=SimpleNamespace(id=424244),
+        forward_date=1700000000,
+    )
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999834, 225001, "/ban", reply_to=legacy_hidden),
+    ))
+    assert sent["text"] == lumen_chat_state._t(999834, "ban_usage")
+    assert lumen_chat_state._is_banned(424244) is False
+
+
+def test_ban_negative_channel_id_as_explicit_target(monkeypatch):
+    # -100… ids (channels/supergroups) are plain numeric targets like any
+    # other: typed directly, they win over a reply, and /unban mirrors it.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 226001)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999835, 226001, "/ban -1009991234 спам канала")))
+    assert lumen_chat_state._is_banned(-1009991234) is True
+    assert lumen_chat_state._ban_meta(-1009991234)["reason"] == "спам канала"
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=555001))
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999835, 226001, "/ban -1009991235 спам", reply_to=replied),
+    ))
+    assert lumen_chat_state._is_banned(-1009991235) is True
+    assert lumen_chat_state._is_banned(555001) is False
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999835, 226001, "/unban -1009991234")))
+    assert lumen_chat_state._is_banned(-1009991234) is False
+    assert sent["text"] == lumen_chat_state._t(999835, "unban_done", user_id=-1009991234)
+
+
+def test_ban_short_number_with_reply_is_reason(monkeypatch):
+    # "24 часа спама" in reply mode bans the replied author: real IDs are
+    # never that short, while a duration starting a reason is everyday.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 227001)
+    _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889800))
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999836, 227001, "/ban 24 часа спама", reply_to=replied),
+    ))
+    assert lumen_chat_state._is_banned(889800) is True
+    assert lumen_chat_state._ban_meta(889800)["reason"] == "24 часа спама"
+    assert lumen_chat_state._is_banned(24) is False
+    # Without a reply the same short number stays an explicit target.
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999836, 227001, "/ban 24")))
+    assert lumen_chat_state._is_banned(24) is True
+
+
+def test_ban_malformed_id_like_tokens_are_usage(monkeypatch):
+    # Tokens that look like a botched ID attempt must not fall back to
+    # banning the replied author.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 228001)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889801))
+    for text in ("/ban 123abc", "/ban +-123", "/ban 889802@junk"):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(
+            _make_ban_message(999837, 228001, text, reply_to=replied),
+        ))
+        assert sent["text"] == lumen_chat_state._t(999837, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889801) is False
+        assert lumen_chat_state._banned_list() == []
+
+
+def test_ban_by_tme_link_token_and_entity(monkeypatch):
+    # https://t.me/<name> pasted as a token or as a hyperlink resolves like
+    # an @username mention.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 229001)
+    _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424261] = {
+        "user_names": {"889900": {"username": "tmeuser", "first_name": "Tme"}},
+    }
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999838, 229001, "/ban https://t.me/TmeUser спам"),
+    ))
+    assert lumen_chat_state._is_banned(889900) is True
+    assert lumen_chat_state._ban_meta(889900)["reason"] == "спам"
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999838, 229001, "/unban @tmeuser")))
+    assert lumen_chat_state._is_banned(889900) is False
+    text = "/ban профиль флуд"
+    entities = [_utf16_entity(text, "профиль", "text_link", url="https://t.me/tmeuser")]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999838, 229001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(889900) is True
+    assert lumen_chat_state._ban_meta(889900)["reason"] == "флуд"
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999838, 229001, "/unban @tmeuser")))
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999838, 229001, "/ban www.t.me/tmeuser")))
+    assert lumen_chat_state._is_banned(889900) is True
+
+
+def test_ban_trailing_punctuation_is_not_part_of_target_or_reason(monkeypatch):
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 230001)
+    _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999839, 230001, "/ban 889950, спам")))
+    assert lumen_chat_state._is_banned(889950) is True
+    assert lumen_chat_state._ban_meta(889950)["reason"] == "спам"
+    lumen_chat_state.chat_state[424262] = {"user_names": {"889951": {"username": "punctuser"}}}
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999839, 230001, "/ban @punctuser.")))
+    assert lumen_chat_state._is_banned(889951) is True
+
+
+def test_ban_confirmation_names_the_account(monkeypatch):
+    # The confirmation echoes the resolved @username/name so the owner sees
+    # exactly which account a numeric ban landed on.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 231001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424263] = {
+        "user_names": {"889960": {"username": "confirmuser", "first_name": "Conf"}},
+    }
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999840, 231001, "/ban 889960")))
+    assert sent["text"] == (
+        lumen_chat_state._t(999840, "ban_done", user_id=889960) + " (@confirmuser, Conf)"
+    )
+
+
+def test_banlist_newest_first_and_counts_truncation(monkeypatch):
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 232001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state._ban_user(910001, reason="oldest")
+    lumen_chat_state._ban_user(910002, reason="newest")
+    lumen_chat_state._ban_user(910003, reason="middle")
+    stamps = lumen_chat_state._banned_map()
+    stamps["910001"], stamps["910002"], stamps["910003"] = 100, 300, 200
+    asyncio.run(lumen_commands.cmd_banlist(_make_ban_message(999841, 232001, "/banlist")))
+    positions = [sent["text"].index(str(uid)) for uid in (910002, 910003, 910001)]
+    assert positions == sorted(positions)
+    lumen_chat_state._banned_map().clear()
+    for uid in range(920001, 920101):
+        lumen_chat_state._ban_user(uid, reason="причина " * 40)
+    asyncio.run(lumen_commands.cmd_banlist(_make_ban_message(999841, 232001, "/banlist")))
+    assert len(sent["text"].encode("utf-16-le")) // 2 <= lumen_limits.TG_MAX_LEN
+    assert sent["text"].endswith("/100)")
+
+
+def test_owner_banlist_in_group_is_dm_only(monkeypatch):
+    # /ban works in groups, but the full list stays private: unlike /ban,
+    # /banlist enumerates everyone.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 233001)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_banlist(
+        _make_ban_message(999842, 233001, "/banlist", group=True),
+    ))
+    assert sent["text"] == lumen_chat_state._t(999842, "ban_group_only")
+
+
+def test_owner_only_commands_registry_matches_tuple():
+    # OWNER_ONLY_COMMANDS is the guard's source of truth; pin it to the actual
+    # registrations in bot.py (all six, case-insensitive) so a future command
+    # cannot silently miss the silent-drop coverage.
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8"))
+    found: dict[str, bool] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "register":
+            continue
+        for arg in node.args:
+            if not (isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "Command"):
+                continue
+            names = [a.value for a in arg.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            ignore_case = any(
+                kw.arg == "ignore_case" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                for kw in arg.keywords
+            )
+            for name in names:
+                if name in lumen_commands.OWNER_ONLY_COMMANDS:
+                    assert name not in found, f"duplicate registration for {name}"
+                    found[name] = ignore_case
+    assert set(found) == set(lumen_commands.OWNER_ONLY_COMMANDS)
+    assert all(found.values()), f"owner commands must register ignore_case=True: {found}"
+
+
+def test_forwarded_owner_command_never_runs(monkeypatch):
+    # A forwarded /ban is somebody else's text: even forwarded by the owner
+    # it must not execute (the forwarder is not the author for our purposes).
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 234001)
+    sent = _capture_replies(monkeypatch)
+    incoming = _make_ban_message(999843, 234001, "/ban 889970")
+    incoming.forward_origin = SimpleNamespace(
+        type="user",
+        sender_user=SimpleNamespace(id=31337, username="someone", first_name="Some"),
+    )
+    assert lumen_commands._is_foreign_owner_command(incoming) is True
+    asyncio.run(lumen_commands.cmd_ban(incoming))
+    assert sent == {}
+    assert lumen_chat_state._is_banned(889970) is False
+
+
+def test_ban_storage_outage_refuses_unban_and_reason_update(monkeypatch):
+    # During _quota_load_failed merges are union-only: an unban or a new
+    # reason would silently resurrect/lose on recovery, so both are refused
+    # honestly. A brand-new ban still merges back and stays allowed.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 235001)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999844, 235001, "/ban 889980 старая причина")))
+    assert lumen_chat_state._is_banned(889980) is True
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999844, 235001, "/unban 889980")))
+    assert sent["text"] == lumen_chat_state._t(999844, "ban_storage_unavailable")
+    assert lumen_chat_state._is_banned(889980) is True
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999844, 235001, "/ban 889980 новая причина")))
+    assert sent["text"] == lumen_chat_state._t(999844, "ban_storage_unavailable")
+    assert lumen_chat_state._ban_meta(889980)["reason"] == "старая причина"
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999844, 235001, "/ban 889981 свежая")))
+    assert lumen_chat_state._is_banned(889981) is True
+
+
+def test_ban_same_start_entity_priority_mention_wins(monkeypatch):
+    # Two entities on one span: the text_mention (carrying the user) beats
+    # an unrelated hyperlink regardless of list order.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 236001)
+    _capture_replies(monkeypatch)
+    mentioned = SimpleNamespace(id=889990, username=None, first_name="Ivan")
+    text = "/ban Ivan причина"
+    entities = [
+        _utf16_entity(text, "Ivan", "text_link", url="https://example.com/"),
+        _utf16_entity(text, "Ivan", "text_mention", user=mentioned),
+    ]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999845, 236001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(889990) is True
+    assert lumen_chat_state._ban_meta(889990)["reason"] == "причина"
+
+
+def test_ban_malformed_tme_token_is_usage_not_reply_ban(monkeypatch):
+    # A t.me-shaped token with extra path segments (or http scheme) is a
+    # malformed target attempt: usage, never a ban of the replied author.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 237001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424271] = {"user_names": {"889993": {"username": "tmeuser"}}}
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889994))
+    for text in (
+        "/ban t.me/tmeuser/extra", "/ban http://t.me/tmeuser", "/ban t.me/abc",
+        "/ban www.t.me/tmeuser/extra", "/ban https://www.t.me/tmeuser/extra",
+        "/ban //t.me/tmeuser/extra", "/ban telegram.me/tmeuser/extra",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(
+            _make_ban_message(999846, 237001, text, reply_to=replied),
+        ))
+        assert sent["text"] == lumen_chat_state._t(999846, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889994) is False
+        assert lumen_chat_state._is_banned(889993) is False
+
+
+def test_ban_entity_reason_leading_dot_stripped(monkeypatch):
+    # A full stop typed right after an entity target is a separator, not
+    # the start of the reason.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 238001)
+    _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424272] = {"user_names": {"889995": {"username": "punctuser2"}}}
+    text = "/ban @punctuser2. спам причина"
+    entities = [_utf16_entity(text, "@punctuser2", "mention")]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999847, 238001, text, entities=entities)))
+    assert lumen_chat_state._is_banned(889995) is True
+    assert lumen_chat_state._ban_meta(889995)["reason"] == "спам причина"
+
+
+def test_ban_ambiguous_hint_uses_ban_meta_snapshot(monkeypatch):
+    # A candidate known only from its ban snapshot still gets its stored
+    # @username/name in the ambiguous reply, not a bare id.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 239001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424273] = {"user_names": {"889991": {"username": "twinx"}}}
+    lumen_chat_state._ban_user(889992, username="twinx", name="MetaOnly")
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999848, 239001, "/ban @twinx")))
+    assert "889992 (@twinx, MetaOnly)" in sent["text"]
+    assert "889991 (@twinx)" in sent["text"]
+
+
+def test_unban_outage_parse_errors_win_over_storage_guard(monkeypatch):
+    # In an outage, malformed /unban input still gets its parse answer;
+    # only a well-formed unban is refused with the storage message.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 240001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state._ban_user(889996, reason="причина")
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999849, 240001, "/unban")))
+    assert sent["text"] == lumen_chat_state._t(999849, "ban_usage")
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999849, 240001, "/unban @never_seen_9")))
+    assert sent["text"] == lumen_chat_state._t(999849, "ban_unresolved", username="never_seen_9")
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999849, 240001, "/unban 889996")))
+    assert sent["text"] == lumen_chat_state._t(999849, "ban_storage_unavailable")
+    assert lumen_chat_state._is_banned(889996) is True
+    asyncio.run(lumen_commands.cmd_banlist(_make_ban_message(999849, 240001, "/banlist")))
+    assert sent["text"] == lumen_chat_state._t(999849, "ban_storage_unavailable")
+
+
+def test_ban_reason_starting_with_dot_number_keeps_dot(monkeypatch):
+    # Only separator punctuation (followed by whitespace) is stripped from
+    # the reason start; ".5" is content, not a separator.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 241001)
+    _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999850, 241001, "/ban 889997 .5 литра спама")))
+    assert lumen_chat_state._ban_meta(889997)["reason"] == ".5 литра спама"
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999850, 241001, "/ban 889998. спам")))
+    assert lumen_chat_state._ban_meta(889998)["reason"] == "спам"
+
+
+def test_ban_meta_username_at_sign_stripped_on_read(monkeypatch):
+    # A hand-edited snapshot with "@handle" reads back as "handle" so
+    # confirmations and hints never render "@@handle".
+    lumen_quotas.GLOBAL_QUOTA.setdefault(lumen_chat_state.BAN_META_KEY, {})["889999"] = {
+        "username": "@athandle", "name": "A B",
+    }
+    assert lumen_chat_state._ban_meta(889999) == {"username": "athandle", "name": "A B"}
+
+
+def test_ban_numeric_snapshot_takes_username_from_any_chat(monkeypatch):
+    # The display hint merges independently-found fields across chats: one
+    # knows only the name, another knows the handle.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 221001)
+    _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424251] = {"user_names": {"889500": {"first_name": "OnlyName"}}}
+    lumen_chat_state.chat_state[424252] = {
+        "user_names": {"889500": {"username": "hintuser", "first_name": "HintName"}},
+    }
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999830, 221001, "/ban 889500")))
+    meta = lumen_chat_state._ban_meta(889500)
+    assert meta["username"] == "hintuser"
+    assert meta["name"] == "OnlyName"
+
+
+def test_guest_caller_does_not_confer_owner(monkeypatch):
+    # guest_bot_caller_user triggered some other bot; it did not author this
+    # message, so it must not turn a stranger's command into an owner one.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 222001)
+    sent = _capture_replies(monkeypatch)
+    incoming = _make_ban_message(999831, 999999, "/ban 889600")
+    incoming.guest_bot_caller_user = SimpleNamespace(id=222001)
+    assert lumen_commands._is_foreign_owner_command(incoming) is True
+    asyncio.run(lumen_commands.cmd_ban(incoming))
+    assert sent == {}
+    assert lumen_chat_state._is_banned(889600) is False
+
+
+def test_trace_middleware_skips_foreign_owner_command(monkeypatch):
+    # Ingress tracing runs before dispatch; a foreign owner command must not
+    # leave a trace record (or any other trace of triggering).
+    from lumen import devtrace as lumen_devtrace
+
+    recorded = []
+    monkeypatch.setattr(lumen_devtrace, "record_inbound", lambda *args, **kwargs: recorded.append(args))
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 223001)
+
+    async def handler(event, data):
+        return "handled"
+
+    def _msg(text, user_id):
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=999832, type=bot.ChatType.PRIVATE),
+            text=text, caption=None, message_id=1,
+            from_user=SimpleNamespace(id=user_id),
+        )
+
+    result = asyncio.run(bot._trace_inbound_message(handler, _msg("/ban 1 причина", 999999), {}))
+    assert result == "handled"
+    assert recorded == []
+    result = asyncio.run(bot._trace_inbound_message(handler, _msg("/stats", 223001), {}))
+    assert result == "handled"
+    assert len(recorded) == 1
+
+
+def test_all_owner_commands_silently_ignore_non_owner(monkeypatch):
+    # Every owner-only command, DM and group alike: no reply, no side effects.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 212001)
+    sent = _capture_replies(monkeypatch)
+    pairs = [
+        ("/logs", lumen_commands.cmd_logs),
+        ("/stats", lumen_commands.cmd_stats),
+        ("/selftest", lumen_commands.cmd_selftest),
+        ("/ban 889100", lumen_commands.cmd_ban),
+        ("/unban 889100", lumen_commands.cmd_unban),
+        ("/banlist", lumen_commands.cmd_banlist),
+    ]
+    for group in (False, True):
+        for text, handler in pairs:
+            sent.clear()
+            asyncio.run(handler(_make_ban_message(999821, 999999, text, group=group)))
+            assert sent == {}, (text, group)
+    assert lumen_chat_state._is_banned(889100) is False
+    # A channel post (no from_user) is never the owner either.
+    incoming = _make_ban_message(999821, 212001, "/ban 889101")
+    incoming.from_user = None
+    incoming.sender_chat = SimpleNamespace(id=-1001234567)
+    asyncio.run(lumen_commands.cmd_ban(incoming))
+    assert sent == {}
+    assert lumen_chat_state._is_banned(889101) is False
+
+
+def test_foreign_owner_commands_dropped_before_core(monkeypatch):
+    # The central path: a non-owner's owner-command never becomes a model
+    # turn or a passive group record, and ordinary look-alike words still do.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 213001)
+    fake_core = AsyncMock()
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+
+    def _msg(text, chat_id=999822, group=False):
+        return SimpleNamespace(
+            media_group_id=None,
+            chat=SimpleNamespace(id=chat_id, type=bot.ChatType.GROUP if group else bot.ChatType.PRIVATE),
+            from_user=SimpleNamespace(id=999999),
+            text=text, caption=None, reply_to_message=None,
+        )
+
+    for text in ("/stats", "/logs", "/selftest", "/ban 1 причина", "/unban 1", "/banlist", "/ban@somebot 1"):
+        fake_core.reset_mock()
+        asyncio.run(bot._handle_message(_msg(text)))
+        assert fake_core.await_count == 0, text
+    fake_core.reset_mock()
+    asyncio.run(bot._handle_message(_msg("/stats", chat_id=999823, group=True)))
+    assert fake_core.await_count == 0
+    assert 999823 not in lumen_chat_state.chat_state
+    for ordinary in ("/statistics are fun", "/bananas are yellow"):
+        fake_core.reset_mock()
+        asyncio.run(bot._handle_message(_msg(ordinary)))
+        assert fake_core.await_count == 1, ordinary
+    # A caption command form is dropped too (aiogram matches captions).
+    fake_core.reset_mock()
+    caption_msg = _msg(None)
+    caption_msg.caption = "/stats"
+    asyncio.run(bot._handle_message(caption_msg))
+    assert fake_core.await_count == 0
+    # An owner-command head addressed to a different bot is dropped too:
+    # our handlers cannot match it, and as plain text it would only spend a
+    # model turn on someone else's command.
+    fake_core.reset_mock()
+    owner_msg = _msg("/stats@otherbot")
+    owner_msg.from_user = SimpleNamespace(id=213001)
+    asyncio.run(bot._handle_message(owner_msg))
+    assert fake_core.await_count == 0
 
 
 def test_handle_message_ignores_banned_user(monkeypatch):
@@ -5098,13 +5839,15 @@ def test_banned_list_survives_quota_reload(monkeypatch):
     # The list lives in the same file as the quota: a restart does not reset it.
     import json
     monkeypatch.setattr(lumen_config, "OWNER_ID", 105001)
-    lumen_chat_state._ban_user(606001)
+    lumen_chat_state._ban_user(606001, reason="спам", username="spammer")
     snapshot = json.dumps(dict(lumen_quotas.GLOBAL_QUOTA), ensure_ascii=False)
     monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda *args, **kwargs: snapshot)
     lumen_quotas.GLOBAL_QUOTA.pop(lumen_chat_state.BANNED_KEY, None)
+    lumen_quotas.GLOBAL_QUOTA.pop(lumen_chat_state.BAN_META_KEY, None)
     assert lumen_chat_state._is_banned(606001) is False
     lumen_quotas.load_global_quota()
     assert lumen_chat_state._is_banned(606001) is True
+    assert lumen_chat_state._ban_meta(606001) == {"reason": "спам", "username": "spammer"}
 
 
 def test_pick_callback_ignores_banned_user(monkeypatch):
@@ -5329,8 +6072,9 @@ def test_cmd_banlist_cuts_long_output(monkeypatch):
     for uid in range(200001, 200601):
         lumen_chat_state._ban_user(uid)
     asyncio.run(lumen_commands.cmd_banlist(_make_ban_message(999808, 107001, "/banlist")))
-    assert len(sent["text"]) <= lumen_limits.TG_MAX_LEN
-    assert sent["text"].endswith("…")
+    assert len(sent["text"].encode("utf-16-le")) // 2 <= lumen_limits.TG_MAX_LEN
+    assert "… (" in sent["text"]
+    assert sent["text"].endswith("/600)")
 
 
 def _fresh_draw_state(uid=456, prompt="красное яблоко на столе"):
