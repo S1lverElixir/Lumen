@@ -5758,7 +5758,7 @@ def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
 
 def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch):
     # Guest updates bypass the dispatcher and bot.handle_message, so the
-    # owner-command drop has to happen on this path too.
+    # owner-command drops have to happen on this path too.
     from lumen import message_core as lumen_message_core
     monkeypatch.setattr(lumen_config, "OWNER_ID", 108002)
     events = []
@@ -5778,12 +5778,18 @@ def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch)
         events.append("core")
 
     async def fake_acquire(chat_id, timeout):
-        raise AssertionError("lock must not be taken for a foreign owner command")
+        raise AssertionError("lock must not be taken for a dropped owner command")
 
     monkeypatch.setattr(lumen_message_core, "Message", _StubMessage)
     monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 3, "guest_query_id": "g1"}}))
+    assert events == []
+    # A command head addressed to another bot is dropped for the owner here too:
+    # this path has no dispatcher fallback to apply it.
+    fake_msg.text = "/stats@otherbot"
+    fake_msg.from_user = SimpleNamespace(id=108002)
+    asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 4, "guest_query_id": "g2"}}))
     assert events == []
 
 

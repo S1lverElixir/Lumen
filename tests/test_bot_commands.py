@@ -5247,6 +5247,21 @@ def test_unban_by_username_from_ban_snapshot(monkeypatch):
     assert sent["text"] == lumen_chat_state._t(999820, "unban_done", user_id=889000) + " (@snapuser, Snap)"
 
 
+def test_unban_recycled_username_prefers_the_banned_id(monkeypatch):
+    # A username recorded for two ids (a recycled name or a stale snapshot)
+    # must not block /unban: only the still-banned id is a candidate there.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 243001)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state._ban_user(889010, username="recycled")
+    lumen_chat_state.chat_state[424281] = {"user_names": {"889011": {"username": "Recycled"}}}
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999853, 243001, "/unban @recycled")))
+    assert lumen_chat_state._is_banned(889010) is False
+    assert lumen_chat_state._is_banned(889011) is False
+    assert sent["text"].startswith(
+        lumen_chat_state._t(999853, "unban_done", user_id=889010),
+    )
+
+
 def test_ban_by_caption_command(monkeypatch):
     # aiogram's Command filter routes caption commands to the handlers, so a
     # photo caption "/ban <id> <reason>" bans just like a text command.
@@ -5311,6 +5326,42 @@ def test_ban_forwarded_channel_post_bans_channel_not_forwarder(monkeypatch):
     ))
     assert lumen_chat_state._is_banned(-100555) is True
     assert lumen_chat_state._ban_meta(-100555)["reason"] == "пост канала"
+
+
+def test_ban_by_reply_anonymous_admin_targets_the_chat(monkeypatch):
+    # A message sent on behalf of a chat carries Telegram's fake from_user,
+    # shared by every anonymous admin in every chat: the target must be the
+    # chat, never that global id.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 242001)
+    sent = _capture_replies(monkeypatch)
+    fake_anon = SimpleNamespace(id=1087968824, username="GroupAnonymousBot", first_name="Group")
+    chat = SimpleNamespace(id=-100777001, type="supergroup", username="anonchat", title="Anon Chat")
+    replied = SimpleNamespace(from_user=fake_anon, sender_chat=chat)
+    asyncio.run(lumen_commands.cmd_ban(
+        _make_ban_message(999851, 242001, "/ban спам", group=True, reply_to=replied),
+    ))
+    assert lumen_chat_state._is_banned(-100777001) is True
+    assert lumen_chat_state._is_banned(1087968824) is False
+    assert lumen_chat_state._ban_meta(-100777001)["reason"] == "спам"
+    assert "-100777001" in sent["text"]
+
+
+def test_ban_by_reply_forwarded_from_chat_targets_the_chat(monkeypatch):
+    # MessageOriginChat (a forward sent on behalf of a chat) carries the author
+    # in sender_chat; MessageOriginChannel's field is chat. Both are the chat.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 242002)
+    sent = _capture_replies(monkeypatch)
+    forwarded = SimpleNamespace(
+        from_user=SimpleNamespace(id=242201),
+        forward_origin=SimpleNamespace(
+            type="chat",
+            sender_chat=SimpleNamespace(id=-100777002, type="supergroup", title="Group X"),
+        ),
+    )
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999852, 242002, "/ban", reply_to=forwarded)))
+    assert lumen_chat_state._is_banned(-100777002) is True
+    assert lumen_chat_state._is_banned(242201) is False
+    assert "-100777002" in sent["text"]
 
 
 def test_ban_by_caption_text_mention(monkeypatch):
@@ -5833,6 +5884,54 @@ def test_handle_message_ignores_banned_user(monkeypatch):
     lumen_chat_state._unban_user(605001)
     asyncio.run(bot.handle_message(_msg(bot.ChatType.GROUP)))
     assert fake_core.await_count == 1
+
+
+def test_handle_message_identifies_anonymous_chat_author_by_sender_chat(monkeypatch):
+    # A ban on a chat must silence its anonymous admins, and must never leak to
+    # the shared fake GroupAnonymousBot id that every other chat's admin uses.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 104002)
+    lumen_chat_state._ban_user(-100777010)
+    fake_core = AsyncMock()
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    fake_anon = SimpleNamespace(id=1087968824, username="GroupAnonymousBot")
+
+    def _msg(group_id):
+        return SimpleNamespace(
+            media_group_id=None,
+            chat=SimpleNamespace(id=group_id, type=bot.ChatType.SUPERGROUP),
+            from_user=fake_anon,
+            sender_chat=SimpleNamespace(id=group_id, type="supergroup", title="G"),
+            text="привет", caption=None, reply_to_message=None,
+        )
+
+    asyncio.run(bot._handle_message(_msg(-100777010)))
+    assert fake_core.await_count == 0
+    asyncio.run(bot._handle_message(_msg(-100777011)))
+    assert fake_core.await_count == 1
+
+
+def test_moderation_author_prefers_sender_chat():
+    fake = SimpleNamespace(id=1087968824)
+    chat = SimpleNamespace(id=-1001)
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=fake, sender_chat=chat)) == -1001
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=fake, sender_chat=None)) == 1087968824
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=None, sender_chat=chat)) == -1001
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=None, sender_chat=None)) is None
+
+
+def test_ban_annotations_stop_at_the_validator_capacity(monkeypatch):
+    # The writer must not grow ban_meta past the cap load and backup enforce:
+    # one entry over it would reject the whole quota snapshot on next startup.
+    monkeypatch.setattr(lumen_quotas, "MAX_BAN_META_ENTRIES", 1)
+    assert lumen_chat_state._ban_user(889020, reason="первая") is True
+    assert lumen_chat_state._ban_user(889021, reason="вторая") is True
+    assert set(lumen_chat_state._banned_list()) == {889020, 889021}
+    assert list(lumen_chat_state._ban_meta_map()) == ["889020"]
+    assert lumen_quotas._validate_global_quota(dict(lumen_quotas.GLOBAL_QUOTA)) is True
 
 
 def test_banned_list_survives_quota_reload(monkeypatch):

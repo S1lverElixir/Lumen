@@ -3073,7 +3073,10 @@ once per minute. Successful probes are counted against quota."""
 
 # /ban target grammar: an explicit mention/id/username argument wins over a
 # reply (a typed target is deliberate; never silently ban the replied author
-# instead). Everything after the target span is the optional reason.
+# instead). One exception: in reply mode a bare word is the start of the
+# reason, not a username, because "/ban flood" must keep banning the replied
+# author with a reason, so a username target there needs the "@" prefix (or a
+# link/ID). Everything after the target span is the optional reason.
 
 _BAN_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 _BAN_TG_USER_LINK_RE = re.compile(r"^tg://user\?id=(\d+)$", re.IGNORECASE)
@@ -3144,10 +3147,16 @@ def _reply_ban_target(message: Message) -> tuple[int | None, str | None, str | N
     A forwarded copy names the forwarder as from_user and the original author
     in forward_origin (or the legacy forward_from): the original author is
     the content's author and the moderation target, so it wins when present.
-    A forwarded channel post targets its channel chat (the same sender_chat
-    the live ban gate honours), never the forwarder. When an origin is
-    present but carries no resolvable author (hidden user), there is no
-    target at all — falling back to the forwarder would ban the wrong person.
+    A forwarded channel post targets its channel chat, and a forward sent on
+    behalf of a chat (MessageOriginChat) that chat, never the forwarder.
+    When an origin is present but carries no resolvable author (hidden user),
+    there is no target at all — falling back to the forwarder would ban the
+    wrong person.
+
+    ``sender_chat`` is checked before ``from_user``: a message sent on behalf
+    of a chat carries either no from_user or Telegram's shared fake
+    GroupAnonymousBot, so reading from_user there would ban one id that stands
+    for every anonymous admin in every chat.
     """
     replied = getattr(message, "reply_to_message", None)
     if replied is None:
@@ -3157,9 +3166,10 @@ def _reply_ban_target(message: Message) -> tuple[int | None, str | None, str | N
         target = _ban_user_snapshot(getattr(origin, "sender_user", None))
         if target[0] is not None:
             return target
-        target = _ban_chat_snapshot(getattr(origin, "chat", None))
-        if target[0] is not None:
-            return target
+        for chat_attr in ("chat", "sender_chat"):
+            target = _ban_chat_snapshot(getattr(origin, chat_attr, None))
+            if target[0] is not None:
+                return target
         return None, None, None
     target = _ban_user_snapshot(getattr(replied, "forward_from", None))
     if target[0] is not None:
@@ -3172,12 +3182,10 @@ def _reply_ban_target(message: Message) -> tuple[int | None, str | None, str | N
         # legacy hidden-forward shape): from_user is the forwarder, not the
         # author, so there is no safe target.
         return None, None, None
-    target = _ban_user_snapshot(getattr(replied, "from_user", None))
+    target = _ban_chat_snapshot(getattr(replied, "sender_chat", None))
     if target[0] is not None:
         return target
-    # A channel post in a discussion group: from_user is None, the channel
-    # chat is the author the ban gate checks.
-    return _ban_chat_snapshot(getattr(replied, "sender_chat", None))
+    return _ban_user_snapshot(getattr(replied, "from_user", None))
 
 
 def _strip_reason_separator(reason: str) -> str:
@@ -3189,12 +3197,16 @@ def _strip_reason_separator(reason: str) -> str:
     return re.sub(r"^[,;:.\s]+(?=\s|$)", "", reason).strip()
 
 
-def _parse_ban_target(message: Message) -> SimpleNamespace:
+def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamespace:
     """Resolve a /ban//unban target plus the optional reason after it.
 
     Returns a namespace: target id, cleaned reason, username/name snapshots,
     how it was resolved (``source``), and an error kind — None, "usage",
     "unresolved" or "ambiguous" (with ``attempted``/``candidates`` set).
+
+    ``for_unban`` only the ambiguity rule: a username recorded for several ids
+    (a recycled name or a stale snapshot) is narrowed to the still-banned ones,
+    because /unban can only act on a ban.
     """
     parsed = SimpleNamespace(
         target=None, reason="", username=None, name=None, source="",
@@ -3234,6 +3246,10 @@ def _parse_ban_target(message: Message) -> SimpleNamespace:
     def resolve_username(username: str, span_end: int) -> SimpleNamespace:
         parsed.attempted = username
         ids = lumen_chat_state._find_user_ids_by_username(username)
+        if for_unban and len(ids) > 1:
+            banned = [uid for uid in ids if lumen_chat_state._is_banned(uid)]
+            if banned:
+                ids = banned
         if len(ids) == 1:
             return finish(ids[0], username, None, "username", span_end)
         parsed.error = "ambiguous" if ids else "unresolved"
@@ -3455,7 +3471,7 @@ async def cmd_unban(message: Message) -> None:
     """Release the owner lock: owner in DMs and groups; anyone else is ignored."""
     if not _is_owner_author(message):
         return
-    parsed = _parse_ban_target(message)
+    parsed = _parse_ban_target(message, for_unban=True)
     if await _ban_parse_error_reply(message, parsed):
         return
     target = parsed.target
