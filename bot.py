@@ -106,18 +106,9 @@ def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
 
 
 
-_CONTROL_CHARS_RE = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
-)
-
-
 def _safe_log_label(value: object, limit: int = 64) -> str:
     """One bounded, single-line context label; a contextvar must not forge a record."""
-    try:
-        text = " ".join(str(value).split())
-    except Exception:
-        return "<label>"
-    return _CONTROL_CHARS_RE.sub("", text)[:limit]
+    return lumen_log_context._safe_log_text(value, limit)
 
 
 class _SecretLogFormatter(logging.Formatter):
@@ -168,8 +159,10 @@ class _PublicLogFormatter(logging.Formatter):
     """Public HF Space logs: hide chat/user/update identifiers, keep metrics readable.
 
     Named id fields (any `*_id`, `id`, `by`, chat/user/update aliases) and bare long
-    numbers are replaced. Values after `=` that are not identifiers (bytes, tokens,
-    durations) stay visible, and a bare number followed by a unit is left alone.
+    numbers are replaced. A generic key/value number (including JSON dumps
+    printed by a future log line) is replaced unless the key is a known metric
+    (bytes, tokens, durations), which stays visible, and a bare number followed
+    by a unit is left alone.
     The hash is keyed by the admin seed, so a numeric Telegram id cannot be recovered
     by enumeration.
     """
@@ -178,10 +171,26 @@ class _PublicLogFormatter(logging.Formatter):
         r"(\s*[=:]\s*|\s+)(-?\d+)\b",
         re.IGNORECASE,
     )
+    # Unknown keys after = or : (foo=..., {"chat":...}) — the old plain regex
+    # masked these; only allowlisted metric keys keep their numbers readable.
+    _KV_ID_RE = re.compile(
+        r"(?<![\w])([\"']?)([A-Za-z_][A-Za-z0-9_]*)([\"']?)(\s*[=:]\s*)([\"']?)(-?\d{5,})\b"
+    )
+    _METRIC_ID_KEYS = frozenset({
+        "bytes", "byte", "tokens", "token", "len", "length", "count", "total",
+        "used", "limit", "size", "elapsed", "duration", "port", "status", "code", "ms",
+        "ctx", "chars",
+    })
+    _METRIC_ID_SUFFIXES = ("_len", "_tokens", "_count", "_bytes", "_ms")
     _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
     _IPV6_TOKEN_RE = re.compile(r"(?<![0-9A-Fa-f:])[0-9A-Fa-f:]*:[0-9A-Fa-f:]+(?![0-9A-Fa-f:])")
+    # / and @ stay out of the guards so t.me/c/-100.../5 links and bare
+    # mentions are masked too (a following / must not spare the id), and -
+    # stays out of the lookbehind so negative ids after a slash or word are
+    # caught; # stays in the lookbehind so our own #tags are never re-masked,
+    # and the lookahead still guards trailing word/dot chars and unit suffixes.
     _BARE_ID_RE = re.compile(
-        r"(?<![=\w.@/:#-])(-?\d{5,})(?![=\w.@/:#-])"
+        r"(?<![=\w.#:])(-?\d{5,})(?![=\w.@:#-])"
         r"(?!\s*(?:bytes?|kb|mb|gb|ms|s|tokens?)\b)",
         re.IGNORECASE,
     )
@@ -203,6 +212,15 @@ class _PublicLogFormatter(logging.Formatter):
         text = self._NAMED_ID_RE.sub(
             lambda match: f"{match.group(1)}{match.group(2)}{tag(match.group(3))}", text
         )
+
+        def replace_kv(match: re.Match[str]) -> str:
+            lowered = match.group(2).lower()
+            if lowered in self._METRIC_ID_KEYS or lowered.endswith(self._METRIC_ID_SUFFIXES):
+                return match.group(0)
+            return (f"{match.group(1)}{match.group(2)}{match.group(3)}"
+                    f"{match.group(4)}{match.group(5)}{tag(match.group(6))}")
+
+        text = self._KV_ID_RE.sub(replace_kv, text)
         text = self._IPV4_RE.sub(lambda match: tag(match.group(0)), text)
 
         def replace_ipv6(match: re.Match[str]) -> str:

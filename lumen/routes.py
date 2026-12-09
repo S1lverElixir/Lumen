@@ -344,7 +344,8 @@ async def _chat_completion_chain(
             log.info('[%s] Successful response from model %s (primary=%s, models tried: %d)', label, model_trial, primary_model_id, len(tried))
             _pt, _ct, _tt = _usage_from_openai_response(resp)
             _log_llm_usage(chat_id=chat_id, provider=provider, model_id=model_trial,
-                           prompt=_pt, completion=_ct, total=_tt)
+                           prompt=_pt, completion=_ct, total=_tt,
+                           phase="answer" if record_latency else "probe")
             if record_latency:
                 # A service probe (selftest) does not feed the overall EMA: four tokens
                 # would shift the model order for all chats (review 08.11.2026).
@@ -524,7 +525,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
                                       bad=_detect_garbled_mix(ans) and not _is_garbled_echo(ans, _SELFTEST_PING_TEXT))
             _gpt, _gct, _gtt = _usage_from_gemini_response(resp)
             _log_llm_usage(chat_id=chat_id, provider="gemini", model_id=model,
-                           prompt=_gpt, completion=_gct, total=_gtt)
+                           prompt=_gpt, completion=_gct, total=_gtt, phase="probe")
             # A few-token ping does not feed the overall latency EMA: it would shift
             # model order and the first timeout for all chats (audit run-2).
             lumen_quotas._record_quota_usage("gemini", model, service=True)

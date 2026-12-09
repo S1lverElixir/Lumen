@@ -77,23 +77,19 @@ def _log_denied(request: Request, what: str) -> None:
         return
     log.warning(
         '[admin] Denied %d request(s): no valid Authorization: Bearer <key> (last: %s from %s)',
-        _admin_denied_count, what, getattr(getattr(request, "client", None), "host", "?"),
+        _admin_denied_count, what,
+        _safe_log_field(getattr(getattr(request, "client", None), "host", "?")),
     )
     _admin_denied_count = 0
     _admin_denied_last_log = now
 
 
-_CONTROL_CHARS_RE = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
-)
 _AUDIT_SINCE_RE = re.compile(r"[0-9T:.\-+Z]{1,40}")
 
 
 def _safe_log_field(value: Any, limit: int = 80) -> str:
     """One bounded, single-line field: query strings and headers must not forge log lines."""
-    text = " ".join(str(value).split())
-    text = _CONTROL_CHARS_RE.sub("", text)
-    return text[:limit]
+    return lumen_log_context._safe_log_text(value, limit)
 
 
 def _safe_audit_since(value: str) -> str:
@@ -436,6 +432,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         # operator restores a snapshot (audit 08.12.2026).
         "consent_unknown": bool(lq.GLOBAL_QUOTA.get(lq.CONSENT_UNKNOWN_KEY)),
     }
+    _log_admin_success(request, "GET /diag")
     return {"diagnostics": results, "state": state_info,
             "telegram_api_base_configured": lumen_transport_calls.TELEGRAM_API_BASE_URL}
 

@@ -2609,6 +2609,22 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
         caplog.clear()
 
 
+def test_log_llm_usage_never_prints_non_numeric_token_content(caplog):
+    # A provider returning a dict/str counter must not put its content into
+    # the public log: only the type name survives, ints stay readable.
+    import logging
+    with caplog.at_level(logging.INFO, logger="bot"):
+        lumen_routes._log_llm_usage(
+            chat_id=999902, provider="gemini", model_id="probe-model",
+            prompt={"secret": "MARKER-DICT"}, completion="MARKER-STR",
+            total=42, phase="probe",
+        )
+    assert "MARKER-DICT" not in caplog.text and "MARKER-STR" not in caplog.text
+    assert "prompt_tokens=dict" in caplog.text
+    assert "completion_tokens=str" in caplog.text
+    assert "total_tokens=42" in caplog.text and "phase=probe" in caplog.text
+
+
 def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch):
     # What it protects: the limit calibration point for the text provider (field
     # usage.prompt_tokens/completion_tokens/total_tokens: the shared loop
