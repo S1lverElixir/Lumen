@@ -109,6 +109,12 @@ def test_exc_for_log_collapses_forged_newlines():
     assert len(lumen_message_core._exc_for_log(RuntimeError("x" * 5000))) <= 400
 
 
+def test_exc_for_log_strips_ansi_and_c0():
+    summary = lumen_message_core._exc_for_log(RuntimeError("a\x1b[31mb\x00c\u202ed"))
+    assert "\x1b" not in summary and "\x00" not in summary
+    assert "\u202e" not in summary
+
+
 def test_log_formatters_survive_cleared_globals(monkeypatch):
     # Круг 30 (r30L1/r30L2): на финализации интерпретатора словарь модуля обнулён,
     # и форматтер падал сам - handleError печатает Message: ... без маски секретов.
@@ -156,3 +162,10 @@ def test_log_formatter_keeps_the_reason_of_failure():
     assert "abcd1234" not in broken
     clean = fmt.format(rec)
     assert "unavailable" not in clean and "123456789" in clean, clean
+
+
+def test_non_object_update_is_logged(caplog):
+    # Telegram treats the 200 as delivered; a silent drop leaves no trace at all.
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(lumen_message_core._process_raw_update([]))
+    assert any("Non-object body dropped" in record.getMessage() for record in caplog.records)

@@ -1103,7 +1103,7 @@ def _r6b_quota_restore(lq, saved):
     lq._quota_rollover_due_mono = saved["due"]
 
 
-def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch):
+def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch, caplog):
     # Декремент токена до проверки снимка: резерв считался погашенным, счётчик - списанным
     # навсегда (review 30.11.2026, V2).
     import copy
@@ -1114,9 +1114,12 @@ def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch
     monkeypatch.setattr(lq, "_user_daily_peek", lambda user_id: None)
     reservation = lq._UserDailyReservation(uid, lumen_state_storage._current_quota_day(), 1, 1, 0)
     try:
-        lq._refund_user_daily(uid, reservation=reservation, total=1, tts=1)
+        with caplog.at_level(logging.WARNING, logger="bot"):
+            lq._refund_user_daily(uid, reservation=reservation, total=1, tts=1)
         assert reservation.total == 1
         assert reservation.tts == 1
+        assert any("refund skipped" in record.getMessage() and "entry_missing" in record.getMessage()
+                   for record in caplog.records)
     finally:
         _r6b_quota_restore(lq, saved)
 

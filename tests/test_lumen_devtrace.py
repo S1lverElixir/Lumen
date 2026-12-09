@@ -200,6 +200,28 @@ def test_migration_during_quota_outage_is_queued_and_drained(monkeypatch):
     assert not path.exists()
 
 
+def test_failed_consent_migration_keeps_the_journal(monkeypatch):
+    import json
+    import lumen.chat_state as lcs
+
+    path = lcs._PENDING_MIGRATIONS_FILE
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    old_id, new_id = -100777, -100888
+    path.write_text(json.dumps({"old": old_id, "new": new_id}) + "\n", encoding="utf-8")
+
+    def boom(_old, _new):
+        raise RuntimeError("consent store unavailable")
+
+    monkeypatch.setattr(lcs, "_copy_consent", boom)
+    assert lcs._drain_consent_migrations() is False
+    assert path.exists()
+    assert str(old_id) in path.read_text(encoding="utf-8")
+    path.unlink()
+
+
 def test_message_core_migrates_group_consent(monkeypatch):
     calls = _fake_quota_save(monkeypatch)
     _opt_out(-100111)
