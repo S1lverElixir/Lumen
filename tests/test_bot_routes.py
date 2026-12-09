@@ -2600,7 +2600,7 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
             assert len(usage_lines) == 1
             line = usage_lines[0]
             assert f"chat={chat_id}" in line and "provider=gemini" in line
-            assert "prompt=10" in line and "completion=20" in line and "total=30" in line
+            assert "prompt_tokens=10" in line and "completion_tokens=20" in line and "total_tokens=30" in line
         else:
             assert usage_lines == []
     finally:
@@ -2629,7 +2629,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
         assert len(usage_lines) == 1
         line = usage_lines[0]
         assert f"chat={chat_id}" in line and "provider=munito" in line and "model=probe/m1" in line
-        assert "prompt=11" in line and "completion=22" in line and "total=33" in line
+        assert "prompt_tokens=11" in line and "completion_tokens=22" in line and "total_tokens=33" in line
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         caplog.clear()

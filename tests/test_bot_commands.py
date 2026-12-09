@@ -4203,14 +4203,19 @@ def test_settings_privacy_screen_and_toggle(monkeypatch):
     assert on_button.text == lumen_lang.t("en", "settings_data_action_off")
 
 
-def test_settings_privacy_warns_when_consent_cannot_be_saved(monkeypatch):
+def test_settings_privacy_warns_when_consent_cannot_be_saved(monkeypatch, caplog):
+    import logging
+
     async def _failed():
         return False
 
     monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", _failed)
     monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
     q = _make_lang_query("settings:data:off")
-    asyncio.run(lumen_commands.handle_settings_callback(q))
+    with caplog.at_level(logging.INFO, logger="bot"):
+        asyncio.run(lumen_commands.handle_settings_callback(q))
+    assert any("[settings]" in record.getMessage() and "saved=False" in record.getMessage()
+               for record in caplog.records)
     assert q.message.edits
     assert lumen_lang.t("en", "settings_save_failed") in q.message.edits[0][0]
     assert lumen_chat_state._consent_save_pending_for(777) is True
@@ -5135,11 +5140,12 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
     asyncio.run(real_bot.session.close())
 
 
-def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
+def test_cmd_reset_clears_media_refs_and_names(monkeypatch, caplog):
     # 28.10.2026 audit: /reset cleared history, but old media links
     # and the names remained in state.
     from collections import deque
     from unittest.mock import AsyncMock
+    import logging
     chat_id = 999806
     lumen_chat_state.chat_state[chat_id] = {
         "history": [{"role": "user", "content": "hi"}],
@@ -5161,7 +5167,9 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
     monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
     try:
-        asyncio.run(lumen_commands.cmd_reset(incoming))
+        with caplog.at_level(logging.INFO, logger="bot"):
+            asyncio.run(lumen_commands.cmd_reset(incoming))
+        assert any("[reset]" in record.getMessage() for record in caplog.records)
         state = lumen_chat_state.chat_state[chat_id]
         assert state["history"] == []
         assert state["memory_summary"] == ""

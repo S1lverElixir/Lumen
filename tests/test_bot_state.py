@@ -414,6 +414,34 @@ def test_delete_chat_storage_returns_false_on_failure():
         assert lumen_chat_state._delete_chat_storage(999604) is False
 
 
+def test_flush_failure_is_warned_once_and_recovery_is_logged(monkeypatch, caplog):
+    import logging
+    import lumen.chat_state as lcs
+
+    async def fail(_saved):
+        raise RuntimeError("boom")
+
+    async def ok(_saved):
+        return None
+
+    lcs._flush_failure_count = 0
+    lcs._flush_failure_logged_at = None
+    lcs._flush_failure_warned = False
+    monkeypatch.setattr(lcs, "_persist_migration_progress", fail)
+    monkeypatch.setattr(lcs.time, "monotonic", lambda: 5.0)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        asyncio.run(lcs._flush_dirty_state_once())
+    assert any("Periodic state flush failed (1 in a row)" in record.getMessage()
+               for record in caplog.records)
+
+    caplog.clear()
+    monkeypatch.setattr(lcs, "_persist_migration_progress", ok)
+    monkeypatch.setattr(lcs.time, "monotonic", lambda: 10.0)
+    with caplog.at_level(logging.INFO, logger="bot"):
+        asyncio.run(lcs._flush_dirty_state_once())
+    assert any("recovered after 1 failure" in record.getMessage() for record in caplog.records)
+
+
 def test_flush_dirty_state_once_requeues_failed_saves():
     # CRITICAL REGRESSION found during code review: previously _dirty_chat_ids
     # was cleared BEFORE the entry was actually saved, and a failed
@@ -2703,6 +2731,33 @@ def test_setup_logging_level(monkeypatch, log_level, expected):
     finally:
         monkeypatch.delenv("LOG_LEVEL", raising=False)
         bot._setup_logging()  # restore the default INFO for the other tests
+
+
+def test_setup_logging_pins_aiogram_info(monkeypatch):
+    import logging as _logging
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    try:
+        bot._setup_logging()
+    finally:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+        bot._setup_logging()
+    aiogram_logger = _logging.getLogger("aiogram")
+    assert aiogram_logger.level == _logging.INFO
+    assert not aiogram_logger.isEnabledFor(_logging.DEBUG)
+
+
+def test_setup_logging_warns_when_sentry_is_filtered(monkeypatch):
+    # A root level above ERROR drops the record before LoggingIntegration sees it.
+    import io
+    stream = io.StringIO()
+    monkeypatch.setattr(bot.sys, "stderr", stream)
+    monkeypatch.setenv("LOG_LEVEL", "CRITICAL")
+    try:
+        bot._setup_logging()
+    finally:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+        bot._setup_logging()
+    assert "Sentry will receive no events" in stream.getvalue()
 
 
 def test_setup_logging_uses_bot_logger_name_not_dunder_main(tmp_path):

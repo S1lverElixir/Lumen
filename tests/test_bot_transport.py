@@ -821,3 +821,12 @@ def test_normalize_telegram_base_url_keeps_loopback_http():
     normalize = lumen_transport_calls._normalize_telegram_base_url
     for url in ("http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080"):
         assert normalize(url) == url
+
+
+def test_proxy_url_warning_does_not_log_credentials(caplog):
+    import logging
+    normalize = lumen_transport_calls._normalize_telegram_base_url
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert normalize("user:pass@relay.example") == "https://user:pass@relay.example"
+    assert "user:pass" not in caplog.text
+    assert "relay.example" in caplog.text
