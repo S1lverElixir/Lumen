@@ -2934,26 +2934,38 @@ def _valid_id(obj: Any) -> int | None:
     return None
 
 
+def _presented_sender_id(message: Any) -> int | None:
+    """The account a message is visibly sent by: ``sender_chat`` when it is
+    sent on behalf of a chat (a guest bot's fake ``from_user`` is not the
+    sender), else ``from_user``."""
+    presented = _valid_id(getattr(message, "sender_chat", None))
+    if presented is None:
+        presented = _valid_id(getattr(message, "from_user", None))
+    return presented
+
+
 def _moderation_author_ids(message: Any) -> tuple[int, ...]:
     """Every id a ban gate must check: the content author picked by
-    ``_moderation_author_id`` plus the presented sender.
+    ``_moderation_author_id``, the presented sender, and the caller of a
+    guest bot (that bot posts a response the banned user triggered).
 
     Checking only the original author lets a banned user forward an innocent
     (or hidden-origin) message straight into the core; checking only the
     presented sender lets an innocent forward a banned author's text in.
-    The presented sender is ``sender_chat`` when the message is sent on
-    behalf of a chat (``from_user`` is then Telegram's shared fake), else
-    ``from_user``. Reply-target resolution keeps the single content author.
+    Reply-target resolution keeps the single content author, and owner
+    rights still belong to ``from_user`` alone.
     """
     ids: list[int] = []
     primary = _moderation_author_id(message)
     if primary is not None:
         ids.append(primary)
-    presented = _valid_id(getattr(message, "sender_chat", None))
-    if presented is None:
-        presented = _valid_id(getattr(message, "from_user", None))
-    if presented is not None and presented not in ids:
-        ids.append(presented)
+    for candidate in (
+        _presented_sender_id(message),
+        _valid_id(getattr(message, "guest_bot_caller_user", None)),
+        _valid_id(getattr(message, "guest_bot_caller_chat", None)),
+    ):
+        if candidate is not None and candidate not in ids:
+            ids.append(candidate)
     return tuple(ids)
 
 

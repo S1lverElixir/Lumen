@@ -2031,7 +2031,9 @@ def test_validate_global_quota_accepts_ban_meta():
     {"42": {"name": ["bad"]}},
     {"42": {"reason": "x" * 4097}},
     {"42": {"username": "x" * 257}},
+    {"42": {"name": "x" * 257}},
     {"42": {"evil": "x" * 5000}},
+    {str(uid): {} for uid in range(10001)},
 ])
 def test_validate_global_quota_rejects_bad_ban_meta(bucket):
     raw = {

@@ -2200,7 +2200,11 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
-    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+    # /stop acts on the sender's own stream, and the stop authorization reads
+    # the presented sender: gating on the forward origin too would take the
+    # emergency stop away from an innocent forwarder of a banned author's text.
+    presented_id = lumen_chat_state._presented_sender_id(message)
+    if presented_id is not None and lumen_chat_state._is_banned(presented_id):
         return
     if not bot.STOP_COMMAND_ENABLED:
         return
@@ -2650,6 +2654,10 @@ def chat_locked(handler):
     an honest "busy" response, and the message deadline (review 17.11.2026)."""
     async def _run(message):
         from lumen import message_core as lumen_message_core
+        # The handler's own ban check runs under the lock; a banned user must
+        # not get the wrapper's "busy" reply or spend a queue slot meanwhile.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         await lumen_message_core._run_under_chat_lock(message, lambda: handler(message))
     _run.__name__ = getattr(handler, "__name__", "locked_handler")
     return _run
@@ -2705,7 +2713,10 @@ def _is_foreign_owner_command(message: Any) -> bool:
     stripped = text.strip()
     if not stripped.startswith("/"):
         return False
-    lowered = stripped.lower()
+    # casefold, not lower: aiogram's Command(ignore_case=True) compares with
+    # casefold, so a long s or a st ligature matches the handler but would
+    # slip past a lower() guard (into the trace and the model).
+    lowered = stripped.casefold()
     for name in OWNER_ONLY_COMMANDS:
         head = f"/{name}"
         if not lowered.startswith(head):
@@ -2729,7 +2740,7 @@ def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
     text = getattr(message, "text", None) or getattr(message, "caption", None)
     if not isinstance(text, str):
         return False
-    stripped = text.strip().lower()
+    stripped = text.strip().casefold()
     if not stripped.startswith("/"):
         return False
     for name in OWNER_ONLY_COMMANDS:
@@ -2742,7 +2753,7 @@ def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
         if not rest.startswith("@"):
             return False
         suffix = rest[1:].split()[0] if rest[1:].split() else ""
-        return suffix != bot_username.lower()
+        return suffix != bot_username.casefold()
     return False
 
 
@@ -3410,9 +3421,11 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
     # they were already handled above (explicit target, or reason-start in
     # reply mode when short).
     if core and not re.fullmatch(r"[0-9]+", unsigned) and (
-        core[0] in "0123456789"
-        or (core[0] in "+-" and len(core) > 1 and core[1] in "+-0123456789")
+        core[0].isdecimal()
+        or (core[0] in "+-" and len(core) > 1 and (core[1] in "+-" or core[1].isdecimal()))
     ):
+        # isdecimal, not an ASCII set: Arabic-Indic or fullwidth digits are
+        # digits to the owner and would otherwise fall through to a reply ban.
         parsed.error = "usage"
         return parsed
     # A bracketed target ("(777001)", "(@user)", "(t.me/name)") is still a
@@ -3432,13 +3445,13 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
             or _BAN_TME_LIKE_RE.match(candidate)
             or candidate.startswith("@")
             # ID-like garbage the plain path rejects as usage ("777001abc",
-            # "-777"): after decoration it is still a target attempt. Pure
-            # short numbers stay reason-start via the carve-out above.
-            or (bool(candidate) and candidate[0] in "0123456789" and not re.fullmatch(r"[0-9]+", unsigned))
+            # "-777", non-ASCII digits): after decoration it is still a target
+            # attempt. Pure short numbers stay reason-start via the carve-out.
+            or (len(candidate) >= 6 and candidate[0].isdecimal() and not re.fullmatch(r"[0-9]+", unsigned))
             or (
                 len(candidate) > 1
                 and candidate[0] in "+-"
-                and candidate[1] in "+-0123456789"
+                and (candidate[1] in "+-" or candidate[1].isdecimal())
                 and not re.fullmatch(r"[0-9]+", unsigned)
             )
         )
@@ -3460,7 +3473,12 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         if len(candidate) > 1 and candidate[0] in "+-" and not candidate[1].isalnum():
             candidate = _strip_trailing_decoration(_strip_leading_decoration(candidate[1:]))
         unsigned_candidate = candidate[1:] if candidate.startswith("+") else candidate
-        if _target_shaped(candidate) or re.fullmatch(r"[0-9]+", unsigned_candidate):
+        if _target_shaped(candidate) or (
+            re.fullmatch(r"[0-9]+", unsigned_candidate)
+            # A short number in front of a reply is the start of the reason
+            # ("(24) часа"), mirroring the undecorated carve-out.
+            and not (has_reply and len(unsigned_candidate) < 6)
+        ):
             parsed.error = "usage"
             return parsed
     # A decoration-only first token ("😀", "—") in front of an explicit plain
