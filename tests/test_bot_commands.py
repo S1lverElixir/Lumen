@@ -5799,6 +5799,45 @@ def test_ban_decorated_target_is_usage_not_reply_ban(monkeypatch):
     lumen_chat_state._unban_user(889960)
 
 
+def test_ban_unicode_digits_do_not_ban_the_replied_author(monkeypatch):
+    # "٧٧٧٠٠١" and fullwidth digits are digits to a human but not our ASCII ID
+    # grammar: fail closed with usage instead of silently banning the replied
+    # author with the digits absorbed into the reason.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 247001)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889970))
+    for text in ("/ban \u0667\u0667\u0667\u0660\u0660\u0661 причина",
+                 "/ban \uff11\uff12\uff13\uff14\uff15\uff16 причина",
+                 "/ban (\u0667\u0667\u0667\u0660\u0660\u0661) причина"):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999870, 247001, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999870, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889970) is False
+        assert lumen_chat_state._is_banned(777001) is False
+
+
+def test_ban_short_number_in_decoration_is_reply_reason(monkeypatch):
+    # "(24)" and ".5" in front of a reply are reason text, like "24 часа":
+    # the short-number carve-out must survive the decoration guard.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 248001)
+    _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889971))
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999871, 248001, "/ban (24) часа спама", reply_to=replied,
+    )))
+    assert lumen_chat_state._is_banned(889971) is True
+    assert lumen_chat_state._ban_meta(889971)["reason"] == "(24) часа спама"
+    lumen_chat_state._unban_user(889971)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999871, 248001, "/ban .5 литра спама", reply_to=replied,
+    )))
+    assert lumen_chat_state._is_banned(889971) is True
+    assert lumen_chat_state._ban_meta(889971)["reason"] == ".5 литра спама"
+    lumen_chat_state._unban_user(889971)
+
+
 def test_ban_entity_reason_leading_dot_stripped(monkeypatch):
     # A full stop typed right after an entity target is a separator, not
     # the start of the reason.
@@ -6179,6 +6218,124 @@ def test_registered_handlers_honour_banned_forwarder(monkeypatch):
     assert sent == {}
     asyncio.run(lumen_commands.cmd_reset(_fwd("/reset")))
     assert sent == {}
+
+
+def test_foreign_owner_command_guard_matches_aiogram_casefold(monkeypatch):
+    # aiogram's Command(ignore_case=True) compares with casefold(), which folds
+    # long s and st ligatures to ASCII. The guard uses lower() and used to miss
+    # them: the handler stayed silent but the message still reached the trace
+    # and, on the guest path, the model.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249001)
+    for text in ("/\u017ftats", "/\ufb06ats", "/\u017felftest", "/banli\u017ft"):
+        assert lumen_commands._is_foreign_owner_command(
+            _make_ban_message(999872, 111, text)
+        ) is True, text
+    assert lumen_commands._is_other_bot_owner_command(
+        _make_ban_message(999872, 111, "/\u017ftats@otherbot"), "OurBot"
+    ) is True
+    # Control: an ordinary word starting with a folded command is not a command.
+    assert lumen_commands._is_foreign_owner_command(
+        _make_ban_message(999872, 111, "/\u017ftatistics")
+    ) is False
+
+
+def test_handle_message_drops_folded_foreign_owner_command(monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249002)
+    fake_core = AsyncMock()
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    msg = SimpleNamespace(
+        media_group_id=None,
+        chat=SimpleNamespace(id=999873, type=bot.ChatType.PRIVATE),
+        from_user=SimpleNamespace(id=111), text="/\u017ftats", caption=None,
+        reply_to_message=None, entities=[], caption_entities=[],
+    )
+    asyncio.run(bot._handle_message(msg))
+    assert fake_core.await_count == 0
+
+
+def test_guest_bot_caller_ban_blocks_the_relayed_message(monkeypatch):
+    # A guest bot posts its response on behalf of the user who triggered it: a
+    # banned caller must not reach the core through the bot's from_user, and an
+    # innocent caller still passes.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249006)
+    lumen_chat_state._ban_user(889984)
+    fake_core = AsyncMock()
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+
+    def _guest_relay(caller_id):
+        msg = SimpleNamespace(
+            media_group_id=None,
+            chat=SimpleNamespace(id=999877, type=bot.ChatType.GROUP),
+            from_user=SimpleNamespace(id=880001),
+            guest_bot_caller_user=SimpleNamespace(id=caller_id),
+            text="привет", caption=None, reply_to_message=None,
+        )
+        return msg
+
+    asyncio.run(bot._handle_message(_guest_relay(889984)))
+    assert fake_core.await_count == 0
+    # Registered handlers gate the same ids, not only from_user.
+    sent = _capture_replies(monkeypatch)
+    draw = _make_ban_message(999877, 880001, "/draw кот")
+    draw.guest_bot_caller_user = SimpleNamespace(id=889984)
+    asyncio.run(lumen_commands.cmd_draw(draw))
+    assert sent == {}
+    asyncio.run(bot._handle_message(_guest_relay(889985)))
+    assert fake_core.await_count == 1
+
+
+def test_stop_gate_uses_presented_sender_not_the_forward_origin(monkeypatch):
+    # /stop acts on the sender's own stream: authorization reads the presented
+    # sender, so an innocent forwarder of a banned author's text must not lose
+    # the emergency stop, and a banned presenter must not stop anyone.
+    from lumen import streaming as lumen_streaming
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249003)
+    lumen_chat_state._ban_user(889980)
+    calls = []
+    monkeypatch.setattr(
+        lumen_streaming, "_request_stream_stop",
+        lambda chat_id, user_id=None, **kwargs: calls.append((chat_id, user_id)) or True,
+    )
+    innocent = _make_ban_message(999874, 889981, "/stop")
+    innocent.forward_origin = SimpleNamespace(type="user", sender_user=SimpleNamespace(id=889980))
+    asyncio.run(lumen_commands.cmd_stop(innocent))
+    assert calls == [(999874, 889981)]
+    calls.clear()
+    banned = _make_ban_message(999874, 889980, "/stop")
+    asyncio.run(lumen_commands.cmd_stop(banned))
+    assert calls == []
+
+
+def test_chat_locked_handler_checks_the_ban_before_the_lock(monkeypatch):
+    # The lock wrapper answers "busy" without ever reaching the handler's own
+    # ban check: a banned user must not get that reply or spend a queue slot.
+    from unittest.mock import AsyncMock
+    from lumen import message_core as lum_core
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249004)
+    lumen_chat_state._ban_user(889982)
+    lock_calls = []
+    lock = AsyncMock(side_effect=lambda message, action, **kw: lock_calls.append(message))
+    monkeypatch.setattr(lum_core, "_run_under_chat_lock", lock)
+    inner = AsyncMock()
+    wrapped = lumen_commands.chat_locked(inner)
+    asyncio.run(wrapped(_make_ban_message(999875, 889982, "/tts привет")))
+    assert lock_calls == []
+    assert inner.await_count == 0
+    asyncio.run(wrapped(_make_ban_message(999875, 889983, "/tts привет")))
+    assert len(lock_calls) == 1
+
+
+def test_banlist_renders_username_and_name_snapshot(monkeypatch):
+    # The banlist line carries the @username/name snapshot, not only the id.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249005)
+    sent = _capture_replies(monkeypatch)
+    assert lumen_chat_state._ban_user(889990, reason="спам", username="someone1", name="Some One") is True
+    asyncio.run(lumen_commands.cmd_banlist(_make_ban_message(999876, 249005, "/banlist")))
+    assert "889990 (@someone1, Some One)" in sent["text"]
+    assert "спам" in sent["text"]
+    lumen_chat_state._unban_user(889990)
 
 
 def test_ban_annotations_stop_at_the_validator_capacity(monkeypatch):
