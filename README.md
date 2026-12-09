@@ -125,13 +125,13 @@ Except for the unauthenticated `GET /` readiness check, all endpoints below requ
 
 | Command | Access | Purpose |
 |---|---|---|
-| `/start` (`/help` is the same command, kept out of the menu) | anyone | Short intro and command list. |
+| `/start` (`/help` is the same command, kept out of the menu) | anyone | Short intro and command list. Only a new private chat with no stored language and no history gets the language picker instead; picking a language there sends the intro in that language, whichever screen the tap came from. Chats that already have history are not prompted and keep their current language until it is changed in `/settings`. |
 | `/reset` | anyone in DMs; group admins/owner in groups | Clears the chat's conversation history. |
 | `/draw [description]` | anyone | Generates an image. |
 | `/tts [text]` | anyone | Reads text out loud. |
 | `/settings` | menu visible to anyone; in groups only admins/creator/owner change it | Per-chat settings: Language, Memory (pause keeps the saved summary unused; reset deletes it) and Privacy (the diagnostic trace is on by default; turning it off stops new records and leaves saved ones). AI answers always follow your language. |
 
-`/stop` and `/help` are also absent from the menu; `/stop` works for the author of the running answer or the bot owner and is handled outside the chat lock.
+`/stop` and `/help` are also absent from the menu; `/stop` works for the author of the running answer or the bot owner and is handled outside the chat lock. `/lang` is removed: typing it does nothing at all — no reply, no redirect, no model turn.
 
 Owner-only commands stay out of the menu on purpose:
 
