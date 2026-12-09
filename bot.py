@@ -1086,7 +1086,9 @@ async def _trace_inbound_message(handler, event, data):
                 if getattr(msg, name, None):
                     media = name
                     break
-            if text or media:
+            # A foreign owner-only command leaves no trace record either: the
+            # handlers and the core drop it, and ingress must not undo that.
+            if (text or media) and not lumen_commands._is_foreign_owner_command(msg):
                 author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
                 await asyncio.to_thread(
                     lumen_devtrace.record_inbound,
@@ -1338,12 +1340,12 @@ dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswit
 dp.callback_query.register(lumen_commands.handle_lang_moved_callback, F.data.startswith("lang:"))
 dp.message.register(lumen_commands.cmd_settings, Command("settings"))
 dp.callback_query.register(lumen_commands.handle_settings_callback, F.data.startswith("settings:"))
-dp.message.register(lumen_commands.cmd_logs, Command("logs"))
-dp.message.register(lumen_commands.cmd_stats, Command("stats"))
-dp.message.register(lumen_commands.cmd_selftest, Command("selftest"))
-dp.message.register(lumen_commands.cmd_ban, Command("ban"))
-dp.message.register(lumen_commands.cmd_unban, Command("unban"))
-dp.message.register(lumen_commands.cmd_banlist, Command("banlist"))
+dp.message.register(lumen_commands.cmd_logs, Command("logs", ignore_case=True))
+dp.message.register(lumen_commands.cmd_stats, Command("stats", ignore_case=True))
+dp.message.register(lumen_commands.cmd_selftest, Command("selftest", ignore_case=True))
+dp.message.register(lumen_commands.cmd_ban, Command("ban", ignore_case=True))
+dp.message.register(lumen_commands.cmd_unban, Command("unban", ignore_case=True))
+dp.message.register(lumen_commands.cmd_banlist, Command("banlist", ignore_case=True))
 dp.callback_query.register(lumen_commands.handle_pick_callback, F.data.startswith("pick:"))
 
 
@@ -1424,6 +1426,17 @@ async def _handle_message(message: Message) -> None:
     # The command is unregistered, so it would otherwise reach the model as text: a paid turn
     # in a DM and a passive background record in a group (review A, 09.12.2026).
     if _is_removed_lang_command(getattr(message, "text", None)):
+        return
+    # Owner-only commands typed by anyone else are dropped before the ban
+    # check, media grouping and any chat-state access: no reply, no model
+    # turn, no passive record (owner decision 09.12.2026). The dedicated
+    # handlers enforce the same silence for the forms they match.
+    if lumen_commands._is_foreign_owner_command(message):
+        return
+    # An owner-command head addressed to a different bot cannot match our
+    # handlers; as plain text it would only spend a model turn on somebody
+    # else's command.
+    if lumen_commands._is_other_bot_owner_command(message, BOT_USERNAME):
         return
     # Group upgrade is metadata, not a user turn: copy trace consent before the ban check,
     # media grouping and the chat lock, so a banned author or a busy new chat cannot drop it.
