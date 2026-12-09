@@ -794,11 +794,13 @@ Three adversarial reviews ran after this document; the fixes below reflect their
 | D2 — old `lang:<code>` buttons | Shim kept. `handle_lang_moved_callback` stays registered and opens the language screen, so `answerCallbackQuery` always fires and no button spins forever. |
 | D3 — base branch | Implementation branched from `origin/main` (`a7c73ca`) in an isolated worktree. The shared checkout was 64+ commits behind and was not moved. |
 | D4 — language grid | Kept 2 columns, native language names, `✓ ` prefix on the current one. |
-| D5 — 48-hour edit guard | Kept, and the comment now cites the real Bot API rule. A panel past 48 h is deleted before a fresh one is sent, so the chat does not keep two. Live behaviour of the delete-then-resend path is still owner-only. |
+| D5 — 48-hour edit guard | Kept unchanged, including its pre-existing generic 48-hour docstring; the scoped Bot API rule from A7/D5 is not cited there. Past 48 h the stale panel delete is attempted before a fresh one is sent; if the delete is refused (e.g. a group without delete rights) the fresh panel is sent anyway and the stale one may remain. Live behaviour of the delete-then-resend path is still owner-only. |
 
 Findings A1-A6 and A8, A10 shipped as specified. A7 kept its conservative guard, because the live
-probe that would justify narrowing it is owner-only; the stale panel is now deleted before a fresh
-one is sent, so a refused edit no longer leaves two panels behind. A11-A14 landed as recorded: no
+probe that would justify narrowing it is owner-only; the stale panel delete is now attempted
+before a fresh one is sent, so when the delete succeeds a refused edit no longer leaves two panels
+behind — when it is refused, the fresh panel is sent anyway and the stale one may remain.
+A11-A14 landed as recorded: no
 change.
 
 Additional defects found in review and not in the original spec:
