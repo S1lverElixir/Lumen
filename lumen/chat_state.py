@@ -609,7 +609,13 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
             ensure_ascii=False, allow_nan=False,
         )
         _order, generation = _reserve_state_write(chat_id)
-        return _save_chat_payload(chat_id, payload, generation=generation, order=_order)
+        saved = _save_chat_payload(chat_id, payload, generation=generation, order=_order)
+        if saved is not True:
+            # The locked writer keeps its failure at DEBUG (the periodic flush
+            # summarises throttled); this synchronous caller is the shutdown
+            # path, where a lost save has no next cycle — warn here.
+            log.warning("[state] Saving chat %s failed, keeping it queued.", chat_id)
+        return saved
     except Exception as exc:
         log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
         return False
@@ -647,7 +653,10 @@ def _delete_chat_storage(
                 return False
             return _finish_chat_deletion(chat_id, generation=generation, order=order)
         except Exception as exc:
-            log.warning("[state] Deleting chat %s failed: %s", chat_id, exc)
+            # DEBUG: every caller summarises the failure itself (periodic
+            # flush throttled, shutdown per chat) — a warning here repeats
+            # per chat per cycle during a storage outage.
+            log.debug("[state] Deleting chat %s failed (%s)", chat_id, type(exc).__name__)
             return False
 
 # schema_version is groundwork for the next migration (if version < N); old records = v0 with no behavior change.
@@ -1111,7 +1120,9 @@ def _apply_recovered_ids(ids: set[int], migration_pending: set[int] | None = Non
     """Merge the read index with memory — from the loop thread only."""
     global _state_load_failed
     if _replacement_journal_load_failed:
-        log.warning('[state] Chat index recovery blocked: replacement journal is unreadable.')
+        # DEBUG: callers report the False result (periodic flush throttled,
+        # shutdown warns when it skips the index save).
+        log.debug('[state] Chat index recovery blocked: replacement journal is unreadable.')
         return False
     # Do not resurrect evicted or deleted ids (second audit pass 16.11.2026).
     ids = {cid for cid in ids if cid not in _pending_chat_deletions and cid not in _deleted_chat_ids}
@@ -1172,7 +1183,9 @@ def _save_chat_index_payload(payload: str, *, generation: int | None = None) -> 
             _note_storage_write()
             return True
         except Exception as exc:
-            log.warning("[state] Saving chat index failed: %s", exc)
+            # DEBUG: callers log the False result (periodic flush throttled,
+            # deletion/migration publishers and shutdown warn per operation).
+            log.debug("[state] Saving chat index failed (%s)", type(exc).__name__)
             return False
 
 
@@ -1205,7 +1218,14 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
             return False
         _index_dirty = True
         started_generation = _bump_index_generation()
-        payload = json.dumps(_index_document(include_recreated=candidates))
+        document = _index_document(include_recreated=candidates)
+        payload = json.dumps(document)
+        # Snapshot the gate at build time: only ids actually stored below may
+        # leave _unindexed_chat_ids (mirrors the flush index branch). Ids
+        # added after the build, and recreated chats excluded from the
+        # document, stay gated until a later index write includes them.
+        published_ids = set(document["ids"] if isinstance(document, dict) else document)
+        unindexed_at_build = set(_unindexed_chat_ids)
         if not _save_chat_index_payload(payload, generation=started_generation):
             log.warning("[state] Republishing recreated chat(s) failed, keeping index dirty.")
             return False
@@ -1217,18 +1237,23 @@ def _publish_recreated_chats(saved_ids: set[int]) -> bool:
         if _index_generation != started_generation:
             return False
         with _replacement_state_lock:
+            _unindexed_chat_ids.difference_update(published_ids & unindexed_at_build)
             _index_dirty = bool(candidates & _recreated_chat_ids)
         return not _index_dirty
     except Exception as exc:
         log.warning("[state] Publishing recreated chat(s) failed: %s", exc)
         return False
 
-async def _persist_migration_progress(saved_ids: set[int]) -> None:
-    """Publish snapshot completion before allowing legacy-backed chats to be deleted."""
+async def _persist_migration_progress(saved_ids: set[int]) -> bool:
+    """Publish snapshot completion before allowing legacy-backed chats to be deleted.
+
+    False means the completion index was not stored (the chats stay queued):
+    the periodic flush counts it in its throttled summary, so the failure
+    itself stays at DEBUG here instead of repeating every cycle."""
     global _index_dirty
     completed = _legacy_migration_pending_ids & saved_ids
     if not completed:
-        return
+        return True
     remaining = _legacy_migration_pending_ids - completed
     # Clear only IDs that have not been mutated again since their snapshot write.
     # A newer dirty mark must survive both the await and successful completion.
@@ -1248,9 +1273,10 @@ async def _persist_migration_progress(saved_ids: set[int]) -> None:
         _legacy_migration_pending_ids.clear()
         _legacy_migration_pending_ids.update(remaining)
         _index_dirty = False
-    else:
-        _dirty_chat_ids.update(completed)
-        log.warning('[state] Legacy migration completion write failed; keeping deletion blocked.')
+        return True
+    _dirty_chat_ids.update(completed)
+    log.debug('[state] Legacy migration completion write failed; keeping deletion blocked.')
+    return False
 
 
 def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
@@ -1286,7 +1312,9 @@ def _save_quota_payload(payload: str, *, generation: int | None = None) -> bool:
             _consent_save_pending.clear()
             return True
         except Exception as exc:
-            log.warning("[quota] Failed to save global quota: %s", exc)
+            # DEBUG: the periodic flush counts it in the throttled summary;
+            # the consent caller reports saved=False to the user.
+            log.debug("[quota] Failed to save global quota (%s)", type(exc).__name__)
             return False
 
 # Previously, save_state_to_disk()/save_global_quota() ran synchronously on almost every
@@ -1386,6 +1414,34 @@ FLUSH_INTERVAL_SEC = 10.0
 _flush_failure_count = 0
 _flush_failure_logged_at: float | None = None
 _flush_failure_warned = False
+
+
+def _note_flush_failure(detail: str) -> None:
+    """Count one failed flush cycle; warn at most once a minute.
+
+    Every failure path of a cycle (per-chat gather results, deletions and an
+    outer raise) funnels here once per cycle, so an Upstash outage cannot
+    bypass the throttle through the gather path. Callers keep the per-cycle
+    details (ids, counts) at DEBUG."""
+    global _flush_failure_count, _flush_failure_logged_at, _flush_failure_warned
+    _flush_failure_count += 1
+    now = time.monotonic()
+    if _flush_failure_logged_at is None or now - _flush_failure_logged_at >= 60.0:
+        _flush_failure_logged_at = now
+        _flush_failure_warned = True
+        log.warning("[state] Periodic state flush failed (%d in a row): %s",
+                    _flush_failure_count, detail)
+    else:
+        log.debug("[state] Periodic state flush still failing: %s", detail)
+
+
+def _note_flush_recovered() -> None:
+    global _flush_failure_count, _flush_failure_logged_at, _flush_failure_warned
+    if _flush_failure_warned:
+        log.info("[state] Periodic state flush recovered after %d failure(s)", _flush_failure_count)
+    _flush_failure_warned = False
+    _flush_failure_count = 0
+    _flush_failure_logged_at = None
 # Serialize flushes with a semaphore: a burst of "dirty" chats would otherwise create hundreds of parallel HTTP requests to Upstash.
 def _flush_concurrency() -> int:
     """Lazily via lumen_limits._env_number: bare int() crashed the import on garbage input,
@@ -1448,7 +1504,9 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
                 ensure_ascii=False, allow_nan=False,
             )
         except Exception as exc:
-            log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
+            # DEBUG: the periodic flush reports the cycle once, throttled; the
+            # shutdown caller logs its own warning when the save returns False.
+            log.debug("[state] Saving chat %s failed (%s)", chat_id, type(exc).__name__)
             return False
         _order, generation = _reserve_state_write(chat_id)
         return await asyncio.to_thread(_save_chat_payload, chat_id, payload, generation=generation, order=_order)
@@ -1493,7 +1551,9 @@ def _save_chat_payload_locked(chat_id: int, payload: str) -> bool:
         _note_storage_write()
         return True
     except Exception as exc:
-        log.warning("[state] Saving chat %s failed: %s", chat_id, exc)
+        # DEBUG for the same reason as in _save_chat_to_storage_limited: the
+        # periodic cycle summarises throttled, shutdown warns per chat itself.
+        log.debug("[state] Saving chat %s failed (%s)", chat_id, type(exc).__name__)
         return False
 
 async def _delete_chat_storage_limited(chat_id: int) -> bool:
@@ -1584,6 +1644,9 @@ async def _flush_dirty_state_once() -> None:
         return
     attempted_ids: list[int] = []
     failed_ids: set[int] = set()
+    # One throttled count per cycle, however many paths fail inside it; the
+    # recovery line fires only after a cycle with no noted failure.
+    cycle_failed = False
     try:
         if _pending_chat_deletions:
             to_delete = list(_pending_chat_deletions - (_deleting_chat_ids - _recreated_chat_ids))
@@ -1601,7 +1664,10 @@ async def _flush_dirty_state_once() -> None:
             if guarded:
                 _pending_chat_deletions.update(guarded)
                 to_delete = [cid for cid in to_delete if cid not in guarded]
-                log.warning('[state] Skip %d chat deletion(s): remote snapshot not restored yet.',
+                if not cycle_failed:
+                    cycle_failed = True
+                    _note_flush_failure("deletions skipped (snapshot not restored)")
+                log.debug('[state] Skip %d chat deletion(s): remote snapshot not restored yet.',
                             len(guarded))
             _deleting_chat_ids.update(to_delete)
             delete_gather = asyncio.gather(
@@ -1636,7 +1702,10 @@ async def _flush_dirty_state_once() -> None:
                     _bump_index_generation()
                 if failed_deletes:
                     _pending_chat_deletions.update(failed_deletes)
-                    log.warning(
+                    if not cycle_failed:
+                        cycle_failed = True
+                        _note_flush_failure(f"{len(failed_deletes)} deletion(s)")
+                    log.debug(
                         '[state] %d chat deletion(s) failed, will retry next cycle: %s',
                         len(failed_deletes), ", ".join(str(c) for c in sorted(failed_deletes)),
                     )
@@ -1650,7 +1719,10 @@ async def _flush_dirty_state_once() -> None:
             # Deleted histories are not overwritten: the in-memory file is either a new chat,
             # either everything left after a failed load; the index and quota must
             # are not written there (audit A5-2, 28.10.2026).
-            log.warning('[state] Startup load failed; saving chats from memory, index stays untouched.')
+            if not cycle_failed:
+                cycle_failed = True
+                _note_flush_failure("startup load failed")
+            log.debug('[state] Startup load failed; saving chats from memory, index stays untouched.')
         if _state_load_failed or (_index_dirty and not (_recreated_chat_ids & _dirty_chat_ids)):
             # Persist discovery metadata before new per-chat keys. If this write fails,
             # an otherwise successful snapshot would be orphaned after a restart.
@@ -1661,18 +1733,36 @@ async def _flush_dirty_state_once() -> None:
                     _fetch_index_ids, migration_pending=recovered_pending
                 )
                 if fetched_ids is None:
-                    log.warning('[state] Skip index save: startup load failed, keeping remote data intact.')
+                    if not cycle_failed:
+                        cycle_failed = True
+                        _note_flush_failure("index save skipped (load failed)")
+                    log.debug('[state] Skip index save: startup load failed, keeping remote data intact.')
                 else:
-                    _apply_recovered_ids(fetched_ids, recovered_pending)
-                    indexed_new_ids = set(_unindexed_chat_ids)
-                    index_payload = json.dumps(_index_document())
-                    started_index_generation = _index_generation
-                    if await asyncio.to_thread(
-                        _save_chat_index_payload, index_payload, generation=started_index_generation
-                    ):
-                        if _index_generation == started_index_generation:
-                            _unindexed_chat_ids.difference_update(indexed_new_ids)
-                            _index_dirty = False
+                    if _apply_recovered_ids(fetched_ids, recovered_pending) is False:
+                        # Recovery refused (unreadable replacement journal):
+                        # never replace the remote index with the unmerged
+                        # local document — the shutdown path gates the same
+                        # way. The cycle did not recover either.
+                        if not cycle_failed:
+                            cycle_failed = True
+                            _note_flush_failure("index recovery blocked")
+                        log.debug('[state] Skip index save: recovery refused, keeping remote data intact.')
+                    else:
+                        indexed_new_ids = set(_unindexed_chat_ids)
+                        index_payload = json.dumps(_index_document())
+                        started_index_generation = _index_generation
+                        if await asyncio.to_thread(
+                            _save_chat_index_payload, index_payload, generation=started_index_generation
+                        ):
+                            if _index_generation == started_index_generation:
+                                _unindexed_chat_ids.difference_update(indexed_new_ids)
+                                _index_dirty = False
+                        elif _index_generation == started_index_generation and not cycle_failed:
+                            # A False with the generation unchanged is a real storage
+                            # failure, not a superseded write: count it throttled and
+                            # keep the recovery line from firing while it persists.
+                            cycle_failed = True
+                            _note_flush_failure("index save")
             else:
                 indexed_new_ids = set(_unindexed_chat_ids)
                 index_payload = json.dumps(_index_document())
@@ -1683,6 +1773,9 @@ async def _flush_dirty_state_once() -> None:
                     if _index_generation == started_index_generation:
                         _unindexed_chat_ids.difference_update(indexed_new_ids)
                         _index_dirty = False
+                elif _index_generation == started_index_generation and not cycle_failed:
+                    cycle_failed = True
+                    _note_flush_failure("index save")
         if _dirty_chat_ids:
             to_save = list(_dirty_chat_ids)
             _replacement_publication_dirty.update(set(to_save) & _recreated_chat_ids)
@@ -1716,7 +1809,10 @@ async def _flush_dirty_state_once() -> None:
             }
             if retry_ids:
                 _dirty_chat_ids.update(retry_ids)
-                log.warning(
+                if not cycle_failed:
+                    cycle_failed = True
+                    _note_flush_failure(f"{len(retry_ids)} chat save(s)")
+                log.debug(
                     '[state] %d chat(s) failed to save this cycle, will retry next: %s',
                     len(retry_ids), ", ".join(str(c) for c in sorted(retry_ids)),
                 )
@@ -1727,12 +1823,21 @@ async def _flush_dirty_state_once() -> None:
             published = await asyncio.to_thread(_publish_recreated_chats, saved_ids)
             if not published and (saved_ids & _recreated_chat_ids):
                 _index_dirty = True
-        await _persist_migration_progress(saved_ids)
+                if not cycle_failed:
+                    cycle_failed = True
+                    _note_flush_failure("recreated publish")
+        migrated = await _persist_migration_progress(saved_ids)
+        if migrated is False and not cycle_failed:
+            cycle_failed = True
+            _note_flush_failure("migration progress")
         if _quota_dirty:
             import lumen.quotas as lq
             if _quota_load_failed and not await lq.recover_global_quota_async():
                 # The remote quota is newer than empty memory: do not overwrite it; the queue stays alive.
-                log.warning('[quota] Skip quota save: startup load failed, keeping remote data intact.')
+                if not cycle_failed:
+                    cycle_failed = True
+                    _note_flush_failure("quota save skipped (load failed)")
+                log.debug('[quota] Skip quota save: startup load failed, keeping remote data intact.')
             else:
                 quota_payload = json.dumps(GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
                 started_quota_generation = _quota_generation
@@ -1744,23 +1849,18 @@ async def _flush_dirty_state_once() -> None:
                     with _quota_meta_lock:
                         if _quota_generation == started_quota_generation:
                             _quota_dirty = False
+                elif _quota_generation == started_quota_generation and not cycle_failed:
+                    cycle_failed = True
+                    _note_flush_failure("quota save")
     except Exception as exc:
-        global _flush_failure_count, _flush_failure_logged_at, _flush_failure_warned
-        _flush_failure_count += 1
-        now = time.monotonic()
-        if _flush_failure_logged_at is None or now - _flush_failure_logged_at >= 60.0:
-            _flush_failure_logged_at = now
-            _flush_failure_warned = True
-            log.warning("[state] Periodic state flush failed (%d in a row): %s",
-                        _flush_failure_count, type(exc).__name__)
+        if cycle_failed:
+            # Already counted and reported for this cycle by the failing path.
+            log.debug("[state] Periodic state flush also raised (%s)", type(exc).__name__)
         else:
-            log.debug("[state] Periodic state flush still failing (%s)", type(exc).__name__)
+            _note_flush_failure(type(exc).__name__)
     else:
-        if _flush_failure_warned:
-            log.info("[state] Periodic state flush recovered after %d failure(s)", _flush_failure_count)
-            _flush_failure_warned = False
-            _flush_failure_count = 0
-            _flush_failure_logged_at = None
+        if not cycle_failed:
+            _note_flush_recovered()
 
 
 async def _flush_dirty_state() -> None:
@@ -2406,11 +2506,16 @@ def _drain_consent_migrations() -> bool:
             return False
         changed = False
         failed_lines: list[str] = []
+        malformed = 0
         for line in lines:
             try:
                 pair = json.loads(line)
                 old_id, new_id = int(pair["old"]), int(pair["new"])
             except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                # Never retain an unreadable line (it would wedge the journal
+                # forever), but never drop it silently either: count only,
+                # the raw line may carry ids.
+                malformed += 1
                 continue
             try:
                 if _copy_consent(old_id, new_id):
@@ -2422,14 +2527,30 @@ def _drain_consent_migrations() -> bool:
                             old_id, new_id, type(exc).__name__)
                 failed_lines.append(line)
                 continue
+        if malformed:
+            log.warning("[devtrace] Dropped %d malformed consent migration line(s)", malformed)
         if failed_lines:
+            # Atomic retain: write + fsync a sibling tmp, then replace. An
+            # in-place write_text truncates first, so a crash mid-rewrite
+            # would lose exactly the privacy lines being retained.
+            tmp_path = _PENDING_MIGRATIONS_FILE.with_name(
+                f"{_PENDING_MIGRATIONS_FILE.name}.tmp{uuid.uuid4().hex[:8]}"
+            )
             try:
-                _PENDING_MIGRATIONS_FILE.write_text(
-                    "".join(f"{line}\n" for line in failed_lines), encoding="utf-8",
-                )
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.write("".join(f"{line}\n" for line in failed_lines))
+                    with contextlib.suppress(Exception):
+                        f.flush()
+                        os.fsync(f.fileno())
+                if os.name == "posix":
+                    with contextlib.suppress(OSError):
+                        os.chmod(tmp_path, 0o600)
+                tmp_path.replace(_PENDING_MIGRATIONS_FILE)
             except OSError as exc:
                 log.warning("[devtrace] Retaining consent migration journal failed (%s)",
                             type(exc).__name__)
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
         else:
             try:
                 _PENDING_MIGRATIONS_FILE.unlink()
@@ -2453,11 +2574,20 @@ async def _save_quota_snapshot_now() -> bool:
     generation = _quota_generation
     try:
         ok = await asyncio.to_thread(_save_quota_payload, payload, generation=generation)
-    except Exception:
+    except asyncio.CancelledError:
+        # Consent callers turn any failure into pending/queue + False; keep
+        # that contract, just without a false storage-failure warning.
+        return False
+    except Exception as exc:
+        log.warning("[quota] Failed to save quota snapshot for consent (%s)", type(exc).__name__)
         return False
     with _quota_meta_lock:
         if ok and _quota_generation == generation:
             _quota_dirty = False
+    if not ok and _quota_generation == generation:
+        # A real storage failure, not a superseded write: the consent callers
+        # only queue the pair for retry, so this warning is the loud signal.
+        log.warning("[quota] Failed to save quota snapshot for consent")
     return ok
 
 

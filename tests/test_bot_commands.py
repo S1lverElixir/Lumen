@@ -419,6 +419,20 @@ def test_build_version_caches_git_call(monkeypatch):
         monkeypatch.setattr(lc, "_BUILD_VERSION_CACHED", None)
 
 
+def test_build_version_strips_newlines_from_env(monkeypatch):
+    # The .env parser turns a literal \n into a newline; the stamp is printed
+    # in log lines, so it must stay a single-line token.
+    import lumen.commands as lc
+    monkeypatch.setattr(lc, "_BUILD_VERSION_CACHED", None)
+    monkeypatch.setenv("LUMEN_BUILD_VERSION", "ab\ncd\x1b[31mef")
+    try:
+        version = lc._build_version()
+        assert "\n" not in version and "\x1b" not in version
+        assert version == "ab cd[31mef"
+    finally:
+        monkeypatch.setattr(lc, "_BUILD_VERSION_CACHED", None)
+
+
 @pytest.mark.parametrize(("text", "prefixes", "expected"), [
     ("нарисуй кота на пляже", lumen_message_parse.DRAW_TRIGGER_PREFIXES, "нарисуй"),
     ("озвучь этот текст пожалуйста", lumen_message_parse.TTS_TRIGGER_PREFIXES, "озвучь"),

@@ -442,6 +442,131 @@ def test_flush_failure_is_warned_once_and_recovery_is_logged(monkeypatch, caplog
     assert any("recovered after 1 failure" in record.getMessage() for record in caplog.records)
 
 
+def test_flush_save_failures_warn_once_a_minute_and_recover(monkeypatch, caplog):
+    # The gather path (return_exceptions=True) never reaches the outer except,
+    # so per-chat save failures must feed the same throttle: one warning per
+    # minute with the consecutive count, ids at DEBUG, recovery after success.
+    import logging
+    import lumen.chat_state as lcs
+
+    chat_id = 999715
+    lumen_chat_state.chat_state[chat_id] = {"history": [{"role": "user", "content": "x"}],
+                                            "quota": {}, "recent_media_ids": {}}
+    lumen_chat_state._dirty_chat_ids.clear()
+    lumen_chat_state._dirty_chat_ids.add(chat_id)
+    lumen_chat_state._index_dirty = False
+    lumen_chat_state._quota_dirty = False
+    lcs._flush_failure_count = 0
+    lcs._flush_failure_logged_at = None
+    lcs._flush_failure_warned = False
+    now = [5.0]
+    monkeypatch.setattr(lcs.time, "monotonic", lambda: now[0])
+    saving = {"ok": False}
+    monkeypatch.setattr(lcs, "_save_chat_payload",
+                        lambda cid, payload, generation=None, order=None: saving["ok"])
+    monkeypatch.setattr(lcs, "_save_chat_index_payload", lambda *a, **k: True)
+    monkeypatch.setattr(lcs, "_save_quota_payload", lambda *a, **k: True)
+    monkeypatch.setattr(lcs, "_unindexed_chat_ids", set())
+
+    async def _noop(_saved):
+        return None
+
+    monkeypatch.setattr(lcs, "_persist_migration_progress", _noop)
+    try:
+        def cycle():
+            caplog.clear()
+            with caplog.at_level(logging.DEBUG, logger="bot"):
+                asyncio.run(lcs._flush_dirty_state_once())
+            return [record.getMessage() for record in caplog.records]
+
+        messages = cycle()  # t=5, first failure -> the one warning
+        assert any("Periodic state flush failed (1 in a row): 1 chat save(s)" in m for m in messages)
+        assert any("failed to save this cycle" in m and str(chat_id) in m for m in messages)
+        assert chat_id in lumen_chat_state._dirty_chat_ids
+
+        now[0] = 10.0
+        messages = cycle()  # t=10, inside the minute -> DEBUG only
+        assert not any("Periodic state flush failed" in m for m in messages)
+        assert any("still failing" in m for m in messages)
+        assert chat_id in lumen_chat_state._dirty_chat_ids
+
+        now[0] = 70.0
+        messages = cycle()  # t=70, minute over -> warning with the real count
+        assert any("Periodic state flush failed (3 in a row)" in m for m in messages)
+
+        saving["ok"] = True
+        now[0] = 80.0
+        messages = cycle()
+        assert any("recovered after 3 failure(s)" in m for m in messages)
+        assert chat_id not in lumen_chat_state._dirty_chat_ids
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
+def test_save_quota_snapshot_now_cancellation_is_not_a_storage_failure(monkeypatch, caplog):
+    # A cancelled consent save returns False for the caller's pending/queue
+    # handling, but must not log a false storage-failure warning; only real
+    # failures warn.
+    import logging
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lcs, "_quota_load_failed", False)
+
+    def boom(*a, **k):
+        raise asyncio.CancelledError("cancelled")
+
+    monkeypatch.setattr(lcs, "_save_quota_payload", boom)
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert asyncio.run(lcs._save_quota_snapshot_now()) is False
+    assert "Failed to save quota snapshot" not in caplog.text
+
+
+def test_flush_quota_failure_counts_and_delays_recovery(monkeypatch, caplog):
+    # A quota payload returning False (no exception) is a failed cycle too:
+    # it must feed the throttle and must not let the recovery line fire
+    # while the failure persists.
+    import logging
+    import lumen.chat_state as lcs
+
+    lcs._flush_failure_count = 0
+    lcs._flush_failure_logged_at = None
+    lcs._flush_failure_warned = False
+    lumen_chat_state._quota_dirty = True
+    lumen_chat_state._index_dirty = False
+    lumen_chat_state._dirty_chat_ids.clear()
+    now = [5.0]
+    monkeypatch.setattr(lcs.time, "monotonic", lambda: now[0])
+    saving = {"ok": False}
+    monkeypatch.setattr(lcs, "_save_quota_payload", lambda *a, **k: saving["ok"])
+
+    async def _noop(_saved):
+        return None
+
+    monkeypatch.setattr(lcs, "_persist_migration_progress", _noop)
+
+    def cycle():
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger="bot"):
+            asyncio.run(lcs._flush_dirty_state_once())
+        return [record.getMessage() for record in caplog.records]
+
+    try:
+        messages = cycle()  # t=5 -> warning
+        assert any("Periodic state flush failed (1 in a row): quota save" in m for m in messages)
+        now[0] = 10.0
+        messages = cycle()  # still failing -> no warning, no recovery
+        assert not any("Periodic state flush failed" in m for m in messages)
+        assert not any("recovered" in m for m in messages)
+        saving["ok"] = True
+        now[0] = 20.0
+        messages = cycle()
+        assert any("recovered after 2 failure(s)" in m for m in messages)
+        assert lumen_chat_state._quota_dirty is False
+    finally:
+        lumen_chat_state._quota_dirty = False
+
+
 def test_flush_dirty_state_once_requeues_failed_saves():
     # CRITICAL REGRESSION found during code review: previously _dirty_chat_ids
     # was cleared BEFORE the entry was actually saved, and a failed
@@ -1898,6 +2023,7 @@ def test_startup_load_failure_blocks_quota_overwrite():
     import lumen.chat_state as lcs
     real_quota = json.loads(json.dumps(lumen_quotas.GLOBAL_QUOTA))
     orig_throttle = lq._last_quota_check_monotonic
+    orig_retry = lq._quota_retry_last_ts
     orig_quota_dirty = lcs._quota_dirty
     lcs._quota_load_failed = False
     try:
@@ -1907,6 +2033,10 @@ def test_startup_load_failure_blocks_quota_overwrite():
             lumen_quotas.load_global_quota()
         assert lcs._quota_load_failed is True
         assert lcs._quota_dirty is True
+        # Recovery must stay not-due: _quota_retry_last_ts is process-global,
+        # so in isolation the flush would otherwise re-read storage and
+        # legitimately clear the failure (order-dependent test).
+        lq._quota_retry_last_ts = time.monotonic()
         lumen_chat_state._dirty_chat_ids.clear()
         lumen_chat_state._pending_chat_deletions.clear()
         lcs._index_dirty = False
@@ -1921,6 +2051,7 @@ def test_startup_load_failure_blocks_quota_overwrite():
         lumen_quotas.GLOBAL_QUOTA.clear()
         lumen_quotas.GLOBAL_QUOTA.update(real_quota)
         lq._last_quota_check_monotonic = orig_throttle
+        lq._quota_retry_last_ts = orig_retry
         lcs._quota_dirty = orig_quota_dirty
         lcs._index_dirty = False
         lcs._state_load_failed = False
@@ -1961,7 +2092,10 @@ def test_startup_load_failure_blocks_index_overwrite_but_not_new_chats(caplog):
         # Without the index, publication is incomplete: the new barrier stays dirty.
         assert new_id in lcs._dirty_chat_ids
         assert new_id in lcs._recreated_chat_ids
-        assert any("Skip index save" in r.getMessage() for r in caplog.records)
+        # The skip is counted in the throttled flush-failure summary instead
+        # of a fresh warning every cycle.
+        assert any("Periodic state flush failed" in r.getMessage()
+                   and "startup load failed" in r.getMessage() for r in caplog.records)
     finally:
         lumen_chat_state.chat_state.pop(new_id, None)
         lcs._dirty_chat_ids.discard(new_id)
@@ -1971,6 +2105,40 @@ def test_startup_load_failure_blocks_index_overwrite_but_not_new_chats(caplog):
         lcs._index_dirty = False
         lcs._quota_dirty = False
         lcs._state_load_failed = False
+
+
+def test_flush_skips_index_save_when_recovery_refused(monkeypatch, caplog):
+    # A5-2 mirror of the shutdown path: when the replacement journal is
+    # unreadable, merging the fetched remote index is refused, so the flush
+    # must not overwrite that index with the unmerged local document.
+    import logging
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lcs, "_state_load_failed", True)
+    monkeypatch.setattr(lcs, "_replacement_journal_load_failed", True)
+    monkeypatch.setattr(lcs, "_fetch_index_ids", lambda migration_pending=None: {999840})
+    saved = []
+    monkeypatch.setattr(lcs, "_save_chat_index_payload",
+                        lambda payload, generation=None: saved.append(payload) or True)
+    lcs._flush_failure_count = 0
+    lcs._flush_failure_logged_at = None
+    lcs._flush_failure_warned = False
+    lumen_chat_state._dirty_chat_ids.clear()
+    pending_before = set(lumen_chat_state._pending_chat_deletions)
+    lumen_chat_state._pending_chat_deletions.clear()
+    lumen_chat_state._index_dirty = True
+    lumen_chat_state._quota_dirty = False
+    try:
+        with caplog.at_level(logging.DEBUG, logger="bot"):
+            asyncio.run(lcs._flush_dirty_state_once())
+        assert saved == []
+        assert any("Periodic state flush failed" in r.getMessage()
+                   and "index recovery blocked" in r.getMessage() for r in caplog.records)
+        assert lcs._index_dirty is True
+    finally:
+        lumen_chat_state._index_dirty = False
+        lumen_chat_state._pending_chat_deletions.clear()
+        lumen_chat_state._pending_chat_deletions.update(pending_before)
 
 
 def test_successful_startup_load_keeps_index_and_quota_writes():
@@ -7820,6 +7988,49 @@ def test_prune_waits_for_replacement_publication_commit(replacement_store, monke
     lcs._prune_old_chats()
     assert cid not in lcs.chat_state
     assert cid in lcs._pending_chat_deletions
+
+
+def test_publish_recreated_releases_unindexed_ids_it_stored(replacement_store, monkeypatch):
+    # The published index document contains legacy-migration and recreated
+    # ids; those ids must leave _unindexed_chat_ids too, or the flush gate
+    # keeps their per-chat snapshots queued forever (the regular index
+    # branch releases them, the publish path did not). A recreated chat that
+    # was not saved this cycle is excluded from the document and stays gated.
+    import lumen.chat_state as lcs
+
+    cid, legacy_id, other_id = 999833, 999834, 999835
+    generation = "d" * 32
+    for id_ in (cid, legacy_id, other_id):
+        lcs.chat_state[id_] = {"history": [{"role": "user", "content": "x"}], "last_activity": 1.0}
+    _seed_replacement_remote(replacement_store, cid)
+    snapshot = lumen_state_storage._serialize_chat_state({
+        "history": [{"role": "user", "content": "replacement"}],
+        "last_activity": 1.0,
+    }, replacement_generation=generation)
+    replacement_store[lcs._chat_storage_key(cid)] = json.dumps(snapshot)
+    replacement_store[lcs.CHAT_REPLACEMENTS_KEY] = json.dumps({
+        "schema_version": lcs.CHAT_REPLACEMENT_SCHEMA_VERSION,
+        "pending": {str(cid): generation},
+    })
+    lcs._replacement_generations[cid] = generation
+    lcs._recreated_chat_ids.update({cid, other_id})
+    lcs._legacy_migration_pending_ids.add(legacy_id)
+    lcs._unindexed_chat_ids.update({cid, legacy_id, other_id})
+    try:
+        assert lcs._publish_recreated_chats({cid}) is True
+        stored = json.loads(replacement_store[lcs.CHAT_INDEX_KEY])
+        stored_ids = set(stored["ids"] if isinstance(stored, dict) else stored)
+        assert {cid, legacy_id} <= stored_ids and other_id not in stored_ids
+        assert cid not in lcs._unindexed_chat_ids
+        assert legacy_id not in lcs._unindexed_chat_ids
+        assert other_id in lcs._unindexed_chat_ids
+    finally:
+        for id_ in (cid, legacy_id, other_id):
+            lcs.chat_state.pop(id_, None)
+            lcs._recreated_chat_ids.discard(id_)
+            lcs._legacy_migration_pending_ids.discard(id_)
+            lcs._unindexed_chat_ids.discard(id_)
+            lcs._replacement_generations.pop(id_, None)
 
 
 def test_ambiguous_journal_clear_requires_index_and_snapshot_confirmation(replacement_store, monkeypatch):

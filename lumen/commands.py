@@ -56,6 +56,7 @@ from lumen.tts import (
     _gemini_tts_bytes as _lumen_gemini_tts_bytes,
 )
 from lumen import limits as lumen_limits
+from lumen import log_context as lumen_log_context
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
@@ -2978,9 +2979,11 @@ def _build_version() -> str:
     if _BUILD_VERSION_CACHED is not None:
         return _BUILD_VERSION_CACHED
     for env_name in ("LUMEN_BUILD_VERSION", "BUILD_VERSION", "GIT_COMMIT", "COMMIT_SHA"):
-        raw = os.getenv(env_name, "").strip()
+        # The .env parser turns a literal \n into a real newline; a build
+        # stamp must stay one log-safe token wherever it is printed.
+        raw = lumen_log_context._CONTROL_CHARS_RE.sub("", os.getenv(env_name, "")).strip()
         if raw:
-            _BUILD_VERSION_CACHED = raw[:12]
+            _BUILD_VERSION_CACHED = " ".join(raw.split())[:12]
             return _BUILD_VERSION_CACHED
     try:
         proc = subprocess.run(

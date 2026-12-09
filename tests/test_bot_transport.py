@@ -830,3 +830,24 @@ def test_proxy_url_warning_does_not_log_credentials(caplog):
         assert normalize("user:pass@relay.example") == "https://user:pass@relay.example"
     assert "user:pass" not in caplog.text
     assert "relay.example" in caplog.text
+
+
+def test_safe_proxy_host_strips_credentials_and_query():
+    safe = lumen_transport_calls._safe_proxy_host
+    assert safe("https://FAKEUSER:FAKEPASS@proxy.example:8443/fetch?token=FAKETOKEN") == "proxy.example:8443"
+    assert safe("user:pass@relay.example/path?email=a@b.example") == "relay.example"
+    assert safe("https://user:pass@[::1]:8080/x") == "[::1]:8080"
+    assert safe("https://api.telegram.org") == "api.telegram.org"
+    assert safe("") == "<empty>"
+
+
+def test_proxy_logs_never_pass_raw_urls():
+    # Structural invariant: every site that prints a proxy/base URL must pass
+    # it through _safe_proxy_host. A credentialed env URL would otherwise
+    # land in the public Space stdout (the startup line runs at import).
+    import inspect
+    source = inspect.getsource(lumen_transport_calls)
+    assert "Using Telegram API Base URL: %s\", TELEGRAM_API_BASE_URL" not in source
+    assert "Switching to fallback proxy: %s -> %s', old_url, new_url" not in source
+    assert "_proxy_host(base) or base" not in source
+    assert "switching to fallback address %s without a pause.',\n            context, _tg_proxy_breaker.trip_threshold, TELEGRAM_API_BASE_URL" not in source

@@ -91,6 +91,28 @@ def test_public_log_formatter_hides_update_and_space_separated_ids():
     assert "12:34:56" in text
 
 
+def test_public_log_formatter_hides_unknown_keys_json_and_tme_links():
+    # Regression: the old plain regex masked any 6+ digit number; an unknown
+    # key, a compact JSON dump or a t.me/c/ link must not leak ids either,
+    # while metric values stay readable.
+    import logging
+    record = logging.LogRecord(
+        "bot", logging.INFO, __file__, 1,
+        'foo=123456789 x=-1001234567890 {"chat":123456789} {"a.b":987654321} '
+        "link https://t.me/c/-1001234567890/5 prompt_tokens=123456 "
+        "userId=987654321 chatId=987654321 target=987654321 @987654321 "
+        "ctx=12345 chars=23456 planning_ms=34567 "
+        "time 12:34:56 date 2026-12-09",
+        None, None,
+    )
+    text = bot._PublicLogFormatter("%(message)s").format(record)
+    for leaked in ("123456789", "-1001234567890", "987654321"):
+        assert leaked not in text, text
+    assert "prompt_tokens=123456" in text
+    assert "ctx=12345" in text and "chars=23456" in text and "planning_ms=34567" in text
+    assert "12:34:56" in text and "2026-12-09" in text
+
+
 def test_public_log_formatter_survives_lost_key_global():
     import logging
     record = logging.LogRecord("bot", logging.INFO, __file__, 1, "chat=123456789", None, None)
@@ -1718,6 +1740,14 @@ def test_admin_audit_sanitizes_untrusted_fields(caplog):
     assert lumen_admin._safe_audit_since("2026-01-01\n[INFO] forged").startswith("<")
     assert len(lumen_admin._safe_log_field("x" * 200)) == 80
     assert "\u202e" not in lumen_admin._safe_log_field("a\u202eb")
+
+    class _Hostile:
+        def __str__(self):
+            raise RuntimeError("boom")
+
+    # Totality: an audit helper must never break the audited action.
+    assert lumen_admin._safe_log_field(_Hostile()) == "<value>"
+    assert bot._safe_log_label(_Hostile()) == "<value>"
 
 
 def test_webhook_url_handler_gates_on_admin_key_and_never_embeds_token(monkeypatch):
