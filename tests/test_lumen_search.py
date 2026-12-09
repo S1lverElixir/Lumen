@@ -304,6 +304,21 @@ def test_fetch_web_snippets_fails_open_on_network_error(monkeypatch):
     assert asyncio.run(lumen_search.fetch_web_snippets("   ")) == []
 
 
+def test_exhausted_search_budget_warns_once_per_episode(monkeypatch, caplog):
+    # One WARNING per exhausted budget, then DEBUG until a search runs again;
+    # otherwise every user message until midnight writes the same warning.
+    monkeypatch.setattr(lumen_search, "search_daily_budget_left", lambda: False)
+    lumen_search.reset_search_counters_for_tests()
+    with caplog.at_level(logging.DEBUG, logger="bot"):
+        assert asyncio.run(lumen_search.fetch_web_snippets("первый запрос")) == []
+        assert asyncio.run(lumen_search.fetch_web_snippets("второй запрос")) == []
+    warnings = [r for r in caplog.records
+                if r.levelno == logging.WARNING and "Daily search budget" in r.getMessage()]
+    assert len(warnings) == 1
+    assert any("still exhausted" in r.getMessage() for r in caplog.records)
+    lumen_search.reset_search_counters_for_tests()
+
+
 def test_answered_with_live_search_checks_actual_model_not_route():
     # Production 12.10.2026: the route plan included a grounding model, but it died
     # was on quota and the model answered without searching — check the model that answered.

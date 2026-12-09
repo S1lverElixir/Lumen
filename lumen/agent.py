@@ -370,7 +370,7 @@ async def _plan_call(
     # The planner is not written to the response quota (it is not a response), but its tokens
     # are logged: otherwise daily provider usage does not reconcile with [usage].
     _log_llm_usage(chat_id=chat_id, provider="munito", model_id=model_id,
-                   prompt=_pt, completion=_ct, total=_tt)
+                   prompt=_pt, completion=_ct, total=_tt, phase="planner")
     return (choices[0] or {}).get("message") or None
 
 

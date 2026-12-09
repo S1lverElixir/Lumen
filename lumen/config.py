@@ -48,7 +48,7 @@ def _load_env_file(path: Path) -> None:
             value = value.replace('\\n', '\n').replace('\\t', '\t')
             os.environ[key] = value
     except Exception as exc:
-        _log.warning("[setup] Failed to parse .env file %s: %s", path, exc)
+        _log.warning("[setup] Failed to parse .env file %s (%s)", path, type(exc).__name__)
 
 for _env_path in (Path('/app/.env'), Path('.env')):
     _load_env_file(_env_path)

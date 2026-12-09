@@ -59,6 +59,91 @@ def test_public_log_formatter_hashes_long_numeric_ids():
     assert "#" in text
 
 
+def test_public_log_formatter_hashes_short_named_ids_but_keeps_metrics():
+    # A 5-digit Telegram user id is real; bytes/tokens after `=` are diagnostics, not ids.
+    import logging
+    record = logging.LogRecord(
+        "bot", logging.INFO, __file__, 1,
+        "chat=12345 from 203.0.113.7 bytes=1048576 tokens=321", None, None,
+    )
+    text = bot._PublicLogFormatter("%(message)s").format(record)
+    assert "12345" not in text
+    assert "203.0.113.7" not in text
+    assert "bytes=1048576" in text
+    assert "tokens=321" in text
+
+
+def test_public_log_formatter_hides_update_and_space_separated_ids():
+    import logging
+    record = logging.LogRecord(
+        "bot", logging.INFO, __file__, 1,
+        "update=123456 Duplicate update_id 123 Chat 456 by=987654321 id=555555 "
+        "sound_id=666666 song_id=777777 request_id=888888 "
+        "old_chat=67890 new_chat=24680 2001:db8::1 time 12:34:56",
+        None, None,
+    )
+    text = bot._PublicLogFormatter("%(message)s").format(record)
+    for leaked in ("update=123456", "update_id 123", "Chat 456", "by=987654321",
+                   "id=555555", "sound_id=666666", "song_id=777777",
+                   "request_id=888888", "old_chat=67890", "new_chat=24680",
+                   "2001:db8::1"):
+        assert leaked not in text, (leaked, text)
+    assert "12:34:56" in text
+
+
+def test_public_log_formatter_hides_unknown_keys_json_and_tme_links():
+    # Regression: the old plain regex masked any 6+ digit number; an unknown
+    # key, a compact JSON dump or a t.me/c/ link must not leak ids either,
+    # while metric values stay readable.
+    import logging
+    record = logging.LogRecord(
+        "bot", logging.INFO, __file__, 1,
+        'foo=123456789 x=-1001234567890 {"chat":123456789} {"a.b":987654321} '
+        "link https://t.me/c/-1001234567890/5 prompt_tokens=123456 "
+        "userId=987654321 chatId=987654321 target=987654321 @987654321 "
+        "ctx=12345 chars=23456 planning_ms=34567 "
+        "time 12:34:56 date 2026-12-09",
+        None, None,
+    )
+    text = bot._PublicLogFormatter("%(message)s").format(record)
+    for leaked in ("123456789", "-1001234567890", "987654321"):
+        assert leaked not in text, text
+    assert "prompt_tokens=123456" in text
+    assert "ctx=12345" in text and "chars=23456" in text and "planning_ms=34567" in text
+    assert "12:34:56" in text and "2026-12-09" in text
+
+
+def test_public_log_formatter_survives_lost_key_global():
+    import logging
+    record = logging.LogRecord("bot", logging.INFO, __file__, 1, "chat=123456789", None, None)
+
+    def broken():
+        raise RuntimeError("key unavailable")
+
+    fallback = bot._PublicLogFormatter("%(message)s").format(record, _key=broken)
+    assert "123456789" not in fallback and "#hidden" in fallback
+
+
+def test_inflight_task_failure_is_logged_without_a_raw_traceback(caplog):
+    secret = "marker-must-not-be-logged"
+
+    async def scenario():
+        async def boom():
+            raise RuntimeError(secret)
+        task = bot._track_inflight_task(asyncio.create_task(boom()))
+        try:
+            await task
+        except RuntimeError:
+            pass
+
+    with caplog.at_level(logging.ERROR, logger="bot"):
+        asyncio.run(scenario())
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("[task] Failed" in message for message in messages)
+    assert "RuntimeError" in caplog.text
+    assert secret not in caplog.text
+
+
 def test_check_bot_token_auth_accepts_correct_bearer_header():
     original = lumen_config.BOT_TOKEN
     lumen_config.BOT_TOKEN = "real-secret-token"
@@ -185,6 +270,42 @@ def test_webhook_handler_tracks_dispatched_task_for_shutdown():
             assert not bot._inflight_tasks
 
         asyncio.run(_scenario())
+    finally:
+        lumen_config.WEBHOOK_SECRET = original_secret
+        APP.bot = original_bot_obj
+        lumen_message_core._process_raw_update = original_process
+
+
+def test_webhook_update_context_is_int_and_reset():
+    original_secret = lumen_config.WEBHOOK_SECRET
+    original_bot_obj = APP.bot
+    original_process = lumen_message_core._process_raw_update
+    lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
+    APP.bot = object()
+    bot._inflight_tasks.clear()
+    seen: list[str] = []
+
+    async def fake_process(raw_update):
+        seen.append(lumen_log_context._LOG_UPDATE.get())
+
+    lumen_message_core._process_raw_update = fake_process
+    try:
+        good = _FakeWebhookRequest(
+            headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
+            body={"update_id": 987654, "message": {}},
+        )
+        asyncio.run(_run_webhook_handler(good))
+        assert seen == ["update=987654"]
+        assert lumen_log_context._LOG_UPDATE.get() == ""
+
+        seen.clear()
+        bad = _FakeWebhookRequest(
+            headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
+            body={"update_id": "1\nforged", "message": {}},
+        )
+        asyncio.run(_run_webhook_handler(bad))
+        assert seen == [""]
+        assert lumen_log_context._LOG_UPDATE.get() == ""
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
         APP.bot = original_bot_obj
@@ -952,6 +1073,34 @@ def test_secret_log_formatter_prefixes_and_clears_chat_context():
     assert fmt.format(rec) == "hello"
 
 
+def test_secret_log_formatter_carries_user_and_update():
+    import logging
+    fmt = bot._SecretLogFormatter()
+    rec = logging.LogRecord("bot", logging.INFO, __file__, 1, "hello", (), None)
+    tokens = (
+        lumen_log_context._LOG_CHAT.set("chat=42"),
+        lumen_log_context._LOG_USER.set("user=7"),
+        lumen_log_context._LOG_UPDATE.set("update=99"),
+    )
+    try:
+        assert fmt.format(rec) == "[chat=42 user=7 update=99] hello"
+    finally:
+        for token in reversed(tokens):
+            token.var.reset(token)
+
+
+def test_secret_log_formatter_sanitizes_context_newlines():
+    import logging
+    fmt = bot._SecretLogFormatter()
+    rec = logging.LogRecord("bot", logging.INFO, __file__, 1, "hello", (), None)
+    token = lumen_log_context._LOG_UPDATE.set("update=1\nforged")
+    try:
+        text = fmt.format(rec)
+        assert "\n" not in text and "forged" in text
+    finally:
+        lumen_log_context._LOG_UPDATE.reset(token)
+
+
 def _sleep_then_cancel(loop_sleeps):
     # The first loop_sleeps+1 sleep calls pass (1.5 seconds of startup + ticks),
     # further downstream, CancelledError stops the infinite startup loop.
@@ -1554,6 +1703,51 @@ def test_admin_keys_handler_gates_on_bot_token_and_returns_full_secrets():
         lumen_config.BOT_TOKEN = original_token
         lumen_config.WEBHOOK_SECRET = original_webhook
         lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_admin_keys_success_is_audited_without_the_secret(caplog):
+    original_token = lumen_config.BOT_TOKEN
+    original_webhook = lumen_config.WEBHOOK_SECRET
+    original_panel = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.BOT_TOKEN = "real-secret-token"
+    lumen_config.WEBHOOK_SECRET = "test-webhook-secret"
+    lumen_config.ADMIN_PANEL_KEY = "test-panel-key"
+    try:
+        with caplog.at_level(logging.INFO, logger="bot"):
+            asyncio.run(lumen_admin.get_admin_keys(
+                _FakeAdminRequest(headers={"Authorization": "Bearer real-secret-token"})))
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("[admin] GET /admin_keys allowed" in message for message in messages)
+        assert "real-secret-token" not in caplog.text
+        assert "test-webhook-secret" not in caplog.text
+        assert "test-panel-key" not in caplog.text
+    finally:
+        lumen_config.BOT_TOKEN = original_token
+        lumen_config.WEBHOOK_SECRET = original_webhook
+        lumen_config.ADMIN_PANEL_KEY = original_panel
+
+
+def test_admin_audit_sanitizes_untrusted_fields(caplog):
+    request = _FakeAdminRequest(headers={})
+    with caplog.at_level(logging.INFO, logger="bot"):
+        lumen_admin._log_admin_success(
+            request, "GET /devtrace/export", since="2026-01-01\n[INFO] forged",
+        )
+    messages = [record.getMessage() for record in caplog.records]
+    line = next(message for message in messages if "[admin] GET /devtrace/export" in message)
+    assert "\n" not in line
+    assert len(line) < 200
+    assert lumen_admin._safe_audit_since("2026-01-01\n[INFO] forged").startswith("<")
+    assert len(lumen_admin._safe_log_field("x" * 200)) == 80
+    assert "\u202e" not in lumen_admin._safe_log_field("a\u202eb")
+
+    class _Hostile:
+        def __str__(self):
+            raise RuntimeError("boom")
+
+    # Totality: an audit helper must never break the audited action.
+    assert lumen_admin._safe_log_field(_Hostile()) == "<value>"
+    assert bot._safe_log_label(_Hostile()) == "<value>"
 
 
 def test_webhook_url_handler_gates_on_admin_key_and_never_embeds_token(monkeypatch):

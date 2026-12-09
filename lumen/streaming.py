@@ -1063,6 +1063,8 @@ async def _run_streaming_reply(
         state["interrupted"] = True
         state["stopped_by_user"] = True
         _consume_stream_stop(chat_id)
+        log.info("[stop] chat=%s provider=%s model=%s shown=%d",
+                 chat_id, provider, model_id, len(full_text or ""))
         lumen_chat_state.mark_state_dirty(chat_id)
         if sent_messages:
             with contextlib.suppress(Exception):

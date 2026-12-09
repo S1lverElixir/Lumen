@@ -99,7 +99,8 @@ async def _rotate_telegram_proxy() -> bool:
             task = asyncio.create_task(_close_session_later(old_session))
             _deferred_session_closes.add(task)
             task.add_done_callback(_deferred_session_closes.discard)
-    log.warning('[telegram] Switching to fallback proxy: %s -> %s', old_url, new_url)
+    log.warning('[telegram] Switching to fallback proxy: %s -> %s',
+                _safe_proxy_host(old_url), _safe_proxy_host(new_url))
     return new_idx != 0
 
 async def _get_http_session() -> aiohttp.ClientSession:
@@ -179,7 +180,7 @@ async def _handle_proxy_failure(context: str) -> None:
         _tg_proxy_breaker.consecutive_failures = 0
         log.warning(
             '[telegram] Proxy unavailable during %s %d time(s) in a row — switching to fallback address %s without a pause.',
-            context, _tg_proxy_breaker.trip_threshold, TELEGRAM_API_BASE_URL,
+            context, _tg_proxy_breaker.trip_threshold, _safe_proxy_host(TELEGRAM_API_BASE_URL),
         )
         return
     # Either there are no reserve proxies at all, or we have already cycled through all of them during
@@ -190,7 +191,7 @@ async def _handle_proxy_failure(context: str) -> None:
         await lumen_chat_state._notify_owner(
             f"⚠️ Telegram-прокси недоступен при {context} ({_tg_proxy_breaker.consecutive_failures} сбоев "
             f"подряд, резервные адреса тоже не помогли). Пауза {_tg_proxy_breaker.cooldown_sec:.0f}с. "
-            f"Активный адрес: {TELEGRAM_API_BASE_URL}"
+            f"Активный адрес: {_safe_proxy_host(TELEGRAM_API_BASE_URL)}"
         )
     except Exception as exc:
         # Уведомление не имеет права ронять обработку транспорта (review 30.11.2026).
@@ -202,7 +203,7 @@ async def _handle_proxy_failure(context: str) -> None:
     log.warning(
         '[telegram] Proxy unavailable during %s %d time(s) in a row (threshold %d) — pausing for %.0fs. Check availability of %s.',
         context, _tg_proxy_breaker.consecutive_failures, _tg_proxy_breaker.trip_threshold, _tg_proxy_breaker.cooldown_sec,
-        TELEGRAM_API_BASE_URL,
+        _safe_proxy_host(TELEGRAM_API_BASE_URL),
     )
 
 # 4xx (except 429 flooding): a retry will not help, so do not retry such a call.
@@ -693,6 +694,16 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
 
 # ── Telegram proxy chain (B2.2a from bot.py): env-derived base URLs, rotation state,
 # breaker instance and the media-relay watchdog. Tests patch these names on this module.
+def _safe_proxy_host(url: str) -> str:
+    """Host only: a proxy URL may carry user:pass@ or a query token in env.
+
+    The authority ends at the first /, ? or #, so an @ inside a path/query
+    cannot be mistaken for userinfo and credentials never reach the log."""
+    text = url.split("://", 1)[-1] if "://" in url else url
+    authority = re.split(r"[/?#]", text, maxsplit=1)[0]
+    return authority.rsplit("@", 1)[-1] or "<empty>"
+
+
 def _normalize_telegram_base_url(url: str) -> str:
     """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error.
     Remote plaintext http is upgraded to https: the shared proxy secret rides on this origin."""
@@ -701,19 +712,20 @@ def _normalize_telegram_base_url(url: str) -> str:
         # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
         # aiohttp failed with a vague "Network error" on every call. Silently fix
         # the schema here: cheaper than diagnosing the same typo again.
-        log.warning('[setup] Telegram proxy URL given without a scheme (%r) — adding https:// automatically.', url)
+        log.warning('[setup] Telegram proxy URL given without a scheme (host=%s) - adding https:// automatically.',
+                    _safe_proxy_host(url))
         url = "https://" + url
     parts = urlsplit(url)
     if parts.scheme == "http" and (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
         # The relay secret is attached to this origin (read_page, probes): over plain http
         # it would travel in cleartext (audit 08.12.2026).
-        log.warning('[setup] Telegram proxy URL uses plaintext http (%r) — switching to https://: '
-                    'the proxy secret must not travel unencrypted.', url)
+        log.warning('[setup] Telegram proxy URL uses plaintext http (host=%s) - switching to https://: '
+                    'the proxy secret must not travel unencrypted.', _safe_proxy_host(url))
         url = "https://" + url[len("http://"):]
     return url
 
 TELEGRAM_API_BASE_URL = _normalize_telegram_base_url(os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
-log.info("[setup] Using Telegram API Base URL: %s", TELEGRAM_API_BASE_URL)
+log.info("[setup] Using Telegram API Base URL: %s", _safe_proxy_host(TELEGRAM_API_BASE_URL))
 
 # Rotate a list of fallback proxies instead of relying on a single point of failure (audit, August 2026).
 _TELEGRAM_PROXY_FALLBACKS = [
@@ -782,7 +794,7 @@ async def _choose_telegram_media_base() -> str | None:
     checks = await asyncio.gather(*(_probe_telegram_base(u) for u in candidates))
     healthy = dict(zip(candidates, checks))
     for base, ok in healthy.items():
-        log.info("[telegram] Relay probe %s: %s", _proxy_host(base) or base, "ok" if ok else "down")
+        log.info("[telegram] Relay probe %s: %s", _proxy_host(base) or _safe_proxy_host(base), "ok" if ok else "down")
     return _pick_media_candidate(candidates, healthy)
 
 
