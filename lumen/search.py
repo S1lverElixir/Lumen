@@ -98,6 +98,8 @@ def web_search_timeout_sec() -> float:
 # silent empty responses (measurement 11.11.2026). After the cap, search returns empty and the
 # person sees an honest "no live search" note instead of a fabricated answer.
 WEB_SEARCH_DAILY_LIMIT = 300
+# One warning per exhausted budget, not one per message until midnight.
+_budget_warning_logged = False
 # YouTube Data API gives 100 search.list calls per day in its own free bucket.
 # The general 300-call ceiling is higher than that, so the video layer needs its
 # own counter; 80 leaves a reserve for retries and for the owner's checks.
@@ -146,6 +148,8 @@ decides who hits the cap."""
     global _search_api_month, _search_api_month_calls
     global _search_api_user_day, _search_api_user_calls
     global _youtube_day, _youtube_calls, _youtube_user_day, _youtube_user_calls
+    global _budget_warning_logged
+    _budget_warning_logged = False
     _search_day, _search_calls = "", 0
     _search_api_day, _search_api_calls = "", 0
     _search_api_month, _search_api_month_calls = "", 0
@@ -2068,7 +2072,8 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
                 # Diagnostics for an empty keyword layer: status and result count,
                 # without a key or query text (prod 16.11.2026: Tavily returned empty).
                 log.info("[web-search] tavily status=%s results=%d keys=%s",
-                         resp.status, len(results), sorted(_payload)[:6])
+                         resp.status, len(results),
+                         ",".join(repr(key)[:24] for key in sorted(_payload)[:6]))
             # Credit is taken before the request (R4-04); an answer that arrives keeps it.
             spent = True
             return [{"title": r.get("title") or "", "url": r.get("url") or "",
@@ -2556,9 +2561,15 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     if not search_daily_budget_left():
         # Hammering sources past the cap means an IP ban for the container and silence
         # for everyone else. An empty value here is honestly turned into a marker by the caller.
-        log.warning("[web-search] Daily search budget (%d) exhausted, answering without live search",
-                    WEB_SEARCH_DAILY_LIMIT)
+        global _budget_warning_logged
+        if not _budget_warning_logged:
+            _budget_warning_logged = True
+            log.warning("[web-search] Daily search budget (%d) exhausted, answering without live search",
+                        WEB_SEARCH_DAILY_LIMIT)
+        else:
+            log.debug("[web-search] Daily search budget still exhausted")
         return SearchResults()
+    _budget_warning_logged = False
     note_search_call()
     queries = plan_search_queries(text, context=context) or [text]
     timeout = timeout_sec if timeout_sec else web_search_timeout_sec()
