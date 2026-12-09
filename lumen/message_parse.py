@@ -6,11 +6,21 @@ bot runtime.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 from urllib.parse import urlparse
 
 from lumen.errors import _is_empty_like
+
+# Group wake word (owner request 18.11.2026): “Lumen, ...” works as a mention. The
+# constants live next to strip_group_wake_word so the /start hint reads the same switch
+# that decides whether the bot answers. bot.py re-exports them as `bot.GROUP_WAKE_*`,
+# which `group_wake_request` and the tests read; a runtime toggle must update both copies.
+GROUP_WAKE_ENABLED = os.getenv("GROUP_WAKE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+GROUP_WAKE_WORDS = tuple(
+    w.strip() for w in os.getenv("GROUP_WAKE_WORDS", "люмен,lumen").split(",") if w.strip()
+) or ("люмен", "lumen")
 
 _TIKTOK_RE = re.compile(r"(?:^|\.)tiktok\.com$")
 _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"}

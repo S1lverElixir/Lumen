@@ -205,12 +205,11 @@ atexit.register(_stop_logging)
 # environment variables and configuration
 
 
-# Wake word in groups: “Lumen, ...” works as a mention. Turning off one
-# of the variable, word synonyms — as a list (prod 18.11.2026 at the owner's request).
-GROUP_WAKE_ENABLED = os.getenv("GROUP_WAKE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
-GROUP_WAKE_WORDS = tuple(
-    w.strip() for w in os.getenv("GROUP_WAKE_WORDS", "люмен,lumen").split(",") if w.strip()
-) or ("люмен", "lumen")
+# Wake word in groups: “Lumen, ...” works as a mention. The values are read in
+# lumen/message_parse.py, which owns the matcher; these module names stay the runtime
+# switch tests patch and group_wake_request reads (review S1, 08.12.2026).
+GROUP_WAKE_ENABLED = lumen_message_parse.GROUP_WAKE_ENABLED
+GROUP_WAKE_WORDS = lumen_message_parse.GROUP_WAKE_WORDS
 # Order inside one turn prompt: with 1 the request is the last text the model reads and the
 # search/date blocks go before it; 0 restores the old order (group anchoring, 02.12.2026).
 PROMPT_REQUEST_LAST = os.getenv("PROMPT_REQUEST_LAST", "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -1190,7 +1189,6 @@ dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_tts), Command(
 dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_reset), Command("reset"))
 dp.message.register(lumen_commands.cmd_stop, Command("stop"))
 dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
-dp.message.register(lumen_commands.cmd_lang_moved, Command("lang"))
 dp.callback_query.register(lumen_commands.handle_lang_moved_callback, F.data.startswith("lang:"))
 dp.message.register(lumen_commands.cmd_settings, Command("settings"))
 dp.callback_query.register(lumen_commands.handle_settings_callback, F.data.startswith("settings:"))
@@ -1244,6 +1242,19 @@ async def global_error_handler(event: Any) -> bool:
         log.error("Global error handler caught exception")
     return True
 
+
+def _is_removed_lang_command(text: str | None) -> bool:
+    """A typed /lang is a removed command: drop it before it becomes a paid turn."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    head = stripped.lower()
+    if head == "/lang":
+        return True
+    # /lang@AnyBot has no spaces; "/lang hi", "/language" and "/langs" stay ordinary.
+    return head.startswith("/lang@") and len(head) > 6 and " " not in head and "\t" not in head
+
+
 @dp.message()
 async def handle_message(message: Message) -> None:
     # The chat marker on every handling line (see _LOG_CHAT); reset in finally —
@@ -1264,6 +1275,10 @@ async def handle_message(message: Message) -> None:
 
 
 async def _handle_message(message: Message) -> None:
+    # The command is unregistered, so it would otherwise reach the model as text: a paid turn
+    # in a DM and a passive background record in a group (review A, 09.12.2026).
+    if _is_removed_lang_command(getattr(message, "text", None)):
+        return
     # Group upgrade is metadata, not a user turn: copy trace consent before the ban check,
     # media grouping and the chat lock, so a banned author or a busy new chat cannot drop it.
     migrate_to = getattr(message, "migrate_to_chat_id", None)
