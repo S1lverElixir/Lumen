@@ -5808,7 +5808,9 @@ def test_ban_unicode_digits_do_not_ban_the_replied_author(monkeypatch):
     replied = SimpleNamespace(from_user=SimpleNamespace(id=889970))
     for text in ("/ban \u0667\u0667\u0667\u0660\u0660\u0661 причина",
                  "/ban \uff11\uff12\uff13\uff14\uff15\uff16 причина",
-                 "/ban (\u0667\u0667\u0667\u0660\u0660\u0661) причина"):
+                 "/ban (\u0667\u0667\u0667\u0660\u0660\u0661) причина",
+                 "/ban +\u0667\u0667\u0667\u0660\u0660\u0661 причина",
+                 "/ban -\u0667\u0667\u0667\u0660\u0660\u0661 причина"):
         sent.clear()
         asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
             999870, 247001, text, reply_to=replied,
@@ -5816,6 +5818,41 @@ def test_ban_unicode_digits_do_not_ban_the_replied_author(monkeypatch):
         assert sent["text"] == lumen_chat_state._t(999870, "ban_usage"), text
         assert lumen_chat_state._is_banned(889970) is False
         assert lumen_chat_state._is_banned(777001) is False
+
+
+def test_ban_short_unicode_number_is_reply_reason(monkeypatch):
+    # A short numeric token in any script before a reply is the start of the
+    # reason, exactly like "24 часа"; superscript/circled digits of length six
+    # or more fail closed as a deliberate target attempt.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249008)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889972))
+    for text in ("/ban \u0662\u0664 часа", "/ban \uff11\uff12\uff13\uff14 часа"):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999879, 249008, text, reply_to=replied,
+        )))
+        assert lumen_chat_state._is_banned(889972) is True, text
+        assert lumen_chat_state._ban_meta(889972)["reason"] == text.split(" ", 1)[1]
+        lumen_chat_state._unban_user(889972)
+    for text in ("/ban \u00b2\u00b3\u2074\u2075\u2076\u2077 часа", "/ban \u2460\u2461\u2462\u2463\u2464\u2465 часа"):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999879, 249008, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999879, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889972) is False
+
+
+def test_other_bot_guard_uses_aiogram_mention_comparison(monkeypatch):
+    # aiogram compares the @mention with lower(); a casefold-only match is not
+    # our own suffix, so the message must still be dropped as another bot's.
+    assert lumen_commands._is_other_bot_owner_command(
+        _make_ban_message(999880, 111, "/stats@\u017ftatsbot"), "statsbot"
+    ) is True
+    assert lumen_commands._is_other_bot_owner_command(
+        _make_ban_message(999880, 111, "/stats@STATSBOT"), "statsbot"
+    ) is False
 
 
 def test_ban_short_number_in_decoration_is_reply_reason(monkeypatch):
@@ -6282,6 +6319,12 @@ def test_guest_bot_caller_ban_blocks_the_relayed_message(monkeypatch):
     draw.guest_bot_caller_user = SimpleNamespace(id=889984)
     asyncio.run(lumen_commands.cmd_draw(draw))
     assert sent == {}
+    # The caller chat is gated the same way (a guest bot relaying for a chat).
+    lumen_chat_state._ban_user(-100889001)
+    relay_chat = _guest_relay(889986)
+    relay_chat.guest_bot_caller_chat = SimpleNamespace(id=-100889001)
+    asyncio.run(bot._handle_message(relay_chat))
+    assert fake_core.await_count == 0
     asyncio.run(bot._handle_message(_guest_relay(889985)))
     assert fake_core.await_count == 1
 
@@ -6323,8 +6366,45 @@ def test_chat_locked_handler_checks_the_ban_before_the_lock(monkeypatch):
     asyncio.run(wrapped(_make_ban_message(999875, 889982, "/tts привет")))
     assert lock_calls == []
     assert inner.await_count == 0
+    # The same pre-check covers a banned guest caller, not only from_user.
+    relay = _make_ban_message(999875, 880002, "/tts привет")
+    relay.guest_bot_caller_user = SimpleNamespace(id=889982)
+    asyncio.run(wrapped(relay))
+    assert lock_calls == []
     asyncio.run(wrapped(_make_ban_message(999875, 889983, "/tts привет")))
     assert len(lock_calls) == 1
+
+
+def test_group_ban_reply_hides_cross_chat_identity_snapshot(monkeypatch):
+    # The group sees the confirmation: a @username/name hint taken from another
+    # chat must stay out of it (and out of an ambiguous reply), while the DM
+    # keeps the full identity.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249007)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424291] = {"user_names": {"889991": {"username": "dmvictim",
+                                                                   "first_name": "DmOnlyName"}}}
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999878, 249007, "/ban 889991", group=True)))
+    assert "889991" in sent["text"]
+    assert "dmvictim" not in sent["text"]
+    assert "DmOnlyName" not in sent["text"]
+    lumen_chat_state._unban_user(889991)
+    lumen_chat_state.chat_state[424291] = {"user_names": {
+        "889992": {"username": "twinname", "first_name": "TwinA"},
+        "889993": {"username": "twinname", "first_name": "TwinB"},
+    }}
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999878, 249007, "/ban @twinname", group=True)))
+    assert "889992" in sent["text"] and "889993" in sent["text"]
+    # The typed name itself is the owner's input; stored hints are the leak.
+    assert "TwinA" not in sent["text"]
+    assert "TwinB" not in sent["text"]
+    assert "(889992)" not in sent["text"]
+    # The DM keeps the identity snapshot.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999878, 249007, "/ban 889992")))
+    assert "@twinname" in sent["text"]
+    lumen_chat_state._unban_user(889992)
+    lumen_chat_state.chat_state.pop(424291, None)
 
 
 def test_banlist_renders_username_and_name_snapshot(monkeypatch):
