@@ -29,12 +29,15 @@ import asyncio
 import atexit
 import contextlib
 import hashlib
+import hmac
+import ipaddress
 import json
 import logging
 import logging.handlers
 import os
 import queue
 import re
+import secrets
 import signal
 import sys
 import threading
@@ -103,9 +106,25 @@ def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
 
 
 
+_CONTROL_CHARS_RE = re.compile(
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
+
+
+def _safe_log_label(value: object, limit: int = 64) -> str:
+    """One bounded, single-line context label; a contextvar must not forge a record."""
+    try:
+        text = " ".join(str(value).split())
+    except Exception:
+        return "<label>"
+    return _CONTROL_CHARS_RE.sub("", text)[:limit]
+
+
 class _SecretLogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord, _secrets=_current_log_secrets,
-               _chat=lumen_log_context._LOG_CHAT, _base=logging.Formatter.format) -> str:
+               _chat=lumen_log_context._LOG_CHAT, _user=lumen_log_context._LOG_USER,
+               _update=lumen_log_context._LOG_UPDATE,
+               _base=logging.Formatter.format) -> str:
         # Связки вместо глобалов: на финализации интерпретатора дамп чата уже None.
         # Круг 30 (r30L1/r30L2): handleError печатает Message: ... немаскированным,
         # поэтому при любой неудаче отдаём заглушку, а не сырую строку.
@@ -114,9 +133,9 @@ class _SecretLogFormatter(logging.Formatter):
         # и тот же отказ от глобалов на финализации.
         try:
             text = _base(self, record)
-            chat = _chat.get()
-            if chat:
-                text = f"[{chat}] {text}"
+            labels = [_safe_log_label(label) for label in (_chat.get(), _user.get(), _update.get()) if label]
+            if labels:
+                text = f"[{' '.join(labels)}] {text}"
             for secret in _secrets():
                 text = text.replace(secret, "<REDACTED>")
             return text
@@ -124,22 +143,87 @@ class _SecretLogFormatter(logging.Formatter):
             return f"<log line unavailable: {type(exc).__name__}>"
 
 
-class _PublicLogFormatter(logging.Formatter):
-    """Public HF Space logs: replace long numeric IDs (chats/users) with
-    a stable hash. The file log retains full IDs for analysis (audit 28.10.2026)."""
-    _ID_RE = re.compile(r"(?<!\d)(-?\d{6,})(?!\d)")
+_PUBLIC_LOG_KEY: bytes | None = None
 
-    def format(self, record: logging.LogRecord, _sha1=hashlib.sha1,
+
+def _public_log_key(_sys=sys, _secrets=secrets) -> bytes:
+    """Stable process key for public-log id hashes; never printed."""
+    global _PUBLIC_LOG_KEY
+    if _PUBLIC_LOG_KEY is not None:
+        return _PUBLIC_LOG_KEY
+    seed = ""
+    try:
+        cfg = _sys.modules.get("lumen.config")
+        seed = str(getattr(cfg, "_ADMIN_SECRET_SEED", "") or "")
+    except Exception:
+        seed = ""
+    try:
+        _PUBLIC_LOG_KEY = seed.encode("utf-8") if seed else _secrets.token_bytes(16)
+    except Exception:
+        _PUBLIC_LOG_KEY = b""
+    return _PUBLIC_LOG_KEY
+
+
+class _PublicLogFormatter(logging.Formatter):
+    """Public HF Space logs: hide chat/user/update identifiers, keep metrics readable.
+
+    Named id fields (any `*_id`, `id`, `by`, chat/user/update aliases) and bare long
+    numbers are replaced. Values after `=` that are not identifiers (bytes, tokens,
+    durations) stay visible, and a bare number followed by a unit is left alone.
+    The hash is keyed by the admin seed, so a numeric Telegram id cannot be recovered
+    by enumeration.
+    """
+    _NAMED_ID_RE = re.compile(
+        r"\b([A-Za-z_][A-Za-z0-9_]*_id|id|by|chat|old_chat|new_chat|user|uid|owner|update)"
+        r"(\s*[=:]\s*|\s+)(-?\d+)\b",
+        re.IGNORECASE,
+    )
+    _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+    _IPV6_TOKEN_RE = re.compile(r"(?<![0-9A-Fa-f:])[0-9A-Fa-f:]*:[0-9A-Fa-f:]+(?![0-9A-Fa-f:])")
+    _BARE_ID_RE = re.compile(
+        r"(?<![=\w.@/:#-])(-?\d{5,})(?![=\w.@/:#-])"
+        r"(?!\s*(?:bytes?|kb|mb|gb|ms|s|tokens?)\b)",
+        re.IGNORECASE,
+    )
+
+    def format(self, record: logging.LogRecord, _key=_public_log_key,
+               _hmac=hmac, _hashlib=hashlib, _ipaddress=ipaddress,
                _base=logging.Formatter.format) -> str:
-        # Тот же класс, что у _SecretLogFormatter: глобал hashlib на финализации уже None,
-        # и публичный лог Space ронял форматтер вместо хэширования id (круг 30, r30L1).
         text = _base(self, record)
-        return self._ID_RE.sub(lambda m: "#" + _sha1(m.group(1).encode()).hexdigest()[:8], text)
+        try:
+            key = _key()
+        except Exception:
+            key = b""
+
+        def tag(value: str) -> str:
+            if not key:
+                return "#hidden"
+            return "#" + _hmac.new(key, value.encode("utf-8"), _hashlib.sha256).hexdigest()[:12]
+
+        text = self._NAMED_ID_RE.sub(
+            lambda match: f"{match.group(1)}{match.group(2)}{tag(match.group(3))}", text
+        )
+        text = self._IPV4_RE.sub(lambda match: tag(match.group(0)), text)
+
+        def replace_ipv6(match: re.Match[str]) -> str:
+            token = match.group(0)
+            try:
+                _ipaddress.ip_address(token)
+            except ValueError:
+                return token
+            return tag(token)
+
+        text = self._IPV6_TOKEN_RE.sub(replace_ipv6, text)
+        return self._BARE_ID_RE.sub(lambda match: tag(match.group(1)), text)
 
 
 def _setup_logging() -> logging.Logger:
     # LOG_LEVEL from env: previously INFO was hardcoded everywhere and suppressed all debug output.
-    level = getattr(logging, os.getenv("LOG_LEVEL", "INFO").strip().upper(), logging.INFO)
+    raw_level = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+    level = getattr(logging, raw_level, None)
+    invalid_level = not isinstance(level, int)
+    if invalid_level:
+        level = logging.INFO
     root = logging.getLogger()
     root.setLevel(level)
     for h in list(root.handlers):
@@ -176,9 +260,21 @@ def _setup_logging() -> logging.Logger:
     logging.captureWarnings(True)
     for name in ("httpx", "google_genai", "aiohttp", "uvicorn.access"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    # aiogram logs the full Update repr at DEBUG for skipped/unknown updates; keep its
+    # INFO update line but never let user text through at DEBUG (logging audit 08.12.2026).
+    logging.getLogger("aiogram").setLevel(logging.INFO)
+    logging.getLogger("asyncio").setLevel(logging.WARNING)
     # A single "bot" logger: __main__ in production diverged from lumen_*.py (visible in Sentry).
     logger = logging.getLogger("bot")
     logger.info("[setup] Logging: level=%s, file=%s", logging.getLevelName(level), LOG_FILE_PATH)
+    if invalid_level:
+        logger.warning("[setup] LOG_LEVEL=%r is not a valid level - using INFO.", raw_level)
+    if level > logging.ERROR:
+        # The root level filters records before handlers, so CRITICAL also disables
+        # LoggingIntegration and every Sentry event. Say it out loud instead of going silent.
+        sys.stderr.write(
+            f"[setup] LOG_LEVEL={raw_level} suppresses ERROR records; Sentry will receive no events.\n"
+        )
     return logger
 
 logger = _setup_logging()
@@ -1058,12 +1154,44 @@ def _mg_evict_if_full() -> None:
 _inflight_tasks: set[asyncio.Task] = set()
 
 def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
-    """Registers a fire-and-forget task for graceful shutdown — see the comment
-    by _inflight_tasks above. Returns the same task so the call can wrap
-    asyncio.create_task(...) directly, without an extra temporary variable."""
+    """Registers a fire-and-forget task for graceful shutdown (see the comment
+    by _inflight_tasks above). Returns the same task so the call can wrap
+    asyncio.create_task(...) directly, without an extra temporary variable.
+
+    done_callback reads the result: otherwise an unhandled failure reaches
+    asyncio's default handler and prints a raw traceback outside the sanitizer
+    (logging audit 08.12.2026).
+    """
     _inflight_tasks.add(task)
-    task.add_done_callback(_inflight_tasks.discard)
+    task.add_done_callback(_log_inflight_result)
     return task
+
+
+def _log_inflight_result(task: asyncio.Task) -> None:
+    _inflight_tasks.discard(task)
+    try:
+        if task.cancelled():
+            log.debug("[task] Cancelled: %s", task.get_name())
+            return
+        exc = task.exception()
+    except asyncio.CancelledError:
+        log.debug("[task] Cancelled: %s", task.get_name())
+        return
+    except Exception:
+        return
+    if exc is not None:
+        # ERROR keeps an unhandled background failure in Sentry, as asyncio's
+        # "Task exception was never retrieved" did before. The exception object is
+        # sanitized to type + HTTP status so no provider/user text reaches the event.
+        try:
+            safe = _safe_exception(exc, "Update task")
+        except BaseException:
+            safe = RuntimeError("Update task failed")
+        log.error(
+            "[task] Failed: %s",
+            task.get_name(),
+            exc_info=(type(safe), safe, safe.__traceback__),
+        )
 
 # HTTP layer (app, secret gates, /healthz, /admin_keys, /webhook_url, /webhook,
 # /diag, /export_state) lives in lumen/admin.py (P2): here only the names are re-exported,
@@ -1496,6 +1624,12 @@ async def _webhook_startup() -> None:
     await _recover_quota_before_serving()
     _state_ready = True
     log.info("Bot startup: webhook mode.")
+    log.info(
+        "[setup] Build=%s storage=%s munito=%s",
+        lumen_commands._build_version(),
+        "upstash" if lumen_config.USE_UPSTASH else "local",
+        bool(lumen_config.MUNITO_API_KEY),
+    )
     # On Space, the cap can be overridden by env: without this line, the logs do not show
     # which limit actually works (26.10.2026 analysis).
     log.info(
@@ -1519,13 +1653,9 @@ async def _webhook_startup() -> None:
 
     log.info("[webhook] Space URL: https://%s", space_host)
     log.info("[webhook] Webhook endpoint: %s", webhook_url)
-    # Do not print full secrets to logs, only a fingerprint; full ones go through
-    # /admin_keys with Bearer BOT_TOKEN (a token in the URL remains in proxy logs).
-    log.info('[webhook] WEBHOOK_SECRET (fingerprint): %s', lumen_admin._redact_secret(lumen_config.WEBHOOK_SECRET))
-    log.info(
-        '[admin] Full keys (WEBHOOK_SECRET/ADMIN_PANEL_KEY): curl -H "Authorization: Bearer <your BOT_TOKEN>" https://%s/admin_keys',
-        space_host,
-    )
+    # Full secrets are served only by /admin_keys with Bearer BOT_TOKEN; the log gets
+    # a boolean presence marker, never a fingerprint or a curl instruction (logging audit 08.12.2026).
+    log.info("[webhook] WEBHOOK_SECRET configured: %s", bool(lumen_config.WEBHOOK_SECRET))
 
     commands = [
         BotCommand(command="start", description=_lang_t(lumen_lang.DEFAULT_LANG, "cmd_desc_start")),
