@@ -187,12 +187,22 @@ def _note_provenance(provenance: dict | None, provider: str, out: dict) -> None:
 
 
 def _log_llm_usage(*, chat_id: Any, provider: str, model_id: str,
-                    prompt: Any = None, completion: Any = None, total: Any = None) -> None:
+                    prompt: Any = None, completion: Any = None, total: Any = None,
+                    phase: str = "answer") -> None:
     """One usage line per successful response — only if the API returned counters (otherwise stay silent)."""
     if prompt is None and completion is None and total is None:
         return
-    log.info("[usage] chat=%s provider=%s model=%s prompt=%s completion=%s total=%s",
-             chat_id, provider, model_id, prompt, completion, total)
+
+    def _token(value: Any) -> Any:
+        # A provider returning a dict/string must not put its content into a public log.
+        try:
+            return int(value) if value is not None else "-"
+        except (TypeError, ValueError, OverflowError):
+            return type(value).__name__
+
+    log.info("[usage] chat=%s provider=%s model=%s phase=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+             chat_id, provider, model_id, phase,
+             _token(prompt), _token(completion), _token(total))
 
 
 def _usage_from_openai_response(resp: Any) -> tuple[Any, Any, Any]:

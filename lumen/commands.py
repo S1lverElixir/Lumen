@@ -1621,7 +1621,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         ):
             # Buttons from old messages must not generate from yesterday's description.
             log.info(
-                "[draw] More tap refused: no fresh context (chat=%s, uid=%s, drawn_at=%r, prompt=%r, stale=%s).",
+                "[draw] More tap refused: no fresh context (chat=%s, uid=%s, drawn_at=%r, has_prompt=%s, stale=%s).",
                 chat.id, user_id, state.get("last_drawn_at"), bool(last_prompt and last_prompt.strip()), _stale_button,
             )
             await _answer_callback(_lang_t(lang, "pick_expired"), show_alert=False)
@@ -2232,6 +2232,7 @@ async def cmd_reset(message: Message) -> None:
     ):
         state.pop(_draw_key, None)
     lumen_chat_state.mark_state_dirty(message.chat.id)
+    log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
     await lumen_transport._tg_call(
         message.reply,
         lumen_chat_state._t(message.chat.id, "reset_done")
@@ -2486,6 +2487,8 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             return
         saved = await lumen_chat_state._set_collection_enabled(
             chat.id, data == "settings:data:on", force=True)
+        log.info("[settings] chat=%s user=%s privacy=%s saved=%s",
+                 chat.id, requester_id, data == "settings:data:on", saved)
         warning = "" if saved else lumen_chat_state._t_no_create(chat.id, "settings_save_failed")
         text, markup = _settings_privacy_view(chat.id, warning=warning)
     else:
@@ -2915,9 +2918,11 @@ async def cmd_ban(message: Message) -> None:
     if lumen_chat_state._is_owner(target):
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_owner_refuse"))
         return
-    lumen_chat_state._ban_user(target)
+    if lumen_chat_state._ban_user(target):
+        log.info("[ban] Owner banned user %s", target)
+    else:
+        log.debug("[ban] User %s was already banned", target)
     await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_done", user_id=target))
-    log.info("[ban] Owner banned user %s", target)
 
 async def cmd_unban(message: Message) -> None:
     """Release the owner lock (owner only, private chat only)."""

@@ -2464,7 +2464,14 @@ def _exc_for_log(exc: BaseException) -> str:
         return name
     try:
         # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.
-        return " ".join((summary or name).split())[:_MAX_LOG_SUMMARY_CHARS]
+        # Управляющие символы (ANSI/C0/C1) тоже вырезаем: они приходят из текста провайдера
+        # или пользователя и искажают терминал (logging audit 08.12.2026).
+        summary = " ".join((summary or name).split())
+        summary = re.sub(
+            r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]",
+            "", summary,
+        )
+        return summary[:_MAX_LOG_SUMMARY_CHARS]
     except BaseException:
         return name
 
@@ -2474,7 +2481,8 @@ async def _process_raw_update(raw_update: dict) -> None:
     from lumen import chat_state as lumen_chat_state
     import bot
     if not isinstance(raw_update, dict):
-         return
+        log.warning("[update] Non-object body dropped (type=%s)", type(raw_update).__name__)
+        return
     try:
         guest = raw_update.get("guest_message")
         if isinstance(guest, dict):

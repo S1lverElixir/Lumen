@@ -1381,6 +1381,11 @@ _PARALLEL_CHAT_READS = 8
 # 08.11.2026).
 _chat_snapshot_unloaded: set[int] = set()
 FLUSH_INTERVAL_SEC = 10.0
+# A storage outage must not write a per-chat line and a traceback every 10 s:
+# one warning per minute with a count, per-chat details stay at DEBUG (logging audit 08.12.2026).
+_flush_failure_count = 0
+_flush_failure_logged_at: float | None = None
+_flush_failure_warned = False
 # Serialize flushes with a semaphore: a burst of "dirty" chats would otherwise create hundreds of parallel HTTP requests to Upstash.
 def _flush_concurrency() -> int:
     """Lazily via lumen_limits._env_number: bare int() crashed the import on garbage input,
@@ -1740,7 +1745,22 @@ async def _flush_dirty_state_once() -> None:
                         if _quota_generation == started_quota_generation:
                             _quota_dirty = False
     except Exception as exc:
-        log.warning('[state] Periodic state flush failed: %s', exc, exc_info=True)
+        global _flush_failure_count, _flush_failure_logged_at, _flush_failure_warned
+        _flush_failure_count += 1
+        now = time.monotonic()
+        if _flush_failure_logged_at is None or now - _flush_failure_logged_at >= 60.0:
+            _flush_failure_logged_at = now
+            _flush_failure_warned = True
+            log.warning("[state] Periodic state flush failed (%d in a row): %s",
+                        _flush_failure_count, type(exc).__name__)
+        else:
+            log.debug("[state] Periodic state flush still failing (%s)", type(exc).__name__)
+    else:
+        if _flush_failure_warned:
+            log.info("[state] Periodic state flush recovered after %d failure(s)", _flush_failure_count)
+            _flush_failure_warned = False
+            _flush_failure_count = 0
+            _flush_failure_logged_at = None
 
 
 async def _flush_dirty_state() -> None:
@@ -2381,9 +2401,11 @@ def _drain_consent_migrations() -> bool:
     with _pending_migrations_lock:
         try:
             lines = _PENDING_MIGRATIONS_FILE.read_text(encoding="utf-8").splitlines()
-        except OSError:
+        except OSError as exc:
+            log.warning("[devtrace] Reading consent migration journal failed (%s)", type(exc).__name__)
             return False
         changed = False
+        failed_lines: list[str] = []
         for line in lines:
             try:
                 pair = json.loads(line)
@@ -2393,12 +2415,26 @@ def _drain_consent_migrations() -> bool:
             try:
                 if _copy_consent(old_id, new_id):
                     changed = True
-            except Exception:
+            except Exception as exc:
+                # An opt-out that failed to travel across a group upgrade is a privacy
+                # incident; keep the line so the next drain retries it instead of losing it.
+                log.warning("[devtrace] Consent migration failed old_chat=%s new_chat=%s (%s)",
+                            old_id, new_id, type(exc).__name__)
+                failed_lines.append(line)
                 continue
-        try:
-            _PENDING_MIGRATIONS_FILE.unlink()
-        except OSError:
-            pass
+        if failed_lines:
+            try:
+                _PENDING_MIGRATIONS_FILE.write_text(
+                    "".join(f"{line}\n" for line in failed_lines), encoding="utf-8",
+                )
+            except OSError as exc:
+                log.warning("[devtrace] Retaining consent migration journal failed (%s)",
+                            type(exc).__name__)
+        else:
+            try:
+                _PENDING_MIGRATIONS_FILE.unlink()
+            except OSError as exc:
+                log.warning("[devtrace] Clearing consent migration journal failed (%s)", type(exc).__name__)
         if changed:
             mark_quota_dirty()
         return changed

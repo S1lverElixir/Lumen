@@ -1143,6 +1143,7 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
             entry["tts"] = int(entry.get("tts") or 0) + 1
             reservation.tts_counted = True
         lumen_chat_state.mark_quota_dirty()
+        log.debug("[quota] charged uid=%s gemini=%s tts=%s source=reservation", user_id, gemini, tts)
         return
     try:
         entry = _user_daily_entry(user_id)
@@ -1155,6 +1156,7 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     if tts:
         entry["tts"] = int(entry.get("tts") or 0) + 1
     lumen_chat_state.mark_quota_dirty()
+    log.debug("[quota] charged uid=%s gemini=%s tts=%s source=legacy", user_id, gemini, tts)
 
 
 def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0) -> _UserDailyReservation | None:
@@ -1248,14 +1250,17 @@ def _refund_user_daily(
     # который потом суммируется с восстановленным снимком (см. _record_user_daily).
     _reset_quota_if_new_day(force=True)
     if reservation.user_id != user_id or reservation.quota_day != GLOBAL_QUOTA.get("quota_day"):
+        log.debug("[quota] refund skipped uid=%s reason=day_mismatch", user_id)
         return
     refund_total = min(max(0, total), reservation.total)
     refund_tts = min(max(0, tts), reservation.tts)
     refund_draw = min(max(0, draw), reservation.draw)
     if not refund_total and not refund_tts and not refund_draw:
+        log.debug("[quota] refund skipped uid=%s reason=nothing_unused", user_id)
         return
     entry = _user_daily_peek(user_id)
     if not isinstance(entry, dict):
+        log.warning("[quota] refund skipped uid=%s reason=entry_missing", user_id)
         return
     # Токен гасится только когда счётчик действительно вернулся: раньше декремент стоял до
     # проверки entry, и при снимке, которого ещё нет, резерв считался погашенным, а квота -
