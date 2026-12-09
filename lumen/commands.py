@@ -3274,18 +3274,23 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
     def _leading_numeric_run(value: str) -> int:
         run = 0
         for ch in value:
+            # Keycap sequences ("1" + U+FE0F + U+20E3) are one digit each: the
+            # marks neither count nor break the run.
+            if ch in "\ufe0f\u20e3":
+                continue
             if not ch.isnumeric():
                 break
             run += 1
         return run
 
     def _short_numeric_start(value: str) -> bool:
-        # Only '+' is stripped (mirroring `unsigned` above): a negative token
-        # is a malformed id, never a reason start, however short it is. A
+        # The caller passes `unsigned` (one leading '+' already stripped): a
+        # second sign means a malformed attempt ("++24"), and a negative
+        # token is a malformed id, never a reason start, however short. A
         # short numeric run counts as reason text only when what follows is
         # punctuation or a combining mark ("7.5", "1/2", keycaps), not a
         # letter continuing the token ("123abc" stays a malformed attempt).
-        digits = value[1:] if value[:1] == "+" else value
+        digits = value.replace("\ufe0f", "").replace("\u20e3", "")
         run = _leading_numeric_run(digits)
         if not 1 <= run < 6:
             return False
@@ -3363,7 +3368,7 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
             marker = getattr(entity, "url", None)
         else:
             marker = piece
-        key = (str(entity_type), span_end)
+        key = (str(entity_type), _span_start)
         if key in seen_entity_targets and seen_entity_targets[key] != marker:
             parsed.error = "usage"
             return parsed
