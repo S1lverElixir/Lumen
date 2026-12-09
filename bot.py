@@ -1092,10 +1092,10 @@ async def _trace_inbound_message(handler, event, data):
             # handler or the catch-all gate drops the caption later, the
             # buffered siblings must not be served as a plain album.
             is_foreign = lumen_commands._is_foreign_owner_command(msg)
-            if is_foreign:
+            if is_foreign or lumen_commands._is_other_bot_owner_command(msg, BOT_USERNAME):
                 mgid = getattr(msg, "media_group_id", None)
                 if mgid:
-                    lumen_message_core._poison_media_group(mgid)
+                    lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
             if (text or media) and not is_foreign:
                 author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
                 await asyncio.to_thread(
@@ -1444,12 +1444,17 @@ async def _handle_message(message: Message) -> None:
         # be served as a plain album after the caption item is dropped here.
         mgid = getattr(message, "media_group_id", None)
         if mgid:
-            lumen_message_core._poison_media_group(mgid)
+            lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
         return
     # An owner-command head addressed to a different bot cannot match our
     # handlers; as plain text it would only spend a model turn on somebody
     # else's command.
     if lumen_commands._is_other_bot_owner_command(message, BOT_USERNAME):
+        # Same album poison as the foreign drop above: a dropped caption
+        # must take its buffered siblings with it, whoever sent it.
+        mgid = getattr(message, "media_group_id", None)
+        if mgid:
+            lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
         return
     # Group upgrade is metadata, not a user turn: copy trace consent before the ban check,
     # media grouping and the chat lock, so a banned author or a busy new chat cannot drop it.

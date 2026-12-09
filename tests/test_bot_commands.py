@@ -5440,6 +5440,53 @@ def test_ban_legacy_hidden_forward_has_no_target(monkeypatch):
     assert lumen_chat_state._is_banned(424244) is False
 
 
+def test_ban_hidden_reply_bare_word_and_short_number_are_usage(monkeypatch):
+    # A reply whose original author is hidden has no ban target: the
+    # reason-start forms (a bare word, a short number) must stay usage
+    # instead of resolving as a fresh username/ID target, while explicit
+    # @username and long-ID targets still work from such a reply.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 225011)
+    sent = _capture_replies(monkeypatch)
+    lumen_chat_state.chat_state[424243] = {"user_names": {"424242": {"username": "spammer",
+                                                                     "first_name": "Spam"}}}
+    hidden = SimpleNamespace(
+        from_user=SimpleNamespace(id=424244),
+        forward_origin=SimpleNamespace(type="hidden", sender_user_name="spammer"),
+        forward_from=None, forward_from_chat=None, forward_date=1700000000, sender_chat=None,
+    )
+    for text in ("/ban spammer", "/ban 24 часа спама", "/ban (+24) часа"):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999864, 225011, text, reply_to=hidden,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999864, "ban_usage"), text
+        assert lumen_chat_state._is_banned(424242) is False
+        assert lumen_chat_state._is_banned(24) is False
+        assert lumen_chat_state._is_banned(424244) is False
+    # The legacy hidden shape (forward_date only) behaves the same.
+    sent.clear()
+    legacy_hidden = SimpleNamespace(from_user=SimpleNamespace(id=424244), forward_date=1700000000)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999864, 225011, "/ban spammer", reply_to=legacy_hidden,
+    )))
+    assert sent["text"] == lumen_chat_state._t(999864, "ban_usage")
+    assert lumen_chat_state._is_banned(424242) is False
+    # Explicit targets still resolve from a hidden-original reply.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999864, 225011, "/ban @spammer", reply_to=hidden,
+    )))
+    assert lumen_chat_state._is_banned(424242) is True
+    lumen_chat_state._unban_user(424242)
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999864, 225011, "/ban 777001", reply_to=hidden,
+    )))
+    assert lumen_chat_state._is_banned(777001) is True
+    lumen_chat_state._unban_user(777001)
+    lumen_chat_state.chat_state.pop(424243, None)
+
+
 def test_ban_negative_channel_id_as_explicit_target(monkeypatch):
     # -100… ids (channels/supergroups) are plain numeric targets like any
     # other: typed directly, they win over a reply, and /unban mirrors it.
@@ -5799,6 +5846,322 @@ def test_ban_decorated_target_is_usage_not_reply_ban(monkeypatch):
     lumen_chat_state._unban_user(889960)
 
 
+def test_ban_decorated_short_numeric_garbage_is_usage_not_reply_ban(monkeypatch):
+    # A numeric run continued by a letter is a malformed ID attempt: the
+    # plain guard rejects "123abc", so decoration must not skip the same
+    # garbage into a reply ban with the token absorbed into the reason.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244011)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889961))
+    for text in (
+        "/ban (123abc) spam",
+        "/ban (12345abc) spam",
+        "/ban (24abc) spam",
+        "/ban (24часа) спам",
+        "/ban 😀 123abc spam",
+        "/ban 😀 24abc спам",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999861, 244011, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999861, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889961) is False
+    # Control: a short number followed by punctuation stays reason-start.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999861, 244011, "/ban (7.5) часа", reply_to=replied,
+    )))
+    assert lumen_chat_state._is_banned(889961) is True
+    assert lumen_chat_state._ban_meta(889961)["reason"] == "(7.5) часа"
+    lumen_chat_state._unban_user(889961)
+
+
+def test_ban_decorated_double_sign_is_usage_not_reply_ban(monkeypatch):
+    # "++24" undecorated is usage (a second sign is never a reason start);
+    # stripping one sign from a decorated token must not launder it into
+    # the short-number reason carve-out.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244012)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889962))
+    for text in (
+        "/ban (++24) часа",
+        "/ban (-+24) часа",
+        "/ban (++7.5) часа",
+        "/ban 😀 ++24 спам",
+        "/ban 😀 -+24 спам",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999862, 244012, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999862, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889962) is False
+    # Control: a single signed short number stays reason-start.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999862, 244012, "/ban (+24) часа", reply_to=replied,
+    )))
+    assert lumen_chat_state._is_banned(889962) is True
+    assert lumen_chat_state._ban_meta(889962)["reason"] == "(+24) часа"
+    lumen_chat_state._unban_user(889962)
+
+
+def test_ban_signed_decoration_does_not_launder_sign_into_reply_reason(monkeypatch):
+    # A sign separated from the digits by decoration is still the sign:
+    # "-(24)" is the malformed negative "-24", "+_+24" is "++24" with
+    # decoration between the signs. Neither may slip into the reply
+    # reason carve-out that the plain forms are rejected by.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244021)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889971))
+    for text in (
+        "/ban -(24) часа",
+        "/ban -_24_ часа",
+        "/ban (-_24_) часа",
+        "/ban -«24» часа",
+        "/ban (-😀24) часа",
+        "/ban -😀24 часа",
+        "/ban -(24.5) часа",
+        "/ban 😀 -(24) часа",
+        "/ban -_24 часа",
+        "/ban -(+24) часа",
+        "/ban +_+24 часа",
+        "/ban +*+24 часа",
+        "/ban +_+(24) часа",
+        "/ban +_+7.5 часа",
+        "/ban +_+12345 часа",
+        "/ban 😀 +_+24 часа",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999866, 244021, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999866, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889971) is False
+    # /unban mirrors: the same laundering must not unban the replied author.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(
+        999866, 244021, "/unban -(24) часа", reply_to=replied,
+    )))
+    assert sent["text"] == lumen_chat_state._t(999866, "ban_usage")
+    # Controls: one '+' with decoration stays plain reason-start text.
+    for text, reason in (
+        ("/ban +(24) часа", "+(24) часа"),
+        ("/ban (+24) часа", "(+24) часа"),
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999866, 244021, text, reply_to=replied,
+        )))
+        assert lumen_chat_state._is_banned(889971) is True, text
+        assert lumen_chat_state._ban_meta(889971)["reason"] == reason
+        lumen_chat_state._unban_user(889971)
+
+
+def test_ban_signed_link_target_is_usage_not_reply_ban(monkeypatch):
+    # A sign in front of a link-shaped token ("+tg://…", "-t.me/…") is a
+    # decorated target attempt: the anchored link checks never see
+    # through the sign, so it must not fall into the reply-reason
+    # fallback and ban the replied author instead.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244031)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889988))
+    for text in (
+        "/ban +tg://user?id=777001 причина",
+        "/ban -t.me/gooduser причина",
+        "/ban +https://t.me/gooduser причина",
+        "/ban +www.t.me/gooduser причина",
+        "/ban (+tg://user?id=777001) причина",
+        "/ban 😀 +tg://user?id=777001 причина",
+        "/ban +tg://user?id=abc причина",
+        "/ban -tg://user?id=٧٧٧٠٠١ причина",
+        "/ban +tg:// причина",
+        "/ban -t.me/ причина",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999896, 244031, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999896, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889988) is False
+        assert lumen_chat_state._is_banned(777001) is False
+    # /unban mirrors: a signed link must not unban the replied author.
+    lumen_chat_state._ban_user(889988)
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(
+        999896, 244031, "/unban +tg://user?id=777001", reply_to=replied,
+    )))
+    assert sent["text"] == lumen_chat_state._t(999896, "ban_usage")
+    assert lumen_chat_state._is_banned(889988) is True
+    lumen_chat_state._unban_user(889988)
+
+
+def test_ban_bare_link_marker_in_decoration_is_usage(monkeypatch):
+    # A bare "tg://" / "t.me/" marker (no target after it) is usage in
+    # plain form; decoration must not eat the "://" tail and launder the
+    # marker into the innocent reason word "tg".
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244032)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889987))
+    for text in (
+        "/ban (tg://) причина",
+        "/ban [tg://] причина",
+        "/ban _tg://_ причина",
+        "/ban *tg://* причина",
+        "/ban «tg://» причина",
+        "/ban `tg://` причина",
+        "/ban 😀 tg:// причина",
+        "/ban — tg:// причина",
+        "/ban (t.me/) причина",
+        "/ban (https://t.me/) причина",
+        "/ban (www.t.me/) причина",
+        "/ban (telegram.me/) причина",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999897, 244032, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999897, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889987) is False
+    # Control: the bare word "tg" in brackets is ordinary reason text.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999897, 244032, "/ban (tg) причина", reply_to=replied,
+    )))
+    assert lumen_chat_state._is_banned(889987) is True
+    assert lumen_chat_state._ban_meta(889987)["reason"] == "(tg) причина"
+    lumen_chat_state._unban_user(889987)
+
+
+def test_ban_bare_tme_marker_extra_slashes_is_usage(monkeypatch):
+    # A bare t.me marker with extra trailing slashes/colons ("t.me//",
+    # "t.me/:") is the same target-less marker as "t.me/": decoration
+    # must not strip the tail into the innocent word "t.me" and fall
+    # into the reply-reason fallback.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244034)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889986))
+    for text in (
+        "/ban (t.me//) причина",
+        "/ban [t.me//] причина",
+        "/ban «t.me//» причина",
+        "/ban _t.me//_ причина",
+        "/ban (https://t.me//) причина",
+        "/ban (www.t.me//) причина",
+        "/ban (telegram.me//) причина",
+        "/ban (t.me/:) причина",
+        "/ban (t.me/::) причина",
+        "/ban 😀 t.me// причина",
+        "/ban +t.me// причина",
+        "/ban -t.me// причина",
+        "/ban 😀 +t.me// причина",
+        "/ban +_t.me// причина",
+        "/ban -_t.me// причина",
+        "/ban +😀t.me// причина",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999899, 244034, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999899, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889986) is False
+    # Control: the bare word "t.me" without any slash is reason text.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999899, 244034, "/ban (t.me) причина", reply_to=replied,
+    )))
+    assert lumen_chat_state._is_banned(889986) is True
+    assert lumen_chat_state._ban_meta(889986)["reason"] == "(t.me) причина"
+    lumen_chat_state._unban_user(889986)
+    # Control: a colon without any slash is reason text too, exactly like
+    # the plain undecorated "t.me:" form — only slash-bearing tails are
+    # bare markers.
+    for text, reason in (
+        ("/ban (t.me:) причина", "(t.me:) причина"),
+        ("/ban (t.me::) причина", "(t.me::) причина"),
+        ("/ban [https://t.me:] причина", "[https://t.me:] причина"),
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999899, 244034, text, reply_to=replied,
+        )))
+        assert lumen_chat_state._is_banned(889986) is True, text
+        assert lumen_chat_state._ban_meta(889986)["reason"] == reason
+        lumen_chat_state._unban_user(889986)
+
+
+def test_ban_bare_at_marker_in_decoration_is_usage(monkeypatch):
+    # A bare "@" with no name after it is a malformed mention attempt
+    # (plain "@" is usage); trailing-decoration stripping must not eat
+    # the "@" itself and launder the token into a reply reason.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244035)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889984))
+    for text in (
+        "/ban (@) причина",
+        "/ban 😀 @ причина",
+        "/ban [@] причина",
+        "/ban «@» причина",
+        "/ban 😀@ причина",
+        "/ban (@😀) причина",
+        "/ban (@_) причина",
+        "/ban (@/) причина",
+        "/ban (@:) причина",
+        "/ban (@@) причина",
+        "/ban 😀 (@) причина",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999900, 244035, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999900, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889984) is False
+    # /unban mirrors.
+    lumen_chat_state._ban_user(889984)
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(
+        999900, 244035, "/unban (@) причина", reply_to=replied,
+    )))
+    assert sent["text"] == lumen_chat_state._t(999900, "ban_usage")
+    assert lumen_chat_state._is_banned(889984) is True
+    lumen_chat_state._unban_user(889984)
+
+
+def test_ban_tg_link_non_ascii_digits_is_usage(monkeypatch):
+    # The tg:// id grammar is ASCII digits only (like every other ID form):
+    # non-ASCII Nd digits must be usage, not a ban of the converted number.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244013)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889963))
+    for text in (
+        "/ban tg://user?id=٧٧٧٠٠١ спам",
+        "/ban tg://user?id=７７７００１ спам",
+    ):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999863, 244013, text,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999863, "ban_usage"), text
+        assert lumen_chat_state._is_banned(777001) is False
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999863, 244013, text, reply_to=replied,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999863, "ban_usage"), text
+        assert lumen_chat_state._is_banned(889963) is False
+    # The entity-carried form of the same link is usage too.
+    sent.clear()
+    text = "/ban badguy флуд"
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999863, 244013, text, reply_to=replied,
+        entities=[_utf16_entity(text, "badguy", "text_link", url="tg://user?id=٧٧٧٠٠١")],
+    )))
+    assert sent["text"] == lumen_chat_state._t(999863, "ban_usage")
+    assert lumen_chat_state._is_banned(777001) is False
+    assert lumen_chat_state._is_banned(889963) is False
+
+
 def test_ban_unicode_digits_do_not_ban_the_replied_author(monkeypatch):
     # "٧٧٧٠٠١" and fullwidth digits are digits to a human but not our ASCII ID
     # grammar: fail closed with usage instead of silently banning the replied
@@ -5985,6 +6348,81 @@ def test_ban_conflicting_entities_same_span_is_usage(monkeypatch):
     assert sent["text"] == lumen_chat_state._t(999886, "ban_usage")
     assert lumen_chat_state._is_banned(111111) is False
     assert lumen_chat_state._is_banned(222222) is False
+    # Same start, same target, different span ends: the reason must not
+    # depend on the entity list order either — usage in both orders.
+    text = "/ban Ivan спам причина"
+    len_short = len("Ivan".encode("utf-16-le")) // 2
+    len_long = len("Ivan спам".encode("utf-16-le")) // 2
+    short_ent = SimpleNamespace(type="text_mention", offset=5, length=len_short,
+                                user=SimpleNamespace(id=111111))
+    long_ent = SimpleNamespace(type="text_mention", offset=5, length=len_long,
+                               user=SimpleNamespace(id=111111))
+    for entities in ([short_ent, long_ent], [long_ent, short_ent]):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999886, 250004, text, entities=entities,
+        )))
+        assert sent["text"] == lumen_chat_state._t(999886, "ban_usage")
+        assert lumen_chat_state._is_banned(111111) is False
+
+
+def test_ban_target_entity_on_command_token_is_usage(monkeypatch):
+    # A target-carrying entity sitting exactly on the command token (or
+    # covering it) cannot be honoured exactly: usage, never the replied
+    # author. The ordinary bot_command entity Telegram puts on "/ban" is
+    # not a target entity and stays harmless.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 250011)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889972))
+    text = "/ban просто причина"
+    for needle in ("/ban", "/ban "):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999887, 250011, text, reply_to=replied,
+            entities=[_utf16_entity(text, needle, "text_mention",
+                                    user=SimpleNamespace(id=999999))],
+        )))
+        assert sent["text"] == lumen_chat_state._t(999887, "ban_usage"), needle
+        assert lumen_chat_state._is_banned(999999) is False
+        assert lumen_chat_state._is_banned(889972) is False
+    # Control: a bot_command entity on the command is the normal shape.
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999887, 250011, text, reply_to=replied,
+        entities=[_utf16_entity(text, "/ban", "bot_command")],
+    )))
+    assert lumen_chat_state._is_banned(889972) is True
+    assert lumen_chat_state._ban_meta(889972)["reason"] == "просто причина"
+    lumen_chat_state._unban_user(889972)
+
+
+def test_ban_target_entity_on_bare_command_is_usage(monkeypatch):
+    # Same command-token entity, but with no following word at all: the
+    # token_start guard cannot fire, yet the entity still cannot be
+    # honoured — usage, never the replied author (ban or unban alike).
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 244033)
+    sent = _capture_replies(monkeypatch)
+    replied = SimpleNamespace(from_user=SimpleNamespace(id=889979))
+    for text in ("/ban", "/ban "):
+        sent.clear()
+        asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+            999898, 244033, text, reply_to=replied,
+            entities=[_utf16_entity(text, "/ban", "text_mention",
+                                    user=SimpleNamespace(id=999999))],
+        )))
+        assert sent["text"] == lumen_chat_state._t(999898, "ban_usage"), repr(text)
+        assert lumen_chat_state._is_banned(999999) is False
+        assert lumen_chat_state._is_banned(889979) is False
+    lumen_chat_state._ban_user(889979)
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_unban(_make_ban_message(
+        999898, 244033, "/unban", reply_to=replied,
+        entities=[_utf16_entity("/unban", "/unban", "text_mention",
+                                user=SimpleNamespace(id=999999))],
+    )))
+    assert sent["text"] == lumen_chat_state._t(999898, "ban_usage")
+    assert lumen_chat_state._is_banned(889979) is True
+    lumen_chat_state._unban_user(889979)
 
 
 def test_ban_entity_reason_leading_dot_stripped(monkeypatch):
@@ -6535,6 +6973,1172 @@ def test_chat_locked_handler_checks_the_ban_before_the_lock(monkeypatch):
     assert lock_calls == []
     asyncio.run(wrapped(_make_ban_message(999875, 889983, "/tts привет")))
     assert len(lock_calls) == 1
+
+
+def test_lock_timeout_refusal_stays_silent_for_a_user_banned_while_waiting(monkeypatch):
+    # A ban issued during the lock wait must also silence the "busy" refusal
+    # sent when the wait times out: banned users are fully ignored, and the
+    # refusal branch never reaches the handler's own ban check.
+    import asyncio as _asyncio
+    from lumen import message_core as lum_core
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249014)
+
+    async def _times_out(*args, **kwargs):
+        raise _asyncio.TimeoutError
+
+    monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", _times_out)
+    refusals = []
+
+    async def _refuse(message, chat_id, key):
+        refusals.append(key)
+
+    monkeypatch.setattr(lum_core, "_refuse_no_create", _refuse)
+    lumen_chat_state._ban_user(889985)
+    try:
+        msg = _make_ban_message(999884, 889985, "/tts привет")
+        asyncio.run(lum_core._run_under_chat_lock(msg, lambda: None))
+        assert refusals == []
+        # Control: an unbanned user still gets the honest busy refusal.
+        msg = _make_ban_message(999884, 889986, "/tts привет")
+        asyncio.run(lum_core._run_under_chat_lock(msg, lambda: None))
+        assert refusals == ["lock_busy"]
+    finally:
+        lumen_chat_state._unban_user(889985)
+
+
+def test_settings_author_id_hidden_forward_uses_presenter_not_chat(monkeypatch):
+    # A hidden forward has no content author: /settings attribution falls
+    # back to the presented sender, never to the chat id — otherwise
+    # banning the chat falsely blocks an innocent presenter's /settings
+    # while the moderation gate itself passes them.
+    lumen_chat_state._ban_user(-100777021)
+    try:
+        msg = _make_ban_message(999885, 555777, "/settings", group=True)
+        msg.chat = SimpleNamespace(id=-100777021, type=bot.ChatType.SUPERGROUP)
+        msg.sender_chat = None
+        msg.forward_origin = SimpleNamespace(type="hidden", sender_user_name="Someone")
+        msg.forward_from = None
+        msg.forward_from_chat = None
+        msg.forward_date = 1700000000
+        assert lumen_chat_state._moderation_author_ids(msg) == (555777,)
+        assert lumen_commands._settings_author_id(msg, -100777021) == 555777
+    finally:
+        lumen_chat_state._unban_user(-100777021)
+
+
+def test_settings_author_id_forward_uses_presenter_not_origin(monkeypatch):
+    # /settings attribution follows the invoker: a forwarded /settings is
+    # the presenter's tap, so the view rate limit and any settings state
+    # belong to the presenter — a forwarded copy from scrollback must not
+    # drain the original author's bucket (the ban gate still checks both).
+    msg = _make_ban_message(999889, 555888, "/settings", group=True)
+    msg.sender_chat = None
+    msg.forward_origin = SimpleNamespace(type="user", sender_user=SimpleNamespace(id=777888))
+    msg.forward_from = None
+    msg.forward_from_chat = None
+    msg.forward_date = 1700000000
+    assert lumen_chat_state._moderation_author_ids(msg) == (777888, 555888)
+    assert lumen_commands._settings_author_id(msg, msg.chat.id) == 555888
+
+
+def test_reset_ban_issued_during_privilege_check_stops_the_reset(monkeypatch):
+    # The privilege await must not outlive a ban: issued while
+    # get_chat_member is in flight, the ban silences /reset entirely (no
+    # history wipe, no reply), not only the entry check before it.
+    from unittest.mock import AsyncMock
+    chat_id = 999890
+
+    async def _privilege_ban(chat_type, checked_chat_id, user_id):
+        lumen_chat_state._ban_user(889993)
+        return True
+
+    lumen_chat_state.chat_state[chat_id] = {
+        "history": [{"role": "user", "content": "не удалять"}],
+        "memory_summary": "факты",
+    }
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889993)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", _privilege_ban)
+    tg_call = AsyncMock()
+    monkeypatch.setattr(lumen_transport, "_tg_call", tg_call)
+    try:
+        asyncio.run(lumen_commands.cmd_reset(incoming))
+        assert tg_call.await_count == 0
+        assert lumen_chat_state.chat_state[chat_id]["history"] == [
+            {"role": "user", "content": "не удалять"}]
+        assert lumen_chat_state.chat_state[chat_id]["memory_summary"] == "факты"
+    finally:
+        lumen_chat_state._unban_user(889993)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_settings_callback_ban_during_privilege_check_blocks_mutation(monkeypatch):
+    # Same window in the settings callback: a ban landing during the
+    # privilege await must block the language mutation that follows it.
+    async def _privilege_ban(chat_type, chat_id, user_id):
+        lumen_chat_state._ban_user(889994)
+        return True
+
+    lumen_chat_state.chat_state.pop(777, None)
+    state = lumen_chat_state.get_state(777)
+    state["lang"] = "ru"
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", _privilege_ban)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    q = _make_lang_query("settings:lang:uk", chat_type="group", user_id=889994)
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(q))
+        assert state["lang"] == "ru"
+        assert q.message.edits == []
+    finally:
+        lumen_chat_state._unban_user(889994)
+        lumen_chat_state.chat_state.pop(777, None)
+
+
+def test_settings_author_id_guest_relay_uses_caller(monkeypatch):
+    # A guest relay posts with the guest bot's own account: /settings
+    # attribution must follow the caller who invoked it, not the shared
+    # bot account whose bucket every guest user would otherwise share.
+    msg = _make_ban_message(999895, 880001, "/settings", group=True)
+    msg.sender_chat = None
+    msg.forward_origin = None
+    msg.forward_from = None
+    msg.forward_from_chat = None
+    msg.forward_date = None
+    msg.guest_bot_caller_user = SimpleNamespace(id=555005)
+    msg.guest_bot_caller_chat = None
+    assert lumen_commands._settings_author_id(msg, msg.chat.id) == 555005
+    msg.guest_bot_caller_user = None
+    msg.guest_bot_caller_chat = SimpleNamespace(id=-100555005)
+    assert lumen_commands._settings_author_id(msg, msg.chat.id) == -100555005
+
+
+def test_settings_callback_ban_during_final_answer_skips_edit(monkeypatch):
+    # A ban landing during the final query.answer await must silence the
+    # follow-up edit: the mutation already applied stands, but no further
+    # send reaches the newly banned tapper.
+    lumen_chat_state.chat_state.pop(777, None)
+    state = lumen_chat_state.get_state(777)
+    state["lang"] = "ru"
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    q = _make_lang_query("settings:lang:uk", chat_type="group", user_id=889990)
+    orig_answer = q.answer
+
+    async def banning_answer(text=None, show_alert=False):
+        lumen_chat_state._ban_user(889990)
+        await orig_answer(text, show_alert=show_alert)
+
+    q.answer = banning_answer
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(q))
+        assert state["lang"] == "uk"
+        assert q.message.edits == []
+    finally:
+        lumen_chat_state._unban_user(889990)
+        lumen_chat_state.chat_state.pop(777, None)
+
+
+def test_reset_ban_during_markup_removal_silences_done_reply(monkeypatch):
+    # The history wipe happens before the keyboard-removal await; a ban
+    # landing during that await must still silence the "reset done" reply.
+    from unittest.mock import AsyncMock
+    chat_id = 999894
+    lumen_chat_state.chat_state[chat_id] = {
+        "history": [{"role": "user", "content": "старое"}],
+        "memory_summary": "факты",
+        "last_drawn_message_id": 555,
+    }
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889989)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(edit_message_reply_markup=AsyncMock()))
+    sent_texts = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        if args:
+            sent_texts.append(args[0])
+        lumen_chat_state._ban_user(889989)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    try:
+        asyncio.run(lumen_commands.cmd_reset(incoming))
+        assert lumen_chat_state.chat_state[chat_id]["history"] == []
+        assert lumen_chat_state._t(chat_id, "reset_done") not in sent_texts
+    finally:
+        lumen_chat_state._unban_user(889989)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_pick_stale_ban_during_answer_skips_edit(monkeypatch):
+    # The stale-pick refresh edits the message after answering the tap: a
+    # ban landing during that answer must skip the edit send entirely.
+    lumen_limits._pending_picks.clear()
+    lumen_limits._pending_picks["pkstale1"] = {
+        "chat_id": 777, "user_id": 111, "scenario": "film",
+        "original": "посоветуй фильм", "expires": time.monotonic() - 1,
+        "lang": "ru",
+    }
+    edits = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        edits.append(method)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    q = _make_pick_query("pick:pkstale1:0")
+    orig_answer = q.answer
+
+    async def banning_answer(text=None, show_alert=False):
+        lumen_chat_state._ban_user(111)
+        await orig_answer(text, show_alert=show_alert)
+
+    q.answer = banning_answer
+    try:
+        asyncio.run(lumen_commands.handle_pick_callback(q))
+        assert edits == []
+    finally:
+        lumen_chat_state._unban_user(111)
+        lumen_limits._pending_picks.clear()
+
+
+def test_draw_dispatch_ban_during_reference_resolve_stops_generation(monkeypatch):
+    # The dispatch re-check must also run after _resolve_edit_references:
+    # a ban landing during that await must not reach generation.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249021)
+    generated = []
+    monkeypatch.setattr(
+        lumen_commands, "inline_draw_variants",
+        AsyncMock(side_effect=lambda *a, **kw: generated.append(a)),
+    )
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
+
+    async def passthrough_lock(message, run):
+        await run()
+
+    async def banning_resolve(message, state, is_private=False, implicit=False):
+        lumen_chat_state._ban_user(889997)
+        return (b"x", "image/jpeg")
+
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", passthrough_lock)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", banning_resolve)
+    try:
+        asyncio.run(lumen_commands.cmd_draw(_make_ban_message(999891, 889997, "/draw измени кота")))
+        assert generated == []
+    finally:
+        lumen_chat_state._unban_user(889997)
+
+
+def test_inline_draw_ban_during_prepare_stops_before_generation(monkeypatch):
+    # A ban issued while the prompt is being prepared (a paid summarizer
+    # await) must stop inline_draw before any provider generation.
+    chat_id = 999892
+    generated = []
+
+    async def fake_provider(session, prompt, timeout_sec=None, **_):
+        generated.append(prompt)
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, fake_provider, fake_provider)
+
+    async def banning_prepare(prompt, deadline, edit=False):
+        lumen_chat_state._ban_user(889998)
+        return prompt
+
+    monkeypatch.setattr(lumen_commands, "_prepare_draw_prompt", banning_prepare)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(APP, "bot", _FakePhotoBot())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889998)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(incoming, "кот")) is False
+        assert generated == []
+    finally:
+        lumen_chat_state._unban_user(889998)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_draw_variants_series_stops_when_banned_between_variants(monkeypatch):
+    # The series loop must re-check the ban before each variant: a ban
+    # after the first generation must not burn paid variants 2..N.
+    calls = []
+
+    async def fake_draw(message, prompt, reference=None, prepared_prompt=None):
+        calls.append(prompt)
+        lumen_chat_state._ban_user(889999)
+        return True
+
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_draw)
+    msg = _make_ban_message(999893, 889999, "/draw кот")
+    try:
+        asyncio.run(lumen_commands.inline_draw_variants(
+            msg, "кот", variants=3, prepared="кот"))
+        assert len(calls) == 1
+    finally:
+        lumen_chat_state._unban_user(889999)
+
+
+def test_settings_callback_ban_during_privilege_check_silences_deny(monkeypatch):
+    # Order matters: the silence check runs before the deny toast, so a
+    # ban landing during the privilege lookup gets a bare answer, never
+    # the "settings_deny" text (same order as cmd_reset).
+    async def _privilege_ban_deny(chat_type, chat_id, user_id):
+        lumen_chat_state._ban_user(889985)
+        return False
+
+    lumen_chat_state.chat_state.pop(777, None)
+    state = lumen_chat_state.get_state(777)
+    state["lang"] = "ru"
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", _privilege_ban_deny)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    q = _make_lang_query("settings:lang:uk", chat_type="group", user_id=889985)
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(q))
+        assert state["lang"] == "ru"
+        assert q.answered == [(None, False)]
+    finally:
+        lumen_chat_state._unban_user(889985)
+        lumen_chat_state.chat_state.pop(777, None)
+
+
+def test_settings_callback_ban_during_close_answer_skips_panel_close(monkeypatch):
+    # settings:close answers first, then deletes the panel: a ban during
+    # that answer must skip the close (no further send for the banned).
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_view_rate_limit", lambda *a, **k: False)
+    closes = []
+    monkeypatch.setattr(
+        lumen_commands, "_settings_close",
+        AsyncMock(side_effect=lambda msg: closes.append(msg)),
+    )
+    q = _make_lang_query("settings:close", user_id=889983)
+    orig_answer = q.answer
+
+    async def banning_answer(text=None, show_alert=False):
+        lumen_chat_state._ban_user(889983)
+        await orig_answer(text, show_alert=show_alert)
+
+    q.answer = banning_answer
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(q))
+        assert closes == []
+    finally:
+        lumen_chat_state._unban_user(889983)
+
+
+def test_lang_moved_callback_ban_during_answer_skips_show(monkeypatch):
+    # The moved-lang callback answers, then re-renders: a ban during the
+    # answer must skip the show.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_view_rate_limit", lambda *a, **k: False)
+    shows = []
+    monkeypatch.setattr(
+        lumen_commands, "_settings_show",
+        AsyncMock(side_effect=lambda *a, **kw: shows.append(a)),
+    )
+    q = _make_lang_query("lang:fr", user_id=889982)
+    orig_answer = q.answer
+
+    async def banning_answer(text=None, show_alert=False):
+        lumen_chat_state._ban_user(889982)
+        await orig_answer(text, show_alert=show_alert)
+
+    q.answer = banning_answer
+    try:
+        asyncio.run(lumen_commands.handle_lang_moved_callback(q))
+        assert shows == []
+    finally:
+        lumen_chat_state._unban_user(889982)
+
+
+def test_settings_callback_ban_during_show_skips_intro(monkeypatch):
+    # First-run intro is sent after the panel re-render: a ban during the
+    # show must silence the intro send that follows it.
+    from unittest.mock import AsyncMock
+    lumen_chat_state.chat_state.pop(777, None)
+    state = lumen_chat_state.get_state(777)
+    assert "lang" not in state
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+
+    async def banning_show(message, text, markup, requester_id=None):
+        lumen_chat_state._ban_user(889981)
+
+    monkeypatch.setattr(lumen_commands, "_settings_show", banning_show)
+    sent_texts = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent_texts.extend(a for a in args if isinstance(a, str))
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    q = _make_lang_query("settings:lang:uk", user_id=889981)
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(q))
+        assert lumen_chat_state._t(777, "start_text") not in sent_texts
+    finally:
+        lumen_chat_state._unban_user(889981)
+        lumen_chat_state.chat_state.pop(777, None)
+
+
+def test_settings_show_ban_during_failed_edit_skips_fresh_send(monkeypatch):
+    # The expired-panel fallback re-sends as a fresh message after the
+    # failed edit (and a delete attempt): a ban landing in between must
+    # stop both, with the tapper attributed by requester_id.
+    calls = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        calls.append(method)
+        lumen_chat_state._ban_user(889980)
+        return None
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    message = SimpleNamespace(
+        edit_text=SimpleNamespace(name="edit"), delete=SimpleNamespace(name="delete"),
+        answer=SimpleNamespace(name="answer"), date=None,
+    )
+    try:
+        asyncio.run(lumen_commands._settings_show(
+            message, "панель", SimpleNamespace(), requester_id=889980))
+        assert [getattr(m, "name", None) for m in calls] == ["edit"]
+    finally:
+        lumen_chat_state._unban_user(889980)
+
+
+def test_inline_draw_ban_during_provider_failure_skips_fallback(monkeypatch):
+    # Ban during the first provider's failure: the fallback provider must
+    # not be called (no paid generation after the ban), slot refunded.
+    chat_id = 999901
+    generated = []
+
+    async def banning_broken(session, prompt, timeout_sec=None, **_):
+        lumen_chat_state._ban_user(889978)
+        raise TypeError("provider bug")
+
+    async def generated_provider(session, prompt, timeout_sec=None, **_):
+        generated.append(prompt)
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, banning_broken, generated_provider)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(APP, "bot", _FakePhotoBot())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889978)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(
+            incoming, "кот", prepared_prompt="кот")) is False
+        assert generated == []
+    finally:
+        lumen_chat_state._unban_user(889978)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_inline_draw_ban_before_send_skips_photo_dispatch(monkeypatch):
+    # Ban landing after a successful generation but before the send
+    # dispatch: the photo must not be sent to the newly banned user.
+    chat_id = 999902
+    sent_methods = []
+
+    async def banning_provider(session, prompt, timeout_sec=None, **_):
+        lumen_chat_state._ban_user(889977)
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, banning_provider, banning_provider)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    fake_bot = _FakePhotoBot()
+    monkeypatch.setattr(APP, "bot", fake_bot)
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent_methods.append(method)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889977)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(
+            incoming, "кот", prepared_prompt="кот")) is False
+        assert fake_bot.send_photo not in sent_methods
+        assert fake_bot.send_document not in sent_methods
+    finally:
+        lumen_chat_state._unban_user(889977)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_draw_too_large_ban_during_resolve_silences_reply(monkeypatch):
+    # The media-too-big notice is sent from the resolve except branch: a
+    # ban landing during the resolve await must silence it.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249031)
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
+
+    async def passthrough_lock(message, run):
+        await run()
+
+    async def banning_too_big(message, state, is_private=False, implicit=False):
+        lumen_chat_state._ban_user(889976)
+        raise lumen_media_flow._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
+
+    replies = []
+    monkeypatch.setattr(
+        lumen_rich, "_safe_reply",
+        AsyncMock(side_effect=lambda *a, **kw: replies.append(a)),
+    )
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", passthrough_lock)
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", banning_too_big)
+    try:
+        asyncio.run(lumen_commands.cmd_draw(
+            _make_ban_message(999903, 889976, "/draw измени кота")))
+        assert replies == []
+    finally:
+        lumen_chat_state._unban_user(889976)
+
+
+def test_revert_draw_ban_during_resend_silences_error_reply(monkeypatch):
+    # The version resend fails after a ban landed during the send await:
+    # the generic error reply must not reach the banned user.
+    from unittest.mock import AsyncMock
+    chat_id = 999904
+    uid = 889975
+    state = {
+        "draw_versions": [
+            {"file_id": "f1", "prompt": "кот", "user": uid},
+            {"file_id": "f2", "prompt": "кот", "user": uid},
+        ],
+        "draw_redo": [],
+        "last_drawn_user": uid,
+        "last_drawn_message_id": 11,
+    }
+
+    async def banning_send(method, *args, **kwargs):
+        lumen_chat_state._ban_user(uid)
+        return None
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", banning_send)
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_photo=AsyncMock()))
+    replies = []
+    monkeypatch.setattr(
+        lumen_rich, "_safe_reply",
+        AsyncMock(side_effect=lambda *a, **kw: replies.append(a)),
+    )
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=uid)
+    incoming.message_id = 7
+    try:
+        assert asyncio.run(lumen_commands.revert_draw_version(incoming, state)) is False
+        assert replies == []
+    finally:
+        lumen_chat_state._unban_user(uid)
+
+
+def test_inline_draw_ban_during_status_start_skips_paid_prepare(monkeypatch):
+    # The paid prompt preparation runs after the status bubble starts: a
+    # ban landing during that await must stop before the prepare call,
+    # not only before generation afterwards.
+    chat_id = 999906
+    prepares = []
+    generated = []
+
+    async def fake_provider(session, prompt, timeout_sec=None, **_):
+        generated.append(prompt)
+        return b"\x89PNG fake bytes"
+
+    _two_image_providers(monkeypatch, fake_provider, fake_provider)
+
+    async def fake_prepare(prompt, deadline, edit=False):
+        prepares.append(prompt)
+        return prompt
+
+    monkeypatch.setattr(lumen_commands, "_prepare_draw_prompt", fake_prepare)
+
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock(),
+        set_action_key=AsyncMock(),
+    )
+
+    async def banning_start(message, lang, text):
+        lumen_chat_state._ban_user(889973)
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", banning_start)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(APP, "bot", _FakePhotoBot())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889973)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(incoming, "кот")) is False
+        assert prepares == []
+        assert generated == []
+        fake_status.delete.assert_awaited_once()
+        fake_status.stop.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889973)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_draw_variants_banned_at_entry_skips_paid_prepare(monkeypatch):
+    # Series preparation is a paid summarizer call: already banned at
+    # variants entry, it must not run at all (and no variant either).
+    prepares = []
+    draws = []
+
+    async def fake_prepare(prompt, deadline, edit=False):
+        prepares.append(prompt)
+        return prompt
+
+    async def fake_draw(message, prompt, reference=None, prepared_prompt=None):
+        draws.append(prompt)
+        return True
+
+    monkeypatch.setattr(lumen_commands, "_prepare_draw_prompt", fake_prepare)
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_draw)
+    lumen_chat_state._ban_user(889974)
+    msg = _make_ban_message(999905, 889974, "/draw кот")
+    try:
+        asyncio.run(lumen_commands.inline_draw_variants(msg, "кот", variants=2))
+        assert prepares == []
+        assert draws == []
+    finally:
+        lumen_chat_state._unban_user(889974)
+
+
+def test_settings_close_ban_during_delete_skips_fallback_sends(monkeypatch):
+    # _settings_close mirrors _settings_show on the fallback path: a ban
+    # during the delete await must skip both the edit fallback and the
+    # fresh "closed" note send.
+    calls = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        calls.append(getattr(method, "name", str(method)))
+        lumen_chat_state._ban_user(889972)
+        return None
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    message = SimpleNamespace(
+        delete=SimpleNamespace(name="delete"), edit_text=SimpleNamespace(name="edit"),
+        answer=SimpleNamespace(name="answer"), chat=SimpleNamespace(id=777),
+    )
+    try:
+        asyncio.run(lumen_commands._settings_close(message, requester_id=889972))
+        assert calls == ["delete"]
+    finally:
+        lumen_chat_state._unban_user(889972)
+
+
+def test_inline_tts_ban_during_status_start_skips_synthesis(monkeypatch):
+    # Ban landing during the status-bubble start must stop before any
+    # paid synthesis (and refund the reserve, like the cancel path).
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249041)
+    synth_calls = []
+
+    async def fake_synth(chunk):
+        synth_calls.append(chunk)
+        return (b"wav-bytes", "voice.ogg", 1)
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
+
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock())
+
+    async def banning_start(*args, **kwargs):
+        lumen_chat_state._ban_user(889971)
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", banning_start)
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    msg = _make_ban_message(999907, 889971, "/tts привет")
+    msg.message_id = 5
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, "привет"))
+        assert synth_calls == []
+        fake_status.delete.assert_awaited_once()
+        fake_status.stop.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889971)
+        lumen_chat_state.chat_state.pop(999907, None)
+
+
+def test_inline_draw_ban_during_edit_failure_deletes_bubble(monkeypatch):
+    # Provider failure after the ban: the error-notice guard must delete
+    # the unconsumed status bubble instead of leaving it frozen stopped.
+    chat_id = 999908
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock(),
+        set_action_key=AsyncMock(),
+    )
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+
+    async def banning_edit(session, text, ref_bytes, second_reference=None, timeout_sec=None, width=1, height=1):
+        lumen_chat_state._ban_user(889970)
+        raise TypeError("provider bug")
+
+    monkeypatch.setattr(lumen_images, "_cloudflare_edit_to_image", banning_edit)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(APP, "bot", _FakePhotoBot())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889970)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(
+            incoming, "сделай синим", reference=(b"ref", "image/jpeg"),
+            prepared_prompt="синий кот")) is False
+        fake_status.delete.assert_awaited_once()
+        fake_status.stop.assert_not_awaited()
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889970)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_inline_tts_ban_during_synthesis_stops_before_send(monkeypatch):
+    # Ban during the first chunk's synthesis: remaining chunks must not
+    # be synthesized and no voice must be sent.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249042)
+    synth_calls = []
+
+    async def banning_synth(chunk):
+        synth_calls.append(chunk)
+        lumen_chat_state._ban_user(889969)
+        return (b"wav-bytes", "voice.ogg", 1)
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", banning_synth)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock())
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+    sent_methods = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent_methods.append(method)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+
+    class _FakeVoiceBot:
+        async def send_voice(self, **kwargs):
+            return SimpleNamespace()
+
+    fake_bot = _FakeVoiceBot()
+    monkeypatch.setattr(APP, "bot", fake_bot)
+    msg = _make_ban_message(999909, 889969, "/tts привет")
+    msg.message_id = 5
+    long_text = "Это первое предложение для озвучки. " * 40
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, long_text))
+        assert len(synth_calls) == 1
+        assert fake_bot.send_voice not in sent_methods
+        fake_status.delete.assert_awaited_once()
+    finally:
+        lumen_chat_state._unban_user(889969)
+        lumen_chat_state.chat_state.pop(999909, None)
+
+
+def test_inline_tts_ban_during_synthesis_failure_deletes_bubble(monkeypatch):
+    # Synthesis failure after the ban: no error notice, and the status
+    # bubble is deleted instead of being left frozen stopped.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249043)
+
+    async def banning_broken_synth(chunk):
+        lumen_chat_state._ban_user(889968)
+        raise RuntimeError("synth boom")
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", banning_broken_synth)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock())
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    msg = _make_ban_message(999910, 889968, "/tts привет")
+    msg.message_id = 5
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, "привет"))
+        fake_status.delete.assert_awaited_once()
+        fake_status.stop.assert_not_awaited()
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889968)
+        lumen_chat_state.chat_state.pop(999910, None)
+
+
+def test_inline_tts_ban_during_status_delete_skips_send(monkeypatch):
+    # The pre-send recheck sits before the status delete await: a ban
+    # landing during that delete must still stop every voice send.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249044)
+    synth_calls = []
+
+    async def fake_synth(chunk):
+        synth_calls.append(chunk)
+        return (b"wav-bytes", "voice.ogg", 1)
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
+
+    async def banning_delete():
+        lumen_chat_state._ban_user(889967)
+
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(),
+        delete=AsyncMock(side_effect=banning_delete))
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+    sent_methods = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent_methods.append(method)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+
+    class _FakeVoiceBot:
+        async def send_voice(self, **kwargs):
+            return SimpleNamespace()
+
+    fake_bot = _FakeVoiceBot()
+    monkeypatch.setattr(APP, "bot", fake_bot)
+    msg = _make_ban_message(999911, 889967, "/tts привет")
+    msg.message_id = 5
+    long_text = "Это первое предложение для озвучки. " * 40
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, long_text))
+        assert len(synth_calls) == 2
+        assert fake_bot.send_voice not in sent_methods
+    finally:
+        lumen_chat_state._unban_user(889967)
+        lumen_chat_state.chat_state.pop(999911, None)
+
+
+def test_inline_tts_ban_between_chunks_stops_remaining_sends(monkeypatch):
+    # Ban during the first send_voice await: the remaining synthesized
+    # chunks must not be sent to the newly banned user.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249045)
+    synth_calls = []
+
+    async def fake_synth(chunk):
+        synth_calls.append(chunk)
+        return (b"wav-bytes", "voice.ogg", 1)
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock())
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+    sent_methods = []
+
+    async def banning_tg_call(method, *args, **kwargs):
+        sent_methods.append(method)
+        if method == fake_bot.send_voice:
+            lumen_chat_state._ban_user(889966)
+        return SimpleNamespace()
+
+    class _FakeVoiceBot:
+        async def send_voice(self, **kwargs):
+            return SimpleNamespace()
+
+    fake_bot = _FakeVoiceBot()
+    monkeypatch.setattr(lumen_transport, "_tg_call", banning_tg_call)
+    monkeypatch.setattr(APP, "bot", fake_bot)
+    stats_events = []
+    monkeypatch.setattr(
+        lumen_quotas, "_record_stats_event", lambda name: stats_events.append(name))
+    msg = _make_ban_message(999912, 889966, "/tts привет")
+    msg.message_id = 5
+    long_text = "Это первое предложение для озвучки. " * 40
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, long_text))
+        assert len(synth_calls) == 2
+        assert sent_methods.count(fake_bot.send_voice) == 1
+        # Delivered chunk stays counted: the stats pair is still recorded.
+        assert stats_events == ["messages_received", "answers_sent"]
+    finally:
+        lumen_chat_state._unban_user(889966)
+        lumen_chat_state.chat_state.pop(999912, None)
+
+
+def test_inline_tts_ban_during_failed_send_silences_notice(monkeypatch):
+    # Send failure right as the ban lands: the generic error notice must
+    # not be sent to the newly banned user either.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249046)
+
+    async def fake_synth(chunk):
+        return (b"wav-bytes", "voice.ogg", 1)
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock())
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+
+    class _FakeVoiceBot:
+        async def send_voice(self, **kwargs):
+            return SimpleNamespace()
+
+    fake_bot = _FakeVoiceBot()
+
+    async def banning_fail_tg_call(method, *args, **kwargs):
+        if method == fake_bot.send_voice:
+            lumen_chat_state._ban_user(889965)
+            return None
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", banning_fail_tg_call)
+    monkeypatch.setattr(APP, "bot", fake_bot)
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    msg = _make_ban_message(999913, 889965, "/tts привет")
+    msg.message_id = 5
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, "привет"))
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889965)
+        lumen_chat_state.chat_state.pop(999913, None)
+
+
+def test_inline_draw_ban_during_status_stop_skips_error_notice(monkeypatch):
+    # Ban landing during the status stop() on the failure path: the error
+    # edit/reply must not follow, and the bubble is deleted instead.
+    chat_id = 999914
+    banned = []
+
+    async def banning_stop():
+        banned.append(1)
+        lumen_chat_state._ban_user(889964)
+
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(side_effect=banning_stop),
+        delete=AsyncMock(), set_action_key=AsyncMock(),
+    )
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+
+    async def failing_edit(session, text, ref_bytes, second_reference=None, timeout_sec=None, width=1, height=1):
+        raise TypeError("provider bug")
+
+    monkeypatch.setattr(lumen_images, "_cloudflare_edit_to_image", failing_edit)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(APP, "bot", _FakePhotoBot())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889964)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(
+            incoming, "сделай синим", reference=(b"ref", "image/jpeg"),
+            prepared_prompt="синий кот")) is False
+        assert banned == [1]
+        fake_status.delete.assert_awaited_once()
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889964)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_inline_tts_ban_during_status_stop_skips_error_notice(monkeypatch):
+    # Same window in TTS: ban during status stop() on the synth-failure
+    # path must delete the bubble and skip the error notice.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249047)
+
+    async def failing_synth(chunk):
+        raise RuntimeError("synth boom")
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", failing_synth)
+
+    async def banning_stop():
+        lumen_chat_state._ban_user(889963)
+
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(side_effect=banning_stop),
+        delete=AsyncMock())
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    msg = _make_ban_message(999915, 889963, "/tts привет")
+    msg.message_id = 5
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, "привет"))
+        fake_status.delete.assert_awaited_once()
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889963)
+        lumen_chat_state.chat_state.pop(999915, None)
+
+
+def test_inline_draw_ban_during_error_edit_skips_fallback_reply(monkeypatch):
+    # Ban landing during the error-edit await: the fallback reply must
+    # not follow, and the bubble is deleted instead of left stopped.
+    chat_id = 999916
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock(),
+        set_action_key=AsyncMock(),
+    )
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+
+    async def failing_edit(session, text, ref_bytes, second_reference=None, timeout_sec=None, width=1, height=1):
+        raise TypeError("provider bug")
+
+    monkeypatch.setattr(lumen_images, "_cloudflare_edit_to_image", failing_edit)
+
+    async def banning_edit(status, text):
+        lumen_chat_state._ban_user(889962)
+        return False
+
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", banning_edit)
+
+    class _FakePhotoBot:
+        async def send_photo(self, **kwargs):
+            return SimpleNamespace()
+
+        async def send_document(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(APP, "bot", _FakePhotoBot())
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=889962)
+    incoming.message_id = 2
+    try:
+        assert asyncio.run(lumen_commands.inline_draw(
+            incoming, "сделай синим", reference=(b"ref", "image/jpeg"),
+            prepared_prompt="синий кот")) is False
+        fake_status.delete.assert_awaited_once()
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889962)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_inline_tts_ban_during_error_edit_skips_fallback_reply(monkeypatch):
+    # Same window in TTS: ban during the error-edit await silences the
+    # fallback reply and deletes the bubble.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249048)
+
+    async def failing_synth(chunk):
+        raise RuntimeError("synth boom")
+
+    monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", failing_synth)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), stop=AsyncMock(), delete=AsyncMock())
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start_action", fake_start)
+
+    async def banning_edit(status, text):
+        lumen_chat_state._ban_user(889961)
+        return False
+
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", banning_edit)
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock(return_value=SimpleNamespace()))
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    msg = _make_ban_message(999917, 889961, "/tts привет")
+    msg.message_id = 5
+    try:
+        asyncio.run(lumen_commands.inline_tts(msg, "привет"))
+        fake_status.delete.assert_awaited_once()
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(889961)
+        lumen_chat_state.chat_state.pop(999917, None)
 
 
 def test_group_ban_reply_hides_cross_chat_identity_snapshot(monkeypatch):
