@@ -566,13 +566,23 @@ message."""
 
 async def _process_media_group_buffers_locked(messages: list) -> None:
     from lumen import media_flow as lumen_media_flow
+    from lumen import commands as lumen_commands
     """Album processing body under a per-chat lock (see above)."""
+    # The entry gate drops only the caption item carrying a foreign owner
+    # command; the rest of the album was buffered. Drop the whole album
+    # silently here, before any state, limit or download touches it.
+    if any(lumen_commands._is_foreign_owner_command(m) for m in messages):
+        return
     # The main message is the one with a caption (the caption may not be on the first photo); otherwise the prompt was lost.
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])
     # A group album without a bot mention is the same passive background as an ordinary
     # message: previously it still consumed a quota slot and downloaded files (hostile
     # 27.09.2026 review). In private chat and when directly addressed, an album is
     #     processed as before.
+    # Re-check after the buffer wait and the lock: a ban issued in between must
+    # stop even the passive history record, not only the model turn below.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(main_msg)):
+        return
     if _album_passes_to_background(main_msg):
         t_text = main_msg.text or main_msg.caption or ""
         # Files 2..10 of a passive album also enter the general log: otherwise
@@ -1273,6 +1283,12 @@ async def _handle_message_core(
             await lumen_chat_state._migrate_chat_consent(int(migrate_from), message.chat.id)
         except (TypeError, ValueError):
             pass
+        return
+    # The entry gates run before the chat lock (and the album buffer), so a ban
+    # issued while this turn waited would still be served. Re-check now that the
+    # lock is held (and again on the album path, which reaches the core only
+    # after downloads): silently, like every other ban refusal.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     t = message.text or message.caption or ""
     is_private = message.chat.type == ChatType.PRIVATE
