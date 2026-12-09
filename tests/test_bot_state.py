@@ -3228,13 +3228,53 @@ def test_album_with_foreign_owner_command_caption_stays_silent(monkeypatch):
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     try:
-        asyncio.run(lumen_message_core._process_media_group_buffers_locked(
-            [_photo_msg(), _photo_msg(caption="/stats")]
-        ))
+        # End-to-end shape: the plain sibling is buffered, the caption item is
+        # dropped by the entry gate, and the buffered album must still vanish.
+        bot._mg_buffers["mgforeign"] = [_photo_msg()]
+        asyncio.run(bot._handle_message(_photo_msg(caption="/stats")))
+        assert "mgforeign" in lumen_message_core._mg_poisoned
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgforeign"))
         assert downloaded == []
         assert handled == []
         assert chat_id not in lumen_chat_state.chat_state
+        assert "mgforeign" not in lumen_message_core._mg_poisoned
     finally:
+        bot._mg_buffers.pop("mgforeign", None)
+        bot._mg_tasks.pop("mgforeign", None)
+        lumen_message_core._mg_poisoned.pop("mgforeign", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_album_locked_rechecks_ban_before_passive_record(monkeypatch):
+    # A ban issued while the album waited in the buffer/lock must stop even
+    # the passive group history record, not only the model turn.
+    chat_id = 999965
+    user = SimpleNamespace(id=783)
+    photo = SimpleNamespace(file_id="file_SKIP", mime_type=None, file_name=None)
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type=bot.ChatType.GROUP), from_user=user,
+        media_group_id="mgrecheck", text="привет", caption=None, reply_to_message=None,
+        photo=[photo], video=None, animation=None, video_note=None,
+        voice=None, audio=None, document=None, sticker=None,
+        entities=[], caption_entities=[],
+        forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+        sender_chat=None,
+    )
+    recorded = []
+    handled = []
+    record = AsyncMock(side_effect=lambda *a, **kw: recorded.append(a))
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", record)
+    monkeypatch.setattr(
+        lumen_message_core, "_handle_message_core",
+        AsyncMock(side_effect=lambda *a, **kw: handled.append(a)),
+    )
+    lumen_chat_state._ban_user(783)
+    try:
+        asyncio.run(lumen_message_core._process_media_group_buffers_locked([msg]))
+        assert recorded == []
+        assert handled == []
+    finally:
+        lumen_chat_state._unban_user(783)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 

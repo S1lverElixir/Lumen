@@ -516,6 +516,25 @@ it does not take a place in the people queue and exits silently if the lock is h
             lumen_streaming._end_stream_stop_scope(_stop_scope)
 
 
+# Media groups poisoned by a dropped foreign owner-command caption: the gate
+# drops that item before buffering, so the album processor would otherwise
+# serve the remaining items as a plain album. Values are poison timestamps
+# for opportunistic pruning (a group whose siblings never arrive must not
+# leak an entry forever).
+_mg_poisoned: dict[str, float] = {}
+
+
+def _poison_media_group(mgid: str) -> None:
+    now = time.monotonic()
+    for stale in [k for k, ts in _mg_poisoned.items() if now - ts > 3600]:
+        _mg_poisoned.pop(stale, None)
+    _mg_poisoned[mgid] = now
+
+
+def _take_poisoned_media_group(mgid: str) -> bool:
+    return _mg_poisoned.pop(mgid, None) is not None
+
+
 async def _process_media_group_buffers(mgid: str) -> None:
     import bot
     messages: list = []
@@ -526,15 +545,20 @@ async def _process_media_group_buffers(mgid: str) -> None:
         # a task with the same mgid; leave it alone and verify it is ours. Buffers
         # only the owner can remove those too: otherwise a cancelled task took them
         # of the new run (review 17.11.2026).
-        current_task = bot._mg_tasks.get(mgid)
+        mg_tasks = bot._mg_tasks
+        current_task = mg_tasks.get(mgid)
         if current_task is None or current_task is asyncio.current_task():
             # No owner (direct call/old path), or the owner is us: remove it.
             # Another live task under the same mgid retains its buffer.
             messages = bot._mg_buffers.pop(mgid, []) or []
             if current_task is asyncio.current_task():
-                bot._mg_tasks.pop(mgid, None)
+                mg_tasks.pop(mgid, None)
     if not messages:
          return
+    # A poisoned group (a foreign owner-command caption was dropped at the
+    # entry gate) must vanish whole: no lock, no state, no downloads.
+    if _take_poisoned_media_group(mgid):
+        return
     # An album uses the same per-chat lock and safeguards as a regular
     # messages (see _run_under_chat_lock). A passive group album is silent background work.
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])

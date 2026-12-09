@@ -1088,7 +1088,15 @@ async def _trace_inbound_message(handler, event, data):
                     break
             # A foreign owner-only command leaves no trace record either: the
             # handlers and the core drop it, and ingress must not undo that.
-            if (text or media) and not lumen_commands._is_foreign_owner_command(msg):
+            # An album item is poisoned here too: whether the dispatcher
+            # handler or the catch-all gate drops the caption later, the
+            # buffered siblings must not be served as a plain album.
+            is_foreign = lumen_commands._is_foreign_owner_command(msg)
+            if is_foreign:
+                mgid = getattr(msg, "media_group_id", None)
+                if mgid:
+                    lumen_message_core._poison_media_group(mgid)
+            if (text or media) and not is_foreign:
                 author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
                 await asyncio.to_thread(
                     lumen_devtrace.record_inbound,
@@ -1432,6 +1440,11 @@ async def _handle_message(message: Message) -> None:
     # turn, no passive record (owner decision 09.12.2026). The dedicated
     # handlers enforce the same silence for the forms they match.
     if lumen_commands._is_foreign_owner_command(message):
+        # Poison the whole album: siblings buffered earlier would otherwise
+        # be served as a plain album after the caption item is dropped here.
+        mgid = getattr(message, "media_group_id", None)
+        if mgid:
+            lumen_message_core._poison_media_group(mgid)
         return
     # An owner-command head addressed to a different bot cannot match our
     # handlers; as plain text it would only spend a model turn on somebody

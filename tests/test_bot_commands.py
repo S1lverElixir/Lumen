@@ -5810,7 +5810,9 @@ def test_ban_unicode_digits_do_not_ban_the_replied_author(monkeypatch):
                  "/ban \uff11\uff12\uff13\uff14\uff15\uff16 причина",
                  "/ban (\u0667\u0667\u0667\u0660\u0660\u0661) причина",
                  "/ban +\u0667\u0667\u0667\u0660\u0660\u0661 причина",
-                 "/ban -\u0667\u0667\u0667\u0660\u0660\u0661 причина"):
+                 "/ban -\u0667\u0667\u0667\u0660\u0660\u0661 причина",
+                 "/ban ++24 часа",
+                 "/ban " + "1\ufe0f\u20e3" * 6 + " часа"):
         sent.clear()
         asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
             999870, 247001, text, reply_to=replied,
@@ -5830,6 +5832,7 @@ def test_ban_short_unicode_number_is_reply_reason(monkeypatch):
     for text in (
         "/ban \u0662\u0664 часа", "/ban \uff11\uff12\uff13\uff14 часа",
         "/ban +\u0662\u0664 часа", "/ban (+\u0662\u0664) часа", "/ban (+24) часа",
+        "/ban " + "1\ufe0f\u20e3" * 5 + " часа",
     ):
         sent.clear()
         asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
@@ -5957,6 +5960,24 @@ def test_ban_conflicting_entities_same_span_is_usage(monkeypatch):
     entities = [
         _utf16_entity(text, "Ivan", "text_mention", user=SimpleNamespace(id=111111)),
         _utf16_entity(text, "Ivan", "text_mention", user=SimpleNamespace(id=222222)),
+    ]
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
+        999886, 250004, text, entities=entities,
+    )))
+    assert sent["text"] == lumen_chat_state._t(999886, "ban_usage")
+    assert lumen_chat_state._is_banned(111111) is False
+    assert lumen_chat_state._is_banned(222222) is False
+    # Same start, different span end: still one anchor, still a conflict.
+    sent.clear()
+    text = "/ban Ivan Petrov спам"
+    start = text.index("Ivan")
+    len1 = len("Ivan".encode("utf-16-le")) // 2
+    len2 = len("Ivan Petrov".encode("utf-16-le")) // 2
+    entities = [
+        SimpleNamespace(type="text_mention", offset=start, length=len1,
+                        user=SimpleNamespace(id=111111)),
+        SimpleNamespace(type="text_mention", offset=start, length=len2,
+                        user=SimpleNamespace(id=222222)),
     ]
     asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
         999886, 250004, text, entities=entities,
@@ -6587,6 +6608,83 @@ def test_core_rechecks_ban_after_entry_gates(monkeypatch):
     # it is recorded (the gate lets it through).
     asyncio.run(lumen_message_core._handle_message_core(ok_msg))
     assert len(recorded) == 1
+
+
+def test_draw_dispatch_rechecks_ban_issued_during_lock_wait(monkeypatch):
+    # The entry ban check runs before the lock; a ban issued while /draw waits
+    # must stop _dispatch before any generation starts.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 249011)
+    generated = []
+    monkeypatch.setattr(
+        lumen_commands, "inline_draw_variants",
+        AsyncMock(side_effect=lambda *a, **kw: generated.append(a)),
+    )
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
+
+    async def banning_lock(message, run):
+        lumen_chat_state._ban_user(889996)
+        await run()
+
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", banning_lock)
+    asyncio.run(lumen_commands.cmd_draw(_make_ban_message(999890, 889996, "/draw кот")))
+    assert generated == []
+    lumen_chat_state._unban_user(889996)
+
+
+def test_draw_more_dispatch_rechecks_ban_issued_during_lock_wait(monkeypatch):
+    state = {
+        "last_draw_prompt": "кот",
+        "last_drawn_at": time.time(),
+        "last_drawn_user": 456,
+        "last_drawn_message_id": 11,
+    }
+    captured = []
+
+    async def banning_lock(message, run):
+        lumen_chat_state._ban_user(456)
+        await run()
+
+    async def fake_inline(message, prompt, *, reference=None):
+        captured.append(prompt)
+
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", banning_lock)
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: False)
+    try:
+        asyncio.run(lumen_commands.handle_draw_more_callback(_make_draw_more_query()))
+        assert captured == []
+    finally:
+        lumen_chat_state._unban_user(456)
+
+
+def test_pick_admitted_rechecks_ban_before_spending_token(monkeypatch):
+    # A ban issued while the pick tap waits for the lock must leave the token
+    # unspent and never reach the core.
+    from unittest.mock import AsyncMock
+    lumen_limits._pending_picks.clear()
+    lumen_limits._pending_picks["pk12cd34"] = {
+        "chat_id": 777, "user_id": 111, "scenario": "film",
+        "original": "посоветуй фильм", "expires": time.monotonic() + 300,
+        "lang": "ru",
+    }
+    fake_core = AsyncMock()
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+
+    async def banning_lock(message, run):
+        lumen_chat_state._ban_user(111)
+        await run()
+
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", banning_lock)
+    try:
+        asyncio.run(lumen_commands.handle_pick_callback(_make_pick_query("pick:pk12cd34:2")))
+        fake_core.assert_not_awaited()
+        assert "pk12cd34" in lumen_limits._pending_picks
+    finally:
+        lumen_chat_state._unban_user(111)
+        lumen_limits._pending_picks.clear()
 
 
 def test_banlist_renders_username_and_name_snapshot(monkeypatch):
