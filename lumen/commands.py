@@ -56,6 +56,7 @@ from lumen.tts import (
     _gemini_tts_bytes as _lumen_gemini_tts_bytes,
 )
 from lumen import limits as lumen_limits
+from lumen import log_context as lumen_log_context
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
@@ -1652,7 +1653,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         ):
             # Buttons from old messages must not generate from yesterday's description.
             log.info(
-                "[draw] More tap refused: no fresh context (chat=%s, uid=%s, drawn_at=%r, prompt=%r, stale=%s).",
+                "[draw] More tap refused: no fresh context (chat=%s, uid=%s, drawn_at=%r, has_prompt=%s, stale=%s).",
                 chat.id, user_id, state.get("last_drawn_at"), bool(last_prompt and last_prompt.strip()), _stale_button,
             )
             await _answer_callback(_lang_t(lang, "pick_expired"), show_alert=False)
@@ -2263,6 +2264,7 @@ async def cmd_reset(message: Message) -> None:
     ):
         state.pop(_draw_key, None)
     lumen_chat_state.mark_state_dirty(message.chat.id)
+    log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
     await lumen_transport._tg_call(
         lumen_rich._answer_sender(message),
         lumen_chat_state._t(message.chat.id, "reset_done")
@@ -2590,6 +2592,8 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             return
         saved = await lumen_chat_state._set_collection_enabled(
             chat.id, data == "settings:data:on", force=True)
+        log.info("[settings] chat=%s user=%s privacy=%s saved=%s",
+                 chat.id, requester_id, data == "settings:data:on", saved)
         warning = "" if saved else lumen_chat_state._t_no_create(chat.id, "settings_save_failed")
         text, markup = _settings_privacy_view(chat.id, warning=warning)
     else:
@@ -3009,9 +3013,11 @@ async def cmd_ban(message: Message) -> None:
     if lumen_chat_state._is_owner(target):
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_owner_refuse"))
         return
-    lumen_chat_state._ban_user(target)
+    if lumen_chat_state._ban_user(target):
+        log.info("[ban] Owner banned user %s", target)
+    else:
+        log.debug("[ban] User %s was already banned", target)
     await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_done", user_id=target))
-    log.info("[ban] Owner banned user %s", target)
 
 async def cmd_unban(message: Message) -> None:
     """Release the owner lock (owner only, private chat only)."""
@@ -3067,9 +3073,11 @@ def _build_version() -> str:
     if _BUILD_VERSION_CACHED is not None:
         return _BUILD_VERSION_CACHED
     for env_name in ("LUMEN_BUILD_VERSION", "BUILD_VERSION", "GIT_COMMIT", "COMMIT_SHA"):
-        raw = os.getenv(env_name, "").strip()
+        # The .env parser turns a literal \n into a real newline; a build
+        # stamp must stay one log-safe token wherever it is printed.
+        raw = lumen_log_context._CONTROL_CHARS_RE.sub("", os.getenv(env_name, "")).strip()
         if raw:
-            _BUILD_VERSION_CACHED = raw[:12]
+            _BUILD_VERSION_CACHED = " ".join(raw.split())[:12]
             return _BUILD_VERSION_CACHED
     try:
         proc = subprocess.run(

@@ -2600,13 +2600,29 @@ def test_gemini_success_logs_token_usage(caplog, with_usage):
             assert len(usage_lines) == 1
             line = usage_lines[0]
             assert f"chat={chat_id}" in line and "provider=gemini" in line
-            assert "prompt=10" in line and "completion=20" in line and "total=30" in line
+            assert "prompt_tokens=10" in line and "completion_tokens=20" in line and "total_tokens=30" in line
         else:
             assert usage_lines == []
     finally:
         APP.client = original_client
         lumen_chat_state.chat_state.pop(chat_id, None)
         caplog.clear()
+
+
+def test_log_llm_usage_never_prints_non_numeric_token_content(caplog):
+    # A provider returning a dict/str counter must not put its content into
+    # the public log: only the type name survives, ints stay readable.
+    import logging
+    with caplog.at_level(logging.INFO, logger="bot"):
+        lumen_routes._log_llm_usage(
+            chat_id=999902, provider="gemini", model_id="probe-model",
+            prompt={"secret": "MARKER-DICT"}, completion="MARKER-STR",
+            total=42, phase="probe",
+        )
+    assert "MARKER-DICT" not in caplog.text and "MARKER-STR" not in caplog.text
+    assert "prompt_tokens=dict" in caplog.text
+    assert "completion_tokens=str" in caplog.text
+    assert "total_tokens=42" in caplog.text and "phase=probe" in caplog.text
 
 
 def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch):
@@ -2629,7 +2645,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
         assert len(usage_lines) == 1
         line = usage_lines[0]
         assert f"chat={chat_id}" in line and "provider=munito" in line and "model=probe/m1" in line
-        assert "prompt=11" in line and "completion=22" in line and "total=33" in line
+        assert "prompt_tokens=11" in line and "completion_tokens=22" in line and "total_tokens=33" in line
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         caplog.clear()

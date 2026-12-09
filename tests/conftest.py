@@ -171,6 +171,9 @@ def _bot_global_state_guard():
     index_generation_snapshot = _chat_state_module._index_generation
     quota_dirty_snapshot = _chat_state_module._quota_dirty
     quota_generation_snapshot = _chat_state_module._quota_generation
+    flush_failure_count_snapshot = _chat_state_module._flush_failure_count
+    flush_failure_logged_snapshot = _chat_state_module._flush_failure_logged_at
+    flush_failure_warned_snapshot = _chat_state_module._flush_failure_warned
     quota_snapshot_missing = lumen_quotas._quota_snapshot_missing
     consent_pending_snapshot = set(_chat_state_module._consent_save_pending)
     client_snapshot = APP.client
@@ -217,6 +220,7 @@ def _bot_global_state_guard():
     pending_picks_snapshot = {k: dict(v) for k, v in lumen_limits._pending_picks.items()}
     search_user_calls_snapshot = dict(_search_module._search_api_user_calls)
     reference_cache_snapshot = dict(_search_module._reference_cache)
+    budget_warning_snapshot = _search_module._budget_warning_logged
     dsp_track_snapshot = dict(_tiktok_module._DSP_TRACK_CACHE)
     reserve_translate_snapshot = dict(_commands_module._reserve_translate_memo)
     # Круг 15 (панель test-infra): семафоры медиа оставались на закрытом цикле, а кэш прочитанных
@@ -262,6 +266,7 @@ def _bot_global_state_guard():
     _search_module._search_api_user_calls.update(search_user_calls_snapshot)
     _search_module._reference_cache.clear()
     _search_module._reference_cache.update(reference_cache_snapshot)
+    _search_module._budget_warning_logged = budget_warning_snapshot
     _tiktok_module._DSP_TRACK_CACHE.clear()
     _tiktok_module._DSP_TRACK_CACHE.update(dsp_track_snapshot)
     _commands_module._reserve_translate_memo.clear()
@@ -306,6 +311,9 @@ def _bot_global_state_guard():
     _chat_state_module._journal_deletion_ids.clear()
     _chat_state_module._journal_deletion_ids.update(journal_deletion_snapshot)
     _chat_state_module._LAST_STORAGE_WRITE_TS = last_storage_write_snapshot
+    _chat_state_module._flush_failure_count = flush_failure_count_snapshot
+    _chat_state_module._flush_failure_logged_at = flush_failure_logged_snapshot
+    _chat_state_module._flush_failure_warned = flush_failure_warned_snapshot
     # Семафоры чужого цикла не переживают тест: оставляем только записи снимка (как _chat_locks).
     _commands_module._image_semaphores.clear()
     _commands_module._image_semaphores.update(image_semaphores_snapshot)

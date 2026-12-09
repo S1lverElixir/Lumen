@@ -1954,10 +1954,11 @@ def test_stream_extension_never_exceeds_the_message_budget():
     assert _stream_deadline(now - 1.0, now) == now + bot.STREAM_ROUTE_STALL_GRACE_SEC
 
 
-def test_stop_ends_the_stream_and_keeps_the_partial_answer():
+def test_stop_ends_the_stream_and_keeps_the_partial_answer(caplog):
     # Audit 16.11.2026: stopping an answer is a promised control. Partial text
     # remains on screen and enters history; the tail arriving after the stop
     # does not reach the answer; auto-continuation does not start after an intentional stop.
+    import logging
     chat_id = 999313
     incoming = _FakeIncomingMessage(chat_id)
 
@@ -1967,10 +1968,12 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer():
         yield "этот кусок не должен попасть в ответ"
 
     try:
-        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
-            chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop",
-            piece_agen=pieces(), deadline=time.monotonic() + 30,
-        ))
+        with caplog.at_level(logging.INFO, logger="bot"):
+            answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
+                chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop",
+                piece_agen=pieces(), deadline=time.monotonic() + 30,
+            ))
+        assert any("[stop]" in record.getMessage() for record in caplog.records)
         assert answer is not None and "Первый кусок текста." in answer
         assert "не должен попасть" not in answer
         note = lumen_chat_state._t(chat_id, "stream_note_stopped").strip()

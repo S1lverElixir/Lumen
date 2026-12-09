@@ -200,6 +200,61 @@ def test_migration_during_quota_outage_is_queued_and_drained(monkeypatch):
     assert not path.exists()
 
 
+def test_failed_consent_migration_keeps_the_journal(monkeypatch):
+    import json
+    import lumen.chat_state as lcs
+
+    path = lcs._PENDING_MIGRATIONS_FILE
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    old_id, new_id = -100777, -100888
+    path.write_text(json.dumps({"old": old_id, "new": new_id}) + "\n", encoding="utf-8")
+
+    def boom(_old, _new):
+        raise RuntimeError("consent store unavailable")
+
+    monkeypatch.setattr(lcs, "_copy_consent", boom)
+    assert lcs._drain_consent_migrations() is False
+    assert path.exists()
+    assert str(old_id) in path.read_text(encoding="utf-8")
+    path.unlink()
+
+
+def test_consent_journal_rewrite_is_atomic_and_reports_malformed(monkeypatch, caplog):
+    # The retain-rewrite must not truncate in place (a crash mid-write would
+    # lose the privacy lines): tmp + replace, and no tmp left behind. A
+    # malformed line is dropped with a counted warning, never the raw line.
+    import json
+    import logging
+    import lumen.chat_state as lcs
+
+    path = lcs._PENDING_MIGRATIONS_FILE
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    old_id, new_id = -100779, -100881
+    good = json.dumps({"old": old_id, "new": new_id})
+    path.write_text(good + "\nnot-json\n", encoding="utf-8")
+
+    def boom(_old, _new):
+        raise RuntimeError("consent store unavailable")
+
+    monkeypatch.setattr(lcs, "_copy_consent", boom)
+    try:
+        with caplog.at_level(logging.WARNING, logger="bot"):
+            assert lcs._drain_consent_migrations() is False
+        assert path.read_text(encoding="utf-8") == good + "\n"
+        assert "Dropped 1 malformed" in caplog.text
+        assert "not-json" not in caplog.text
+        leftovers = [p.name for p in path.parent.glob(f"{path.name}.tmp*")]
+        assert leftovers == []
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def test_message_core_migrates_group_consent(monkeypatch):
     calls = _fake_quota_save(monkeypatch)
     _opt_out(-100111)

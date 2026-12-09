@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ from lumen.state_storage import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
+from lumen import log_context as lumen_log_context
 from lumen import transport_calls as lumen_transport
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
@@ -75,10 +77,33 @@ def _log_denied(request: Request, what: str) -> None:
         return
     log.warning(
         '[admin] Denied %d request(s): no valid Authorization: Bearer <key> (last: %s from %s)',
-        _admin_denied_count, what, getattr(getattr(request, "client", None), "host", "?"),
+        _admin_denied_count, what,
+        _safe_log_field(getattr(getattr(request, "client", None), "host", "?")),
     )
     _admin_denied_count = 0
     _admin_denied_last_log = now
+
+
+_AUDIT_SINCE_RE = re.compile(r"[0-9T:.\-+Z]{1,40}")
+
+
+def _safe_log_field(value: Any, limit: int = 80) -> str:
+    """One bounded, single-line field: query strings and headers must not forge log lines."""
+    return lumen_log_context._safe_log_text(value, limit)
+
+
+def _safe_audit_since(value: str) -> str:
+    """A timestamp cursor is useful; arbitrary query text is not. Never log the raw string."""
+    if not value:
+        return "-"
+    return value if _AUDIT_SINCE_RE.fullmatch(value) else f"<{len(value)} chars>"
+
+
+def _log_admin_success(request: Request, action: str, **fields: Any) -> None:
+    """One audit line per successful privileged read; never the returned secrets or texts."""
+    host = _safe_log_field(getattr(getattr(request, "client", None), "host", "?"))
+    tail = " ".join(f"{key}={_safe_log_field(value)}" for key, value in fields.items())
+    log.info("[admin] %s allowed from %s%s", action, host, f" {tail}" if tail else "")
 
 def _forbidden() -> JSONResponse:
     return JSONResponse(
@@ -112,6 +137,7 @@ async def get_admin_keys(request: Request) -> Any:
     if not _check_bot_token_auth(request):
         _log_denied(request, "GET /admin_keys")
         return _forbidden()
+    _log_admin_success(request, "GET /admin_keys", keys=2)
     return {"webhook_secret": lumen_config.WEBHOOK_SECRET, "admin_panel_key": lumen_config.ADMIN_PANEL_KEY}
 
 @app.get("/webhook_url")
@@ -125,6 +151,7 @@ async def get_webhook_url(request: Request) -> Any:
         repo = os.getenv("SPACE_REPO_NAME", "lumen").lower()
         space_host = f"{author}-{repo}.hf.space"
     webhook_url = f"https://{space_host}/webhook"
+    _log_admin_success(request, "GET /webhook_url")
     # Do not expose the token in the URL: a link with botTOKEN would appear in browser history
     # and proxy logs (AUD-D-001). The owner gets the token from @BotFather.
     return {
@@ -242,9 +269,17 @@ async def webhook_handler(request: Request) -> Any:
         if isinstance(body, dict) and _is_duplicate_update(body.get("update_id")):
             log.info("[webhook] Duplicate update_id %s ignored", body.get("update_id"))
             return {"ok": True}
-        bot._track_inflight_task(asyncio.create_task(lumen_message_core._process_raw_update(body)))
+        update_token = None
+        update_id = body.get("update_id") if isinstance(body, dict) else None
+        if isinstance(update_id, int) and not isinstance(update_id, bool):
+            update_token = lumen_log_context._LOG_UPDATE.set(f"update={update_id}")
+        try:
+            bot._track_inflight_task(asyncio.create_task(lumen_message_core._process_raw_update(body)))
+        finally:
+            if update_token is not None:
+                lumen_log_context._LOG_UPDATE.reset(update_token)
     except Exception as exc:
-        log.warning("[webhook] Failed to process incoming update: %s", exc, exc_info=True)
+        log.warning("[webhook] Failed to process incoming update: %s", type(exc).__name__)
         # A malformed body is not success: let Telegram retry rather than count a drop
         # processed (audit M2, 10.2026).
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
@@ -397,6 +432,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         # operator restores a snapshot (audit 08.12.2026).
         "consent_unknown": bool(lq.GLOBAL_QUOTA.get(lq.CONSENT_UNKNOWN_KEY)),
     }
+    _log_admin_success(request, "GET /diag")
     return {"diagnostics": results, "state": state_info,
             "telegram_api_base_configured": lumen_transport_calls.TELEGRAM_API_BASE_URL}
 
@@ -502,6 +538,7 @@ async def export_state(request: Request) -> Any:
     if not valid_snapshot:
         log.warning("[admin] /export_state refused: snapshot failed structural validation")
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
+    _log_admin_success(request, "GET /export_state", chats=len(chats))
     return payload
 
 
@@ -520,6 +557,7 @@ async def devtrace(request: Request, n: str = "200") -> Any:
         count = 200
     # Read the 5 MB tail in a thread: it previously blocked the loop (review 17.11.2026).
     entries = await asyncio.to_thread(_devtrace.read_tail, count)
+    _log_admin_success(request, "GET /devtrace", count=len(entries), enabled=_devtrace.enabled())
     return {
         "enabled": _devtrace.enabled(),
         "path": str(_devtrace.trace_path()),
@@ -544,6 +582,7 @@ async def devtrace_export(request: Request, since: str = "", limit: str = "5000"
     except (TypeError, ValueError):
         count = 5000
     entries = await asyncio.to_thread(_devtrace.read_since, since, count)
+    _log_admin_success(request, "GET /devtrace/export", count=len(entries), since=_safe_audit_since(since))
     return {
         "count": len(entries),
         "since": since,
