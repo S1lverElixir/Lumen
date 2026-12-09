@@ -3461,6 +3461,9 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
                 and candidate[0] in "+-"
                 and (candidate[1] in "+-" or candidate[1].isnumeric())
                 and not re.fullmatch(r"[0-9]+", unsigned)
+                # A short signed number before a reply is reason text, as in
+                # the plain path; only a long one is a malformed target.
+                and not (has_reply and len(unsigned) < 6 and unsigned.isnumeric())
             )
         )
 
