@@ -5827,7 +5827,10 @@ def test_ban_short_unicode_number_is_reply_reason(monkeypatch):
     monkeypatch.setattr(lumen_config, "OWNER_ID", 249008)
     sent = _capture_replies(monkeypatch)
     replied = SimpleNamespace(from_user=SimpleNamespace(id=889972))
-    for text in ("/ban \u0662\u0664 часа", "/ban \uff11\uff12\uff13\uff14 часа"):
+    for text in (
+        "/ban \u0662\u0664 часа", "/ban \uff11\uff12\uff13\uff14 часа",
+        "/ban +\u0662\u0664 часа", "/ban (+\u0662\u0664) часа", "/ban (+24) часа",
+    ):
         sent.clear()
         asyncio.run(lumen_commands.cmd_ban(_make_ban_message(
             999879, 249008, text, reply_to=replied,
