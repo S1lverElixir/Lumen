@@ -2485,8 +2485,8 @@ async def _process_raw_update(raw_update: dict) -> None:
         if isinstance(guest, dict):
             try:
                  msg_obj = Message.model_validate(guest, context={"bot": bot})
-                 guest_user = getattr(msg_obj, "from_user", None)
-                 if guest_user is not None and lumen_chat_state._is_banned(guest_user.id):
+                 author_id = lumen_chat_state._moderation_author_id(msg_obj)
+                 if author_id is not None and lumen_chat_state._is_banned(author_id):
                      # A banned guest is ignored like a regular message.
                      return
                  # Guest updates bypass the dispatcher and bot.handle_message,

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -2878,15 +2879,36 @@ def _is_banned(user_id: int | None) -> bool:
 
 
 def _moderation_author_id(message: Any) -> int | None:
-    """Id a ban has to match for this message: the chat for anything sent on
-    behalf of a chat, otherwise the user.
+    """Id a ban has to match: the content author, not the visible sender.
 
-    A message sent on behalf of a chat (channel post, anonymous group admin,
-    automatically forwarded post) carries either no from_user or Telegram's
-    shared fake GroupAnonymousBot. from_user must never win there: that fake
-    id is the same in every chat, so banning it would silence every anonymous
-    admin everywhere instead of the one chat the owner replied to.
+    A manual forward is authored by its original author, so ``forward_origin``
+    (or the legacy forward fields) wins over ``from_user``. A message sent on
+    behalf of a chat (channel post, anonymous group admin, automatically
+    forwarded post) carries either no from_user or Telegram's shared fake
+    GroupAnonymousBot; the chat is the author there, never the fake id.
     """
+    origin = getattr(message, "forward_origin", None)
+    if origin is not None:
+        sender_user = getattr(origin, "sender_user", None)
+        sender_id = getattr(sender_user, "id", None)
+        if isinstance(sender_id, int) and not isinstance(sender_id, bool):
+            return sender_id
+        for chat_attr in ("chat", "sender_chat"):
+            chat = getattr(origin, chat_attr, None)
+            chat_id = getattr(chat, "id", None)
+            if isinstance(chat_id, int) and not isinstance(chat_id, bool):
+                return chat_id
+        return None
+    forward_user = getattr(message, "forward_from", None)
+    forward_id = getattr(forward_user, "id", None)
+    if isinstance(forward_id, int) and not isinstance(forward_id, bool):
+        return forward_id
+    forward_chat = getattr(message, "forward_from_chat", None)
+    forward_chat_id = getattr(forward_chat, "id", None)
+    if isinstance(forward_chat_id, int) and not isinstance(forward_chat_id, bool):
+        return forward_chat_id
+    if getattr(message, "forward_date", None) is not None:
+        return None
     sender_chat = getattr(message, "sender_chat", None)
     sender_id = getattr(sender_chat, "id", None)
     if isinstance(sender_id, int) and not isinstance(sender_id, bool):
@@ -2912,6 +2934,18 @@ def _ban_meta_map(create: bool = True) -> dict[str, Any]:
 def _ban_meta(user_id: int) -> dict[str, str]:
     """Sanitized annotation for one banned user; {} when there is none."""
     raw = _ban_meta_map(create=False).get(str(user_id))
+    if not isinstance(raw, dict):
+        return {}
+    return _clean_meta_entry(raw)
+
+
+def _clean_meta_entry(raw: Any) -> dict[str, str]:
+    """One annotation rebuilt from known fields only, cleaned like _ban_meta.
+
+    Anything else (foreign keys, non-string or overlong values from a
+    hand-edited snapshot or a verbatim merge) is dropped here, so a write
+    can never carry a record that snapshot validation would reject whole.
+    """
     if not isinstance(raw, dict):
         return {}
     cleaned: dict[str, str] = {}
@@ -2956,10 +2990,14 @@ def _ban_user(user_id: int, reason: str = "", username: str | None = None, name:
         if not isinstance(current, dict) and len(meta) >= lumen_quotas.MAX_BAN_META_ENTRIES:
             # The cap is what load and backup validation allow: one entry over it
             # would make the whole quota snapshot unloadable. The ban itself is
-            # what matters, so it is stored without its annotation.
-            log.warning("[ban] Annotation capacity reached; the ban is stored without a reason or snapshot")
+            # what matters, so it is stored without its annotation. The log is
+            # keyed by hash prefix only: the ban log must never carry user text.
+            log.warning("[ban] Annotation capacity reached user=%s", hashlib.sha256(str(user_id).encode()).hexdigest()[:8])
         else:
-            merged = dict(current) if isinstance(current, dict) else {}
+            # Rebuild from cleaned fields only: a hand-edited or merged record
+            # may carry foreign keys or overlong values that would make the
+            # whole snapshot unloadable on the next startup.
+            merged = _clean_meta_entry(current) if isinstance(current, dict) else {}
             for field, value in updates.items():
                 if merged.get(field) != value:
                     merged[field] = value

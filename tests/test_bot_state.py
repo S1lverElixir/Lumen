@@ -1899,6 +1899,54 @@ def test_merge_recovered_quota_preserves_ban_meta_before_day_return():
         }
 
 
+def test_recovery_merge_keeps_merged_annotations_within_capacity(monkeypatch, tmp_path):
+    # Remote already at the cap plus one local-only annotation: the union must
+    # still validate, or the next startup would reject the whole snapshot.
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lq, "MAX_BAN_META_ENTRIES", 2)
+    remote = {
+        "quota_day": "2026-01-01",
+        lcs.BANNED_KEY: {"1": 1, "2": 2},
+        lcs.BAN_META_KEY: {"1": {"reason": "one"}, "2": {"reason": "two"}},
+    }
+    local = {
+        "quota_day": "2026-01-02",
+        lcs.BANNED_KEY: {"3": 3},
+        lcs.BAN_META_KEY: {"3": {"reason": "three"}},
+    }
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, remote, clear=True):
+        assert lumen_quotas._merge_recovered_quota(local) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == {"1": 1, "2": 2, "3": 3}
+        assert len(lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY]) == 2
+        snapshot = dict(remote)
+        snapshot[lcs.BANNED_KEY] = {"1": 1, "2": 2, "3": 3}
+        snapshot[lcs.BAN_META_KEY] = lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY]
+        assert lumen_quotas._validate_global_quota(snapshot) is True
+
+
+def test_load_global_quota_clears_orphan_annotations_when_snapshot_lacks_ban_meta():
+    # A snapshot with bans but no ban_meta is authoritative: the live map must
+    # not keep orphans from an earlier state (they would occupy cap slots).
+    import json as _json
+
+    payload = _json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "banned_users": {"42": 1700000000},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real_meta = lumen_chat_state._ban_meta_map()
+    real_meta["99"] = {"reason": "orphan"}
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    try:
+        with patch("lumen.chat_state._storage_read_text", return_value=payload):
+            assert lumen_quotas.load_global_quota() is True
+            assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY] == {}
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
 def test_missing_quota_snapshot_with_existing_chats_fails_closed():
     import lumen.chat_state as lcs
     cid = 999730
@@ -5754,14 +5802,23 @@ def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 2, "guest_query_id": "g1"}}))
     assert events == []
+    # An author acting on behalf of a banned chat is stopped here too.
+    fake_msg.from_user = SimpleNamespace(id=1087968824)
+    fake_msg.sender_chat = SimpleNamespace(id=608001)
+    asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 2, "guest_query_id": "g1"}}))
+    assert events == []
 
 
 def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch):
     # Guest updates bypass the dispatcher and bot.handle_message, so the
-    # owner-command drops have to happen on this path too.
+    # owner-command drops have to happen on this path too. The probe is a
+    # successful fake lock whose call count is asserted directly: the update
+    # handler swallows exceptions, so raising from the fake would hide a
+    # lost drop.
     from lumen import message_core as lumen_message_core
     monkeypatch.setattr(lumen_config, "OWNER_ID", 108002)
     events = []
+    acquire_calls = []
     fake_msg = SimpleNamespace(
         chat=SimpleNamespace(id=125),
         guest_query_id="g1",
@@ -5778,19 +5835,22 @@ def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch)
         events.append("core")
 
     async def fake_acquire(chat_id, timeout):
-        raise AssertionError("lock must not be taken for a dropped owner command")
+        acquire_calls.append(chat_id)
+        return True
 
     monkeypatch.setattr(lumen_message_core, "Message", _StubMessage)
     monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 3, "guest_query_id": "g1"}}))
     assert events == []
+    assert acquire_calls == []
     # A command head addressed to another bot is dropped for the owner here too:
     # this path has no dispatcher fallback to apply it.
     fake_msg.text = "/stats@otherbot"
     fake_msg.from_user = SimpleNamespace(id=108002)
     asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 4, "guest_query_id": "g2"}}))
     assert events == []
+    assert acquire_calls == []
 
 
 def test_voice_transcription_shares_route_deadline(rate_guard_setup, monkeypatch):

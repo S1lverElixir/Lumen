@@ -5700,8 +5700,9 @@ def test_ban_ambiguous_hint_uses_ban_meta_snapshot(monkeypatch):
 
 
 def test_unban_outage_parse_errors_win_over_storage_guard(monkeypatch):
-    # In an outage, malformed /unban input still gets its parse answer;
-    # only a well-formed unban is refused with the storage message.
+    # In an outage, a usage error still gets its parse answer; an unknown
+    # username gets the honest storage answer (the failed load may hide the
+    # ban), and a numeric target gets storage too.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 240001)
     sent = _capture_replies(monkeypatch)
     lumen_chat_state._ban_user(889996, reason="причина")
@@ -5709,7 +5710,7 @@ def test_unban_outage_parse_errors_win_over_storage_guard(monkeypatch):
     asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999849, 240001, "/unban")))
     assert sent["text"] == lumen_chat_state._t(999849, "ban_usage")
     asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999849, 240001, "/unban @never_seen_9")))
-    assert sent["text"] == lumen_chat_state._t(999849, "ban_unresolved", username="never_seen_9")
+    assert sent["text"] == lumen_chat_state._t(999849, "ban_storage_unavailable")
     asyncio.run(lumen_commands.cmd_unban(_make_ban_message(999849, 240001, "/unban 889996")))
     assert sent["text"] == lumen_chat_state._t(999849, "ban_storage_unavailable")
     assert lumen_chat_state._is_banned(889996) is True
@@ -5826,13 +5827,16 @@ def test_foreign_owner_commands_dropped_before_core(monkeypatch):
     fake_core = AsyncMock()
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
 
-    def _msg(text, chat_id=999822, group=False):
-        return SimpleNamespace(
+    def _msg(text, chat_id=999822, group=False, **overrides):
+        msg = SimpleNamespace(
             media_group_id=None,
             chat=SimpleNamespace(id=chat_id, type=bot.ChatType.GROUP if group else bot.ChatType.PRIVATE),
             from_user=SimpleNamespace(id=999999),
             text=text, caption=None, reply_to_message=None,
         )
+        for key, value in overrides.items():
+            setattr(msg, key, value)
+        return msg
 
     for text in ("/stats", "/logs", "/selftest", "/ban 1 причина", "/unban 1", "/banlist", "/ban@somebot 1"):
         fake_core.reset_mock()
@@ -5859,6 +5863,19 @@ def test_foreign_owner_commands_dropped_before_core(monkeypatch):
     owner_msg = _msg("/stats@otherbot")
     owner_msg.from_user = SimpleNamespace(id=213001)
     asyncio.run(bot._handle_message(owner_msg))
+    assert fake_core.await_count == 0
+    # A manual forward of a banned channel's post is authored by the channel:
+    # the gate reads the origin, so it never becomes a model turn either.
+    lumen_chat_state._ban_user(-10088801)
+    forward = _msg(
+        "look", group=True,
+        from_user=SimpleNamespace(id=888001),
+        forward_origin=SimpleNamespace(
+            type="channel",
+            chat=SimpleNamespace(id=-10088801, type="channel", title="Chan"),
+        ),
+    )
+    asyncio.run(bot._handle_message(forward))
     assert fake_core.await_count == 0
 
 
@@ -5921,6 +5938,52 @@ def test_moderation_author_prefers_sender_chat():
         SimpleNamespace(from_user=None, sender_chat=chat)) == -1001
     assert lumen_chat_state._moderation_author_id(
         SimpleNamespace(from_user=None, sender_chat=None)) is None
+    # A manual forward belongs to its original author, whatever the forwarder.
+    origin = SimpleNamespace(
+        type="user", sender_user=SimpleNamespace(id=503),
+    )
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=SimpleNamespace(id=504), forward_origin=origin)) == 503
+    # A hidden forwarded author has no id: never fall back to the forwarder.
+    hidden = SimpleNamespace(type="hidden_user", sender_user_name="Hidden")
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=SimpleNamespace(id=504), forward_origin=hidden)) is None
+    assert lumen_chat_state._moderation_author_id(
+        SimpleNamespace(from_user=SimpleNamespace(id=504), forward_date=1700000000)) is None
+    legacy = SimpleNamespace(
+        from_user=SimpleNamespace(id=504),
+        forward_from_chat=SimpleNamespace(id=-1002),
+    )
+    assert lumen_chat_state._moderation_author_id(legacy) == -1002
+
+
+def test_registered_command_handlers_honour_sender_chat_ban(monkeypatch):
+    # Registered handlers run before the catch-all gate, so their own ban
+    # check must read the moderation author: a chat ban stops its anonymous
+    # admins from spending on /draw, /tts, /reset and /stop too.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 243002)
+    lumen_chat_state._ban_user(-100777020)
+    sent = _capture_replies(monkeypatch)
+    fake_anon = SimpleNamespace(id=1087968824, username="GroupAnonymousBot")
+
+    def _anon(text):
+        msg = _make_ban_message(999854, 1087968824, text, group=True)
+        msg.from_user = fake_anon
+        msg.sender_chat = SimpleNamespace(id=-100777020, type="supergroup", title="G")
+        return msg
+
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_draw(_anon("/draw кот")))
+    assert sent == {}
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_tts(_anon("/tts привет")))
+    assert sent == {}
+    sent.clear()
+    asyncio.run(lumen_commands.cmd_reset(_anon("/reset")))
+    assert sent == {}
+    asyncio.run(lumen_commands.cmd_stop(_anon("/stop")))
+    # /settings resolves its author through the same helper.
+    assert lumen_commands._settings_author_id(_anon("/settings"), 999999) == -100777020
 
 
 def test_ban_annotations_stop_at_the_validator_capacity(monkeypatch):
@@ -5932,6 +5995,39 @@ def test_ban_annotations_stop_at_the_validator_capacity(monkeypatch):
     assert set(lumen_chat_state._banned_list()) == {889020, 889021}
     assert list(lumen_chat_state._ban_meta_map()) == ["889020"]
     assert lumen_quotas._validate_global_quota(dict(lumen_quotas.GLOBAL_QUOTA)) is True
+    # Updating an existing annotation at the cap still works (the map does not grow).
+    assert lumen_chat_state._ban_user(889020, reason="обновлено") is False
+    assert lumen_chat_state._ban_meta(889020)["reason"] == "обновлено"
+    assert len(lumen_chat_state._ban_meta_map()) == 1
+
+
+def test_ban_confirmation_does_not_echo_dropped_reason(monkeypatch):
+    # At the annotation cap the ban stores without its reason: the owner reply
+    # must not promise a reason that was never saved.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 243003)
+    monkeypatch.setattr(lumen_quotas, "MAX_BAN_META_ENTRIES", 1)
+    sent = _capture_replies(monkeypatch)
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999855, 243003, "/ban 889030 первая")))
+    asyncio.run(lumen_commands.cmd_ban(_make_ban_message(999855, 243003, "/ban 889031 вторая")))
+    assert lumen_chat_state._is_banned(889031) is True
+    assert lumen_chat_state._ban_meta(889031) == {}
+    assert "вторая" not in sent["text"]
+    assert sent["text"] == lumen_chat_state._t(999855, "ban_done", user_id=889031)
+
+
+def test_ban_annotation_update_drops_foreign_record(monkeypatch):
+    # A hand-edited record (foreign key, overlong value) must be rebuilt clean
+    # on write, or the whole snapshot would fail validation on next startup.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 243004)
+    meta = lumen_chat_state._ban_meta_map()
+    meta["889040"] = {"reason": "x" * 5000, "evil": "payload"}
+    assert lumen_chat_state._ban_user(889040, username="cleaned") is True
+    cleaned = lumen_chat_state._ban_meta(889040)
+    assert cleaned["username"] == "cleaned"
+    assert "evil" not in cleaned
+    data = dict(lumen_quotas.GLOBAL_QUOTA)
+    data[lumen_chat_state.BANNED_KEY] = {"889040": 1700000000}
+    assert lumen_quotas._validate_global_quota(data) is True
 
 
 def test_banned_list_survives_quota_reload(monkeypatch):

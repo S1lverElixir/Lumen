@@ -68,7 +68,8 @@ log = logging.getLogger("bot")
 
 async def cmd_start(message: Message) -> None:
     from lumen import message_core as lumen_message_core
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    author_id = lumen_chat_state._moderation_author_id(message)
+    if author_id is not None and lumen_chat_state._is_banned(author_id):
         return
     # The limit applies here too: the handler is registered before the general catch-all, so
     # the message never reached _reject_rate_limited_message — the spammer received
@@ -1690,7 +1691,8 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
 async def cmd_draw(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    author_id = lumen_chat_state._moderation_author_id(message)
+    if author_id is not None and lumen_chat_state._is_banned(author_id):
         return
     # A photo caption is also a command: "/draw make it blue" in a reply/caption means an edit.
     text = message.text or message.caption or ""
@@ -2159,7 +2161,8 @@ async def inline_tts(message: Message, text: str) -> None:
 async def cmd_tts(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    author_id = lumen_chat_state._moderation_author_id(message)
+    if author_id is not None and lumen_chat_state._is_banned(author_id):
         return
     text = message.text.partition(" ")[2].strip() if message.text else ""
     if not text:
@@ -2200,7 +2203,8 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    author_id = lumen_chat_state._moderation_author_id(message)
+    if author_id is not None and lumen_chat_state._is_banned(author_id):
         return
     if not bot.STOP_COMMAND_ENABLED:
         return
@@ -2213,7 +2217,8 @@ async def cmd_reset(message: Message) -> None:
     from lumen.app_context import APP
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    author_id = lumen_chat_state._moderation_author_id(message)
+    if author_id is not None and lumen_chat_state._is_banned(author_id):
         return
     # Slash commands are registered before the catch-all and did not reach the general limit
     # (the same skip closed for /start — audit 01.11.2026).
@@ -2463,8 +2468,8 @@ async def _settings_close(message: Message) -> None:
 
 
 def _settings_author_id(message: Any, fallback_chat_id: int) -> int:
-    author = getattr(message, "from_user", None) or getattr(message, "sender_chat", None)
-    return getattr(author, "id", None) or fallback_chat_id
+    author_id = lumen_chat_state._moderation_author_id(message)
+    return author_id if author_id is not None else fallback_chat_id
 
 
 async def cmd_settings(message: Message) -> None:
@@ -3156,7 +3161,8 @@ def _reply_ban_target(message: Message) -> tuple[int | None, str | None, str | N
     ``sender_chat`` is checked before ``from_user``: a message sent on behalf
     of a chat carries either no from_user or Telegram's shared fake
     GroupAnonymousBot, so reading from_user there would ban one id that stands
-    for every anonymous admin in every chat.
+    for every anonymous admin in every chat. ``_moderation_author_id`` applies
+    the same order at the gate.
     """
     replied = getattr(message, "reply_to_message", None)
     if replied is None:
@@ -3231,6 +3237,12 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         parsed.error = "usage"
         return parsed
 
+    def safe_target_id(text: str) -> int | None:
+        try:
+            return int(text)
+        except ValueError:
+            return None
+
     def finish(target: int, username: str | None, name: str | None, source: str, span_end: int) -> SimpleNamespace:
         parsed.target = target
         parsed.source = source
@@ -3252,6 +3264,9 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
                 ids = banned
         if len(ids) == 1:
             return finish(ids[0], username, None, "username", span_end)
+        if for_unban and lumen_chat_state._quota_load_failed and not ids:
+            parsed.error = "storage"
+            return parsed
         parsed.error = "ambiguous" if ids else "unresolved"
         parsed.candidates = tuple(ids)
         return parsed
@@ -3291,7 +3306,11 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
             url_text = url.strip() if isinstance(url, str) else ""
             link_match = _BAN_TG_USER_LINK_RE.match(url_text)
             if link_match:
-                return finish(int(link_match.group(1)), None, None, "link", span_end)
+                numeric_id = safe_target_id(link_match.group(1))
+                if numeric_id is not None:
+                    return finish(numeric_id, None, None, "link", span_end)
+                parsed.error = "usage"
+                return parsed
             tme_match = _BAN_TME_LINK_RE.match(url_text)
             if tme_match:
                 return resolve_username(tme_match.group(1), span_end)
@@ -3325,24 +3344,26 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         # reason ("24 часа спама"), not as a target: real user and bot IDs
         # are far longer than six digits. Without a reply it stays a target.
         if not (len(unsigned) < 6 and has_reply):
-            try:
-                numeric_id = int(unsigned)
-            except ValueError:
+            numeric_id = safe_target_id(unsigned)
+            if numeric_id is None:
                 parsed.error = "usage"
                 return parsed
             return finish(numeric_id, None, None, "id", token_end)
     elif re.fullmatch(r"-100[0-9]+", core):
         # Channel/supergroup chat ids in Telegram's -100… encoding: the same
         # ids /banlist shows and the live sender_chat ban gate honours.
-        try:
-            numeric_id = int(core)
-        except ValueError:
+        numeric_id = safe_target_id(core)
+        if numeric_id is None:
             parsed.error = "usage"
             return parsed
         return finish(numeric_id, None, None, "id", token_end)
     link_match = _BAN_TG_USER_LINK_RE.match(core)
     if link_match:
-        return finish(int(link_match.group(1)), None, None, "link", token_end)
+        numeric_id = safe_target_id(link_match.group(1))
+        if numeric_id is None:
+            parsed.error = "usage"
+            return parsed
+        return finish(numeric_id, None, None, "link", token_end)
     if core.lower().startswith("tg://"):
         # Looks like a user link but is malformed: a usage error, never a
         # silent fallback to banning the replied-to author instead.
@@ -3393,6 +3414,8 @@ async def _ban_parse_error_reply(message: Message, parsed: SimpleNamespace) -> b
         text = lumen_chat_state._t(message.chat.id, "ban_usage")
     elif parsed.error == "unresolved":
         text = lumen_chat_state._t(message.chat.id, "ban_unresolved", username=parsed.attempted)
+    elif parsed.error == "storage":
+        text = lumen_chat_state._t(message.chat.id, "ban_storage_unavailable")
     elif parsed.error == "ambiguous":
         parts = []
         for uid in parsed.candidates:
@@ -3460,7 +3483,7 @@ async def cmd_ban(message: Message) -> None:
         log.info("[ban] Owner updated ban reason user %s via %s reason_len=%s", target, parsed.source, len(parsed.reason))
     else:
         log.debug("[ban] User %s was already banned", target)
-    if parsed.reason:
+    if parsed.reason and after_meta.get("reason") == parsed.reason:
         reply_text = lumen_chat_state._t(message.chat.id, "ban_done_reason", user_id=target, reason=parsed.reason)
     else:
         reply_text = lumen_chat_state._t(message.chat.id, "ban_done", user_id=target)
