@@ -2876,6 +2876,27 @@ def _is_banned(user_id: int | None) -> bool:
         return False
     return str(user_id) in _banned_map()
 
+
+def _moderation_author_id(message: Any) -> int | None:
+    """Id a ban has to match for this message: the chat for anything sent on
+    behalf of a chat, otherwise the user.
+
+    A message sent on behalf of a chat (channel post, anonymous group admin,
+    automatically forwarded post) carries either no from_user or Telegram's
+    shared fake GroupAnonymousBot. from_user must never win there: that fake
+    id is the same in every chat, so banning it would silence every anonymous
+    admin everywhere instead of the one chat the owner replied to.
+    """
+    sender_chat = getattr(message, "sender_chat", None)
+    sender_id = getattr(sender_chat, "id", None)
+    if isinstance(sender_id, int) and not isinstance(sender_id, bool):
+        return sender_id
+    author = getattr(message, "from_user", None)
+    author_id = getattr(author, "id", None)
+    if isinstance(author_id, int) and not isinstance(author_id, bool):
+        return author_id
+    return None
+
 def _ban_meta_map(create: bool = True) -> dict[str, Any]:
     """The live annotation map. Read paths pass create=False so that merely
     looking a ban up never inserts the top-level key mid-serialization (the
@@ -2932,13 +2953,19 @@ def _ban_user(user_id: int, reason: str = "", username: str | None = None, name:
     if updates:
         meta = _ban_meta_map()
         current = meta.get(key)
-        merged = dict(current) if isinstance(current, dict) else {}
-        for field, value in updates.items():
-            if merged.get(field) != value:
-                merged[field] = value
-                changed = True
-        if merged:
-            meta[key] = merged
+        if not isinstance(current, dict) and len(meta) >= lumen_quotas.MAX_BAN_META_ENTRIES:
+            # The cap is what load and backup validation allow: one entry over it
+            # would make the whole quota snapshot unloadable. The ban itself is
+            # what matters, so it is stored without its annotation.
+            log.warning("[ban] Annotation capacity reached; the ban is stored without a reason or snapshot")
+        else:
+            merged = dict(current) if isinstance(current, dict) else {}
+            for field, value in updates.items():
+                if merged.get(field) != value:
+                    merged[field] = value
+                    changed = True
+            if merged:
+                meta[key] = merged
     if changed:
         mark_quota_dirty()
     return is_new

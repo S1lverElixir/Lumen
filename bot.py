@@ -1452,11 +1452,13 @@ async def _handle_message(message: Message) -> None:
             pass
         return
     # Owner lock: no reply, no group context, no counters —
-    # cut off at the earliest point, including media groups and passive background. A channel post
-    # (sender_chat without from_user) is also an author: otherwise a ban is bypassed through a channel
-    # (review 17.11.2026).
-    _author = message.from_user if message.from_user is not None else getattr(message, "sender_chat", None)
-    if _author is not None and getattr(_author, "id", None) is not None and lumen_chat_state._is_banned(_author.id):
+    # cut off at the earliest point, including media groups and passive background.
+    # A message sent on behalf of a chat (channel post, anonymous admin) is authored
+    # by that chat, never by Telegram's shared fake from_user: banning the fake id
+    # would silence every anonymous admin in every chat (review 09.12.2026). The id
+    # is the same one /ban and /banlist store, so reply-target and gate agree.
+    _author_id = lumen_chat_state._moderation_author_id(message)
+    if _author_id is not None and lumen_chat_state._is_banned(_author_id):
         return
 
     if message.media_group_id:
