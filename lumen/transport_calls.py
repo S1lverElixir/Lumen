@@ -693,6 +693,13 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
 
 # ── Telegram proxy chain (B2.2a from bot.py): env-derived base URLs, rotation state,
 # breaker instance and the media-relay watchdog. Tests patch these names on this module.
+def _safe_proxy_host(url: str) -> str:
+    """Host only: a proxy URL may carry user:pass@ or a query token in env."""
+    text = url.split("://", 1)[-1] if "://" in url else url
+    text = text.rsplit("@", 1)[-1]
+    return text.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0] or "<empty>"
+
+
 def _normalize_telegram_base_url(url: str) -> str:
     """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error.
     Remote plaintext http is upgraded to https: the shared proxy secret rides on this origin."""
@@ -701,14 +708,15 @@ def _normalize_telegram_base_url(url: str) -> str:
         # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
         # aiohttp failed with a vague "Network error" on every call. Silently fix
         # the schema here: cheaper than diagnosing the same typo again.
-        log.warning('[setup] Telegram proxy URL given without a scheme (%r) — adding https:// automatically.', url)
+        log.warning('[setup] Telegram proxy URL given without a scheme (host=%s) - adding https:// automatically.',
+                    _safe_proxy_host(url))
         url = "https://" + url
     parts = urlsplit(url)
     if parts.scheme == "http" and (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
         # The relay secret is attached to this origin (read_page, probes): over plain http
         # it would travel in cleartext (audit 08.12.2026).
-        log.warning('[setup] Telegram proxy URL uses plaintext http (%r) — switching to https://: '
-                    'the proxy secret must not travel unencrypted.', url)
+        log.warning('[setup] Telegram proxy URL uses plaintext http (host=%s) - switching to https://: '
+                    'the proxy secret must not travel unencrypted.', _safe_proxy_host(url))
         url = "https://" + url[len("http://"):]
     return url
 

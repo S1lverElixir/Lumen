@@ -38,6 +38,7 @@ venv/
 
 # Эфемерное состояние — не должно "запекаться" в образ со старого билда
 bot.log
+bot.log.*
 *.log
 chat_state.json*
 chat_state.tmp
