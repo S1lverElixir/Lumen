@@ -1632,6 +1632,10 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         # Reset and generation publish draw state under this lock. Re-read everything
         # after admission so a queued tap cannot spend a token on replaced state.
         from lumen import media_flow as lumen_media_flow
+        # The tap-time ban check ran before the lock wait; re-check under it.
+        if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
+            await _answer_callback()
+            return
         state = lumen_chat_state.get_state(chat.id)
         user_id = query.from_user.id if query.from_user else None
         owner = state.get("last_drawn_user")
@@ -1703,6 +1707,9 @@ async def cmd_draw(message: Message) -> None:
     async def _dispatch() -> None:
         from lumen import media_flow as lumen_media_flow
         from lumen import chat_state as lumen_chat_state
+        # The ban check above ran before the lock wait; re-check under it.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         reference = None
         if _match_trigger_prefix(prompt.lower(), EDIT_TRIGGER_PREFIXES):
             try:
@@ -2206,6 +2213,14 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     presented_id = lumen_chat_state._presented_sender_id(message)
     if presented_id is not None and lumen_chat_state._is_banned(presented_id):
         return
+    # A guest bot relaying a banned caller's /stop is the caller acting, not
+    # the bot: gate the caller ids too (the forward origin stays exempt).
+    for caller_id in (
+        lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_user", None)),
+        lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_chat", None)),
+    ):
+        if caller_id is not None and lumen_chat_state._is_banned(caller_id):
+            return
     if not bot.STOP_COMMAND_ENABLED:
         return
     sender = message.from_user.id if getattr(message, "from_user", None) is not None else None
@@ -3114,7 +3129,7 @@ def _entity_text_span(text: str, entity: Any) -> tuple[int, int, str] | None:
     length = getattr(entity, "length", None)
     if not isinstance(offset, int) or isinstance(offset, bool):
         return None
-    if not isinstance(length, int) or isinstance(length, bool) or offset < 0 or length < 0:
+    if not isinstance(length, int) or isinstance(length, bool) or offset < 0 or length <= 0:
         return None
     try:
         encoded = text.encode("utf-16-le")
@@ -3256,6 +3271,27 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         except ValueError:
             return None
 
+    def _leading_numeric_run(value: str) -> int:
+        run = 0
+        for ch in value:
+            if not ch.isnumeric():
+                break
+            run += 1
+        return run
+
+    def _short_numeric_start(value: str) -> bool:
+        # Only '+' is stripped (mirroring `unsigned` above): a negative token
+        # is a malformed id, never a reason start, however short it is. A
+        # short numeric run counts as reason text only when what follows is
+        # punctuation or a combining mark ("7.5", "1/2", keycaps), not a
+        # letter continuing the token ("123abc" stays a malformed attempt).
+        digits = value[1:] if value[:1] == "+" else value
+        run = _leading_numeric_run(digits)
+        if not 1 <= run < 6:
+            return False
+        rest = digits[run:]
+        return not rest or not rest[0].isalnum()
+
     def finish(target: int, username: str | None, name: str | None, source: str, span_end: int) -> SimpleNamespace:
         parsed.target = target
         parsed.source = source
@@ -3263,9 +3299,8 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         parsed.username = username or hint_username
         parsed.name = name or hint_name
         # Separators typed right after the target ("/ban 123, причина") are
-        # not part of the reason.
-        reason = lumen_chat_state._clean_ban_reason(text[span_end:])
-        parsed.reason = _strip_reason_separator(reason)
+        # not part of the reason; strip them before the length cap applies.
+        parsed.reason = lumen_chat_state._clean_ban_reason(_strip_reason_separator(text[span_end:]))
         return parsed
 
     def resolve_username(username: str, span_end: int) -> SimpleNamespace:
@@ -3299,10 +3334,40 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
     _entity_priority = {"text_mention": 0, "text_link": 1, "mention": 2}
     spanned = []
     for entity in entities:
+        entity_type = getattr(entity, "type", None)
         span = _entity_text_span(text, entity)
+        if entity_type in _entity_priority:
+            if span is None:
+                # A target-carrying entity we cannot even locate (out of
+                # range, non-integer, zero length, split surrogate): fail
+                # closed, never fall back to the replied author. Telegram
+                # itself always sends well-formed spans.
+                parsed.error = "usage"
+                return parsed
+            if token_start is not None and span[0] < token_start < span[1]:
+                # Covers the command token as well as the target: cannot be
+                # honoured exactly, so usage instead of the replied author.
+                parsed.error = "usage"
+                return parsed
         if span is not None and token_start is not None and span[0] == token_start:
-            priority = _entity_priority.get(getattr(entity, "type", None), 3)
+            priority = _entity_priority.get(entity_type, 3)
             spanned.append((span[0], priority, span[1], span[2], entity))
+    # Two same-type entities on one span pointing at different targets: the
+    # list order must not decide who gets banned.
+    seen_entity_targets: dict[tuple[str, int], Any] = {}
+    for _span_start, _priority, span_end, piece, entity in spanned:
+        entity_type = getattr(entity, "type", None)
+        if entity_type == "text_mention":
+            marker: Any = getattr(getattr(entity, "user", None), "id", None)
+        elif entity_type == "text_link":
+            marker = getattr(entity, "url", None)
+        else:
+            marker = piece
+        key = (str(entity_type), span_end)
+        if key in seen_entity_targets and seen_entity_targets[key] != marker:
+            parsed.error = "usage"
+            return parsed
+        seen_entity_targets[key] = marker
     for span_start, _priority, span_end, piece, entity in sorted(spanned, key=lambda item: (item[0], item[1])):
         entity_type = getattr(entity, "type", None)
         if entity_type == "text_mention":
@@ -3433,7 +3498,7 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         core[:1] in "+-" and len(core) > 1 and (core[1] in "+-" or core[1].isnumeric())
     )
     if core and numeric_start and not re.fullmatch(r"[0-9]+", unsigned):
-        if not (has_reply and len(unsigned) < 6 and unsigned.isnumeric()):
+        if not (has_reply and _short_numeric_start(unsigned)):
             parsed.error = "usage"
             return parsed
     # A bracketed target ("(777001)", "(@user)", "(t.me/name)") is still a
@@ -3455,7 +3520,7 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
             # ID-like garbage the plain path rejects as usage ("777001abc",
             # "-777", non-ASCII digits): after decoration it is still a target
             # attempt. Pure short numbers stay reason-start via the carve-out.
-            or (len(candidate) >= 6 and candidate[0].isnumeric() and not re.fullmatch(r"[0-9]+", unsigned))
+            or (_leading_numeric_run(candidate) >= 6 and not re.fullmatch(r"[0-9]+", unsigned))
             or (
                 len(candidate) > 1
                 and candidate[0] in "+-"
@@ -3463,7 +3528,7 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
                 and not re.fullmatch(r"[0-9]+", unsigned)
                 # A short signed number before a reply is reason text, as in
                 # the plain path; only a long one is a malformed target.
-                and not (has_reply and len(unsigned) < 6 and unsigned.isnumeric())
+                and not (has_reply and _short_numeric_start(unsigned))
             )
         )
 
@@ -3516,8 +3581,7 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
         # No explicit target: the whole remainder is the reason.
         parsed.target, parsed.username, parsed.name = reply_target
         parsed.source = "reply"
-        reason = lumen_chat_state._clean_ban_reason(text[cmd_end:])
-        parsed.reason = _strip_reason_separator(reason)
+        parsed.reason = lumen_chat_state._clean_ban_reason(_strip_reason_separator(text[cmd_end:]))
         return parsed
     if _BAN_USERNAME_RE.match(core):
         return resolve_username(core, token_end)
@@ -3548,8 +3612,36 @@ async def _ban_parse_error_reply(message: Message, parsed: SimpleNamespace) -> b
             if hint_name:
                 extras.append(hint_name)
             parts.append(f"{uid} ({', '.join(extras)})" if extras else str(uid))
-        ids = ", ".join(parts)
-        text = lumen_chat_state._t(message.chat.id, "ban_ambiguous", username=parsed.attempted, user_ids=ids)
+        # The candidates list is unbounded (one recycled name can match many
+        # ids), but a Telegram message is not: stop at whole candidates and
+        # say how many were left out instead of letting the send fail.
+        def _tg_units(value: str) -> int:
+            return len(value.encode("utf-16-le")) // 2
+
+        def _ambiguous_text(user_ids: str) -> str:
+            return lumen_chat_state._t(
+                message.chat.id, "ban_ambiguous",
+                username=parsed.attempted, user_ids=user_ids,
+            )
+
+        shown = 0
+        ids = ""
+        for part in parts:
+            candidate_ids = part if not ids else ids + ", " + part
+            if _tg_units(_ambiguous_text(candidate_ids)) > lumen_limits.TG_MAX_LEN:
+                break
+            ids = candidate_ids
+            shown += 1
+        if shown < len(parts):
+            while True:
+                suffix = f"… ({shown}/{len(parts)})"
+                candidate_ids = ids + (", " if ids else "") + suffix
+                if _tg_units(_ambiguous_text(candidate_ids)) <= lumen_limits.TG_MAX_LEN or shown == 0:
+                    ids = candidate_ids
+                    break
+                shown -= 1
+                ids = ", ".join(parts[:shown])
+        text = _ambiguous_text(ids)
     else:
         return False
     await lumen_transport._tg_call(message.reply, text)
@@ -3965,6 +4057,10 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
     ns._pick_resolved = True
 
     async def _pick_admitted() -> Any:
+        # The tap-time ban check ran before the lock wait; re-check under it
+        # before the token is spent (the core re-checks again on entry).
+        if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
+            return None
         # R3-04 (audit 26.11.2026): token spend and keyboard removal — only when
         # the chat acquired the lock; otherwise a lock refusal left the chat with a dead button.
         # Review 26.11.2026: get and pop are separated by awaits — without a guard, two taps

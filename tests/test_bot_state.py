@@ -3196,6 +3196,48 @@ def test_process_media_group_buffers_skips_download_when_rate_limited(monkeypatc
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
+def test_album_with_foreign_owner_command_caption_stays_silent(monkeypatch):
+    # The entry gate drops only the caption item; the rest of the album was
+    # buffered and used to reach downloads, state and the core. The whole
+    # album must vanish silently instead.
+    chat_id = 999964
+    user = SimpleNamespace(id=781)
+
+    def _photo_msg(caption=None):
+        photo = SimpleNamespace(file_id="file_SKIP", mime_type=None, file_name=None)
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE), from_user=user,
+            media_group_id="mgforeign", text=None, caption=caption, reply_to_message=None,
+            photo=[photo], video=None, animation=None, video_note=None,
+            voice=None, audio=None, document=None, sticker=None,
+            entities=[], caption_entities=[],
+            forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+            sender_chat=None,
+        )
+
+    downloaded = []
+    handled = []
+
+    async def fake_fetch(file_id, mime):
+        downloaded.append(file_id)
+        return (b"x", "image/jpeg")
+
+    async def fake_core(message, extra_media=None, **kwargs):
+        handled.append(message)
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    try:
+        asyncio.run(lumen_message_core._process_media_group_buffers_locked(
+            [_photo_msg(), _photo_msg(caption="/stats")]
+        ))
+        assert downloaded == []
+        assert handled == []
+        assert chat_id not in lumen_chat_state.chat_state
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
 def test_process_media_group_buffers_refused_when_chat_has_too_many_waiters(monkeypatch):
     # Audit 01.11.2026: albums bypassed the concurrent lock-wait cap, so a batch
     # albums from one chat occupied all in-flight slots, leaving other chats
@@ -6755,6 +6797,36 @@ def test_quota_recovery_capacity_failure_preserves_remote_ban_meta(monkeypatch):
             "111": {"reason": "local reason"},
             "999": {"reason": "remote reason", "username": "remoteuser"},
         }
+
+
+def test_quota_recovery_restore_local_holds_meta_cap(monkeypatch):
+    # Same restore path, but the local annotation map already fills the cap:
+    # remote bans still merge, remote annotations are dropped instead of
+    # writing a snapshot the next start would reject whole.
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
+    monkeypatch.setattr(lq, "MAX_BAN_META_ENTRIES", 1)
+    day = lumen_state_storage._current_quota_day()
+    used = {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
+    local = {
+        "quota_day": day,
+        lq.USER_DAILY_KEY: {"101": dict(used), "102": dict(used)},
+        lcs.BANNED_KEY: {"111": 10},
+        lcs.BAN_META_KEY: {"111": {"reason": "local reason"}},
+    }
+    remote = {
+        "quota_day": day,
+        lq.USER_DAILY_KEY: {"103": dict(used)},
+        lcs.BANNED_KEY: {"999": 20},
+        lcs.BAN_META_KEY: {"999": {"reason": "remote reason"}},
+    }
+    monkeypatch.setattr(lcs, "_quota_load_failed", True)
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
+        assert lq._apply_recovered_quota(remote) is False
+        assert lumen_chat_state._is_banned(999) is True
+        assert lumen_chat_state._is_banned(111) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY] == {"111": {"reason": "local reason"}}
 
 
 def test_quota_recovery_reclaims_idle_entries_in_one_scan(monkeypatch):
