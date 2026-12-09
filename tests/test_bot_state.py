@@ -1971,6 +1971,30 @@ def test_load_global_quota_clears_orphan_annotations_when_snapshot_lacks_ban_met
         lumen_quotas.GLOBAL_QUOTA.update(real)
 
 
+def test_load_global_quota_drops_annotations_when_snapshot_lacks_banned_users():
+    # A snapshot whose ban_meta is present but whose banned_users is absent is
+    # an empty ban list: the annotations of the old live bans are orphans and
+    # must not survive on the live map or find their way back to disk.
+    import json as _json
+
+    payload = _json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "ban_meta": {"99": {"reason": "orphan"}},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    try:
+        lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BANNED_KEY] = {"99": 1700000000}
+        lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY] = {"99": {"reason": "orphan"}}
+        with patch("lumen.chat_state._storage_read_text", return_value=payload):
+            assert lumen_quotas.load_global_quota() is True
+        assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BANNED_KEY] == {}
+        assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY] == {}
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
 def test_missing_quota_snapshot_with_existing_chats_fails_closed():
     import lumen.chat_state as lcs
     cid = 999730

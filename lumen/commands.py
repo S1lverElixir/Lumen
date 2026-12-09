@@ -2740,20 +2740,25 @@ def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
     text = getattr(message, "text", None) or getattr(message, "caption", None)
     if not isinstance(text, str):
         return False
-    stripped = text.strip().casefold()
+    stripped = text.strip()
     if not stripped.startswith("/"):
         return False
+    folded = stripped.casefold()
     for name in OWNER_ONLY_COMMANDS:
         head = f"/{name}"
-        if not stripped.startswith(head):
+        if not folded.startswith(head):
             continue
-        rest = stripped[len(head):]
+        rest = folded[len(head):]
         if rest and not (rest[0].isspace() or rest[0] == "@"):
             continue
         if not rest.startswith("@"):
             return False
-        suffix = rest[1:].split()[0] if rest[1:].split() else ""
-        return suffix != bot_username.casefold()
+        # aiogram compares the mention with lower() on the raw token, not
+        # casefold(): a folding suffix the dispatcher refuses (long s,
+        # ligatures) is another bot's mention, not ours.
+        token = stripped.split()[0]
+        mention = token.partition("@")[2]
+        return mention.lower() != bot_username.lower()
     return False
 
 
@@ -3420,14 +3425,17 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
     # silent ban of the replied author. Pure digit tokens are exempt here:
     # they were already handled above (explicit target, or reason-start in
     # reply mode when short).
-    if core and not re.fullmatch(r"[0-9]+", unsigned) and (
-        core[0].isdecimal()
-        or (core[0] in "+-" and len(core) > 1 and (core[1] in "+-" or core[1].isdecimal()))
-    ):
-        # isdecimal, not an ASCII set: Arabic-Indic or fullwidth digits are
-        # digits to the owner and would otherwise fall through to a reply ban.
-        parsed.error = "usage"
-        return parsed
+    # isnumeric, not isdecimal: Arabic-Indic/fullwidth digits, superscripts,
+    # circled digits and roman numerals are all digit-like to the owner and
+    # would otherwise fall through to a reply ban. A short numeric token in
+    # front of a reply stays the start of the reason ("٢٤ часа"), like ASCII.
+    numeric_start = core[:1].isnumeric() or (
+        core[:1] in "+-" and len(core) > 1 and (core[1] in "+-" or core[1].isnumeric())
+    )
+    if core and numeric_start and not re.fullmatch(r"[0-9]+", unsigned):
+        if not (has_reply and len(unsigned) < 6 and unsigned.isnumeric()):
+            parsed.error = "usage"
+            return parsed
     # A bracketed target ("(777001)", "(@user)", "(t.me/name)") is still a
     # deliberate target attempt: decoration must not turn it into a reply ban
     # of the replied-to author. A parenthesized reason word stays reason
@@ -3447,11 +3455,11 @@ def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamesp
             # ID-like garbage the plain path rejects as usage ("777001abc",
             # "-777", non-ASCII digits): after decoration it is still a target
             # attempt. Pure short numbers stay reason-start via the carve-out.
-            or (len(candidate) >= 6 and candidate[0].isdecimal() and not re.fullmatch(r"[0-9]+", unsigned))
+            or (len(candidate) >= 6 and candidate[0].isnumeric() and not re.fullmatch(r"[0-9]+", unsigned))
             or (
                 len(candidate) > 1
                 and candidate[0] in "+-"
-                and (candidate[1] in "+-" or candidate[1].isdecimal())
+                and (candidate[1] in "+-" or candidate[1].isnumeric())
                 and not re.fullmatch(r"[0-9]+", unsigned)
             )
         )
@@ -3524,8 +3532,13 @@ async def _ban_parse_error_reply(message: Message, parsed: SimpleNamespace) -> b
         text = lumen_chat_state._t(message.chat.id, "ban_storage_unavailable")
     elif parsed.error == "ambiguous":
         parts = []
+        # Hints may come from other chats; a group reply is visible to all of
+        # them, so only a DM gets the @username/name enrichment.
+        show_hints = _ban_private_chat(message)
         for uid in parsed.candidates:
-            hint_username, hint_name = lumen_chat_state._user_hint_by_id(uid)
+            hint_username, hint_name = (
+                lumen_chat_state._user_hint_by_id(uid) if show_hints else (None, None)
+            )
             extras = []
             if hint_username:
                 extras.append(f"@{hint_username}")
@@ -3549,6 +3562,12 @@ def _ban_identity_suffix(username: str | None, name: str | None) -> str:
     if name:
         extras.append(name)
     return f" ({', '.join(extras)})" if extras else ""
+
+
+def _ban_private_chat(message: Message) -> bool:
+    """Whether the owner's command runs in a DM. Outside a DM the reply is
+    visible to the whole chat, so cross-chat identity snapshots stay out."""
+    return getattr(getattr(message, "chat", None), "type", None) == ChatType.PRIVATE
 
 
 async def cmd_ban(message: Message) -> None:
@@ -3593,7 +3612,8 @@ async def cmd_ban(message: Message) -> None:
         reply_text = lumen_chat_state._t(message.chat.id, "ban_done_reason", user_id=target, reason=parsed.reason)
     else:
         reply_text = lumen_chat_state._t(message.chat.id, "ban_done", user_id=target)
-    reply_text += _ban_identity_suffix(after_meta.get("username"), after_meta.get("name"))
+    if _ban_private_chat(message):
+        reply_text += _ban_identity_suffix(after_meta.get("username"), after_meta.get("name"))
     await lumen_transport._tg_call(message.reply, reply_text)
 
 async def cmd_unban(message: Message) -> None:
@@ -3618,7 +3638,8 @@ async def cmd_unban(message: Message) -> None:
     before_meta = lumen_chat_state._ban_meta(target)
     if lumen_chat_state._unban_user(target):
         reply_text = lumen_chat_state._t(message.chat.id, "unban_done", user_id=target)
-        reply_text += _ban_identity_suffix(before_meta.get("username"), before_meta.get("name"))
+        if _ban_private_chat(message):
+            reply_text += _ban_identity_suffix(before_meta.get("username"), before_meta.get("name"))
         await lumen_transport._tg_call(message.reply, reply_text)
         log.info("[ban] Owner unbanned user %s via %s", target, parsed.source)
     else:

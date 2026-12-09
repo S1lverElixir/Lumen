@@ -301,6 +301,10 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     else:
         GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {"month": "", "calls": 0}
     raw_banned = loaded.get(lcs.BANNED_KEY)
+    # Annotations are cleaned against the bans of THIS snapshot, not against
+    # the old live map: a snapshot without banned_users is an empty ban list
+    # even though the later missing-bucket branch clears it only further down.
+    banned_keys: set[str] = set()
     if isinstance(raw_banned, dict):
         clean_banned: dict[str, Any] = {}
         for uid, ts in raw_banned.items():
@@ -309,12 +313,11 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
             except (TypeError, ValueError, OverflowError):
                 continue
         GLOBAL_QUOTA[lcs.BANNED_KEY] = clean_banned
+        banned_keys = set(clean_banned)
     raw_ban_meta = loaded.get(lcs.BAN_META_KEY)
     if isinstance(raw_ban_meta, dict):
         # Annotations without a ban are orphans from a truncated or edited
         # snapshot: keep only the ones whose ban survived sanitizing above.
-        live_banned = GLOBAL_QUOTA.get(lcs.BANNED_KEY)
-        banned_keys = set(live_banned) if isinstance(live_banned, dict) else set()
         clean_meta: dict[str, Any] = {}
         for uid, entry in raw_ban_meta.items():
             if not isinstance(entry, dict):
