@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -2838,6 +2839,37 @@ def _is_owner(user_id: int | None) -> bool:
 
 # ── Owner moderation lock (/ban): the same persistent file/key as quota. ──
 BANNED_KEY = "banned_users"
+# Ban annotations live beside the timestamp map so the stored shape checked by
+# load/merge/backup validation keeps its old all-numeric values: reasons never
+# break ban enforcement or downgrade reads of banned_users itself.
+BAN_META_KEY = "ban_meta"
+BAN_REASON_MAX_LEN = 512
+_BAN_SNAPSHOT_MAX_LEN = 64
+
+
+def _drop_lone_surrogates(value: str) -> str:
+    """Remove lone surrogate code points a hand-edited JSON snapshot can
+    carry (``\\ud800`` escapes): they pass length validation but fail the
+    strict UTF-8 encode of every quota flush, bricking persistence."""
+    return "".join(ch for ch in value if not 0xD800 <= ord(ch) <= 0xDFFF)
+
+
+def _clean_ban_reason(reason: Any) -> str:
+    """One-line reason, capped with a visible ellipsis: banlist lines stay
+    single-line and bounded, and a truncated reason does not look complete."""
+    if not isinstance(reason, str):
+        return ""
+    collapsed = " ".join(_drop_lone_surrogates(reason).split())
+    if len(collapsed) > BAN_REASON_MAX_LEN:
+        return collapsed[:BAN_REASON_MAX_LEN - 1] + "…"
+    return collapsed
+
+
+def _clean_ban_snapshot(value: Any) -> str:
+    """One-line username/name snapshot for /banlist, capped like user_names."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(_drop_lone_surrogates(value).split())[:_BAN_SNAPSHOT_MAX_LEN]
 
 def _banned_map() -> dict[str, Any]:
     raw = lumen_quotas.GLOBAL_QUOTA.get(BANNED_KEY)
@@ -2852,34 +2884,284 @@ def _is_banned(user_id: int | None) -> bool:
         return False
     return str(user_id) in _banned_map()
 
-def _ban_user(user_id: int) -> bool:
-    """True if added just now, False if already present (or this is the owner)."""
+
+def _moderation_author_id(message: Any) -> int | None:
+    """Id a ban has to match: the content author, not the visible sender.
+
+    A manual forward is authored by its original author, so ``forward_origin``
+    (or the legacy forward fields) wins over ``from_user``. A message sent on
+    behalf of a chat (channel post, anonymous group admin, automatically
+    forwarded post) carries either no from_user or Telegram's shared fake
+    GroupAnonymousBot; the chat is the author there, never the fake id.
+    """
+    origin = getattr(message, "forward_origin", None)
+    if origin is not None:
+        sender_user = getattr(origin, "sender_user", None)
+        sender_id = getattr(sender_user, "id", None)
+        if isinstance(sender_id, int) and not isinstance(sender_id, bool):
+            return sender_id
+        for chat_attr in ("chat", "sender_chat"):
+            chat = getattr(origin, chat_attr, None)
+            chat_id = getattr(chat, "id", None)
+            if isinstance(chat_id, int) and not isinstance(chat_id, bool):
+                return chat_id
+        return None
+    forward_user = getattr(message, "forward_from", None)
+    forward_id = getattr(forward_user, "id", None)
+    if isinstance(forward_id, int) and not isinstance(forward_id, bool):
+        return forward_id
+    forward_chat = getattr(message, "forward_from_chat", None)
+    forward_chat_id = getattr(forward_chat, "id", None)
+    if isinstance(forward_chat_id, int) and not isinstance(forward_chat_id, bool):
+        return forward_chat_id
+    if getattr(message, "forward_date", None) is not None:
+        return None
+    sender_chat = getattr(message, "sender_chat", None)
+    sender_id = getattr(sender_chat, "id", None)
+    if isinstance(sender_id, int) and not isinstance(sender_id, bool):
+        return sender_id
+    author = getattr(message, "from_user", None)
+    author_id = getattr(author, "id", None)
+    if isinstance(author_id, int) and not isinstance(author_id, bool):
+        return author_id
+    return None
+
+
+def _valid_id(obj: Any) -> int | None:
+    value = getattr(obj, "id", None)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _presented_sender_id(message: Any) -> int | None:
+    """The account a message is visibly sent by: ``sender_chat`` when it is
+    sent on behalf of a chat (a guest bot's fake ``from_user`` is not the
+    sender), else ``from_user``."""
+    presented = _valid_id(getattr(message, "sender_chat", None))
+    if presented is None:
+        presented = _valid_id(getattr(message, "from_user", None))
+    return presented
+
+
+def _moderation_author_ids(message: Any) -> tuple[int, ...]:
+    """Every id a ban gate must check: the content author picked by
+    ``_moderation_author_id``, the presented sender, and the caller of a
+    guest bot (that bot posts a response the banned user triggered).
+
+    Checking only the original author lets a banned user forward an innocent
+    (or hidden-origin) message straight into the core; checking only the
+    presented sender lets an innocent forward a banned author's text in.
+    Reply-target resolution keeps the single content author, and owner
+    rights still belong to ``from_user`` alone.
+    """
+    ids: list[int] = []
+    primary = _moderation_author_id(message)
+    if primary is not None:
+        ids.append(primary)
+    for candidate in (
+        _presented_sender_id(message),
+        _valid_id(getattr(message, "guest_bot_caller_user", None)),
+        _valid_id(getattr(message, "guest_bot_caller_chat", None)),
+    ):
+        if candidate is not None and candidate not in ids:
+            ids.append(candidate)
+    return tuple(ids)
+
+
+def _ban_meta_map(create: bool = True) -> dict[str, Any]:
+    """The live annotation map. Read paths pass create=False so that merely
+    looking a ban up never inserts the top-level key mid-serialization (the
+    same resize hazard quotas.py preseeds last_storage_write_ts against)."""
+    raw = lumen_quotas.GLOBAL_QUOTA.get(BAN_META_KEY)
+    if not isinstance(raw, dict):
+        if not create:
+            return {}
+        raw = {}
+        lumen_quotas.GLOBAL_QUOTA[BAN_META_KEY] = raw
+    return raw
+
+def _ban_meta(user_id: int) -> dict[str, str]:
+    """Sanitized annotation for one banned user; {} when there is none."""
+    raw = _ban_meta_map(create=False).get(str(user_id))
+    if not isinstance(raw, dict):
+        return {}
+    return _clean_meta_entry(raw)
+
+
+def _clean_meta_entry(raw: Any) -> dict[str, str]:
+    """One annotation rebuilt from known fields only, cleaned like _ban_meta.
+
+    Anything else (foreign keys, non-string or overlong values from a
+    hand-edited snapshot or a verbatim merge) is dropped here, so a write
+    can never carry a record that snapshot validation would reject whole.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, str] = {}
+    reason = _clean_ban_reason(raw.get("reason"))
+    if reason:
+        cleaned["reason"] = reason
+    for field in ("username", "name"):
+        value = _clean_ban_snapshot(raw.get(field))
+        if field == "username":
+            value = value.lstrip("@")
+        if value:
+            cleaned[field] = value
+    return cleaned
+
+def _ban_user(user_id: int, reason: str = "", username: str | None = None, name: str | None = None) -> bool:
+    """True if added just now, False if already present (or this is the owner).
+
+    A repeat ban keeps the original timestamp but refreshes any annotation
+    fields the caller supplied, so a new reason replaces the old one.
+    """
     if _is_owner(user_id):
         return False
     entry = _banned_map()
-    if str(user_id) in entry:
-        return False
-    entry[str(user_id)] = int(time.time())
-    mark_quota_dirty()
-    return True
+    key = str(user_id)
+    is_new = key not in entry
+    if is_new:
+        entry[key] = int(time.time())
+    changed = is_new
+    updates: dict[str, str] = {}
+    cleaned_reason = _clean_ban_reason(reason)
+    if cleaned_reason:
+        updates["reason"] = cleaned_reason
+    cleaned_username = _clean_ban_snapshot(username)
+    if cleaned_username:
+        updates["username"] = cleaned_username.lstrip("@")
+    cleaned_name = _clean_ban_snapshot(name)
+    if cleaned_name:
+        updates["name"] = cleaned_name
+    if updates:
+        meta = _ban_meta_map()
+        current = meta.get(key)
+        if not isinstance(current, dict) and len(meta) >= lumen_quotas.MAX_BAN_META_ENTRIES:
+            # The cap is what load and backup validation allow: one entry over it
+            # would make the whole quota snapshot unloadable. The ban itself is
+            # what matters, so it is stored without its annotation. The log is
+            # keyed by hash prefix only: the ban log must never carry user text.
+            log.warning("[ban] Annotation capacity reached user=%s", hashlib.sha256(str(user_id).encode()).hexdigest()[:8])
+        else:
+            # Rebuild from cleaned fields only: a hand-edited or merged record
+            # may carry foreign keys or overlong values that would make the
+            # whole snapshot unloadable on the next startup.
+            merged = _clean_meta_entry(current) if isinstance(current, dict) else {}
+            for field, value in updates.items():
+                if merged.get(field) != value:
+                    merged[field] = value
+                    changed = True
+            if merged:
+                meta[key] = merged
+    if changed:
+        mark_quota_dirty()
+    return is_new
 
 def _unban_user(user_id: int) -> bool:
     """True if it was in the list and removed."""
-    if str(user_id) not in _banned_map():
-        return False
-    del _banned_map()[str(user_id)]
-    mark_quota_dirty()
-    return True
+    key = str(user_id)
+    was_banned = key in _banned_map()
+    if was_banned:
+        del _banned_map()[key]
+    if key in _ban_meta_map(create=False):
+        del _ban_meta_map(create=False)[key]
+        if not was_banned:
+            mark_quota_dirty()
+    if was_banned:
+        mark_quota_dirty()
+    return was_banned
 
 def _banned_list() -> list[int]:
-    """IDs in ascending order—for /banlist."""
-    ids = []
-    for key in _banned_map():
+    """IDs newest ban first—for /banlist (freshest bans are the ones wanted)."""
+    stamped: list[tuple[int, int]] = []
+    for key, stamp in _banned_map().items():
         try:
-            ids.append(int(key))
-        except (TypeError, ValueError):
+            numeric_id = int(key)
+            numeric_stamp = int(stamp) if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) else 0
+        except (TypeError, ValueError, OverflowError):
             continue
+        stamped.append((numeric_stamp, numeric_id))
+    stamped.sort(key=lambda item: (-item[0], item[1]))
+    return [uid for _stamp, uid in stamped]
+
+def _find_user_ids_by_username(username: str) -> list[int]:
+    """Exact username matches among already-loaded senders and ban snapshots.
+
+    The Bot API cannot resolve a person's @username to an ID (getChat accepts
+    usernames only for supergroups/channels), so /ban can only use people the
+    bot has actually seen. Matching is exact and case-insensitive on purpose:
+    the fuzzy nick resolver used for prompt hints must never pick a ban target.
+    """
+    if not isinstance(username, str):
+        return []
+    needle = username.strip().lstrip("@").lower()
+    if not needle:
+        return []
+    ids: set[int] = set()
+    for state in list(chat_state.values()):
+        if not isinstance(state, dict):
+            continue
+        bucket = state.get("user_names")
+        if not isinstance(bucket, dict):
+            continue
+        for uid, entry in bucket.items():
+            if not isinstance(entry, dict):
+                continue
+            uname = entry.get("username")
+            if isinstance(uname, str) and uname.strip().lstrip("@").lower() == needle:
+                try:
+                    ids.add(int(uid))
+                except (TypeError, ValueError):
+                    continue
+    for key, meta in _ban_meta_map(create=False).items():
+        if not isinstance(meta, dict):
+            continue
+        uname = meta.get("username")
+        if isinstance(uname, str) and uname.strip().lstrip("@").lower() == needle:
+            try:
+                ids.add(int(key))
+            except (TypeError, ValueError):
+                continue
     return sorted(ids)
+
+def _user_hint_by_id(user_id: int) -> tuple[str | None, str | None]:
+    """(username, first_name) for a known sender id from loaded chats, if any.
+
+    Scans every loaded chat and keeps the first username and first name found
+    independently: one chat may know only the name, another the handle.
+    """
+    key = str(user_id)
+    found_username: str | None = None
+    found_name: str | None = None
+    for state in list(chat_state.values()):
+        if not isinstance(state, dict):
+            continue
+        bucket = state.get("user_names")
+        if not isinstance(bucket, dict):
+            continue
+        entry = bucket.get(key)
+        if not isinstance(entry, dict):
+            continue
+        if found_username is None:
+            username = entry.get("username")
+            if isinstance(username, str) and username.strip():
+                found_username = _clean_ban_snapshot(username).lstrip("@") or None
+        if found_name is None:
+            first_name = entry.get("first_name")
+            if isinstance(first_name, str) and first_name.strip():
+                found_name = _clean_ban_snapshot(first_name) or None
+        if found_username is not None and found_name is not None:
+            break
+    if found_username is None or found_name is None:
+        # A candidate known only from its ban snapshot (e.g. in an ambiguous
+        # resolution) still deserves its stored username/name.
+        meta = _ban_meta(user_id)
+        if found_username is None:
+            found_username = meta.get("username")
+        if found_name is None:
+            found_name = meta.get("name")
+    return found_username, found_name
 
 async def _notify_owner(text: str) -> None:
     """Direct message to the owner about rare important events; throttled by the caller and never raises."""

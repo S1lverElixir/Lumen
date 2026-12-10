@@ -139,6 +139,16 @@ def test_backup_workflow_accepts_complete_snapshot():
     assert result.returncode == 0, result.stderr
 
 
+def test_backup_workflow_accepts_ban_meta_annotations():
+    payload = _valid_payload()
+    payload["global_quota"]["banned_users"] = {"42": 1700000000}
+    payload["global_quota"]["ban_meta"] = {
+        "42": {"reason": "spam", "username": "someone", "name": "Some One"},
+    }
+    result = _run_filter(payload)
+    assert result.returncode == 0, result.stderr
+
+
 def test_backup_workflow_accepts_replacement_generation():
     payload = _valid_payload()
     payload["chats"]["1"]["replacement_generation"] = "a" * 32
@@ -232,6 +242,19 @@ def test_backup_workflow_rejects_multiple_valid_documents():
         ),
         pytest.param(lambda p: p.update(global_quota={"stats": None}), id="quota-stats-null"),
         pytest.param(lambda p: p.update(global_quota={"banned_users": {"1": "bad"}}), id="quota-banned-type"),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": []}), id="quota-ban-meta-shape"),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": {"1": "bad"}}), id="quota-ban-meta-entry-type"),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": {"1": {"reason": 7}}}), id="quota-ban-meta-reason-type"),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": {"1": {"username": None}}}), id="quota-ban-meta-username-type"),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": {"1": {"reason": "x" * 4097}}}), id="quota-ban-meta-reason-too-long"),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": {"1": {"name": "x" * 257}}}), id="quota-ban-meta-name-too-long"),
+        pytest.param(
+            lambda p: p.update(global_quota={"ban_meta": {
+                str(uid): {} for uid in range(10001)
+            }}),
+            id="quota-ban-meta-over-capacity",
+        ),
+        pytest.param(lambda p: p.update(global_quota={"ban_meta": {"1": {"evil": "x"}}}), id="quota-ban-meta-unknown-field"),
         pytest.param(lambda p: p.update(global_quota={"last_storage_write_ts": None}), id="quota-timestamp-null"),
         pytest.param(lambda p: p["chats"]["1"].pop("history"), id="missing-history"),
         pytest.param(lambda p: p["chats"]["1"].update(history="bad"), id="history-shape"),
