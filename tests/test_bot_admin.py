@@ -1797,6 +1797,15 @@ def test_webhook_dedup_evicts_oldest_id_at_cap(monkeypatch):
     assert lumen_admin._is_duplicate_update("5") is False
 
 
+def test_webhook_dedup_ignores_bool_update_id():
+    # bool is an int subclass (True == 1): remembering it would make the
+    # legitimate update_id=1 arrive as a duplicate and be dropped.
+    assert lumen_admin._is_duplicate_update(True) is False
+    assert lumen_admin._is_duplicate_update(True) is False
+    assert lumen_admin._is_duplicate_update(1) is False
+    assert lumen_admin._is_duplicate_update(1) is True
+
+
 def test_startup_recovers_quota_before_serving(monkeypatch):
     # A startup read failure or a provably absent snapshot keeps every non-owner admission
     # refused until the periodic flush; the attempt must happen before the webhook accepts
