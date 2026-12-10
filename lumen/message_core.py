@@ -469,6 +469,9 @@ it does not take a place in the people queue and exits silently if the lock is h
                 log.info("[lock] Background record dropped, chat %s is full", chat_id)
                 return
             log.warning("[lock] Too many waiters for chat %s", chat_id)
+            # A ban issued while queueing silences even the busy refusal.
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                return
             with contextlib.suppress(Exception):
                 # Круг 28 (панель T + критики T1a/T1b/T1c): гостю нельзя отвечать в чат.
                 await _refuse_no_create(message, chat_id, "lock_busy")
@@ -483,6 +486,10 @@ it does not take a place in the people queue and exits silently if the lock is h
                 log.info("[lock] Background record skipped, chat %s is busy", chat_id)
                 return
             log.warning("[lock] Timeout waiting for lock on chat %s", chat_id)
+            # A ban issued during the wait silences the busy refusal too:
+            # the handler's own ban check never runs on this branch.
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                return
             with contextlib.suppress(Exception):
                 # Круг 28 (панель T + критики T1a/T1b/T1c): гостю нельзя отвечать в чат.
                 await _refuse_no_create(message, chat_id, "lock_busy")
@@ -516,9 +523,45 @@ it does not take a place in the people queue and exits silently if the lock is h
             lumen_streaming._end_stream_stop_scope(_stop_scope)
 
 
+# Media groups poisoned by a dropped foreign owner-command caption: the gate
+# drops that item before buffering, so the album processor would otherwise
+# serve the remaining items as a plain album. Values are poison timestamps
+# for opportunistic pruning (a group whose siblings never arrive must not
+# leak an entry forever). The registry is also size-capped: every insert
+# scans for stale entries, so an unbounded registry would turn a flood of
+# orphan poisons into quadratic event-loop work.
+_mg_poisoned: dict[str, float] = {}
+_MG_POISONED_CAP = 256
+
+
+def _poison_media_group(mgid: str, buffered_ids=None) -> None:
+    now = time.monotonic()
+    for stale in [k for k, ts in _mg_poisoned.items() if now - ts > 3600]:
+        _mg_poisoned.pop(stale, None)
+    _mg_poisoned[mgid] = now
+    # Eviction takes the oldest orphan first — buffered groups are never
+    # evicted while any orphan remains — but never the entry just
+    # inserted: a full registry must evict a pending orphan instead of
+    # self-evicting a victim whose siblings have not buffered yet.
+    # Callers in bot.py pass the currently buffered mgids; this module
+    # must not import bot per function (hub ratchet).
+    buffered = buffered_ids or ()
+    while len(_mg_poisoned) > _MG_POISONED_CAP:
+        victim = next(
+            (k for k in _mg_poisoned if k != mgid and k not in buffered),
+            next((k for k in _mg_poisoned if k != mgid), mgid),
+        )
+        _mg_poisoned.pop(victim, None)
+
+
+def _take_poisoned_media_group(mgid: str) -> bool:
+    return _mg_poisoned.pop(mgid, None) is not None
+
+
 async def _process_media_group_buffers(mgid: str) -> None:
     import bot
     messages: list = []
+    drained = False
     try:
         await asyncio.sleep(0.8)
     finally:
@@ -526,15 +569,34 @@ async def _process_media_group_buffers(mgid: str) -> None:
         # a task with the same mgid; leave it alone and verify it is ours. Buffers
         # only the owner can remove those too: otherwise a cancelled task took them
         # of the new run (review 17.11.2026).
-        current_task = bot._mg_tasks.get(mgid)
+        mg_tasks = bot._mg_tasks
+        current_task = mg_tasks.get(mgid)
         if current_task is None or current_task is asyncio.current_task():
             # No owner (direct call/old path), or the owner is us: remove it.
             # Another live task under the same mgid retains its buffer.
+            drained = True
             messages = bot._mg_buffers.pop(mgid, []) or []
             if current_task is asyncio.current_task():
-                bot._mg_tasks.pop(mgid, None)
-    if not messages:
+                mg_tasks.pop(mgid, None)
+    # A poisoned group (a foreign owner-command caption was dropped at the
+    # entry gate) must vanish whole: no lock, no state, no downloads. Only
+    # the owning invocation consumes the entry (even when nothing was
+    # buffered, or orphan poisons would linger until the prune); a stray
+    # second run must leave it for the owner.
+    poisoned = _take_poisoned_media_group(mgid) if drained else False
+    if not messages or poisoned:
          return
+    # Backstop for a caption item that reached the buffer (the entry gate
+    # drops it before buffering on the live path; a direct buffer insert
+    # must not resurrect it as a plain album). This processor already
+    # holds the bot import, so the other-bot form is checked here.
+    from lumen import commands as _lumen_commands
+    if any(
+        _lumen_commands._is_foreign_owner_command(m)
+        or _lumen_commands._is_other_bot_owner_command(m, bot.BOT_USERNAME)
+        for m in messages
+    ):
+        return
     # An album uses the same per-chat lock and safeguards as a regular
     # messages (see _run_under_chat_lock). A passive group album is silent background work.
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])
@@ -565,14 +627,26 @@ message."""
     )
 
 async def _process_media_group_buffers_locked(messages: list) -> None:
-    from lumen import media_flow as lumen_media_flow
     """Album processing body under a per-chat lock (see above)."""
+    from lumen import media_flow as lumen_media_flow
+    from lumen import commands as lumen_commands
+    # The entry gate drops only the caption item carrying a foreign owner
+    # command; the rest of the album was buffered. Drop the whole album
+    # silently here, before any state, limit or download touches it. (The
+    # other-bot form is backstopped in the outer processor, which already
+    # holds the bot import this module must not re-add per function.)
+    if any(lumen_commands._is_foreign_owner_command(m) for m in messages):
+        return
     # The main message is the one with a caption (the caption may not be on the first photo); otherwise the prompt was lost.
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])
     # A group album without a bot mention is the same passive background as an ordinary
     # message: previously it still consumed a quota slot and downloaded files (hostile
     # 27.09.2026 review). In private chat and when directly addressed, an album is
     #     processed as before.
+    # Re-check after the buffer wait and the lock: a ban issued in between must
+    # stop even the passive history record, not only the model turn below.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(main_msg)):
+        return
     if _album_passes_to_background(main_msg):
         t_text = main_msg.text or main_msg.caption or ""
         # Files 2..10 of a passive album also enter the general log: otherwise
@@ -619,6 +693,11 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         ))
     except Exception:
         pass
+    # A ban issued during the downloads must stop the album here too: no
+    # media refs saved to history and no partial-album notice for a banned
+    # author, even though the core re-check would stop the model turn.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(main_msg)):
+        return
     skipped = 0
     too_big = 0
     extra_bytes = 0
@@ -1026,11 +1105,12 @@ async def _refuse_daily_total(message: Message, uid: int | None, entry: dict | N
     # and no text.
     log.info("[quota] daily message limit reached (used=%s, limit=%s, reset in %dh%dm) — refused before the model",
              (entry or {}).get("total", 0), lumen_quotas._user_daily_limit(uid, "total", entry), hours, mins)
-    await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(
-        message.chat.id, "user_daily_total",
-        used=(entry or {}).get("total", 0), limit=lumen_quotas._user_daily_limit(uid, "total", entry),
-        hours=hours, mins=mins,
-    ))
+    if not any(lumen_chat_state._is_banned(_uid) for _uid in lumen_chat_state._moderation_author_ids(message)):
+        await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(
+            message.chat.id, "user_daily_total",
+            used=(entry or {}).get("total", 0), limit=lumen_quotas._user_daily_limit(uid, "total", entry),
+            hours=hours, mins=mins,
+        ))
     return True
 
 
@@ -1041,10 +1121,11 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
     lumen_quotas._record_stats_event("daily_limit_denials")
     log.info("[quota] daily heavy-model limit reached (used=%s, limit=%s) — refused before the model",
              (entry or {}).get("gemini", 0), lumen_quotas._user_daily_limit(uid, "gemini", entry))
-    await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(
-        message.chat.id, "user_daily_gemini",
-        used=(entry or {}).get("gemini", 0), limit=lumen_quotas._user_daily_limit(uid, "gemini", entry),
-    ))
+    if not any(lumen_chat_state._is_banned(_uid) for _uid in lumen_chat_state._moderation_author_ids(message)):
+        await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(
+            message.chat.id, "user_daily_gemini",
+            used=(entry or {}).get("gemini", 0), limit=lumen_quotas._user_daily_limit(uid, "gemini", entry),
+        ))
     return True
 
 
@@ -1084,7 +1165,9 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
         res = await lumen_media_flow._download_message_attachment(media_src)
         if res:
             media_bytes, media_mime, med_name = res
-            lumen_media_flow._save_media_to_history(media_src, state, asking_user_id)
+            # A ban landing during the download leaves no media ref behind.
+            if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                lumen_media_flow._save_media_to_history(media_src, state, asking_user_id)
             media_tuple = (media_bytes, media_mime)
 
     # Priority #2: an explicit reply to a media message is the most reliable signal,
@@ -1100,11 +1183,18 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
                     # Корзина — у владельца фото, не у ответившего: иначе последующее «добавь
                     # звезду» без реплая правило чужой снимок (зеркало lumen_media_flow,
                     # ревью 10.11.2026; круг 33 E-4).
-                    _reply_owner = getattr(message.reply_to_message, "from_user", None)
-                    lumen_media_flow._save_media_to_history(
-                        reply_src, state,
-                        _reply_owner.id if _reply_owner is not None else asking_user_id,
+                    # sender_chat wins over the shared fake GroupAnonymousBot
+                    # from_user, exactly like the moderation identity rules.
+                    _reply_owner = (
+                        getattr(message.reply_to_message, "sender_chat", None)
+                        or getattr(message.reply_to_message, "from_user", None)
                     )
+                    _owner_id = _reply_owner.id if _reply_owner is not None else asking_user_id
+                    if not lumen_chat_state._is_banned(_owner_id) and not any(
+                        lumen_chat_state._is_banned(uid)
+                        for uid in lumen_chat_state._moderation_author_ids(message)
+                    ):
+                        lumen_media_flow._save_media_to_history(reply_src, state, _owner_id)
                     media_tuple = fetched
 
     # Search #3 among the author's media, not the last item in the chat: the
@@ -1273,6 +1363,12 @@ async def _handle_message_core(
             await lumen_chat_state._migrate_chat_consent(int(migrate_from), message.chat.id)
         except (TypeError, ValueError):
             pass
+        return
+    # The entry gates run before the chat lock (and the album buffer), so a ban
+    # issued while this turn waited would still be served. Re-check now that the
+    # lock is held (and again on the album path, which reaches the core only
+    # after downloads): silently, like every other ban refusal.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     t = message.text or message.caption or ""
     is_private = message.chat.type == ChatType.PRIVATE
@@ -1495,14 +1591,20 @@ async def _handle_message_core(
         except lumen_media_flow._MediaTooLargeError as exc:
             # The file exceeds the download cap: show an honest refusal, otherwise the exception went
             # the global handler, and the person saw no answer (review 10.11.2026).
-            await lumen_rich._safe_reply(message, lumen_chat_state._t(
-                message.chat.id, "media_too_big",
-                limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
-            ))
+            # A ban landing during the resolve silences the notice too.
+            if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                await lumen_rich._safe_reply(message, lumen_chat_state._t(
+                    message.chat.id, "media_too_big",
+                    limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
+                ))
             return
         except Exception as exc:
             log.warning("[draw] Edit reference resolve failed, answering as text: %s", _exc_for_log(exc))
             reference = None
+        # A ban during the resolve must not fall through to the paid
+        # resolver or the text turn below.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         if reference:
             # The edit prompt is sent in full, including the verb: "change the background to blue"
             # without "change" would become "a blue background" and lose the action.
@@ -1541,20 +1643,26 @@ async def _handle_message_core(
                     # Круг 27 (панель C, находка C-1): на ветке стиля (:1311) это исключение
                     # ловился, а здесь нет - прикреплённый файл выше капа превращал
                     # «нарисуй это» в молчание (исключение уходило в @dp.errors).
-                    await lumen_rich._safe_reply(message, lumen_chat_state._t(
-                        message.chat.id, "media_too_big",
-                        limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
-                    ))
+                    if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                        await lumen_rich._safe_reply(message, lumen_chat_state._t(
+                            message.chat.id, "media_too_big",
+                            limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
+                        ))
                     return
                 if _anaphora_refs:
                     await lumen_commands.inline_draw(message, clean_prompt, reference=_anaphora_refs)
                     return
+            # A ban during the photo resolve must stop before the paid
+            # history resolver runs for the fallback path.
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                return
             prompt_content = await lumen_commands.resolve_draw_request(
                 message, _prompt_text, state, _ctx_deadline,
             )
             _from_resolver = bool(prompt_content)
             if not prompt_content:
-                await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
+                if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                    await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
                 return
         if prompt_content:
             # "Draw X in the style of this photo": transfer the style from the attached photo
@@ -1566,10 +1674,11 @@ async def _handle_message_core(
                         message, state, is_private=is_private, implicit=False,
                     ) or None
                 except lumen_media_flow._MediaTooLargeError as exc:
-                    await lumen_rich._safe_reply(message, lumen_chat_state._t(
-                        message.chat.id, "media_too_big",
-                        limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
-                    ))
+                    if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                        await lumen_rich._safe_reply(message, lumen_chat_state._t(
+                            message.chat.id, "media_too_big",
+                            limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
+                        ))
                     return
                 except Exception as exc:
                     log.warning("[draw] Style reference resolve failed, generating as usual: %s", _exc_for_log(exc))
@@ -1613,6 +1722,10 @@ async def _handle_message_core(
     # "imagine a city on the moon". Resolved by one short contextual question;
     # NONE — and the message goes to the text model, as before.
     if not is_continuation and not _explicit_media and _has_visual_signal(lower_prompt):
+        # A ban landing during any earlier resolve await in this turn
+        # must stop before the paid resolver runs here too.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         _resolved = await lumen_commands.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
         if _resolved:
             # Here too, the number of options is human-facing: the model could have written
@@ -1633,6 +1746,8 @@ async def _handle_message_core(
     if bot.PICK_BUTTONS_ENABLED and not is_continuation and not getattr(message, "_pick_resolved", False):
         pick_scenario = match_pick_request(lower_prompt)
         if pick_scenario:
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                return
             await lumen_commands._send_pick_question(message, pick_scenario, clean_prompt)
             return
 
@@ -1661,13 +1776,15 @@ async def _handle_message_core(
         # The network/proxy did not return the file: the exception escaped the handler,
         # the user was left without an answer (audit 27.10.2026).
         log.warning("[media] Attachment download failed, replying with a fallback: %s", _exc_for_log(exc))
-        await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
+        if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
         return
 
     if media_too_big_mb and media_tuple is None:
         # The caption must not lead to an answer "as if the file was read": honestly
         # refuse, even if the text is non-empty (audit 28.10.2026).
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
+        if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
         return
 
     # Voice/audio: cheap transcription first; the resulting text then follows the common route by
@@ -1676,6 +1793,10 @@ async def _handle_message_core(
     # One budget for transcription and routing: otherwise a voice message held the lock beyond its budget.
     route_deadline: float | None = None
     if media_tuple and media_tuple[1].startswith("audio/"):
+        # A ban landing during the media resolve must not start the paid
+        # transcription either.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         route_deadline = lumen_streaming._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
         transcript = await lumen_routes._transcribe_audio(media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline)
         if transcript:
@@ -1685,7 +1806,8 @@ async def _handle_message_core(
                 # The voice transcript is appended after the first prefilter (audit A3-1).
                 log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
                 lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
-                await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
+                if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                    await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
                 return
 
     # A captionless photo after 'I'll send it now, what suits me?': the model must
@@ -1710,6 +1832,8 @@ async def _handle_message_core(
          clean_prompt = _youtube_summary_prompt(_media_prompt_lang(message, state))
 
     if not clean_prompt and not media_tuple and not youtube_url_to_analyze:
+         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+              return
          src = _msg_media_source(message)
          if src is not None and type(src).__name__ != "Sticker":
               # The attachment existed, but could not be downloaded or recognized — say so
@@ -1799,16 +1923,18 @@ async def _handle_message_core(
         if daily_reservation is None:
             if lumen_chat_state._user_daily_admission_blocked(uid):
                 lumen_quotas._record_stats_event("daily_limit_denials")
-                await lumen_rich._safe_reply(
-                    message,
-                    lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)),
-                )
+                if not any(lumen_chat_state._is_banned(_uid) for _uid in lumen_chat_state._moderation_author_ids(message)):
+                    await lumen_rich._safe_reply(
+                        message,
+                        lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)),
+                    )
             else:
                 await _refuse_daily_total(message, uid, lumen_quotas._user_daily_peek(uid), force=True)
             return
         if not _bind_user_daily_reservation(uid, daily_reservation):
             _release_user_daily_reservation(uid, daily_reservation)
-            await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
+            if not any(lumen_chat_state._is_banned(_uid) for _uid in lumen_chat_state._moderation_author_ids(message)):
+                await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
             return
         # Direct or nested core calls do not pass through handle_message's reset.
         answer_count_token = lumen_streaming._ANSWER_COUNTED.set(False)
@@ -1881,6 +2007,10 @@ async def _handle_message_core(
         agent_planning_ms = 0
         agent_stats: dict = {}
         if search_will_run or agent_zone2:
+            # A ban landing during any await above must stop before the
+            # paid evidence gather (the status task is discarded in finally).
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                return
             # Snippets go to every provider; otherwise the answer would rely on memory (prod 11.10.2026).
             # Collection finishes before the route budget starts and has its own budget: 22 seconds for one
             # search at medium and 44 s at high/xhigh (evidence_phase_budget_sec), capped
@@ -1901,6 +2031,11 @@ async def _handle_message_core(
                 deadline=route_deadline, history_meta=None,
                 allow_fallback_fetch=search_will_run, zone2=agent_zone2,
             )
+            # A ban landing during the gather stops before status edits
+            # and the dirty mark below (bubble removed in finally).
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                status_failed = True
+                return
             # Loop metrics to the trace and log: otherwise offline work cannot distinguish the loop branch from
             # of the previous search (12.11.2026 review).
             agent_steps = int(agent_stats.get("steps") or 0)
@@ -2072,6 +2207,13 @@ async def _handle_message_core(
         search_requested = False
         stream_bubble: Any = None
         try:
+            # A ban landing during any await above (resolves, downloads,
+            # transcription) must stop before the paid model turn; the
+            # finally below then deletes the progress bubble instead of
+            # merely stopping its ticker.
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                status_failed = True
+                return
             ans, reply_already_sent = await lumen_routes._run_route(
                 message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                 media=gemini_media_list, media_filename=med_name,
@@ -2085,6 +2227,17 @@ async def _handle_message_core(
             search_requested = True
             stream_bubble = req.placeholder
         if search_requested and not reply_already_sent:
+            # A ban landing during the first pass stops before the paid
+            # evidence gather (and removes the progress bubble via finally).
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                status_failed = True
+                if stream_bubble is not None:
+                    # No core status wrapper was created for it yet (the
+                    # from_message conversion below is what finally knows
+                    # how to delete): remove the placeholder directly.
+                    with contextlib.suppress(Exception):
+                        await lumen_transport._tg_call(stream_bubble.delete, call_timeout=15.0)
+                return
             # The only additional pass per message: the same status stage,
             # than ordinary search, one fetch from the remaining budget and a retry with the same
             # ai_prompt. Guests cannot receive streams (the answer goes through answerGuestQuery).
@@ -2164,6 +2317,10 @@ async def _handle_message_core(
                     await status.set_phase("progress_thinking", timed=True)
             log.info("[web-search] The model asked for a search, retrying once (snippets=%d, agent=%s, steps=%s).",
                      len(mark_snippets), mark_agent, mark_stats.get("steps"))
+            # A ban landing during the first pass stops the paid retry.
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                status_failed = True
+                return
             try:
                 # Streaming is needed on the second pass: the person expects live typing, not
                 # a dead bubble (allow_stream from the first pass has nothing to do with it).
@@ -2190,6 +2347,9 @@ async def _handle_message_core(
             # search: try again and one retry with snippets; if that fails —
             # an honest marker.
             retry_snippets: list = []
+            if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                status_failed = True
+                return
             try:
                 retry_budget = web_search_timeout_sec()
                 if route_deadline is not None:
@@ -2210,6 +2370,9 @@ async def _handle_message_core(
                 # must know, otherwise "I searched for" will refer to the wrong thing.
                 turn_reference += format_snippets_for_prompt(retry_snippets) + evidence_trace([clean_prompt])
                 snippets_injected = True
+                if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                    status_failed = True
+                    return
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
@@ -2246,6 +2409,8 @@ async def _handle_message_core(
             if continued_prompt:
                 log.info("[stream] Answer cut mid-stream, continuing once (left=%s).",
                          "none" if _left_sec is None else round(_left_sec, 1))
+                if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+                    return
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, continued_prompt, route, message,
@@ -2265,6 +2430,13 @@ async def _handle_message_core(
                     log.warning("[stream] Auto-continuation failed, keeping the partial answer: %s",
                                 exc.__class__.__name__)
 
+        # A ban landing during the route pass silences the final sends
+        # and the dirty mark below (cleanup still runs in finally). An
+        # unconsumed progress bubble is deleted there, not just stopped.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            if not reply_already_sent:
+                status_failed = True
+            return
         # The 'no search' note is added only if search really returned no result and
         # the model answered without grounding: with live Gemini search, it would have been false.
         note_text = ""
@@ -2389,7 +2561,8 @@ async def _handle_message_core(
             # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
             # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).
             notice = lumen_chat_state._t(message.chat.id, "model_err_fallback")
-        await lumen_rich._safe_reply(message, notice)
+        if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            await lumen_rich._safe_reply(message, notice)
     finally:
         # Круг 13 (панель message-core): флаг остановки снимается только на успешном пути, а на
         # сбоящей ветке оставался в состоянии — следующий полный ответ помечался interrupted,
@@ -2485,9 +2658,15 @@ async def _process_raw_update(raw_update: dict) -> None:
         if isinstance(guest, dict):
             try:
                  msg_obj = Message.model_validate(guest, context={"bot": bot})
-                 guest_user = getattr(msg_obj, "from_user", None)
-                 if guest_user is not None and lumen_chat_state._is_banned(guest_user.id):
+                 if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(msg_obj)):
                      # A banned guest is ignored like a regular message.
+                     return
+                 # Guest updates bypass the dispatcher and bot.handle_message,
+                 # so the owner-command drops are repeated here.
+                 from lumen import commands as lumen_commands
+                 if lumen_commands._is_foreign_owner_command(msg_obj):
+                     return
+                 if lumen_commands._is_other_bot_owner_command(msg_obj, bot.BOT_USERNAME):
                      return
                  gq_id = guest.get("guest_query_id")
                  if gq_id is not None and not getattr(msg_obj, "guest_query_id", None):
