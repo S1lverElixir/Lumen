@@ -29,6 +29,10 @@ GLOBAL_QUOTA: dict[str, Any] = {
     "quota_day": None,
     # Present from the start: _note_storage_write runs in worker threads, and the first
     # insertion would resize the dict while the event loop serializes it (audit 08.12.2026).
+    # banned_users/ban_meta are preseeded for the same reason: read paths
+    # (_is_banned/_ban_meta) must never insert a top-level key mid-serialization.
+    "banned_users": {},
+    "ban_meta": {},
     "last_storage_write_ts": 0.0,
 }
 # The only provider list with daily counters: a new provider must
@@ -37,6 +41,9 @@ GLOBAL_QUOTA: dict[str, Any] = {
 _QUOTA_PROVIDERS = ("gemini", "groq", "munito", "image")
 # The shared JSON guard defaults to 100k nodes; 20k daily user entries need about 120k.
 _MAX_QUOTA_JSON_NODES = 200_000
+# Ban annotations are owner-written and few; cap the bucket like consent maps
+# so a hand-edited snapshot cannot smuggle an unbounded map past validation.
+MAX_BAN_META_ENTRIES = 10_000
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -96,6 +103,24 @@ def _validate_global_quota(raw: Any) -> bool:
         return False
     if any(not _is_finite_number(value) or value < 0 for value in banned.values()):
         return False
+    ban_meta = raw.get(lcs.BAN_META_KEY, {})
+    if not isinstance(ban_meta, dict) or len(ban_meta) > MAX_BAN_META_ENTRIES:
+        return False
+    for meta_entry in ban_meta.values():
+        if not isinstance(meta_entry, dict):
+            return False
+        if set(meta_entry) - {"reason", "username", "name"}:
+            return False
+        for field in ("reason", "username", "name"):
+            if field in meta_entry and not isinstance(meta_entry[field], str):
+                return False
+        # Writers cap reasons at lcs.BAN_REASON_MAX_LEN and snapshots at 64;
+        # validation allows generous headroom but not unbounded strings.
+        if isinstance(meta_entry.get("reason"), str) and len(meta_entry["reason"]) > 4096:
+            return False
+        for field in ("username", "name"):
+            if isinstance(meta_entry.get(field), str) and len(meta_entry[field]) > 256:
+                return False
     # Per-chat trace consent lives here, not in the evictable chat snapshot: it must survive
     # pruning, a failed snapshot read and a restart before the periodic flush.
     for consent_key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY):
@@ -276,6 +301,10 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     else:
         GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {"month": "", "calls": 0}
     raw_banned = loaded.get(lcs.BANNED_KEY)
+    # Annotations are cleaned against the bans of THIS snapshot, not against
+    # the old live map: a snapshot without banned_users is an empty ban list
+    # even though the later missing-bucket branch clears it only further down.
+    banned_keys: set[str] = set()
     if isinstance(raw_banned, dict):
         clean_banned: dict[str, Any] = {}
         for uid, ts in raw_banned.items():
@@ -284,6 +313,32 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
             except (TypeError, ValueError, OverflowError):
                 continue
         GLOBAL_QUOTA[lcs.BANNED_KEY] = clean_banned
+        banned_keys = set(clean_banned)
+    raw_ban_meta = loaded.get(lcs.BAN_META_KEY)
+    if isinstance(raw_ban_meta, dict):
+        # Annotations without a ban are orphans from a truncated or edited
+        # snapshot: keep only the ones whose ban survived sanitizing above.
+        clean_meta: dict[str, Any] = {}
+        for uid, entry in raw_ban_meta.items():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                key = str(int(uid))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if key not in banned_keys:
+                continue
+            clean_entry: dict[str, str] = {}
+            reason = lcs._clean_ban_reason(entry.get("reason"))
+            if reason:
+                clean_entry["reason"] = reason
+            for field in ("username", "name"):
+                value = lcs._clean_ban_snapshot(entry.get(field))
+                if value:
+                    clean_entry[field] = value.lstrip("@") if field == "username" else value
+            if clean_entry:
+                clean_meta[key] = clean_entry
+        GLOBAL_QUOTA[lcs.BAN_META_KEY] = clean_meta
     for consent_key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY):
         raw_consent = loaded.get(consent_key)
         clean_consent: dict[str, float] = {}
@@ -305,6 +360,12 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     if not isinstance(raw_ts, bool) and math.isfinite(ts_value) and ts_value > 0:
         GLOBAL_QUOTA["last_storage_write_ts"] = ts_value
     # Missing remote buckets are authoritative; recovery merges the live copy afterward.
+    if lcs.BANNED_KEY not in loaded:
+        GLOBAL_QUOTA[lcs.BANNED_KEY] = {}
+    if lcs.BAN_META_KEY not in loaded:
+        # Pruned like consent: annotations without bans are orphans left by a
+        # truncated or edited snapshot and must not outlive it.
+        GLOBAL_QUOTA[lcs.BAN_META_KEY] = {}
     for provider in _QUOTA_PROVIDERS:
         if provider not in loaded:
             GLOBAL_QUOTA[provider] = {}
@@ -421,6 +482,20 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
     for uid, ts in (local.get(lcs.BANNED_KEY) or {}).items():
         if uid not in (GLOBAL_QUOTA.get(lcs.BANNED_KEY) or {}):
             GLOBAL_QUOTA.setdefault(lcs.BANNED_KEY, {})[uid] = ts
+    # Ban annotations follow their ban across an outage exactly like the
+    # timestamps: remote wins per user, local-only annotations are restored.
+    # The merged map still has to pass the snapshot cap: an over-cap snapshot
+    # would reject the whole file on the next startup, so overflow loses the
+    # new local annotations (bans themselves still merge).
+    remote_meta = GLOBAL_QUOTA.get(lcs.BAN_META_KEY)
+    meta_room = MAX_BAN_META_ENTRIES - (len(remote_meta) if isinstance(remote_meta, dict) else 0)
+    for uid, meta in (local.get(lcs.BAN_META_KEY) or {}).items():
+        if uid not in (GLOBAL_QUOTA.get(lcs.BAN_META_KEY) or {}):
+            if meta_room <= 0:
+                log.warning("[quota] Ban annotations exceed capacity after recovery; local annotations dropped")
+                break
+            GLOBAL_QUOTA.setdefault(lcs.BAN_META_KEY, {})[uid] = meta
+            meta_room -= 1
     if local.get("quota_day") != GLOBAL_QUOTA.get("quota_day"):
         return True
     remote_daily = GLOBAL_QUOTA.setdefault(USER_DAILY_KEY, {})
@@ -430,6 +505,7 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
 
     def _restore_local() -> None:
         remote_bans = GLOBAL_QUOTA.get(lcs.BANNED_KEY)
+        remote_meta = GLOBAL_QUOTA.get(lcs.BAN_META_KEY)
         remote_consent = {
             key: dict(GLOBAL_QUOTA[key])
             for key in (lcs.TRACE_OPTOUT_KEY, lcs.TRACE_CLEAN_AFTER_KEY)
@@ -444,6 +520,19 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
                 GLOBAL_QUOTA[lcs.BANNED_KEY] = banned
             for uid, ts in remote_bans.items():
                 banned.setdefault(uid, ts)
+        if isinstance(remote_meta, dict) and remote_meta:
+            meta_map = GLOBAL_QUOTA.get(lcs.BAN_META_KEY)
+            if not isinstance(meta_map, dict):
+                meta_map = {}
+                GLOBAL_QUOTA[lcs.BAN_META_KEY] = meta_map
+            room = MAX_BAN_META_ENTRIES - len(meta_map)
+            for uid, meta in remote_meta.items():
+                if uid in meta_map:
+                    continue
+                if room <= 0:
+                    break
+                meta_map[uid] = meta
+                room -= 1
         if remote_consent:
             _merge_consent_maps(remote_consent)
 
