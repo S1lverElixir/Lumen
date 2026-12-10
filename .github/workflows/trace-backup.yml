@@ -53,15 +53,15 @@ jobs:
           fi
           curl -sS --retry 3 --max-time 120 \
             -H "Authorization: Bearer ${ADMIN_PANEL_KEY}" \
-            "https://${SPACE_HOST}/devtrace/export?since=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "${cursor}")&limit=5000" \
+            "https://${SPACE_HOST}/devtrace/export?since=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "${cursor}")&limit=20000" \
             -o trace_export.json
           jq -e '(.count | type == "number") and (.entries | type == "array")' trace_export.json >/dev/null
           count="$(jq '.count' trace_export.json)"
           echo "Fetched ${count} trace events after cursor ${cursor:0:32}"
-          if [ "${count}" -ge 5000 ]; then
+          if [ "${count}" -ge 20000 ]; then
             # A full page may leave events with the same timestamp on the other
             # side of the cursor; fail loudly instead of silently losing them.
-            echo "Trace batch reached the 5000-event limit; reduce the interval or raise the limit" >&2
+            echo "Trace batch reached the 20000-event limit; reduce the interval or raise the limit" >&2
             exit 1
           fi
           if [ "${count}" -gt 0 ]; then
