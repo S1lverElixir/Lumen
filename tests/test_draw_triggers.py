@@ -367,6 +367,71 @@ def test_anaphoric_draw_with_photo_edits_that_photo(rate_guard_setup, monkeypatc
     assert message._ctx_calls == []
 
 
+def test_anaphoric_draw_ban_during_photo_resolve_skips_paid_resolver(rate_guard_setup, monkeypatch):
+    # A ban landing during the anaphora photo resolve must stop before
+    # the paid history resolver (Munito) is called for the fallback path.
+    message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это", _RESOLVED)
+    message.photo = [SimpleNamespace(file_id="f1", file_unique_id="u1", width=10, height=10, file_size=10)]
+
+    async def banning_refs(msg, state, *, is_private, implicit):
+        lumen_chat_state._ban_user(456)
+        return None
+
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", banning_refs)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert message._ctx_calls == []
+        lumen_commands.inline_draw.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+
+
+def test_visual_resolver_ban_skips_pick_question(rate_guard_setup, monkeypatch):
+    # The visual-signal resolver answers empty ("NONE"): the fallthrough
+    # must not send the pick question (or reach the text model) when the
+    # ban landed during that resolver await.
+    message = rate_guard_setup()
+    message.text = "посоветуй фильм, хочу увидеть кота"
+
+    async def banning_resolver(msg, prompt, state, deadline):
+        lumen_chat_state._ban_user(456)
+        return ""
+
+    picks = []
+    monkeypatch.setattr(lumen_commands, "resolve_draw_request", banning_resolver)
+    monkeypatch.setattr(
+        lumen_commands, "_send_pick_question",
+        AsyncMock(side_effect=lambda *a, **kw: picks.append(a)),
+    )
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert picks == []
+        run_route.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+
+
+def test_edit_branch_ban_during_too_large_resolve_silences_reply(rate_guard_setup, monkeypatch):
+    # The media-too-big notice on the edit branch is sent from the resolve
+    # except path: a ban landing during that resolve silences it.
+    message = rate_guard_setup()
+    message.text = "измени это"
+    message.photo = [SimpleNamespace(file_id="f1", file_unique_id="u1", width=10, height=10, file_size=10)]
+
+    async def banning_too_big(msg, state, *, is_private, implicit):
+        lumen_chat_state._ban_user(456)
+        raise lumen_media_flow._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
+
+    monkeypatch.setattr(lumen_media_flow, "_resolve_edit_references", banning_too_big)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        lumen_rich._safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+
+
 # ── Routes from blind-review findings (10.11.2026): wrapper, pronoun,
 # artifact order on top of an edit; take the variant count from the person's phrase.
 def test_core_polite_prefix_keeps_the_subject(rate_guard_setup, monkeypatch):

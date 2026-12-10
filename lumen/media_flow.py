@@ -146,6 +146,7 @@ async def _resolve_edit_references(
     own generation; for strong edit verbs, a recent photo from the author. Up to two images:
     "combine this with this" works with klein as multi-image (measurement 10.11.2026)."""
     import bot
+    from lumen import chat_state as lumen_chat_state
     from lumen import memory as lumen_memory
     from lumen.media import _media_file_id_and_mime, _msg_media_source
 
@@ -168,7 +169,13 @@ async def _resolve_edit_references(
                 fid, _mime, _ = _media_file_id_and_mime(src)
                 if fid:
                     seen_ids.add(fid)
-                _save_media_to_history(src, state, sender_id)
+                # A ban landing during the download leaves no media ref
+                # behind for the banned author.
+                if not any(
+                    lumen_chat_state._is_banned(_uid)
+                    for _uid in lumen_chat_state._moderation_author_ids(message)
+                ):
+                    _save_media_to_history(src, state, sender_id)
 
     reply = getattr(message, "reply_to_message", None)
     if len(collected) < 2 and reply is not None:
@@ -186,11 +193,18 @@ async def _resolve_edit_references(
                     collected.append(fetched)
                     # The photo owner's basket, not the responder's: otherwise a later "add
                     # star" without a reply edits someone else's snapshot (review 10.11.2026).
-                    _reply_owner = getattr(reply, "from_user", None)
-                    _save_media_to_history(
-                        reply_src, state,
-                        _reply_owner.id if _reply_owner is not None else sender_id,
+                    # sender_chat wins over the shared fake GroupAnonymousBot
+                    # from_user, exactly like the moderation identity rules.
+                    _reply_owner = (
+                        getattr(reply, "sender_chat", None)
+                        or getattr(reply, "from_user", None)
                     )
+                    _owner_id = _reply_owner.id if _reply_owner is not None else sender_id
+                    if not lumen_chat_state._is_banned(_owner_id) and not any(
+                        lumen_chat_state._is_banned(_uid)
+                        for _uid in lumen_chat_state._moderation_author_ids(message)
+                    ):
+                        _save_media_to_history(reply_src, state, _owner_id)
 
     # Include implicit context only when there are no explicit references: otherwise
     # 'combine these two' would also pull an old picture from history.
