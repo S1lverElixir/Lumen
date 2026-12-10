@@ -183,7 +183,7 @@ _seen_update_id_set: set[int] = set()
 
 
 def _is_duplicate_update(update_id: Any) -> bool:
-    if not isinstance(update_id, int):
+    if isinstance(update_id, bool) or not isinstance(update_id, int):
         return False
     if update_id in _seen_update_id_set:
         return True
@@ -572,6 +572,10 @@ async def devtrace_export(request: Request, since: str = "", limit: str = "5000"
 
     The cursor is the last `ts` the caller stored. The endpoint returns at most
     `limit` events, oldest first, so a workflow can append them without gaps.
+    A full page may return fewer than limit when the boundary timestamp
+    group is held back whole for the next call. A single timestamp group
+    larger than the page cannot drain with this cursor; drain it once
+    manually with a larger limit.
     """
     if not _check_admin_key(request):
         _log_denied(request, "GET /devtrace/export")
