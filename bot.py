@@ -1088,7 +1088,15 @@ async def _trace_inbound_message(handler, event, data):
                     break
             # A foreign owner-only command leaves no trace record either: the
             # handlers and the core drop it, and ingress must not undo that.
-            if (text or media) and not lumen_commands._is_foreign_owner_command(msg):
+            # An album item is poisoned here too: whether the dispatcher
+            # handler or the catch-all gate drops the caption later, the
+            # buffered siblings must not be served as a plain album.
+            is_foreign = lumen_commands._is_foreign_owner_command(msg)
+            if is_foreign or lumen_commands._is_other_bot_owner_command(msg, BOT_USERNAME):
+                mgid = getattr(msg, "media_group_id", None)
+                if mgid:
+                    lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
+            if (text or media) and not is_foreign:
                 author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
                 await asyncio.to_thread(
                     lumen_devtrace.record_inbound,
@@ -1432,11 +1440,21 @@ async def _handle_message(message: Message) -> None:
     # turn, no passive record (owner decision 09.12.2026). The dedicated
     # handlers enforce the same silence for the forms they match.
     if lumen_commands._is_foreign_owner_command(message):
+        # Poison the whole album: siblings buffered earlier would otherwise
+        # be served as a plain album after the caption item is dropped here.
+        mgid = getattr(message, "media_group_id", None)
+        if mgid:
+            lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
         return
     # An owner-command head addressed to a different bot cannot match our
     # handlers; as plain text it would only spend a model turn on somebody
     # else's command.
     if lumen_commands._is_other_bot_owner_command(message, BOT_USERNAME):
+        # Same album poison as the foreign drop above: a dropped caption
+        # must take its buffered siblings with it, whoever sent it.
+        mgid = getattr(message, "media_group_id", None)
+        if mgid:
+            lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
         return
     # Group upgrade is metadata, not a user turn: copy trace consent before the ban check,
     # media grouping and the chat lock, so a banned author or a busy new chat cannot drop it.
@@ -1452,11 +1470,15 @@ async def _handle_message(message: Message) -> None:
             pass
         return
     # Owner lock: no reply, no group context, no counters —
-    # cut off at the earliest point, including media groups and passive background. A channel post
-    # (sender_chat without from_user) is also an author: otherwise a ban is bypassed through a channel
-    # (review 17.11.2026).
-    _author = message.from_user if message.from_user is not None else getattr(message, "sender_chat", None)
-    if _author is not None and getattr(_author, "id", None) is not None and lumen_chat_state._is_banned(_author.id):
+    # cut off at the earliest point, including media groups and passive background.
+    # A message sent on behalf of a chat (channel post, anonymous admin) is authored
+    # by that chat, never by Telegram's shared fake from_user: banning the fake id
+    # would silence every anonymous admin in every chat (review 09.12.2026). The
+    # gate checks both identities a ban can match — the presented sender and, for
+    # a forward, the original author — so neither a banned forwarder of an
+    # innocent message nor an innocent forwarder of a banned author's text gets
+    # through. The ids are the same ones /ban and /banlist store.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
 
     if message.media_group_id:

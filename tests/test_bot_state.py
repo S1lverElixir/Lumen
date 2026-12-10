@@ -1876,6 +1876,30 @@ def test_load_global_quota_restores_ban_meta_and_prunes_orphans():
             lumen_quotas.GLOBAL_QUOTA.update(real)
 
 
+def test_load_global_quota_drops_lone_surrogates_from_ban_meta():
+    # A hand-edited snapshot can carry a lone surrogate from a JSON \ud800
+    # escape: lengths pass validation, but the strict UTF-8 encode on every
+    # quota flush fails, so persistence would never recover. Load cleaning
+    # must drop the surrogate code points.
+    import json
+    payload = json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "banned_users": {"42": 1700000000},
+        "ban_meta": {"42": {"reason": "bad\ud800reason", "username": "user\udfffname", "name": "Some\ud800 One"}},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    with patch("lumen.chat_state._storage_read_text", return_value=payload):
+        try:
+            assert lumen_quotas.load_global_quota() is True
+            meta = lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY]
+            assert meta["42"] == {"reason": "badreason", "username": "username", "name": "Some One"}
+            json.dumps(meta, ensure_ascii=False).encode("utf-8")
+        finally:
+            lumen_quotas.GLOBAL_QUOTA.clear()
+            lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
 def test_merge_recovered_quota_preserves_ban_meta_before_day_return():
     # Like bans and consent: annotations merge before the quota-day early
     # return, remote wins per user, local-only annotations are restored.
@@ -1897,6 +1921,78 @@ def test_merge_recovered_quota_preserves_ban_meta_before_day_return():
             "1": {"reason": "remote reason"},
             "2": {"reason": "local reason"},
         }
+
+
+def test_recovery_merge_keeps_merged_annotations_within_capacity(monkeypatch, tmp_path):
+    # Remote already at the cap plus one local-only annotation: the union must
+    # still validate, or the next startup would reject the whole snapshot.
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lq, "MAX_BAN_META_ENTRIES", 2)
+    remote = {
+        "quota_day": "2026-01-01",
+        lcs.BANNED_KEY: {"1": 1, "2": 2},
+        lcs.BAN_META_KEY: {"1": {"reason": "one"}, "2": {"reason": "two"}},
+    }
+    local = {
+        "quota_day": "2026-01-02",
+        lcs.BANNED_KEY: {"3": 3},
+        lcs.BAN_META_KEY: {"3": {"reason": "three"}},
+    }
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, remote, clear=True):
+        assert lumen_quotas._merge_recovered_quota(local) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == {"1": 1, "2": 2, "3": 3}
+        assert len(lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY]) == 2
+        snapshot = dict(remote)
+        snapshot[lcs.BANNED_KEY] = {"1": 1, "2": 2, "3": 3}
+        snapshot[lcs.BAN_META_KEY] = lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY]
+        assert lumen_quotas._validate_global_quota(snapshot) is True
+
+
+def test_load_global_quota_clears_orphan_annotations_when_snapshot_lacks_ban_meta():
+    # A snapshot with bans but no ban_meta is authoritative: the live map must
+    # not keep orphans from an earlier state (they would occupy cap slots).
+    import json as _json
+
+    payload = _json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "banned_users": {"42": 1700000000},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real_meta = lumen_chat_state._ban_meta_map()
+    real_meta["99"] = {"reason": "orphan"}
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    try:
+        with patch("lumen.chat_state._storage_read_text", return_value=payload):
+            assert lumen_quotas.load_global_quota() is True
+            assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY] == {}
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real)
+
+
+def test_load_global_quota_drops_annotations_when_snapshot_lacks_banned_users():
+    # A snapshot whose ban_meta is present but whose banned_users is absent is
+    # an empty ban list: the annotations of the old live bans are orphans and
+    # must not survive on the live map or find their way back to disk.
+    import json as _json
+
+    payload = _json.dumps({
+        "gemini": {}, "user_daily": {}, "stats": {},
+        "ban_meta": {"99": {"reason": "orphan"}},
+        "quota_day": lumen_state_storage._current_quota_day(),
+    })
+    real = dict(lumen_quotas.GLOBAL_QUOTA)
+    try:
+        lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BANNED_KEY] = {"99": 1700000000}
+        lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY] = {"99": {"reason": "orphan"}}
+        with patch("lumen.chat_state._storage_read_text", return_value=payload):
+            assert lumen_quotas.load_global_quota() is True
+        assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BANNED_KEY] == {}
+        assert lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.BAN_META_KEY] == {}
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(real)
 
 
 def test_missing_quota_snapshot_with_existing_chats_fails_closed():
@@ -1959,7 +2055,9 @@ def test_validate_global_quota_accepts_ban_meta():
     {"42": {"name": ["bad"]}},
     {"42": {"reason": "x" * 4097}},
     {"42": {"username": "x" * 257}},
+    {"42": {"name": "x" * 257}},
     {"42": {"evil": "x" * 5000}},
+    {str(uid): {} for uid in range(10001)},
 ])
 def test_validate_global_quota_rejects_bad_ban_meta(bucket):
     raw = {
@@ -3095,6 +3193,945 @@ def test_process_media_group_buffers_skips_download_when_rate_limited(monkeypatc
     finally:
         bot._mg_buffers.pop("mgskip", None)
         bot._mg_tasks.pop("mgskip", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_album_with_foreign_owner_command_caption_stays_silent(monkeypatch):
+    # The entry gate drops only the caption item; the rest of the album was
+    # buffered and used to reach downloads, state and the core. The whole
+    # album must vanish silently instead.
+    chat_id = 999964
+    user = SimpleNamespace(id=781)
+
+    def _photo_msg(caption=None):
+        photo = SimpleNamespace(file_id="file_SKIP", mime_type=None, file_name=None)
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE), from_user=user,
+            media_group_id="mgforeign", text=None, caption=caption, reply_to_message=None,
+            photo=[photo], video=None, animation=None, video_note=None,
+            voice=None, audio=None, document=None, sticker=None,
+            entities=[], caption_entities=[],
+            forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+            sender_chat=None,
+        )
+
+    downloaded = []
+    handled = []
+
+    async def fake_fetch(file_id, mime):
+        downloaded.append(file_id)
+        return (b"x", "image/jpeg")
+
+    async def fake_core(message, extra_media=None, **kwargs):
+        handled.append(message)
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    try:
+        # End-to-end shape: the plain sibling is buffered, the caption item is
+        # dropped by the entry gate, and the buffered album must still vanish.
+        bot._mg_buffers["mgforeign"] = [_photo_msg()]
+        asyncio.run(bot._handle_message(_photo_msg(caption="/stats")))
+        assert "mgforeign" in lumen_message_core._mg_poisoned
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgforeign"))
+        assert downloaded == []
+        assert handled == []
+        assert chat_id not in lumen_chat_state.chat_state
+        assert "mgforeign" not in lumen_message_core._mg_poisoned
+    finally:
+        bot._mg_buffers.pop("mgforeign", None)
+        bot._mg_tasks.pop("mgforeign", None)
+        lumen_message_core._mg_poisoned.pop("mgforeign", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_album_locked_rechecks_ban_before_passive_record(monkeypatch):
+    # A ban issued while the album waited in the buffer/lock must stop even
+    # the passive group history record, not only the model turn.
+    chat_id = 999965
+    user = SimpleNamespace(id=783)
+    photo = SimpleNamespace(file_id="file_SKIP", mime_type=None, file_name=None)
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type=bot.ChatType.GROUP), from_user=user,
+        media_group_id="mgrecheck", text="привет", caption=None, reply_to_message=None,
+        photo=[photo], video=None, animation=None, video_note=None,
+        voice=None, audio=None, document=None, sticker=None,
+        entities=[], caption_entities=[],
+        forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+        sender_chat=None,
+    )
+    recorded = []
+    handled = []
+    record = AsyncMock(side_effect=lambda *a, **kw: recorded.append(a))
+    monkeypatch.setattr(lumen_message_core, "_record_passive_group_context", record)
+    monkeypatch.setattr(
+        lumen_message_core, "_handle_message_core",
+        AsyncMock(side_effect=lambda *a, **kw: handled.append(a)),
+    )
+    lumen_chat_state._ban_user(783)
+    try:
+        asyncio.run(lumen_message_core._process_media_group_buffers_locked([msg]))
+        assert recorded == []
+        assert handled == []
+    finally:
+        lumen_chat_state._unban_user(783)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_album_ban_issued_during_downloads_saves_nothing_and_stays_silent(monkeypatch):
+    # A ban issued while album extras download must stop the locked body
+    # before it saves media refs to history or sends the partial-album
+    # notice, not only before the model turn in the core.
+    chat_id = 999966
+    user = SimpleNamespace(id=784)
+
+    def _photo_msg(file_id, caption=None):
+        photo = SimpleNamespace(file_id=file_id, mime_type=None, file_name=None)
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE), from_user=user,
+            media_group_id="mgdlban", text=None, caption=caption, reply_to_message=None,
+            photo=[photo], video=None, animation=None, video_note=None,
+            voice=None, audio=None, document=None, sticker=None,
+            entities=[], caption_entities=[],
+            forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+            sender_chat=None,
+        )
+
+    async def fake_fetch(file_id, mime):
+        if file_id == "file_ok":
+            lumen_chat_state._ban_user(784)
+            return (b"x", "image/jpeg")
+        return None
+
+    saved = []
+    replies = []
+    handled = []
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(
+        lumen_media_flow, "_save_media_to_history",
+        lambda src, state, uid: saved.append(src),
+    )
+    monkeypatch.setattr(
+        lumen_rich, "_safe_reply",
+        AsyncMock(side_effect=lambda *a, **kw: replies.append(a)),
+    )
+    monkeypatch.setattr(
+        lumen_message_core, "_handle_message_core",
+        AsyncMock(side_effect=lambda *a, **kw: handled.append(a)),
+    )
+    messages = [
+        _photo_msg("file_main", caption="кот"),
+        _photo_msg("file_ok"),
+        _photo_msg("file_bad"),
+    ]
+    try:
+        asyncio.run(lumen_message_core._process_media_group_buffers_locked(messages))
+        assert saved == []
+        assert replies == []
+        assert handled == []
+    finally:
+        lumen_chat_state._unban_user(784)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_poisoned_media_group_registry_is_bounded():
+    # Orphan poisons (a dropped caption whose album never buffers) must not
+    # grow the registry without bound: each insert scans for stale entries,
+    # so an unbounded registry turns a flood into quadratic event-loop work.
+    # Eviction takes the oldest pending orphan first.
+    registry = lumen_message_core._mg_poisoned
+    saved = dict(registry)
+    try:
+        registry.clear()
+        for i in range(5000):
+            lumen_message_core._poison_media_group(f"mgcap{i}")
+        assert len(registry) < 1000
+        assert "mgcap0" not in registry
+        assert "mgcap4999" in registry
+    finally:
+        registry.clear()
+        registry.update(saved)
+
+
+def test_poisoned_media_group_taken_even_without_buffered_siblings():
+    # If the processor runs for a poisoned mgid with an empty buffer, the
+    # poison entry must be consumed instead of lingering until the prune.
+    registry = lumen_message_core._mg_poisoned
+    saved = dict(registry)
+    try:
+        registry.clear()
+        lumen_message_core._poison_media_group("mgempty")
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgempty"))
+        assert "mgempty" not in registry
+    finally:
+        registry.clear()
+        registry.update(saved)
+        bot._mg_buffers.pop("mgempty", None)
+        bot._mg_tasks.pop("mgempty", None)
+
+
+def test_poisoned_media_group_survives_non_owner_processor_invocation():
+    # Only the invocation that owns the mgid drain may consume the poison:
+    # a stray second processor run (another live task retains the buffer)
+    # must leave the entry for the owner, or the owner would serve the
+    # poisoned album after the stray run ate the marker.
+    registry = lumen_message_core._mg_poisoned
+    saved = dict(registry)
+    try:
+        registry.clear()
+        lumen_message_core._poison_media_group("mgstray")
+        bot._mg_buffers["mgstray"] = []
+        bot._mg_tasks["mgstray"] = SimpleNamespace(name="owner-task")
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgstray"))
+        assert "mgstray" in registry
+        assert "mgstray" in bot._mg_buffers
+        # The owner invocation (no live task registered) consumes it.
+        bot._mg_tasks.pop("mgstray", None)
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgstray"))
+        assert "mgstray" not in registry
+    finally:
+        registry.clear()
+        registry.update(saved)
+        bot._mg_buffers.pop("mgstray", None)
+        bot._mg_tasks.pop("mgstray", None)
+
+
+def test_album_with_other_bot_caption_from_owner_stays_silent(monkeypatch):
+    # An owner caption addressed to another bot is dropped like a foreign
+    # one; the buffered siblings must vanish with it instead of being
+    # served as a plain album for lack of a poison entry.
+    chat_id = 999969
+    user = SimpleNamespace(id=889996)
+
+    def _photo_msg(caption=None):
+        photo = SimpleNamespace(file_id="file_SKIP", mime_type=None, file_name=None)
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE), from_user=user,
+            media_group_id="mgother", text=None, caption=caption, reply_to_message=None,
+            photo=[photo], video=None, animation=None, video_note=None,
+            voice=None, audio=None, document=None, sticker=None,
+            entities=[], caption_entities=[],
+            forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+            sender_chat=None,
+        )
+
+    downloaded = []
+    handled = []
+
+    async def fake_fetch(file_id, mime):
+        downloaded.append(file_id)
+        return (b"x", "image/jpeg")
+
+    async def fake_core(message, extra_media=None, **kwargs):
+        handled.append(message)
+
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 889996)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    try:
+        bot._mg_buffers["mgother"] = [_photo_msg()]
+        asyncio.run(bot._handle_message(_photo_msg(caption="/stats@OtherBot")))
+        assert "mgother" in lumen_message_core._mg_poisoned
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgother"))
+        assert downloaded == []
+        assert handled == []
+        assert chat_id not in lumen_chat_state.chat_state
+        assert "mgother" not in lumen_message_core._mg_poisoned
+    finally:
+        bot._mg_buffers.pop("mgother", None)
+        bot._mg_tasks.pop("mgother", None)
+        lumen_message_core._mg_poisoned.pop("mgother", None)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_poisoned_media_group_with_buffered_siblings_survives_orphan_flood():
+    # Cap eviction must prefer orphan poisons (no buffered siblings, no
+    # drain ever coming) over a group whose siblings are already buffered
+    # waiting for their drain: a flood of orphans must not resurrect the
+    # victim album as a plain one inside its 0.8s drain window.
+    registry = lumen_message_core._mg_poisoned
+    saved = dict(registry)
+    try:
+        registry.clear()
+        bot._mg_buffers["mgvictim"] = [SimpleNamespace(media_group_id="mgvictim")]
+        lumen_message_core._poison_media_group("mgvictim", buffered_ids={"mgvictim"})
+        for i in range(300):
+            lumen_message_core._poison_media_group(f"mgflood{i}", buffered_ids={"mgvictim"})
+        assert "mgvictim" in registry
+        assert len(registry) <= lumen_message_core._MG_POISONED_CAP
+    finally:
+        registry.clear()
+        registry.update(saved)
+        bot._mg_buffers.pop("mgvictim", None)
+
+
+def test_poisoned_media_group_insert_into_full_registry_never_self_evicts():
+    # Registry pre-filled with orphan poisons: a victim inserted last
+    # (its siblings have not buffered yet, so it looks like an orphan)
+    # must evict the oldest pending orphan — never itself.
+    registry = lumen_message_core._mg_poisoned
+    saved = dict(registry)
+    try:
+        registry.clear()
+        for i in range(lumen_message_core._MG_POISONED_CAP):
+            lumen_message_core._poison_media_group(f"mgpre{i}")
+        lumen_message_core._poison_media_group("mgvictim3")
+        assert "mgvictim3" in registry
+        assert "mgpre0" not in registry
+        assert len(registry) <= lumen_message_core._MG_POISONED_CAP
+    finally:
+        registry.clear()
+        registry.update(saved)
+
+
+def test_resolve_edit_references_ban_during_download_saves_no_media_ref(monkeypatch):
+    # The resolver saves the downloaded photo into recent_media_ids right
+    # after the download await: a ban landing during that download must
+    # leave no media ref behind (the core re-checks stop generation, but
+    # the save inside the resolver happens before them).
+    state = {}
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=456), photo=[SimpleNamespace(file_id="f1", mime_type="image/jpeg")],
+        text=None, caption=None, reply_to_message=None, chat=SimpleNamespace(id=123),
+        entities=[], caption_entities=[], forward_origin=None, forward_from=None,
+        forward_from_chat=None, forward_date=None, sender_chat=None,
+    )
+
+    async def banning_download(src):
+        lumen_chat_state._ban_user(456)
+        return (b"\xff\xd8jpeg", "image/jpeg", "f1")
+
+    monkeypatch.setattr(lumen_media_flow, "_download_message_attachment", banning_download)
+    try:
+        refs = asyncio.run(lumen_media_flow._resolve_edit_references(
+            message, state, is_private=True, implicit=False))
+        assert refs
+        assert not state.get("recent_media_ids")
+    finally:
+        lumen_chat_state._unban_user(456)
+
+
+def test_core_ban_during_media_resolve_stops_before_model(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # A ban landing during the incoming-media resolve (after the core
+    # entry re-check) must stop the turn before the paid model call.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про кота"
+    message.photo = []
+
+    async def banning_resolve(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("", None)
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_resolve)
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        run_route.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_during_first_pass_skips_continuation_retry(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # Auto-continuation re-enters the paid route after a cut-off first
+    # answer: a ban landing during that first pass must stop the retry.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про фотосинтез"
+    state = _continue_state()
+    state["stream_interrupted"] = True
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    monkeypatch.setattr(
+        lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    calls = []
+
+    async def first_pass_bans(chat_id, ai_prompt, route, msg, **kwargs):
+        calls.append(1)
+        lumen_chat_state._ban_user(456)
+        kwargs["provenance"]["finish_reason"] = "length"
+        return ("длинный ответ про фотосинтез " * 12, True)
+
+    monkeypatch.setattr(lumen_routes, "_run_route", first_pass_bans)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert len(calls) == 1
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_empty_prompt_fallback_silences_when_banned_during_resolve(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # Empty prompt + undownloadable attachment: the honest fallback (or
+    # listening) reply goes out after the resolve await — a ban landing
+    # during it must silence both.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = ""
+    message.caption = None
+    message.photo = [SimpleNamespace(file_id="f1", mime_type="image/jpeg")]
+
+    async def banning_resolve(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("", None)
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_resolve)
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    tg_call = AsyncMock()
+    monkeypatch.setattr(lumen_transport, "_tg_call", tg_call)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_media_fallback_replies_silence_when_banned_during_resolve(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # Download-failure and too-large fallback replies are sent right
+    # after the resolve await: a ban landing during it silences both.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "что на фото?"
+    message.photo = [SimpleNamespace(file_id="f1", mime_type="image/jpeg")]
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+
+    async def banning_failure(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        raise RuntimeError("network is down")
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_failure)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        safe_reply.assert_not_awaited()
+        lumen_chat_state._unban_user(456)
+        safe_reply.reset_mock()
+
+        async def banning_too_big(*args, **kwargs):
+            lumen_chat_state._ban_user(456)
+            raise lumen_media_flow._MediaTooLargeError(60 * 1024 * 1024, 20 * 1024 * 1024)
+
+        monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_too_big)
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_before_transcription_skips_paid_transcribe(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # Audio arriving with a ban landing during the media resolve must not
+    # reach the paid transcription call either.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = ""
+    message.caption = None
+
+    async def banning_resolve(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("voice.ogg", (b"ogg-bytes", "audio/ogg"))
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_resolve)
+    transcribe = AsyncMock(return_value="текст")
+    monkeypatch.setattr(lumen_routes, "_transcribe_audio", transcribe)
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        transcribe.assert_not_awaited()
+        run_route.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_resolve_incoming_media_ban_during_download_saves_no_ref(monkeypatch):
+    # The attachment save runs right after the download await inside
+    # _resolve_incoming_media: a ban landing during that download must
+    # leave no media ref in the author's bucket.
+    state = {}
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=456), photo=[SimpleNamespace(file_id="f1", mime_type="image/jpeg")],
+        text="что на фото?", caption=None, reply_to_message=None, chat=SimpleNamespace(id=123),
+        entities=[], caption_entities=[],
+    )
+
+    async def banning_download(src):
+        lumen_chat_state._ban_user(456)
+        return (b"\xff\xd8jpeg", "image/jpeg", "photo.jpg")
+
+    monkeypatch.setattr(lumen_media_flow, "_download_message_attachment", banning_download)
+    try:
+        _name, media = asyncio.run(lumen_message_core._resolve_incoming_media(
+            message, state, "что на фото?", is_private=True))
+        assert media is not None
+        assert not state.get("recent_media_ids")
+    finally:
+        lumen_chat_state._unban_user(456)
+
+
+def test_resolve_incoming_media_banned_reply_owner_saves_no_ref(monkeypatch):
+    # An innocent user replying to a banned owner's photo: the fetch
+    # still serves the turn, but no ref lands in the banned owner's bucket.
+    state = {}
+    reply = SimpleNamespace(
+        from_user=SimpleNamespace(id=458),
+        photo=[SimpleNamespace(file_id="f2", mime_type="image/png")],
+    )
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=457), photo=None,
+        text="что на фото?", caption=None, reply_to_message=reply,
+        chat=SimpleNamespace(id=123), entities=[], caption_entities=[],
+    )
+
+    async def fake_fetch(fid, mime):
+        return (b"\x89PNG", "image/png")
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    lumen_chat_state._ban_user(458)
+    try:
+        _name, media = asyncio.run(lumen_message_core._resolve_incoming_media(
+            message, state, "что на фото?", is_private=True))
+        assert media is not None
+        assert not state.get("recent_media_ids")
+    finally:
+        lumen_chat_state._unban_user(458)
+
+
+def test_resolve_incoming_media_banned_sender_chat_owner_saves_no_ref(monkeypatch):
+    # Reply photo whose owner is a banned chat (no from_user on the reply):
+    # the bucket owner resolution must see the sender_chat, not fall back
+    # to the innocent presenter's bucket.
+    state = {}
+    reply = SimpleNamespace(
+        from_user=None, sender_chat=SimpleNamespace(id=-458),
+        photo=[SimpleNamespace(file_id="f2", mime_type="image/png")],
+    )
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=457), photo=None,
+        text="что на фото?", caption=None, reply_to_message=reply,
+        chat=SimpleNamespace(id=123), entities=[], caption_entities=[], sender_chat=None,
+    )
+
+    async def fake_fetch(fid, mime):
+        return (b"\x89PNG", "image/png")
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    lumen_chat_state._ban_user(-458)
+    try:
+        _name, media = asyncio.run(lumen_message_core._resolve_incoming_media(
+            message, state, "что на фото?", is_private=True))
+        assert media is not None
+        assert not state.get("recent_media_ids")
+    finally:
+        lumen_chat_state._unban_user(-458)
+
+
+def test_resolve_incoming_media_anon_admin_reply_owner_is_chat(monkeypatch):
+    # An anonymous-admin reply carries Telegram's shared fake from_user
+    # (1087968824) plus sender_chat: the bucket owner is the chat, so a
+    # banned chat saves nothing and a legit chat saves under its own id.
+    state = {}
+    reply = SimpleNamespace(
+        from_user=SimpleNamespace(id=1087968824), sender_chat=SimpleNamespace(id=-458),
+        photo=[SimpleNamespace(file_id="f2", mime_type="image/png")],
+    )
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=457), photo=None,
+        text="что на фото?", caption=None, reply_to_message=reply,
+        chat=SimpleNamespace(id=123), entities=[], caption_entities=[], sender_chat=None,
+    )
+
+    async def fake_fetch(fid, mime):
+        return (b"\x89PNG", "image/png")
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    lumen_chat_state._ban_user(-458)
+    try:
+        _name, media = asyncio.run(lumen_message_core._resolve_incoming_media(
+            message, state, "что на фото?", is_private=True))
+        assert media is not None
+        assert not state.get("recent_media_ids")
+        lumen_chat_state._unban_user(-458)
+        state.clear()
+        _name, media = asyncio.run(lumen_message_core._resolve_incoming_media(
+            message, state, "что на фото?", is_private=True))
+        assert media is not None
+        assert set(state.get("recent_media_ids") or {}) == {"-458"}
+    finally:
+        lumen_chat_state._unban_user(-458)
+
+
+def test_resolve_edit_references_anon_admin_reply_owner_is_chat(monkeypatch):
+    # Same sender_chat priority in the edit resolver's reply branch.
+    state = {}
+    reply = SimpleNamespace(
+        from_user=SimpleNamespace(id=1087968824), sender_chat=SimpleNamespace(id=-458),
+        photo=[SimpleNamespace(file_id="f2", mime_type="image/png")],
+    )
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=457), photo=None,
+        text="измени это", caption=None, reply_to_message=reply,
+        chat=SimpleNamespace(id=123), entities=[], caption_entities=[],
+        forward_origin=None, forward_from=None, forward_from_chat=None,
+        forward_date=None, sender_chat=None,
+    )
+
+    async def fake_fetch(fid, mime):
+        return (b"\x89PNG", "image/png")
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    lumen_chat_state._ban_user(-458)
+    try:
+        refs = asyncio.run(lumen_media_flow._resolve_edit_references(
+            message, state, is_private=True, implicit=False))
+        assert refs
+        assert not state.get("recent_media_ids")
+        lumen_chat_state._unban_user(-458)
+        state.clear()
+        refs = asyncio.run(lumen_media_flow._resolve_edit_references(
+            message, state, is_private=True, implicit=False))
+        assert refs
+        assert set(state.get("recent_media_ids") or {}) == {"-458"}
+    finally:
+        lumen_chat_state._unban_user(-458)
+
+
+def test_core_ban_before_search_gather_deletes_placeholder_bubble(rate_guard_setup, monkeypatch):
+    # [[SEARCH]] flow with no core status bubble: the streaming
+    # placeholder itself must be deleted on the ban return, otherwise it
+    # hangs in the chat (finally only knows status/status_task).
+    rate_guard_setup()
+    from unittest.mock import AsyncMock
+    from lumen.search import _SearchRequested
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про кота"
+    monkeypatch.setattr(
+        lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(
+        "lumen.status.StatusMessage.start", AsyncMock(return_value=None))
+    placeholder = SimpleNamespace(delete=AsyncMock())
+
+    async def banning_search(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        raise _SearchRequested(placeholder)
+
+    run_route = AsyncMock(side_effect=banning_search)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    monkeypatch.setattr(
+        lumen_message_core, "_gather_web_evidence",
+        AsyncMock(return_value=([], [], False, {})))
+    tg_methods = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        tg_methods.append(method)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert placeholder.delete in tg_methods
+        assert run_route.await_count == 1
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_during_first_pass_silences_answer_send(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # The generated answer is sent in the final block after the route
+    # await: a ban landing during that pass must silence the send.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про кота"
+    monkeypatch.setattr(
+        lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+
+    async def banning_route(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("готовый ответ про кота", False)
+
+    monkeypatch.setattr(lumen_routes, "_run_route", banning_route)
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_during_first_pass_silences_error_notice(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # Same window on the failure path: ban + provider exception must not
+    # produce the error notice reply.
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про кота"
+    monkeypatch.setattr(
+        lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+
+    async def banning_failure(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        raise RuntimeError("provider boom")
+
+    monkeypatch.setattr(lumen_routes, "_run_route", banning_failure)
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_at_dispatch_deletes_status_bubble(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # Ban during the media resolve: the dispatch re-check returns inside
+    # the try, so the finally must delete the progress bubble instead of
+    # merely stopping its ticker (which would leave "Thinking..." forever).
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "что на фото?"
+    message.photo = [SimpleNamespace(file_id="f1", mime_type="image/jpeg")]
+
+    async def banning_resolve(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("photo.jpg", (b"\xff\xd8jpeg", "image/jpeg"))
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_resolve)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), delete=AsyncMock(), stop=AsyncMock(),
+        set_phase=AsyncMock(), add_done=lambda *a, **k: None,
+        set_sources=lambda *a, **k: None,
+    )
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start", fake_start)
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        run_route.assert_not_awaited()
+        fake_status.delete.assert_awaited_once()
+        fake_status.stop.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_before_search_gather_skips_evidence_gather(rate_guard_setup, monkeypatch):
+    rate_guard_setup()
+    # [[SEARCH]] flow: a ban landing during the first pass must stop
+    # before the paid web-evidence gather (and the retry dispatch).
+    from unittest.mock import AsyncMock
+    from lumen.search import _SearchRequested
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про кота"
+    monkeypatch.setattr(
+        lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr(
+        "lumen.status.StatusMessage.start", AsyncMock(return_value=None))
+
+    async def banning_search(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        raise _SearchRequested(None)
+
+    run_route = AsyncMock(side_effect=banning_search)
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    gather_zones = []
+
+    async def fake_gather(*args, **kwargs):
+        gather_zones.append(bool(kwargs.get("zone2", False)))
+        return ([], [], False, {})
+
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", fake_gather)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        # The pre-routing gather (zone2=True) before the first pass is
+        # legitimate; the [[SEARCH]] gather (no zone2 kwarg) must not run
+        # after the ban.
+        assert all(gather_zones)
+        assert run_route.await_count == 1
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_before_pre_routing_gather_skips_paid_gather(rate_guard_setup, monkeypatch):
+    # Ban landing during the media resolve must stop before the paid
+    # pre-routing web-evidence gather, not only before the model dispatch
+    # that follows it.
+    rate_guard_setup()
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "расскажи про кота"
+    message.caption = None
+
+    async def banning_resolve(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("", None)
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", banning_resolve)
+    gather = AsyncMock(return_value=([], [], False, {}))
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", gather)
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        gather.assert_not_awaited()
+        run_route.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_daily_refusal_silences_when_banned_during_transcribe(rate_guard_setup, monkeypatch):
+    # The late daily-limit refusal runs after transcription: a ban
+    # landing during that await must silence the refusal reply too.
+    rate_guard_setup()
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = ""
+    message.caption = None
+    async def audio_resolve(*args, **kwargs):
+        # Exhaust the daily total only after the early quota peek passed,
+        # so the refusal fires at the late check (after transcription).
+        # Seeded directly: patching bot.DAILY_USER_MESSAGE_LIMIT would add
+        # a hub patch site over the ratchet cap.
+        entry = lumen_quotas.GLOBAL_QUOTA.setdefault(
+            lumen_quotas.USER_DAILY_KEY, {}).setdefault(
+            "456", {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0})
+        entry["total"] = bot.DAILY_USER_MESSAGE_LIMIT
+        return ("voice.ogg", (b"ogg-bytes", "audio/ogg"))
+
+    async def banning_transcribe(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return "текст голосового"
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", audio_resolve)
+    monkeypatch.setattr(lumen_routes, "_transcribe_audio", banning_transcribe)
+    safe_reply = AsyncMock()
+    monkeypatch.setattr(lumen_rich, "_safe_reply", safe_reply)
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        safe_reply.assert_not_awaited()
+        run_route.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_core_ban_at_final_block_deletes_unconsumed_bubble(rate_guard_setup, monkeypatch):
+    # Non-streamed first pass with an early media bubble: ban during the
+    # pass -> final-block guard returns with status_failed set, so the
+    # finally deletes the unconsumed progress bubble (not just stops it).
+    rate_guard_setup()
+    from unittest.mock import AsyncMock
+    message = _FakeIncomingMessage(123)
+    message.from_user = SimpleNamespace(id=456)
+    message.text = "что на фото?"
+    message.caption = None
+    message.photo = [SimpleNamespace(file_id="f1", mime_type="image/jpeg")]
+
+    async def media_resolve(*args, **kwargs):
+        return ("photo.jpg", (b"\xff\xd8jpeg", "image/jpeg"))
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", media_resolve)
+    fake_status = SimpleNamespace(
+        message=SimpleNamespace(), delete=AsyncMock(), stop=AsyncMock(),
+        set_phase=AsyncMock(), add_done=lambda *a, **k: None,
+        set_sources=lambda *a, **k: None, mark_stage_done=AsyncMock(),
+        compose_answer=lambda ans: (None, ans),
+    )
+
+    async def fake_start(*args, **kwargs):
+        return fake_status
+
+    monkeypatch.setattr("lumen.status.StatusMessage.start", fake_start)
+
+    async def banning_route(*args, **kwargs):
+        lumen_chat_state._ban_user(456)
+        return ("готовый ответ", False)
+
+    monkeypatch.setattr(lumen_routes, "_run_route", banning_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        fake_status.delete.assert_awaited_once()
+        fake_status.stop.assert_not_awaited()
+        lumen_rich._safe_reply.assert_not_awaited()
+    finally:
+        lumen_chat_state._unban_user(456)
+        lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_album_processor_drops_other_bot_caption_from_owner(monkeypatch):
+    # The processor backstops the entry gate: an other-bot owner-command
+    # caption (the owner's own, so not "foreign") drops the whole album
+    # even if the caption item somehow reached the buffer.
+    chat_id = 999970
+    user = SimpleNamespace(id=889995)
+
+    def _photo_msg(caption=None):
+        photo = SimpleNamespace(file_id="file_SKIP", mime_type=None, file_name=None)
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id, type=bot.ChatType.PRIVATE), from_user=user,
+            media_group_id="mgotherlock", text=None, caption=caption, reply_to_message=None,
+            photo=[photo], video=None, animation=None, video_note=None,
+            voice=None, audio=None, document=None, sticker=None,
+            entities=[], caption_entities=[],
+            forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+            sender_chat=None,
+        )
+
+    downloaded = []
+    handled = []
+
+    async def fake_fetch(file_id, mime):
+        downloaded.append(file_id)
+        return (b"x", "image/jpeg")
+
+    async def fake_core(message, extra_media=None, **kwargs):
+        handled.append(message)
+
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 889995)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    try:
+        bot._mg_buffers["mgotherlock"] = [_photo_msg(), _photo_msg(caption="/stats@OtherBot")]
+        asyncio.run(lumen_message_core._process_media_group_buffers("mgotherlock"))
+        assert downloaded == []
+        assert handled == []
+    finally:
+        bot._mg_buffers.pop("mgotherlock", None)
+        bot._mg_tasks.pop("mgotherlock", None)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -5754,14 +6791,23 @@ def test_guest_update_from_banned_user_never_reaches_core(monkeypatch):
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 2, "guest_query_id": "g1"}}))
     assert events == []
+    # An author acting on behalf of a banned chat is stopped here too.
+    fake_msg.from_user = SimpleNamespace(id=1087968824)
+    fake_msg.sender_chat = SimpleNamespace(id=608001)
+    asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 2, "guest_query_id": "g1"}}))
+    assert events == []
 
 
 def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch):
     # Guest updates bypass the dispatcher and bot.handle_message, so the
-    # owner-command drop has to happen on this path too.
+    # owner-command drops have to happen on this path too. The probe is a
+    # successful fake lock whose call count is asserted directly: the update
+    # handler swallows exceptions, so raising from the fake would hide a
+    # lost drop.
     from lumen import message_core as lumen_message_core
     monkeypatch.setattr(lumen_config, "OWNER_ID", 108002)
     events = []
+    acquire_calls = []
     fake_msg = SimpleNamespace(
         chat=SimpleNamespace(id=125),
         guest_query_id="g1",
@@ -5778,13 +6824,22 @@ def test_guest_update_with_foreign_owner_command_never_reaches_core(monkeypatch)
         events.append("core")
 
     async def fake_acquire(chat_id, timeout):
-        raise AssertionError("lock must not be taken for a foreign owner command")
+        acquire_calls.append(chat_id)
+        return True
 
     monkeypatch.setattr(lumen_message_core, "Message", _StubMessage)
     monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
     asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 3, "guest_query_id": "g1"}}))
     assert events == []
+    assert acquire_calls == []
+    # A command head addressed to another bot is dropped for the owner here too:
+    # this path has no dispatcher fallback to apply it.
+    fake_msg.text = "/stats@otherbot"
+    fake_msg.from_user = SimpleNamespace(id=108002)
+    asyncio.run(lumen_message_core._process_raw_update({"guest_message": {"message_id": 4, "guest_query_id": "g2"}}))
+    assert events == []
+    assert acquire_calls == []
 
 
 def test_voice_transcription_shares_route_deadline(rate_guard_setup, monkeypatch):
@@ -6639,6 +7694,36 @@ def test_quota_recovery_capacity_failure_preserves_remote_ban_meta(monkeypatch):
             "111": {"reason": "local reason"},
             "999": {"reason": "remote reason", "username": "remoteuser"},
         }
+
+
+def test_quota_recovery_restore_local_holds_meta_cap(monkeypatch):
+    # Same restore path, but the local annotation map already fills the cap:
+    # remote bans still merge, remote annotations are dropped instead of
+    # writing a snapshot the next start would reject whole.
+    import lumen.chat_state as lcs
+
+    monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
+    monkeypatch.setattr(lq, "MAX_BAN_META_ENTRIES", 1)
+    day = lumen_state_storage._current_quota_day()
+    used = {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
+    local = {
+        "quota_day": day,
+        lq.USER_DAILY_KEY: {"101": dict(used), "102": dict(used)},
+        lcs.BANNED_KEY: {"111": 10},
+        lcs.BAN_META_KEY: {"111": {"reason": "local reason"}},
+    }
+    remote = {
+        "quota_day": day,
+        lq.USER_DAILY_KEY: {"103": dict(used)},
+        lcs.BANNED_KEY: {"999": 20},
+        lcs.BAN_META_KEY: {"999": {"reason": "remote reason"}},
+    }
+    monkeypatch.setattr(lcs, "_quota_load_failed", True)
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, local, clear=True):
+        assert lq._apply_recovered_quota(remote) is False
+        assert lumen_chat_state._is_banned(999) is True
+        assert lumen_chat_state._is_banned(111) is True
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.BAN_META_KEY] == {"111": {"reason": "local reason"}}
 
 
 def test_quota_recovery_reclaims_idle_entries_in_one_scan(monkeypatch):
