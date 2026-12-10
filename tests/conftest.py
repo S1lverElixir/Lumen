@@ -234,6 +234,12 @@ def _bot_global_state_guard():
     created_during_outage_snapshot = set(_chat_state_module._created_during_outage)
     webhook_denied_snapshot = _admin_module._webhook_denied_count
     webhook_denied_last_snapshot = _admin_module._webhook_denied_last_log
+    import lumen.devtrace as _devtrace_module
+    writer_ts_snapshot = (_devtrace_module._last_written_ts, _devtrace_module._last_written_path,
+                          _devtrace_module._defer_log_last_ts, _devtrace_module._clock_anomaly_last_ts,
+                          _devtrace_module._cursor_ahead_last_ts, _devtrace_module._last_write_error_log_ts,
+                          _devtrace_module._holdback_last_ts, _devtrace_module._secrets_cache,
+                          _devtrace_module._secrets_cache_at, _devtrace_module._secrets_cache_getter)
     yield
     _bot_module._media_semaphores.clear()
     _bot_module._media_semaphores.update(media_semaphores_snapshot)
@@ -245,6 +251,11 @@ def _bot_global_state_guard():
     _chat_state_module._created_during_outage.update(created_during_outage_snapshot)
     _admin_module._webhook_denied_count = webhook_denied_snapshot
     _admin_module._webhook_denied_last_log = webhook_denied_last_snapshot
+    (_devtrace_module._last_written_ts, _devtrace_module._last_written_path,
+     _devtrace_module._defer_log_last_ts, _devtrace_module._clock_anomaly_last_ts,
+     _devtrace_module._cursor_ahead_last_ts, _devtrace_module._last_write_error_log_ts,
+     _devtrace_module._holdback_last_ts, _devtrace_module._secrets_cache,
+     _devtrace_module._secrets_cache_at, _devtrace_module._secrets_cache_getter) = writer_ts_snapshot
     _pace_module._edit_gate_ts.clear()
     _pace_module._edit_gate_ts.update(pace_gate_ts_snapshot)
     _pace_module._edit_gate_interval.clear()
