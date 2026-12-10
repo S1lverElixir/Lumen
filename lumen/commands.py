@@ -68,7 +68,7 @@ log = logging.getLogger("bot")
 
 async def cmd_start(message: Message) -> None:
     from lumen import message_core as lumen_message_core
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     # The limit applies here too: the handler is registered before the general catch-all, so
     # the message never reached _reject_rate_limited_message — the spammer received
@@ -894,6 +894,10 @@ async def inline_draw(
     import bot
     cid = message.chat.id
     uid = lumen_quotas._user_key_for_message(message)
+    # Entry ban gate: series loops and button dispatches re-enter here per
+    # variant, so a ban between variants stops the next paid generation.
+    if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+        return False
     # Overall daily image budget — before the reserve and before network access: a refusal must neither
     # charge the user's slot, or call a provider whose day is over.
     if not lumen_chat_state._is_owner(uid) and lumen_chat_state._image_budget_exhausted():
@@ -988,6 +992,11 @@ async def inline_draw(
         except asyncio.TimeoutError:
             raise RuntimeError("image generation queue is full") from None
         acquired = True
+        # A ban during the semaphore wait stops before any status send;
+        # the reserved slot is refunded like other pre-generation refusals.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
+            return False
 
         status_obj = await StatusMessage.start_action(
             message, lumen_chat_state._chat_lang(cid), lumen_chat_state._t(cid, "status_generating_image"),
@@ -1000,6 +1009,14 @@ async def inline_draw(
         # model
         # could lose "16:9" or rephrase it (10.11.2026 parity).
         width, height = lumen_images.detect_image_size(prompt)
+        # A ban during the status start must not spend the paid prepare.
+        # The unconsumed progress bubble is deleted, not merely stopped.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
+            if status_obj is not None:
+                with contextlib.suppress(Exception):
+                    await status_obj.delete()
+            return False
         if prepared_prompt is None:
             prepared_prompt = await _prepare_draw_prompt(
                 prompt, deadline, edit=reference is not None,
@@ -1010,6 +1027,15 @@ async def inline_draw(
         # truncation that never happened (review 30.11.2026).
         _sent_source = prepared_prompt
         prepared_prompt = _clip_prompt_text(prepared_prompt)
+        # A ban during preparation stops before generation, with the slot
+        # refunded and the status bubble removed — silently, like every
+        # other ban refusal on this path.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
+            if status_obj is not None:
+                with contextlib.suppress(Exception):
+                    await status_obj.delete()
+            return False
 
         # The edit uses one model: only Cloudflare klein understands the reference,
         # Pollinations/sana has no editing at all. Generation uses the previous chain.
@@ -1065,6 +1091,14 @@ async def inline_draw(
         truncated = prepared_prompt != _sent_source
 
         for attempt, (provider, call) in enumerate(calls.items()):
+            # A ban landing between attempts (failure, cooldown skip,
+            # translation) must not start the next paid call.
+            if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
+                if status_obj is not None:
+                    with contextlib.suppress(Exception):
+                        await status_obj.delete()
+                return False
             if time.monotonic() > deadline:
                 budget_exceeded = True
                 log.warning(
@@ -1117,6 +1151,14 @@ async def inline_draw(
                 # consume the entire budget (audit 29.10.2026). Count after translation:
                 # its 12 seconds would otherwise exceed the cap (review 10.11.2026).
                 attempt_timeout = max(1.0, min(bot.IMAGE_ATTEMPT_TIMEOUT_SEC, deadline - time.monotonic()))
+                # A ban during this attempt's status/translation awaits
+                # must stop before the paid call is dispatched.
+                if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                    lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=1)
+                    if status_obj is not None:
+                        with contextlib.suppress(Exception):
+                            await status_obj.delete()
+                    return False
                 image_bytes = await call(session, text, timeout_sec=attempt_timeout)
                 lumen_chat_state._note_image_success(provider, units=charge_units)
                 generated = True
@@ -1197,6 +1239,12 @@ async def inline_draw(
                 await status_obj.delete()
             else:
                 await lumen_rich._delete_message_quietly(status)
+            # A ban during generation or the status delete must not
+            # dispatch the photo; the generation was already paid for, so
+            # the draw slot stays charged and only the total is refunded.
+            if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=0)
+                return False
             # Through _tg_call: breaker gate, timeout, and RetryAfter instead of direct send_photo.
             # _tg_call returns None instead of raising, while the external except expects an exception;
             # turn a missing result into a service error here.
@@ -1231,6 +1279,9 @@ async def inline_draw(
                 # generation (audit 16.11.2026).
                 _send_doc = getattr(APP.bot, "send_document", None)
                 if _send_doc is not None:
+                    if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                        lumen_quotas._refund_user_daily(uid, reservation=_draw_reservation, total=1, draw=0)
+                        return False
                     _draw_send_inflight = True
                     sent = await lumen_transport._tg_call(
                         _send_doc,
@@ -1414,10 +1465,31 @@ async def inline_draw(
         # The status has already been removed above (before send_photo): if the edit fails, duplicate it with a reply,
         # otherwise the user would see nothing at all (found by an external audit).
         try:
-            if status_obj is not None:
-                await status_obj.stop()
-            if not await lumen_rich._edit_message_quietly(status, user_err):
-                await lumen_rich._safe_reply(message, user_err)
+            if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                # Banned during generation: silence, and delete the
+                # unconsumed bubble instead of leaving it frozen stopped.
+                if status_obj is not None:
+                    with contextlib.suppress(Exception):
+                        await status_obj.delete()
+            else:
+                if status_obj is not None:
+                    await status_obj.stop()
+                # A ban during that stop skips the notice edit/reply and
+                # deletes the bubble instead.
+                if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                    if status_obj is not None:
+                        with contextlib.suppress(Exception):
+                            await status_obj.delete()
+                    return False
+                if not await lumen_rich._edit_message_quietly(status, user_err):
+                    # A ban during that edit await silences the fallback
+                    # reply and deletes the bubble instead.
+                    if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                        if status_obj is not None:
+                            with contextlib.suppress(Exception):
+                                await status_obj.delete()
+                        return False
+                    await lumen_rich._safe_reply(message, user_err)
         except Exception as notice_exc:
             # A notification failure itself had no right to escape from the handler
             # errors: the slot was already returned, while the generator would fail out of nowhere
@@ -1478,11 +1550,22 @@ async def inline_draw_variants(
     # A series with a predetermined quota refusal needs no paid summarization at all.
     # If the peek fails, inline_draw builds the description itself (R4-05).
     _prepared = prepared
-    if _prepared is None and not _draw_series_refusal_certain(message):
+    if (
+        _prepared is None
+        and not _draw_series_refusal_certain(message)
+        and not any(
+            lumen_chat_state._is_banned(_bid)
+            for _bid in lumen_chat_state._moderation_author_ids(message)
+        )
+    ):
         _prepared = await _prepare_draw_prompt(
             prompt, _prep_deadline, edit=reference is not None,
         )
     for _index in range(count):
+        # A ban landing between variants (or during preparation above)
+        # must not burn the next paid generation.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            return
         if _index:
             remaining = lumen_streaming._msg_remaining_sec()
             if remaining is not None and remaining < 15:
@@ -1547,10 +1630,12 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
         # Sending failed (None), or the outcome is unknown (_TG_UNKNOWN, false but not None, review I23 26.11.2026, R3-06): leave the lists unchanged — state must not be advanced
         # of the photo, which may not have been in the chat; repeating the return would duplicate the frame, and a broken anchor breaks both the return and "another option".
         log.warning("[draw] Version resend failed (chat=%s, redo=%s).", cid, redo)
-        if sent is None:
+        if sent is None and not any(
+            lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)
+        ):
             # Отказ определён: без ответа человек видел тишину и повторял команду
             # (review 30.11.2026, панель 2). Неизвестный исход молчит, чтобы не
-            # dublровать доставку.
+            # dublровать доставку. A ban during the resend silences it too.
             await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_err_generic"))
         return False
     # R3-03 (audit 26.11.2026): state is written immediately after a confirmed
@@ -1632,6 +1717,10 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         # Reset and generation publish draw state under this lock. Re-read everything
         # after admission so a queued tap cannot spend a token on replaced state.
         from lumen import media_flow as lumen_media_flow
+        # The tap-time ban check ran before the lock wait; re-check under it.
+        if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
+            await _answer_callback()
+            return
         state = lumen_chat_state.get_state(chat.id)
         user_id = query.from_user.id if query.from_user else None
         owner = state.get("last_drawn_user")
@@ -1673,6 +1762,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
             await _answer_callback(_lang_t(lang, "rate_limited"), show_alert=False)
             return
         await _answer_callback()
+        # A ban landing during that answer must not start generation.
+        if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
+            return
         # Quota admission and the in-flight marker run in inline_draw before its first
         # await, while this same chat lock is still held.
         await inline_draw(ns, last_prompt)
@@ -1690,7 +1782,7 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
 async def cmd_draw(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     # A photo caption is also a command: "/draw make it blue" in a reply/caption means an edit.
     text = message.text or message.caption or ""
@@ -1703,6 +1795,9 @@ async def cmd_draw(message: Message) -> None:
     async def _dispatch() -> None:
         from lumen import media_flow as lumen_media_flow
         from lumen import chat_state as lumen_chat_state
+        # The ban check above ran before the lock wait; re-check under it.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         reference = None
         if _match_trigger_prefix(prompt.lower(), EDIT_TRIGGER_PREFIXES):
             try:
@@ -1711,14 +1806,18 @@ async def cmd_draw(message: Message) -> None:
                     is_private=message.chat.type == ChatType.PRIVATE, implicit=False,
                 ) or None
             except lumen_media_flow._MediaTooLargeError as exc:
-                await lumen_rich._safe_reply(message, lumen_chat_state._t(
-                    message.chat.id, "media_too_big",
-                    limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
-                ))
+                if not any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                    await lumen_rich._safe_reply(message, lumen_chat_state._t(
+                        message.chat.id, "media_too_big",
+                        limit_mb=max(1, round(exc.cap_bytes / (1024 * 1024))),
+                    ))
                 return
             except Exception as exc:
                 # Круг 25 (B): под этим except лежит загрузка вложения, то есть текст узла.
                 log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", lumen_errors._exc_struct_label(exc))
+        # A ban during the reference resolve must not reach generation.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         if reference:
             # An edit is always one: 'change ... 2 variants' does not turn into two edits.
             await inline_draw_variants(message, prompt, variants=1, reference=reference)
@@ -1942,6 +2041,8 @@ async def inline_tts(message: Message, text: str) -> None:
     chunks = _split_tts_chunks(text, bot.TTS_MAX_CHARS)
     if not chunks:
         return
+    if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+        return
     if len(chunks) > TTS_MAX_PARTS:
         await lumen_rich._safe_reply(
             message,
@@ -2009,6 +2110,14 @@ async def inline_tts(message: Message, text: str) -> None:
         lumen_quotas._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks), tts=len(chunks))
         raise
     status = status_obj.message if status_obj is not None else None
+    # A ban during the status start must not spend synthesis slots.
+    # The unconsumed progress bubble is deleted, not merely stopped.
+    if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+        lumen_quotas._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks), tts=len(chunks))
+        if status_obj is not None:
+            with contextlib.suppress(Exception):
+                await status_obj.delete()
+        return
     # One deadline for all chunks; otherwise a hung synthesis could hold the per-chat lock indefinitely.
     deadline = time.monotonic() + bot.TTS_TOTAL_BUDGET_SEC
     shortened = False
@@ -2017,6 +2126,14 @@ async def inline_tts(message: Message, text: str) -> None:
         # Synthesize everything BEFORE sending: a failed chunk then produces one error instead of a torn "half-response + error".
         voices = []
         for chunk in chunks:
+            # A ban during an earlier chunk's synthesis must not spend
+            # the remaining paid chunks (full refund, bubble deleted).
+            if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                lumen_quotas._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks), tts=len(chunks))
+                if status_obj is not None:
+                    with contextlib.suppress(Exception):
+                        await status_obj.delete()
+                return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 shortened = True
@@ -2063,11 +2180,38 @@ async def inline_tts(message: Message, text: str) -> None:
         else:
             user_err = lumen_chat_state._t(cid, "tts_err_generic")
         # The status was already removed above (before send_voice); if the edit fails, duplicate
-        #     it with a reply.
+        #     it with a reply. A ban during synthesis deletes the bubble
+        #     instead and sends no notice.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            if status_obj is not None:
+                with contextlib.suppress(Exception):
+                    await status_obj.delete()
+            return
         if status_obj is not None:
             await status_obj.stop()
+        # A ban during that stop skips the notice edit/reply and deletes
+        # the bubble instead.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            if status_obj is not None:
+                with contextlib.suppress(Exception):
+                    await status_obj.delete()
+            return
         if not await lumen_rich._edit_message_quietly(status, user_err):
+            # A ban during that edit await silences the fallback reply
+            # and deletes the bubble instead.
+            if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                if status_obj is not None:
+                    with contextlib.suppress(Exception):
+                        await status_obj.delete()
+                return
             await lumen_rich._safe_reply(message, user_err)
+        return
+    # A ban during the last chunk's synthesis must not send the voices.
+    if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+        lumen_quotas._refund_user_daily(uid, reservation=_tts_reservation, total=len(chunks), tts=len(chunks))
+        if status_obj is not None:
+            with contextlib.suppress(Exception):
+                await status_obj.delete()
         return
     delivered = 0
     send_failed = False
@@ -2078,7 +2222,19 @@ async def inline_tts(message: Message, text: str) -> None:
             await status_obj.delete()
         else:
             await lumen_rich._delete_message_quietly(status)
+        # A ban during that delete must not send any voice either.
+        if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            _refund_tts_left(uid, _tts_reservation, 0)
+            return
         for i, (final_audio, final_filename, voice_duration) in enumerate(voices):
+            # A ban during an earlier chunk's send stops the remaining
+            # ones (delivered chunks stay charged, the rest refunded).
+            if any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+                _refund_tts_left(uid, _tts_reservation, delivered)
+                if delivered:
+                    lumen_quotas._record_stats_event("messages_received")
+                    lumen_quotas._record_stats_event("answers_sent")
+                return
             # Through _tg_call: breaker gate, timeout, and RetryAfter instead of direct
             # send_voice.
             # None instead of an exception: callers see the same exception as before with a
@@ -2116,7 +2272,9 @@ async def inline_tts(message: Message, text: str) -> None:
             # Неизвестный исход последнего чанка: весь текст был отправлен на синтез, а
             # доставлен он мог быть или не быть. Озвучить «усечение» здесь значит соврать,
             # поэтому молчим, как до фикса (review 30.11.2026).
-            if send_failed or delivered < len(voices) or shortened:
+            if (send_failed or delivered < len(voices) or shortened) and not any(
+                lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)
+            ):
                 await lumen_rich._safe_reply(
                     message,
                     lumen_chat_state._t(
@@ -2154,12 +2312,13 @@ async def inline_tts(message: Message, text: str) -> None:
     lumen_quotas._record_stats_event("answers_sent")
     if shortened:
         # Trimming by the common deadline — state plainly that only the beginning was voiced.
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_shortened"))
+        if not any(lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)):
+            await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_shortened"))
 
 async def cmd_tts(message: Message) -> None:
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     text = message.text.partition(" ")[2].strip() if message.text else ""
     if not text:
@@ -2200,8 +2359,20 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    # /stop acts on the sender's own stream, and the stop authorization reads
+    # the presented sender: gating on the forward origin too would take the
+    # emergency stop away from an innocent forwarder of a banned author's text.
+    presented_id = lumen_chat_state._presented_sender_id(message)
+    if presented_id is not None and lumen_chat_state._is_banned(presented_id):
         return
+    # A guest bot relaying a banned caller's /stop is the caller acting, not
+    # the bot: gate the caller ids too (the forward origin stays exempt).
+    for caller_id in (
+        lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_user", None)),
+        lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_chat", None)),
+    ):
+        if caller_id is not None and lumen_chat_state._is_banned(caller_id):
+            return
     if not bot.STOP_COMMAND_ENABLED:
         return
     sender = message.from_user.id if getattr(message, "from_user", None) is not None else None
@@ -2213,14 +2384,19 @@ async def cmd_reset(message: Message) -> None:
     from lumen.app_context import APP
     from lumen import message_core as lumen_message_core
     from lumen import chat_state as lumen_chat_state
-    if getattr(message, "from_user", None) is not None and lumen_chat_state._is_banned(message.from_user.id):
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     # Slash commands are registered before the catch-all and did not reach the general limit
     # (the same skip closed for /start — audit 01.11.2026).
     if await lumen_message_core._reject_rate_limited_message(message):
         return
     requester_id = message.from_user.id if message.from_user else None
-    if not await lumen_chat_state._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id):
+    privileged = await lumen_chat_state._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id)
+    # A ban issued during the privilege lookup silences /reset entirely:
+    # no history wipe and no reply for the newly banned requester.
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+        return
+    if not privileged:
         await lumen_transport._tg_call(
             lumen_rich._answer_sender(message),
             lumen_chat_state._t(message.chat.id, "reset_deny")
@@ -2265,6 +2441,10 @@ async def cmd_reset(message: Message) -> None:
         state.pop(_draw_key, None)
     lumen_chat_state.mark_state_dirty(message.chat.id)
     log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
+    # A ban landing during the keyboard-removal await silences the reply
+    # (the wipe itself already happened before that await).
+    if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+        return
     await lumen_transport._tg_call(
         lumen_rich._answer_sender(message),
         lumen_chat_state._t(message.chat.id, "reset_done")
@@ -2421,30 +2601,41 @@ def _settings_edit_expired(message: Message) -> bool:
     return sent <= datetime.now(timezone.utc) - timedelta(hours=48)
 
 
-async def _settings_show(message: Message, text: str, markup: InlineKeyboardMarkup) -> None:
+async def _settings_show(
+    message: Message, text: str, markup: InlineKeyboardMarkup, requester_id: int | None = None,
+) -> None:
     """Edit the panel in place; an expired message that Bot API refuses is re-sent."""
     result = await lumen_transport._tg_call(
         message.edit_text, text, parse_mode=None, call_timeout=15.0, reply_markup=markup,
     )
     if result is not None or not _settings_edit_expired(message):
         return
+    # A ban landing during the failed edit (or the delete below) must
+    # silence the fresh resend to the banned tapper.
+    if requester_id is not None and lumen_chat_state._is_banned(requester_id):
+        return
     # Drop the stale panel before sending a fresh one so the chat does not keep two. A refused
     # delete (a group without delete rights) falls back to today's behaviour: just resend.
     delete = getattr(message, "delete", None)
     if delete is not None:
         await lumen_transport._tg_call(delete, call_timeout=15.0)
+    if requester_id is not None and lumen_chat_state._is_banned(requester_id):
+        return
     sender = getattr(message, "answer", None) or getattr(message, "reply", None)
     if sender is not None:
         await lumen_transport._tg_call(sender, text, parse_mode=None, reply_markup=markup)
 
 
-async def _settings_close(message: Message) -> None:
+async def _settings_close(message: Message, requester_id: int | None = None) -> None:
     """Dismiss the panel: delete it; when that is refused, replace the body with a closed note."""
     delete = getattr(message, "delete", None)
     if delete is not None:
         removed = await lumen_transport._tg_call(delete, call_timeout=15.0)
         if removed is not None:
             return
+    # A ban landing during the delete silences both fallback sends.
+    if requester_id is not None and lumen_chat_state._is_banned(requester_id):
+        return
     chat_id = getattr(getattr(message, "chat", None), "id", None)
     note = lumen_chat_state._t_no_create(chat_id, "settings_closed")
     edit = getattr(message, "edit_text", None)
@@ -2455,6 +2646,8 @@ async def _settings_close(message: Message) -> None:
         )
         if edited is not None:
             return
+        if requester_id is not None and lumen_chat_state._is_banned(requester_id):
+            return
     # The Bot API refuses both for a panel older than 48 hours; the tap must still show
     # the result, so the note goes out as a fresh message (review N1, 08.12.2026).
     sender = getattr(message, "answer", None) or getattr(message, "reply", None)
@@ -2463,15 +2656,33 @@ async def _settings_close(message: Message) -> None:
 
 
 def _settings_author_id(message: Any, fallback_chat_id: int) -> int:
-    author = getattr(message, "from_user", None) or getattr(message, "sender_chat", None)
-    return getattr(author, "id", None) or fallback_chat_id
+    # The invoker is the presented sender: a forwarded /settings is the
+    # forwarder's tap, so its rate limit belongs to them, not to the
+    # original author. A guest relay posts with the guest bot's shared
+    # account, so there the caller is the invoker. The ban gate in
+    # cmd_settings checks every moderation id separately, so
+    # presenter-first attribution (hidden forwards included) cannot
+    # bypass a ban.
+    caller_id = (
+        lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_user", None))
+        or lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_chat", None))
+    )
+    if caller_id is not None:
+        return caller_id
+    presented_id = lumen_chat_state._presented_sender_id(message)
+    if presented_id is not None:
+        return presented_id
+    author_id = lumen_chat_state._moderation_author_id(message)
+    return author_id if author_id is not None else fallback_chat_id
 
 
 async def cmd_settings(message: Message) -> None:
     # Read-only menu: language and memory live in chat state, consent outside it; none of
     # them should wait for a busy answer.
     author_id = _settings_author_id(message, message.chat.id)
-    if lumen_chat_state._is_banned(author_id):
+    if lumen_chat_state._is_banned(author_id) or any(
+        lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)
+    ):
         return
     sender = lumen_rich._answer_sender(message)
     if lumen_limits._check_and_register_settings_view_rate_limit(author_id):
@@ -2505,6 +2716,15 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         with contextlib.suppress(Exception):
             await query.answer(lumen_chat_state._t_no_create(chat.id, key), show_alert=alert)
 
+    async def _silence_if_banned() -> bool:
+        # Re-checked after every privilege await: a ban issued while the
+        # lookup was in flight must stop the mutation that follows it.
+        if not lumen_chat_state._is_banned(requester_id):
+            return False
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return True
+
     toast = None
     intro = False
     # Views: navigation is cheaper than a mutation and has its own wider window.
@@ -2517,10 +2737,15 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             # Anyone who can see the panel may dismiss it: no privilege check.
             with contextlib.suppress(Exception):
                 await query.answer()
-            await _settings_close(question_msg)
+            if lumen_chat_state._is_banned(requester_id):
+                return
+            await _settings_close(question_msg, requester_id=requester_id)
             return
         if data == "settings:mem:reset":
-            if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+            privileged = await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id)
+            if await _silence_if_banned():
+                return
+            if not privileged:
                 await _deny("settings_deny")
                 return
             text, markup = _settings_memory_reset_view(chat.id)
@@ -2549,7 +2774,10 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
             return
-        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+        privileged = await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id)
+        if await _silence_if_banned():
+            return
+        if not privileged:
             await _deny("settings_deny")
             return
         # The picker is private-only, so the intro that replaces it must be too (review NEW-2).
@@ -2566,7 +2794,10 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
             return
-        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+        privileged = await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id)
+        if await _silence_if_banned():
+            return
+        if not privileged:
             await _deny("settings_deny")
             return
         lumen_chat_state._set_memory_enabled(chat.id, data == "settings:mem:resume")
@@ -2575,7 +2806,10 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
             return
-        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+        privileged = await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id)
+        if await _silence_if_banned():
+            return
+        if not privileged:
             await _deny("settings_deny")
             return
         lumen_chat_state._reset_memory_summary(chat.id)
@@ -2587,7 +2821,10 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         if not lumen_chat_state._collection_settings_available():
             await _deny("settings_unavailable")
             return
-        if not await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id):
+        privileged = await lumen_chat_state._is_privileged_in_chat(chat.type, chat.id, requester_id)
+        if await _silence_if_banned():
+            return
+        if not privileged:
             await _deny("settings_deny")
             return
         saved = await lumen_chat_state._set_collection_enabled(
@@ -2606,7 +2843,13 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             await query.answer()
         else:
             await query.answer(toast)
-    await _settings_show(question_msg, text, markup)
+    # A ban landing during that answer silences the follow-up sends (the
+    # tap is already answered above, so no second answer is due).
+    if lumen_chat_state._is_banned(requester_id):
+        return
+    await _settings_show(question_msg, text, markup, requester_id=requester_id)
+    if lumen_chat_state._is_banned(requester_id):
+        return
     if intro:
         # Answer and re-render come first: a slow intro send must not hold the callback
         # progress bar, and a cancelled send must not swallow the answer (review NEW-1).
@@ -2640,7 +2883,9 @@ async def handle_lang_moved_callback(query: CallbackQuery) -> None:
     text, markup = _settings_lang_view(chat.id, client_lang=_query_client_lang(query))
     with contextlib.suppress(Exception):
         await query.answer()
-    await _settings_show(question_msg, text, markup)
+    if lumen_chat_state._is_banned(requester_id):
+        return
+    await _settings_show(question_msg, text, markup, requester_id=requester_id)
 
 
 def chat_locked(handler):
@@ -2648,9 +2893,112 @@ def chat_locked(handler):
     an honest "busy" response, and the message deadline (review 17.11.2026)."""
     async def _run(message):
         from lumen import message_core as lumen_message_core
+        # The handler's own ban check runs under the lock; a banned user must
+        # not get the wrapper's "busy" reply or spend a queue slot meanwhile.
+        if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
         await lumen_message_core._run_under_chat_lock(message, lambda: handler(message))
     _run.__name__ = getattr(handler, "__name__", "locked_handler")
     return _run
+
+
+# Owner-only commands: typed by anyone else, the bot stays silent everywhere —
+# no deny reply (it would confirm the command exists), no model turn, no record.
+
+OWNER_ONLY_COMMANDS = ("logs", "stats", "selftest", "ban", "unban", "banlist")
+
+
+def _message_author_ids(message: Any) -> list[int]:
+    """User ids that can claim authorship of a message for owner checks.
+
+    Only from_user counts: guest_bot_caller_user is who triggered some other
+    (guest) bot, not who authored this message, so it must not confer owner
+    rights on a message somebody else sent. A forwarded message is not the
+    forwarder's own command either, whoever forwards it: the command text
+    belongs to its original author, so forwarded commands never run.
+    """
+    if getattr(message, "forward_origin", None) is not None:
+        return []
+    if getattr(message, "forward_date", None) is not None:
+        return []
+    if getattr(message, "forward_from", None) is not None:
+        return []
+    if getattr(message, "forward_from_chat", None) is not None:
+        return []
+    author = getattr(message, "from_user", None)
+    author_id = getattr(author, "id", None)
+    if isinstance(author_id, int) and not isinstance(author_id, bool):
+        return [author_id]
+    return []
+
+
+def _is_owner_author(message: Any) -> bool:
+    return any(lumen_chat_state._is_owner(uid) for uid in _message_author_ids(message))
+
+
+def _is_foreign_owner_command(message: Any) -> bool:
+    """True when a non-owner typed an owner-only command: drop it silently.
+
+    The head match is boundary-checked so ordinary words such as /statistics
+    or /bananas stay normal text. The @bot suffix does not matter here: our
+    own handlers match our suffix, and a command addressed to another bot must
+    not reach the model either. Never creates chat state and never logs text.
+    """
+    # aiogram's Command filter accepts captions too, so the guard mirrors it:
+    # a foreign /stats caption on a photo must not slip past to the model.
+    text = getattr(message, "text", None) or getattr(message, "caption", None)
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped.startswith("/"):
+        return False
+    # casefold, not lower: aiogram's Command(ignore_case=True) compares with
+    # casefold, so a long s or a st ligature matches the handler but would
+    # slip past a lower() guard (into the trace and the model).
+    lowered = stripped.casefold()
+    for name in OWNER_ONLY_COMMANDS:
+        head = f"/{name}"
+        if not lowered.startswith(head):
+            continue
+        rest = lowered[len(head):]
+        if rest and not (rest[0].isspace() or rest[0] == "@"):
+            continue
+        return not _is_owner_author(message)
+    return False
+
+
+def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
+    """True for an owner-command head explicitly addressed to a different bot.
+
+    Our own handlers cannot match that form, so without this drop the text
+    would fall through to the model as an ordinary turn (quota spent on a
+    command meant for somebody else). Bare heads and our own suffix pass.
+    """
+    if not bot_username:
+        return False
+    text = getattr(message, "text", None) or getattr(message, "caption", None)
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped.startswith("/"):
+        return False
+    folded = stripped.casefold()
+    for name in OWNER_ONLY_COMMANDS:
+        head = f"/{name}"
+        if not folded.startswith(head):
+            continue
+        rest = folded[len(head):]
+        if rest and not (rest[0].isspace() or rest[0] == "@"):
+            continue
+        if not rest.startswith("@"):
+            return False
+        # aiogram compares the mention with lower() on the raw token, not
+        # casefold(): a folding suffix the dispatcher refuses (long s,
+        # ligatures) is another bot's mention, not ours.
+        token = stripped.split()[0]
+        mention = token.partition("@")[2]
+        return mention.lower() != bot_username.lower()
+    return False
 
 
 # log export (owner only)
@@ -2682,11 +3030,10 @@ def _build_logs_attachment() -> str | None:
 async def cmd_logs(message: Message) -> None:
     from lumen import chat_state as lumen_chat_state
     import bot
-    is_owner = lumen_chat_state._is_owner(message.from_user.id if message.from_user else None)
+    is_owner = _is_owner_author(message)
 
     if not is_owner:
-         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "logs_deny"))
-         return
+        return
 
     if message.chat.type != ChatType.PRIVATE:
         # EVERYONE in the chat sees the command result; do not send log files containing model IDs to groups.
@@ -2728,9 +3075,8 @@ async def cmd_stats(message: Message) -> None:
     from lumen import transport_calls as lumen_transport_calls
     from lumen import chat_state as lumen_chat_state
     import bot
-    is_owner = lumen_chat_state._is_owner(message.from_user.id if message.from_user else None)
+    is_owner = _is_owner_author(message)
     if not is_owner:
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
         return
 
     if message.chat.type != ChatType.PRIVATE:
@@ -2900,8 +3246,7 @@ once per minute. Successful probes are counted against quota."""
     from lumen import chat_state as lumen_chat_state
     import bot
     global _SELFTEST_LAST_RUN_MONOTONIC
-    if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
+    if not _is_owner_author(message):
         return
     if message.chat.type != ChatType.PRIVATE:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "selftest_group_only"))
@@ -2983,83 +3328,806 @@ once per minute. Successful probes are counted against quota."""
     log.info("[selftest] chat=%s gemini_arg=%s %s", message.chat.id, want_gemini, " ".join(summary))
 
 
-def _ban_target_id(message: Message) -> int | None:
-    """Target ID for /ban//unban: a message reply or numeric argument."""
+# /ban target grammar: an explicit mention/id/username argument wins over a
+# reply (a typed target is deliberate; never silently ban the replied author
+# instead). One exception: in reply mode a bare word is the start of the
+# reason, not a username, because "/ban flood" must keep banning the replied
+# author with a reason, so a username target there needs the "@" prefix (or a
+# link/ID). Everything after the target span is the optional reason.
+
+_BAN_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
+_BAN_TG_USER_LINK_RE = re.compile(r"^tg://user\?id=([0-9]+)$", re.IGNORECASE)
+_BAN_TME_LINK_RE = re.compile(
+    r"^(?:https://)?(?:www\.)?(?:t\.me|telegram\.me)/([A-Za-z][A-Za-z0-9_]{4,31})/?$",
+    re.IGNORECASE,
+)
+_BAN_TME_LIKE_RE = re.compile(
+    r"^(?:https?://|//)?(?:www\.)?(?:t\.me|telegram\.me)/",
+    re.IGNORECASE,
+)
+
+
+def _entity_text_span(text: str, entity: Any) -> tuple[int, int, str] | None:
+    """(start, end, piece) in Python indexes; entity offsets are UTF-16 units."""
+    offset = getattr(entity, "offset", None)
+    length = getattr(entity, "length", None)
+    if not isinstance(offset, int) or isinstance(offset, bool):
+        return None
+    if not isinstance(length, int) or isinstance(length, bool) or offset < 0 or length <= 0:
+        return None
+    try:
+        encoded = text.encode("utf-16-le")
+        start_b = offset * 2
+        end_b = (offset + length) * 2
+        if end_b > len(encoded):
+            return None
+        start = len(encoded[:start_b].decode("utf-16-le"))
+        piece = encoded[start_b:end_b].decode("utf-16-le")
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        return None
+    return start, start + len(piece), piece
+
+
+def _ban_user_snapshot(user: Any) -> tuple[int | None, str | None, str | None]:
+    """(id, username, name) from a Telegram User-like object, or (None, ..)."""
+    user_id = getattr(user, "id", None)
+    if not isinstance(user_id, int) or isinstance(user_id, bool) or user is None:
+        return None, None, None
+    raw_username = getattr(user, "username", None)
+    username = raw_username.strip().lstrip("@") if isinstance(raw_username, str) and raw_username.strip() else None
+    parts = []
+    for attr in ("first_name", "last_name"):
+        value = getattr(user, attr, None)
+        if isinstance(value, str) and value.strip():
+            parts.append(value.strip())
+    return user_id, username, (" ".join(parts) if parts else None)
+
+
+def _ban_chat_snapshot(chat: Any) -> tuple[int | None, str | None, str | None]:
+    """(id, username, title/name) from a Telegram Chat-like object."""
+    chat_id = getattr(chat, "id", None)
+    if not isinstance(chat_id, int) or isinstance(chat_id, bool) or chat is None:
+        return None, None, None
+    raw_username = getattr(chat, "username", None)
+    username = raw_username.strip().lstrip("@") if isinstance(raw_username, str) and raw_username.strip() else None
+    parts = []
+    for attr in ("title", "first_name", "last_name"):
+        value = getattr(chat, attr, None)
+        if isinstance(value, str) and value.strip():
+            parts.append(value.strip())
+    return chat_id, username, (" ".join(parts) if parts else None)
+
+
+def _reply_ban_target(message: Message) -> tuple[int | None, str | None, str | None]:
+    """Author of the replied message's content.
+
+    A forwarded copy names the forwarder as from_user and the original author
+    in forward_origin (or the legacy forward_from): the original author is
+    the content's author and the moderation target, so it wins when present.
+    A forwarded channel post targets its channel chat, and a forward sent on
+    behalf of a chat (MessageOriginChat) that chat, never the forwarder.
+    When an origin is present but carries no resolvable author (hidden user),
+    there is no target at all — falling back to the forwarder would ban the
+    wrong person.
+
+    ``sender_chat`` is checked before ``from_user``: a message sent on behalf
+    of a chat carries either no from_user or Telegram's shared fake
+    GroupAnonymousBot, so reading from_user there would ban one id that stands
+    for every anonymous admin in every chat. ``_moderation_author_id`` applies
+    the same order at the gate.
+    """
     replied = getattr(message, "reply_to_message", None)
-    replied_user = getattr(replied, "from_user", None) if replied is not None else None
-    replied_id = getattr(replied_user, "id", None)
-    if isinstance(replied_id, int) and not isinstance(replied_id, bool):
-        return replied_id
-    args = (getattr(message, "text", "") or "").split()[1:]
-    if args:
-        raw = args[0].split("@")[0].lstrip("+")
-        if raw.isdigit():
-            return int(raw)
-    return None
+    if replied is None:
+        return None, None, None
+    origin = getattr(replied, "forward_origin", None)
+    if origin is not None:
+        target = _ban_user_snapshot(getattr(origin, "sender_user", None))
+        if target[0] is not None:
+            return target
+        for chat_attr in ("chat", "sender_chat"):
+            target = _ban_chat_snapshot(getattr(origin, chat_attr, None))
+            if target[0] is not None:
+                return target
+        return None, None, None
+    target = _ban_user_snapshot(getattr(replied, "forward_from", None))
+    if target[0] is not None:
+        return target
+    target = _ban_chat_snapshot(getattr(replied, "forward_from_chat", None))
+    if target[0] is not None:
+        return target
+    if getattr(replied, "forward_date", None) is not None:
+        # A forwarded copy whose origin carried no resolvable author (the
+        # legacy hidden-forward shape): from_user is the forwarder, not the
+        # author, so there is no safe target.
+        return None, None, None
+    target = _ban_chat_snapshot(getattr(replied, "sender_chat", None))
+    if target[0] is not None:
+        return target
+    return _ban_user_snapshot(getattr(replied, "from_user", None))
+
+
+def _strip_reason_separator(reason: str) -> str:
+    """Drop leading separators typed right after the target (", причина", ". причина").
+
+    Only punctuation followed by whitespace (or end) counts as a separator,
+    so a reason genuinely starting with ".5" keeps its dot.
+    """
+    return re.sub(r"^[,;:.\s]+(?=\s|$)", "", reason).strip()
+
+
+def _parse_ban_target(message: Message, for_unban: bool = False) -> SimpleNamespace:
+    """Resolve a /ban//unban target plus the optional reason after it.
+
+    Returns a namespace: target id, cleaned reason, username/name snapshots,
+    how it was resolved (``source``), and an error kind — None, "usage",
+    "unresolved" or "ambiguous" (with ``attempted``/``candidates`` set).
+
+    ``for_unban`` only the ambiguity rule: a username recorded for several ids
+    (a recycled name or a stale snapshot) is narrowed to the still-banned ones,
+    because /unban can only act on a ban.
+    """
+    parsed = SimpleNamespace(
+        target=None, reason="", username=None, name=None, source="",
+        error=None, attempted="", candidates=(),
+    )
+    # aiogram's Command filter also matches captions, so parse from whichever
+    # field carried the command (entities still refer to the text field; a
+    # caption command resolves through the token forms below).
+    text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    cmd_start = 0
+    while cmd_start < len(text) and text[cmd_start].isspace():
+        cmd_start += 1
+    cmd_end = cmd_start
+    while cmd_end < len(text) and not text[cmd_end].isspace():
+        cmd_end += 1
+    if cmd_end == cmd_start:
+        reply_target = _reply_ban_target(message)
+        if reply_target[0] is not None:
+            parsed.target, parsed.username, parsed.name = reply_target
+            parsed.source = "reply"
+            return parsed
+        parsed.error = "usage"
+        return parsed
+
+    def safe_target_id(text: str) -> int | None:
+        try:
+            return int(text)
+        except ValueError:
+            return None
+
+    def _leading_numeric_run(value: str) -> int:
+        run = 0
+        for ch in value:
+            # Keycap sequences ("1" + U+FE0F + U+20E3) are one digit each: the
+            # marks neither count nor break the run.
+            if ch in "\ufe0f\u20e3":
+                continue
+            if not ch.isnumeric():
+                break
+            run += 1
+        return run
+
+    def _short_numeric_start(value: str) -> bool:
+        # The caller passes `unsigned` (one leading '+' already stripped): a
+        # second sign means a malformed attempt ("++24"), and a negative
+        # token is a malformed id, never a reason start, however short. A
+        # short numeric run counts as reason text only when what follows is
+        # punctuation or a combining mark ("7.5", "1/2", keycaps), not a
+        # letter continuing the token ("123abc" stays a malformed attempt).
+        digits = value.replace("\ufe0f", "").replace("\u20e3", "")
+        run = _leading_numeric_run(digits)
+        if not 1 <= run < 6:
+            return False
+        rest = digits[run:]
+        return not rest or not rest[0].isalnum()
+
+    def finish(target: int, username: str | None, name: str | None, source: str, span_end: int) -> SimpleNamespace:
+        parsed.target = target
+        parsed.source = source
+        hint_username, hint_name = lumen_chat_state._user_hint_by_id(target)
+        parsed.username = username or hint_username
+        parsed.name = name or hint_name
+        # Separators typed right after the target ("/ban 123, причина") are
+        # not part of the reason; strip them before the length cap applies.
+        parsed.reason = lumen_chat_state._clean_ban_reason(_strip_reason_separator(text[span_end:]))
+        return parsed
+
+    def resolve_username(username: str, span_end: int) -> SimpleNamespace:
+        parsed.attempted = username
+        ids = lumen_chat_state._find_user_ids_by_username(username)
+        if for_unban and len(ids) > 1:
+            banned = [uid for uid in ids if lumen_chat_state._is_banned(uid)]
+            if banned:
+                ids = banned
+        if len(ids) == 1:
+            return finish(ids[0], username, None, "username", span_end)
+        if for_unban and lumen_chat_state._quota_load_failed and not ids:
+            parsed.error = "storage"
+            return parsed
+        parsed.error = "ambiguous" if ids else "unresolved"
+        parsed.candidates = tuple(ids)
+        return parsed
+
+    # Entity-carried targets first: a text_mention embeds the full User (the
+    # only mention form that works when the person has no username at all),
+    # a tg://user?id= link embeds the id, a mention embeds only the @name.
+    # Only an entity sitting exactly on the first token after the command is
+    # the target: a mention later in the text belongs to the reason (or to
+    # somebody else entirely) and must never hijack the ban.
+    token_match = re.search(r"\S+", text[cmd_end:])
+    token_start = cmd_end + token_match.start() if token_match else None
+    if getattr(message, "text", None):
+        entities = getattr(message, "entities", None) or []
+    else:
+        entities = getattr(message, "caption_entities", None) or []
+    _entity_priority = {"text_mention": 0, "text_link": 1, "mention": 2}
+    spanned = []
+    for entity in entities:
+        entity_type = getattr(entity, "type", None)
+        span = _entity_text_span(text, entity)
+        if entity_type in _entity_priority:
+            if span is None:
+                # A target-carrying entity we cannot even locate (out of
+                # range, non-integer, zero length, split surrogate): fail
+                # closed, never fall back to the replied author. Telegram
+                # itself always sends well-formed spans.
+                parsed.error = "usage"
+                return parsed
+            # With no following token the boundary is the command end:
+            # an entity on the bare command cannot be honoured either.
+            _boundary = token_start if token_start is not None else cmd_end
+            if span[0] < _boundary and span[1] > cmd_start:
+                # The span covers the command token (or runs into the
+                # target from it): cannot be honoured exactly, so usage
+                # instead of the replied author.
+                parsed.error = "usage"
+                return parsed
+        if span is not None and token_start is not None and span[0] == token_start:
+            priority = _entity_priority.get(entity_type, 3)
+            spanned.append((span[0], priority, span[1], span[2], entity))
+    # Two same-type entities on one span pointing at different targets: the
+    # list order must not decide who gets banned. The same applies to one
+    # target with two different span ends: the reason would otherwise
+    # depend on the list order.
+    seen_entity_targets: dict[tuple[str, int], Any] = {}
+    for _span_start, _priority, span_end, piece, entity in spanned:
+        entity_type = getattr(entity, "type", None)
+        if entity_type == "text_mention":
+            marker: Any = getattr(getattr(entity, "user", None), "id", None)
+        elif entity_type == "text_link":
+            marker = getattr(entity, "url", None)
+        else:
+            marker = piece
+        key = (str(entity_type), _span_start)
+        if key in seen_entity_targets and seen_entity_targets[key] != (marker, span_end):
+            parsed.error = "usage"
+            return parsed
+        seen_entity_targets[key] = (marker, span_end)
+    for span_start, _priority, span_end, piece, entity in sorted(spanned, key=lambda item: (item[0], item[1])):
+        entity_type = getattr(entity, "type", None)
+        if entity_type == "text_mention":
+            target, username, name = _ban_user_snapshot(getattr(entity, "user", None))
+            if target is not None:
+                return finish(target, username, name, "mention", span_end)
+            # A mention that carries no user is a deliberate target attempt we
+            # cannot honour: usage, never a fallback to the reply author or
+            # to resolving the visible words as a username.
+            parsed.error = "usage"
+            return parsed
+        elif entity_type == "text_link":
+            url = getattr(entity, "url", None)
+            url_text = url.strip() if isinstance(url, str) else ""
+            link_match = _BAN_TG_USER_LINK_RE.match(url_text)
+            if link_match:
+                numeric_id = safe_target_id(link_match.group(1))
+                if numeric_id is not None:
+                    return finish(numeric_id, None, None, "link", span_end)
+                parsed.error = "usage"
+                return parsed
+            tme_match = _BAN_TME_LINK_RE.match(url_text)
+            if tme_match:
+                return resolve_username(tme_match.group(1), span_end)
+            parsed.error = "usage"
+            return parsed
+        elif entity_type == "mention":
+            username = piece.strip().lstrip("@")
+            if _BAN_USERNAME_RE.match(username):
+                return resolve_username(username, span_end)
+            parsed.error = "usage"
+            return parsed
+
+    # A target-type entity that does not sit exactly on the first token is a
+    # deliberate target attempt we cannot honour exactly (brackets around the
+    # mention, a leading emoji token): usage, never a silent reply ban with
+    # the target absorbed into the reason. A mention after ordinary reason
+    # words stays reason text, so only decoration-only prefixes count here.
+    if token_match is not None:
+        first_token_end = cmd_end + token_match.end()
+        for entity in entities:
+            if getattr(entity, "type", None) not in _entity_priority:
+                continue
+            span = _entity_text_span(text, entity)
+            if span is None or span[0] <= token_start:
+                continue
+            if span[0] < first_token_end:
+                parsed.error = "usage"
+                return parsed
+            prefix_tokens = text[cmd_end:span[0]].split()
+            if prefix_tokens and all(
+                not any(ch.isalnum() or ch == "@" for ch in tok) for tok in prefix_tokens
+            ):
+                parsed.error = "usage"
+                return parsed
+
+    reply_target = _reply_ban_target(message)
+    has_reply = reply_target[0] is not None
+    # A reply whose author does not resolve (hidden forward) still counts as
+    # reply mode for the reason-start forms: a bare word or short number
+    # there has no author to attach to, so it stays usage below instead of
+    # resolving as a fresh username/ID target.
+    reply_present = getattr(message, "reply_to_message", None) is not None
+    reply_unresolvable = reply_present and not has_reply
+    if token_match is None:
+        if not has_reply:
+            parsed.error = "usage"
+            return parsed
+        parsed.target, parsed.username, parsed.name = reply_target
+        parsed.source = "reply"
+        return parsed
+    token = token_match.group(0)
+    token_end = cmd_end + token_match.end()
+    # Trailing sentence punctuation typed after a target is not part of it.
+    core = token.rstrip(",.;:!?")
+    unsigned = core[1:] if core.startswith("+") else core
+    # ASCII digits only: str.isdigit() also accepts characters like "²" that
+    # int() then rejects with an uncaught ValueError.
+    if re.fullmatch(r"[0-9]+", unsigned):
+        # A short number in front of a reply reads as the start of the
+        # reason ("24 часа спама"), not as a target: real user and bot IDs
+        # are far longer than six digits. Without a reply it stays a target.
+        if not (len(unsigned) < 6 and reply_present):
+            numeric_id = safe_target_id(unsigned)
+            if numeric_id is None:
+                parsed.error = "usage"
+                return parsed
+            return finish(numeric_id, None, None, "id", token_end)
+    elif re.fullmatch(r"-100[0-9]+", core):
+        # Channel/supergroup chat ids in Telegram's -100… encoding: the same
+        # ids /banlist shows and the live sender_chat ban gate honours.
+        numeric_id = safe_target_id(core)
+        if numeric_id is None:
+            parsed.error = "usage"
+            return parsed
+        return finish(numeric_id, None, None, "id", token_end)
+    link_match = _BAN_TG_USER_LINK_RE.match(core)
+    if link_match:
+        numeric_id = safe_target_id(link_match.group(1))
+        if numeric_id is None:
+            parsed.error = "usage"
+            return parsed
+        return finish(numeric_id, None, None, "link", token_end)
+    if core.lower().startswith("tg://"):
+        # Looks like a user link but is malformed: a usage error, never a
+        # silent fallback to banning the replied-to author instead.
+        parsed.error = "usage"
+        return parsed
+    tme_match = _BAN_TME_LINK_RE.match(core)
+    if tme_match:
+        return resolve_username(tme_match.group(1), token_end)
+    if _BAN_TME_LIKE_RE.match(core):
+        # A t.me-shaped token that is not a plain /<username> link (extra
+        # path segments, http scheme, short name): a malformed target
+        # attempt, never a silent fallback to the replied author.
+        parsed.error = "usage"
+        return parsed
+    if core.startswith("@"):
+        username = core[1:]
+        if _BAN_USERNAME_RE.match(username):
+            return resolve_username(username, token_end)
+        parsed.error = "usage"
+        return parsed
+    # ID-like but malformed ("123abc", "+-123", "888300@junk"): a deliberate
+    # target attempt we cannot honour — usage even with a reply, never a
+    # silent ban of the replied author. Pure digit tokens are exempt here:
+    # they were already handled above (explicit target, or reason-start in
+    # reply mode when short).
+    # isnumeric, not isdecimal: Arabic-Indic/fullwidth digits, superscripts,
+    # circled digits and roman numerals are all digit-like to the owner and
+    # would otherwise fall through to a reply ban. A short numeric token in
+    # front of a reply stays the start of the reason ("٢٤ часа"), like ASCII.
+    numeric_start = core[:1].isnumeric() or (
+        core[:1] in "+-" and len(core) > 1 and (core[1] in "+-" or core[1].isnumeric())
+    )
+    if core and numeric_start and not re.fullmatch(r"[0-9]+", unsigned):
+        if not (reply_present and _short_numeric_start(unsigned)):
+            parsed.error = "usage"
+            return parsed
+    # A bracketed target ("(777001)", "(@user)", "(t.me/name)") is still a
+    # deliberate target attempt: decoration must not turn it into a reply ban
+    # of the replied-to author. A parenthesized reason word stays reason
+    # text in reply mode, so only unambiguous target shapes count here.
+    def _numeric_run_letter(value: str) -> bool:
+        # A numeric run continued by a letter ("123abc"): the plain guard
+        # rejects it as a malformed attempt, so decoration must not skip
+        # it. Keycap marks neither count nor break the run; punctuation
+        # after the run ("7.5") stays a reason start.
+        digits = value.replace("\ufe0f", "").replace("\u20e3", "")
+        run = _leading_numeric_run(digits)
+        return run >= 1 and run < len(digits) and digits[run].isalnum()
+
+    def _signed_link(candidate: str) -> bool:
+        # A sign in front of a link-shaped remainder ("+tg://…",
+        # "-t.me/…"): the anchored link checks never see through the
+        # sign, so without this the token falls into the reply fallback.
+        if len(candidate) < 2 or candidate[0] not in "+-":
+            return False
+        rest = candidate[1:]
+        return bool(
+            _BAN_TG_USER_LINK_RE.match(rest)
+            or rest.lower().startswith("tg://")
+            or _BAN_TME_LINK_RE.match(rest)
+            or _BAN_TME_LIKE_RE.match(rest)
+            or _bare_link_marker(rest)
+        )
+
+    def _bare_link_marker(token: str) -> bool:
+        # "tg://" / "t.me/" with no target after it, wrapped in
+        # decoration: trailing-decoration stripping would eat "://" and
+        # leave the innocent word "tg", so judge the marker before that
+        # strip (closing brackets/quotes only, never '/' or ':').
+        value = _strip_leading_decoration(token)
+        if value[:1] in "+-":
+            value = _strip_leading_decoration(value[1:])
+        value = value.rstrip(",.;:!?")
+        while value and not (value[-1].isalnum() or value[-1] in "/:"):
+            value = value[:-1]
+        low = value.lower()
+        if low.startswith("tg://"):
+            return True
+        # t.me-family bare markers tolerate extra trailing slashes or
+        # colons ("t.me//", "t.me/:"); the bare domain alone is reason text.
+        domain = low
+        while domain and domain[-1] in ("/", ":"):
+            domain = domain[:-1]
+        # The stripped tail must contain a slash: a colon alone
+        # ("t.me:") is reason text, like the plain undecorated form.
+        return "/" in low[len(domain):] and domain in {
+            "t.me", "telegram.me", "www.t.me", "www.telegram.me",
+            "https://t.me", "http://t.me", "https://www.t.me",
+            "http://www.t.me", "https://telegram.me", "http://telegram.me",
+            "https://www.telegram.me", "http://www.telegram.me",
+        }
+
+    def _bare_at_marker(token: str) -> bool:
+        # A bare "@" with no name after it, wrapped in decoration:
+        # trailing-decoration stripping would eat the "@" itself and
+        # launder the token into a reply reason. Plain "@" is usage via
+        # the @ branch; decorated forms must match it here.
+        value = _strip_leading_decoration(token)
+        if value[:1] in "+-":
+            value = _strip_leading_decoration(value[1:])
+        return value.startswith("@") and not any(ch.isalnum() for ch in value[1:])
+
+    def _target_shaped(candidate: str) -> bool:
+        # Strip at most one decoration sign, and only a '+' one: a '-'
+        # sign is a malformed ID, never decoration ("-(24)" is "-24"),
+        # and a second sign behind decoration ("+_+24") is the malformed
+        # "++24". Both stay target-shaped so the caller answers usage.
+        if len(candidate) > 1 and candidate[0] in "+-" and not candidate[1].isalnum():
+            rest = _strip_trailing_decoration(_strip_leading_decoration(candidate[1:]))
+            if rest and (rest[0] in "+-" or (candidate[0] == "-" and rest[0].isnumeric())):
+                return True
+            candidate = rest
+        unsigned = candidate[1:] if candidate.startswith("+") else candidate
+        return bool(
+            (re.fullmatch(r"[0-9]+", unsigned) and len(unsigned) >= 6)
+            or re.fullmatch(r"-100[0-9]+", candidate)
+            or _BAN_TG_USER_LINK_RE.match(candidate)
+            or candidate.lower().startswith("tg://")
+            or _BAN_TME_LINK_RE.match(candidate)
+            or _BAN_TME_LIKE_RE.match(candidate)
+            or candidate.startswith("@")
+            # ID-like garbage the plain path rejects as usage ("777001abc",
+            # "-777", non-ASCII digits): after decoration it is still a target
+            # attempt. Pure short numbers stay reason-start via the carve-out.
+            or (_leading_numeric_run(candidate) >= 6 and not re.fullmatch(r"[0-9]+", unsigned))
+            or _numeric_run_letter(unsigned)
+            or _signed_link(candidate)
+            or (
+                len(candidate) > 1
+                and candidate[0] in "+-"
+                and (candidate[1] in "+-" or candidate[1].isnumeric())
+                and not re.fullmatch(r"[0-9]+", unsigned)
+                # A short signed number before a reply is reason text, as in
+                # the plain path; only a long one is a malformed target.
+                and not (reply_present and _short_numeric_start(unsigned))
+            )
+        )
+
+    def _strip_trailing_decoration(candidate: str) -> str:
+        while candidate and not candidate[-1].isalnum():
+            candidate = candidate[:-1]
+        return candidate
+
+    def _strip_leading_decoration(candidate: str) -> str:
+        while candidate and not (candidate[0].isalnum() or candidate[0] in "@+-"):
+            candidate = candidate[1:]
+        return candidate
+
+    if core and not (core[0].isalnum() or core[0] == "@") and (
+        core[0] not in "+-"
+        or (len(core) > 1 and not core[1].isalnum())
+        or _signed_link(core)
+    ):
+        candidate = _strip_trailing_decoration(_strip_leading_decoration(core))
+        if len(candidate) > 1 and candidate[0] in "+-" and not candidate[1].isalnum():
+            rest = _strip_trailing_decoration(_strip_leading_decoration(candidate[1:]))
+            # Same laundering guard as _target_shaped: a '-' sign or a
+            # second sign behind decoration is a malformed attempt.
+            if rest and (rest[0] in "+-" or (candidate[0] == "-" and rest[0].isnumeric())):
+                parsed.error = "usage"
+                return parsed
+            candidate = rest
+        unsigned_candidate = candidate[1:] if candidate.startswith("+") else candidate
+        if _bare_link_marker(core) or _bare_at_marker(core) or _target_shaped(candidate) or (
+            re.fullmatch(r"[0-9]+", unsigned_candidate)
+            # A short number in front of a reply is the start of the reason
+            # ("(24) часа"), mirroring the undecorated carve-out.
+            and not (has_reply and len(unsigned_candidate) < 6)
+        ):
+            parsed.error = "usage"
+            return parsed
+    # A decoration-only first token ("😀", "—") in front of an explicit plain
+    # target ("😀 777001", "😀 @user") is a deliberate target attempt too:
+    # usage here as well, not a reply ban absorbing the target into the
+    # reason. A short number stays reason-start, mirroring the carve-out
+    # above, and an ordinary reason word before the target is unaffected.
+    if not any(ch.isalnum() or ch == "@" for ch in core):
+        rest = text[token_end:]
+        while True:
+            nxt = re.search(r"\S+", rest)
+            if not nxt:
+                break
+            tok = nxt.group(0).rstrip(",.;:!?")
+            if not any(ch.isalnum() or ch == "@" for ch in tok):
+                rest = rest[nxt.end():]
+                continue
+            candidate = _strip_trailing_decoration(_strip_leading_decoration(tok))
+            if _bare_link_marker(tok) or _bare_at_marker(tok) or _target_shaped(candidate):
+                parsed.error = "usage"
+                return parsed
+            break
+    if has_reply:
+        # No explicit target: the whole remainder is the reason.
+        parsed.target, parsed.username, parsed.name = reply_target
+        parsed.source = "reply"
+        parsed.reason = lumen_chat_state._clean_ban_reason(_strip_reason_separator(text[cmd_end:]))
+        return parsed
+    if reply_unresolvable:
+        # A bare word in reply mode is reason text, but a hidden original
+        # has no author to ban: usage, never a username guess at a stranger.
+        parsed.error = "usage"
+        return parsed
+    if _BAN_USERNAME_RE.match(core):
+        return resolve_username(core, token_end)
+    parsed.error = "usage"
+    return parsed
+
+
+async def _ban_parse_error_reply(message: Message, parsed: SimpleNamespace) -> bool:
+    """Send the usage/unresolved/ambiguous reply; True when an error applied."""
+    if parsed.error == "usage":
+        text = lumen_chat_state._t(message.chat.id, "ban_usage")
+    elif parsed.error == "unresolved":
+        text = lumen_chat_state._t(message.chat.id, "ban_unresolved", username=parsed.attempted)
+    elif parsed.error == "storage":
+        text = lumen_chat_state._t(message.chat.id, "ban_storage_unavailable")
+    elif parsed.error == "ambiguous":
+        parts = []
+        # Hints may come from other chats; a group reply is visible to all of
+        # them, so only a DM gets the @username/name enrichment.
+        show_hints = _ban_private_chat(message)
+        for uid in parsed.candidates:
+            hint_username, hint_name = (
+                lumen_chat_state._user_hint_by_id(uid) if show_hints else (None, None)
+            )
+            extras = []
+            if hint_username:
+                extras.append(f"@{hint_username}")
+            if hint_name:
+                extras.append(hint_name)
+            parts.append(f"{uid} ({', '.join(extras)})" if extras else str(uid))
+        # The candidates list is unbounded (one recycled name can match many
+        # ids), but a Telegram message is not: stop at whole candidates and
+        # say how many were left out instead of letting the send fail.
+        def _tg_units(value: str) -> int:
+            return len(value.encode("utf-16-le")) // 2
+
+        def _ambiguous_text(user_ids: str) -> str:
+            return lumen_chat_state._t(
+                message.chat.id, "ban_ambiguous",
+                username=parsed.attempted, user_ids=user_ids,
+            )
+
+        shown = 0
+        ids = ""
+        for part in parts:
+            candidate_ids = part if not ids else ids + ", " + part
+            if _tg_units(_ambiguous_text(candidate_ids)) > lumen_limits.TG_MAX_LEN:
+                break
+            ids = candidate_ids
+            shown += 1
+        if shown < len(parts):
+            while True:
+                suffix = f"… ({shown}/{len(parts)})"
+                candidate_ids = ids + (", " if ids else "") + suffix
+                if _tg_units(_ambiguous_text(candidate_ids)) <= lumen_limits.TG_MAX_LEN or shown == 0:
+                    ids = candidate_ids
+                    break
+                shown -= 1
+                ids = ", ".join(parts[:shown])
+        text = _ambiguous_text(ids)
+    else:
+        return False
+    await lumen_transport._tg_call(message.reply, text)
+    return True
+
+
+def _ban_identity_suffix(username: str | None, name: str | None) -> str:
+    """' (@username, Name)' confirmation tail so the owner can see exactly
+    which account a ban landed on, not just a bare numeric id."""
+    extras = []
+    if username:
+        extras.append(f"@{username}")
+    if name:
+        extras.append(name)
+    return f" ({', '.join(extras)})" if extras else ""
+
+
+def _ban_private_chat(message: Message) -> bool:
+    """Whether the owner's command runs in a DM. Outside a DM the reply is
+    visible to the whole chat, so cross-chat identity snapshots stay out."""
+    return getattr(getattr(message, "chat", None), "type", None) == ChatType.PRIVATE
+
 
 async def cmd_ban(message: Message) -> None:
-    """Owner-only lock (owner only, private chat only)."""
-    from lumen import chat_state as lumen_chat_state
-    if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
+    """Owner-only lock: owner in DMs and groups; anyone else is ignored silently."""
+    if not _is_owner_author(message):
         return
-    if message.chat.type != ChatType.PRIVATE:
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_group_only"))
+    parsed = _parse_ban_target(message)
+    if await _ban_parse_error_reply(message, parsed):
         return
-    target = _ban_target_id(message)
+    target = parsed.target
     if target is None:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_usage"))
         return
     if lumen_chat_state._is_owner(target):
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_owner_refuse"))
         return
-    if lumen_chat_state._ban_user(target):
-        log.info("[ban] Owner banned user %s", target)
+    if lumen_chat_state._quota_load_failed and lumen_chat_state._is_banned(target):
+        # Recovery merges are union-only: updating an existing ban during a
+        # storage outage would silently lose to the remote snapshot. New
+        # bans still merge back and stay allowed.
+        await lumen_transport._tg_call(
+            message.reply, lumen_chat_state._t(message.chat.id, "ban_storage_unavailable"),
+        )
+        return
+    before_meta = lumen_chat_state._ban_meta(target)
+    added = lumen_chat_state._ban_user(
+        target, reason=parsed.reason, username=parsed.username, name=parsed.name,
+    )
+    after_meta = lumen_chat_state._ban_meta(target)
+    reason_changed = (
+        not added
+        and bool(after_meta.get("reason"))
+        and after_meta.get("reason") != before_meta.get("reason")
+    )
+    if added:
+        log.info("[ban] Owner banned user %s via %s reason_len=%s", target, parsed.source, len(parsed.reason))
+    elif reason_changed:
+        log.info("[ban] Owner updated ban reason user %s via %s reason_len=%s", target, parsed.source, len(parsed.reason))
     else:
         log.debug("[ban] User %s was already banned", target)
-    await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_done", user_id=target))
+    if parsed.reason and after_meta.get("reason") == parsed.reason:
+        reply_text = lumen_chat_state._t(message.chat.id, "ban_done_reason", user_id=target, reason=parsed.reason)
+    else:
+        reply_text = lumen_chat_state._t(message.chat.id, "ban_done", user_id=target)
+    if _ban_private_chat(message):
+        reply_text += _ban_identity_suffix(after_meta.get("username"), after_meta.get("name"))
+    await lumen_transport._tg_call(message.reply, reply_text)
 
 async def cmd_unban(message: Message) -> None:
-    """Release the owner lock (owner only, private chat only)."""
-    from lumen import chat_state as lumen_chat_state
-    if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
+    """Release the owner lock: owner in DMs and groups; anyone else is ignored."""
+    if not _is_owner_author(message):
         return
-    if message.chat.type != ChatType.PRIVATE:
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_group_only"))
+    parsed = _parse_ban_target(message, for_unban=True)
+    if await _ban_parse_error_reply(message, parsed):
         return
-    target = _ban_target_id(message)
+    target = parsed.target
     if target is None:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_usage"))
         return
+    if lumen_chat_state._quota_load_failed:
+        # An unban during a storage outage would resurrect on recovery
+        # (merges are union-only), so refuse honestly instead of lying.
+        # Parse errors above still win, matching cmd_ban's ordering.
+        await lumen_transport._tg_call(
+            message.reply, lumen_chat_state._t(message.chat.id, "ban_storage_unavailable"),
+        )
+        return
+    before_meta = lumen_chat_state._ban_meta(target)
     if lumen_chat_state._unban_user(target):
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "unban_done", user_id=target))
-        log.info("[ban] Owner unbanned user %s", target)
+        reply_text = lumen_chat_state._t(message.chat.id, "unban_done", user_id=target)
+        if _ban_private_chat(message):
+            reply_text += _ban_identity_suffix(before_meta.get("username"), before_meta.get("name"))
+        await lumen_transport._tg_call(message.reply, reply_text)
+        log.info("[ban] Owner unbanned user %s via %s", target, parsed.source)
     else:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "unban_missing", user_id=target))
 
 async def cmd_banlist(message: Message) -> None:
     """List of blocked users (owner only, private chat only)."""
-    from lumen import chat_state as lumen_chat_state
-    if not lumen_chat_state._is_owner(message.from_user.id if message.from_user else None):
-        await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "stats_deny"))
+    if not _is_owner_author(message):
         return
     if message.chat.type != ChatType.PRIVATE:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "ban_group_only"))
+        return
+    if lumen_chat_state._quota_load_failed:
+        # The local list may be a preseeded empty shell while remote bans
+        # exist: an honest storage reply beats a misleading empty list.
+        await lumen_transport._tg_call(
+            message.reply, lumen_chat_state._t(message.chat.id, "ban_storage_unavailable"),
+        )
         return
     ids = lumen_chat_state._banned_list()
     if not ids:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "banlist_empty"))
         return
-    text = lumen_chat_state._t(message.chat.id, "banlist_header") + "\n" + "\n".join(f"• {uid}" for uid in ids)
-    # The list is maintained manually, but must not hit Telegram's limit: split by
-    # lines, like the /stats output above.
-    if len(text) > lumen_limits.TG_MAX_LEN:
-        cut = text[:lumen_limits.TG_MAX_LEN - 1]
-        nl = cut.rfind("\n")
-        if nl > lumen_limits.TG_MAX_LEN // 2:
-            cut = cut[:nl]
-        text = cut.rstrip() + "…"
+    banned_map = lumen_chat_state._banned_map()
+    lines = []
+    for uid in ids:
+        meta = lumen_chat_state._ban_meta(uid)
+        line = f"• {uid}"
+        extras = []
+        if meta.get("username"):
+            extras.append(f"@{meta['username']}")
+        if meta.get("name"):
+            extras.append(meta["name"])
+        if extras:
+            line += f" ({', '.join(extras)})"
+        stamp = banned_map.get(str(uid))
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
+            try:
+                line += " · " + datetime.fromtimestamp(int(stamp), tz=timezone.utc).strftime("%Y-%m-%d")
+            except (OverflowError, OSError, ValueError):
+                pass
+        if meta.get("reason"):
+            line += f" · {meta['reason']}"
+        lines.append(line)
+    header = lumen_chat_state._t(message.chat.id, "banlist_header")
+
+    def _tg_units(value: str) -> int:
+        # Telegram counts message length in UTF-16 code units, not code points.
+        return len(value.encode("utf-16-le")) // 2
+
+    # Whole lines only, newest first (from _banned_list): stop before the
+    # limit instead of slicing mid-line, and say how much was left out.
+    text = header
+    shown = 0
+    for line in lines:
+        candidate = text + "\n" + line
+        if _tg_units(candidate) > lumen_limits.TG_MAX_LEN:
+            break
+        text = candidate
+        shown += 1
+    if shown < len(lines):
+        while shown > 0:
+            suffix = f"… ({shown}/{len(lines)})"
+            if _tg_units(text + "\n" + suffix) <= lumen_limits.TG_MAX_LEN:
+                break
+            shown -= 1
+            text = header + ("\n" + "\n".join(lines[:shown]) if shown else "")
+        text = text + "\n" + f"… ({shown}/{len(lines)})"
     await lumen_transport._tg_call(message.reply, text)
 
 
@@ -3267,6 +4335,9 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
             _rq, _ropts, _tpl = pick_texts(rec_lang, rec.get("scenario", ""))
             with contextlib.suppress(Exception):
                 await query.answer()
+            # A ban landing during that answer silences the refresh edit.
+            if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
+                return
             with contextlib.suppress(Exception):
                 await lumen_transport._tg_call(
                     query.message.edit_text,
@@ -3314,6 +4385,10 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
     ns._pick_resolved = True
 
     async def _pick_admitted() -> Any:
+        # The tap-time ban check ran before the lock wait; re-check under it
+        # before the token is spent (the core re-checks again on entry).
+        if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
+            return None
         # R3-04 (audit 26.11.2026): token spend and keyboard removal — only when
         # the chat acquired the lock; otherwise a lock refusal left the chat with a dead button.
         # Review 26.11.2026: get and pop are separated by awaits — without a guard, two taps

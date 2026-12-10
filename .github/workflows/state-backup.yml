@@ -102,6 +102,8 @@ jobs:
               if type == "object" then all(.[]; nonneg_int) else false end) and
             ((if (.global_quota | has("banned_users")) then .global_quota.banned_users else {} end) |
               if type == "object" then all(.[]; nonneg_num) else false end) and
+            ((if (.global_quota | has("ban_meta")) then .global_quota.ban_meta else {} end) |
+              if type == "object" then (length <= 10000 and all(.[]; type == "object" and ((keys - ["reason", "username", "name"] | length) == 0) and ((has("reason") | not) or ((.reason | type == "string") and (.reason | length <= 4096))) and ((has("username") | not) or ((.username | type == "string") and (.username | length <= 256))) and ((has("name") | not) or ((.name | type == "string") and (.name | length <= 256))))) else false end) and
             (if (.global_quota | has("quota_day"))
              then (.global_quota.quota_day == null or (.global_quota.quota_day | type == "string"))
              else true end) and
