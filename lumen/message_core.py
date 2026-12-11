@@ -84,6 +84,7 @@ from lumen.search import (
     web_search_timeout_sec,
 )
 from lumen.security import _looks_like_injection_probe
+from lumen.system_prompt import PROMPT_VERSION, STATIC_PROMPT_FINGERPRINT
 from lumen.status import StatusMessage, discard_status_start
 from lumen.rich import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
@@ -254,7 +255,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     from lumen.router_config import agent_max_searches
 
     if not web_search_is_enabled():
-        return [], [], False, {}
+        return [], [], False, {"search_mode": "off"}
     queries: list[str] = []
     # The search cap is derived from effort; EFFORT_AUTO=0 gives effort=None, and then
     # the loop stays completely silent — exactly the previous single search by the user’s words.
@@ -326,13 +327,14 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                 by_url.setdefault((item.get("url") or "").strip(), item)
         return list(by_url.values())
 
+    turn_stats: dict = {}
     if head is not None and lumen_agent.agent_turn_enabled():
         turn = None
         try:
             turn = await lumen_agent.run_search_turn(
                 chat_id=chat_id, user_prompt=user_prompt, clean_prompt=clean_prompt,
                 model_id=head, effort=effort, max_searches=max_searches, status=status,
-                deadline=phase_deadline, history_meta=history_meta,
+                deadline=phase_deadline, history_meta=history_meta, previous=previous,
             )
         except asyncio.CancelledError:
             raise
@@ -345,7 +347,10 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                      "searches": turn.searches, "failed": turn.failed,
                      "pages": list(getattr(turn, "pages", []) or []),
                      "reads": int(getattr(turn, "reads", 0) or 0),
-                     "diagnostics": dict(getattr(turn, "diagnostics", {}) or {})}
+                     "diagnostics": dict(getattr(turn, "diagnostics", {}) or {}),
+                     "search_mode": "planner_munito",
+                     "marker_fetch_done": bool(getattr(turn, "marker_fetch_done", False))}
+            turn_stats = stats
             if turn.has_evidence:
                 remaining = max(0, max_searches - int(stats.get("searches") or 0))
                 snippets = await _complete_comparison(list(turn.snippets), queries, stats, remaining)
@@ -361,6 +366,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                 chat_id=chat_id, user_prompt=user_prompt, clean_prompt=clean_prompt,
                 model_id=_gemini_head, effort=effort, max_searches=max_searches,
                 status=status, deadline=phase_deadline, history_meta=history_meta,
+                previous=previous,
             )
         except asyncio.CancelledError:
             raise
@@ -371,7 +377,10 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
             _gstats = {"steps": _gturn.steps, "planning_ms": _gturn.planning_ms,
                        "searches": _gturn.searches, "failed": _gturn.failed,
                        "pages": [], "reads": 0,
-                       "diagnostics": dict(getattr(_gturn, "diagnostics", {}) or {})}
+                       "diagnostics": dict(getattr(_gturn, "diagnostics", {}) or {}),
+                       "search_mode": "planner_gemini",
+                       "marker_fetch_done": bool(getattr(_gturn, "marker_fetch_done", False))}
+            turn_stats = _gstats
             if _gturn.has_evidence:
                 _gqueries = list(_gturn.queries)
                 _remaining = max(0, max_searches - int(_gstats.get("searches") or 0))
@@ -380,7 +389,9 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
 
     budget = _snippet_fetch_budget_sec(deadline)
     snippets: list[dict] = []
-    if budget > 0 and allow_fallback_fetch and not lumen_streaming._stream_stop_requested(chat_id):
+    fetch_attempted = False
+    if budget > 0 and allow_fallback_fetch and not turn_stats.get("marker_fetch_done") and not lumen_streaming._stream_stop_requested(chat_id):
+        fetch_attempted = True
         try:
             snippets = await fetch_web_snippets(
                 clean_prompt, timeout_sec=budget, max_results=web_search_max_results(),
@@ -389,7 +400,17 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
         except Exception as exc:
             log.warning("[web-search] Snippet fetch failed, answering with a no-search note: %s", exc.__class__.__name__)
     diag = getattr(snippets, "diagnostics", None)
-    return snippets, queries, False, ({"diagnostics": dict(diag)} if isinstance(diag, dict) else {})
+    merged_stats = dict(turn_stats)
+    if isinstance(diag, dict):
+        bucket = dict(merged_stats.get("diagnostics") or {})
+        for name, count in diag.items():
+            bucket[name] = int(bucket.get(name) or 0) + int(count or 0)
+        merged_stats["diagnostics"] = bucket
+    if fetch_attempted:
+        merged_stats["search_mode"] = "fetch"
+    elif "search_mode" not in merged_stats:
+        merged_stats["search_mode"] = "none"
+    return snippets, queries, False, merged_stats
 
 
 def _initial_status(needs_youtube: bool, needs_website: bool, media_mime: str | None,
@@ -906,9 +927,13 @@ _REQUEST_ANCHOR = (
 )
 
 
+_REQUEST_LAST_LAYOUT = True
+
+
 def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -> str:
     """A question with an author and a reply: the model knows who is asking and what is being answered.
     The question itself is the last line, so nothing but the request sits at the end of the block."""
+    global _REQUEST_LAST_LAYOUT
     import bot
     sender = message.from_user
     display = _flatten_untrusted(lumen_chat_state._note_sender(
@@ -921,7 +946,8 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
     # own text must not open a second [...] label ("[@admin, 12:00] ..." after a newline).
     body = lumen_memory.escape_prompt_brackets(clean_prompt or "")
     tagged = f"[{display}] {body}" if body.strip() else f"[{display}]"
-    if not getattr(bot, "PROMPT_REQUEST_LAST", True):
+    _REQUEST_LAST_LAYOUT = bool(getattr(bot, "PROMPT_REQUEST_LAST", True))
+    if not _REQUEST_LAST_LAYOUT:
         # Rollback knob: the pre-02.12.2026 composition, question then hints.
         return _reply_target_block(message, state) + tagged + _nick_hints(state, clean_prompt)
     group = _is_group_chat(message)
@@ -2006,6 +2032,8 @@ async def _handle_message_core(
         agent_steps = 0
         agent_planning_ms = 0
         agent_stats: dict = {}
+        # "off" is search disabled, "none" is search not needed: the trace must tell them apart.
+        search_mode_flag = "none" if web_search_is_enabled() else "off"
         if search_will_run or agent_zone2:
             # A ban landing during any await above must stop before the
             # paid evidence gather (the status task is discarded in finally).
@@ -2040,6 +2068,7 @@ async def _handle_message_core(
             # of the previous search (12.11.2026 review).
             agent_steps = int(agent_stats.get("steps") or 0)
             agent_planning_ms = int(agent_stats.get("planning_ms") or 0)
+            search_mode_flag = agent_stats.get("search_mode") or search_mode_flag
             agent_pages = list(agent_stats.get("pages") or [])
             if snippets or agent_pages:
                 if snippets:
@@ -2069,6 +2098,8 @@ async def _handle_message_core(
                     message.chat.id,
                     user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
                     error="stopped during the evidence phase",
+                    static_fingerprint=STATIC_PROMPT_FINGERPRINT,
+                    prompt_version=PROMPT_VERSION, search_mode=search_mode_flag,
                 )
                 lumen_streaming._consume_stream_stop(message.chat.id)
                 if status is not None:
@@ -2202,6 +2233,8 @@ async def _handle_message_core(
         ans = ""
         reply_already_sent = False
         answered_grounded = False
+        kept_answer_with_evidence = False
+        _continued_ok = False
         # The [[SEARCH]] marker from the model: it decided that the fact requires a search,
         # when the wording classifier did not recognize it (measurement 11.11.2026).
         search_requested = False
@@ -2223,6 +2256,7 @@ async def _handle_message_core(
                 preserve_grounded_head=needs_freshness,
             )
             answered_grounded = answered_with_live_search(provenance)
+            kept_answer_with_evidence = bool(snippets_injected or answered_grounded)
         except _SearchRequested as req:
             search_requested = True
             stream_bubble = req.placeholder
@@ -2281,6 +2315,10 @@ async def _handle_message_core(
                 except Exception as exc:
                     log.warning("[web-search] Search requested by the model failed: %s", exc.__class__.__name__)
             mark_pages = list(mark_stats.get("pages") or [])
+            # A marker pass that neither planned nor fetched reports "none"; it must not erase
+            # an earlier real fetch from the trace (audit 11.12.2026).
+            if mark_stats.get("search_mode") in {"planner_munito", "planner_gemini", "fetch"}:
+                search_mode_flag = mark_stats["search_mode"]
             if mark_snippets or mark_pages:
                 if mark_snippets:
                     turn_reference += format_snippets_for_prompt(mark_snippets, expanded=mark_agent)
@@ -2293,7 +2331,8 @@ async def _handle_message_core(
                 web_search_failed = False
                 no_search_note = False
             else:
-                turn_reference += _SEARCH_UNAVAILABLE_NOTE
+                if not snippets_injected:
+                    turn_reference += _SEARCH_UNAVAILABLE_NOTE
                 web_search_failed = True
             if status is not None:
                 with contextlib.suppress(Exception):
@@ -2309,9 +2348,10 @@ async def _handle_message_core(
                         status.set_sources([clean_publisher(item) for item in _src_items
                                             if clean_publisher(item)])
                         search_step_reported = True
-                    elif not mark_snippets and not search_step_reported:
-                        # The first pass already set the checkmark: the second line
-                        # would contradict the first one.
+                    elif not mark_snippets and not search_step_reported and not snippets_injected:
+                        # The first pass already set the checkmark, or it already brought sources
+                        # without a bubble (zone 2): "found nothing" would contradict the answer
+                        # that is about to cite those sources.
                         status.add_done("progress_search_empty")
                         search_step_reported = True
                     await status.set_phase("progress_thinking", timed=True)
@@ -2333,6 +2373,7 @@ async def _handle_message_core(
                     preserve_grounded_head=needs_freshness,
                 )
                 answered_grounded = answered_with_live_search(provenance)
+                kept_answer_with_evidence = bool(snippets_injected or answered_grounded)
             except _SearchRequested:
                 log.warning("[web-search] The model asked for a search again; answering as is.")
                 web_search_failed = True
@@ -2341,6 +2382,7 @@ async def _handle_message_core(
                 web_search_failed = True
             if not ans.strip() and not reply_already_sent:
                 # The second text pass yielded nothing: no empty message is sent to the chat.
+                kept_answer_with_evidence = False
                 ans = lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id))
         if needs_freshness and not search_requested and not snippets_injected and not answered_grounded and not reply_already_sent and not no_search_note:
             # Search before routing found nothing, and the model answered without live
@@ -2385,6 +2427,7 @@ async def _handle_message_core(
                     # The retry already has found snippets: the "without search" marker
                     # would be a lie (audit 28.10.2026).
                     web_search_failed = False
+                    kept_answer_with_evidence = True
                 except Exception as exc:
                     log.warning("[web-search] Retry with snippets failed, keeping first answer with a no-search note: %s", exc.__class__.__name__)
                     web_search_failed = True
@@ -2419,7 +2462,10 @@ async def _handle_message_core(
                         history_meta=history_meta, effort=effort,
                         preserve_grounded_head=needs_freshness,
                     )
-                    web_search_failed = False
+                    answered_grounded = answered_grounded or answered_with_live_search(provenance)
+                    if answered_grounded:
+                        web_search_failed = False
+                    _continued_ok = True
                     # Круг 33 (r33A-2): автодописка удалась — снимаем маркер обрыва, иначе
                     # финальный блок считает ответ оборванным и поднимает interrupted у уже
                     # полного текста; с персистентностью interrupted (r33A) это пережило бы
@@ -2442,16 +2488,16 @@ async def _handle_message_core(
         note_text = ""
         if no_search_note:
             note_text = lumen_chat_state._t(message.chat.id, "fallback_no_search")
-        elif web_search_failed and not answered_grounded:
+        elif web_search_failed and not answered_grounded and not kept_answer_with_evidence:
             note_text = lumen_chat_state._t(message.chat.id, "fallback_no_live_search")
         if note_text:
             ans = note_text + "\n\n" + ans
-            if reply_already_sent and status is None:
+            if reply_already_sent and (status is None or _continued_ok):
                 # The stream already returned a response, but the bubble is gone: the mark was otherwise lost
                 # (review 17.11.2026).
                 with contextlib.suppress(Exception):
                     await lumen_rich._safe_reply(message, note_text)
-            if reply_already_sent and status is not None:
+            if reply_already_sent and status is not None and not _continued_ok:
                 # The answer is already in the status bubble (streaming or reuse), so
                 # write the marker there too, together with the collapsed activity block.
                 html_text, plain_text = status.compose_answer(ans)
@@ -2485,6 +2531,7 @@ async def _handle_message_core(
         # truncated — the provider output cap; partial — an interrupted stream: without this
         # a truncated answer is indistinguishable from a complete one in the trace (backup sample 05.11.2026).
         _truncated = provenance.get("finish_reason") == "length"
+        _mem_len = len((lumen_chat_state._prompt_memory_summary(state) or "").strip())
         lumen_devtrace.record_answer(
             message.chat.id,
             user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
@@ -2506,7 +2553,13 @@ async def _handle_message_core(
                    # went to planning — these fields make the branch visible in the trace.
                    "effort": effort or "auto-off", "agent": bool(agent_used),
                    "agent_steps": agent_steps, "agent_planning_ms": agent_planning_ms,
-                   "search_diagnostics": dict(agent_stats.get("diagnostics") or {})},
+                   "search_diagnostics": dict(agent_stats.get("diagnostics") or {}),
+                   "search_mode": search_mode_flag,
+                   "static_fingerprint": STATIC_PROMPT_FINGERPRINT,
+                   "prompt_version": PROMPT_VERSION,
+                   "memory_present": _mem_len > 0,
+                   "memory_len_bucket": (_mem_len // 1000) * 1000 if _mem_len >= 1000 else 0,
+                   "layout": "request_last" if _REQUEST_LAST_LAYOUT else "request_first"},
         )
     except asyncio.CancelledError:
         status_failed = True
@@ -2528,6 +2581,9 @@ async def _handle_message_core(
             user_id=getattr(message.from_user, "id", None),
             message_id=getattr(message, "message_id", None),
             is_group=not is_private,
+            static_fingerprint=STATIC_PROMPT_FINGERPRINT,
+            prompt_version=PROMPT_VERSION,
+            search_mode=(search_mode_flag if "search_mode_flag" in locals() else "none"),
         )
         if isinstance(exc, (lumen_errors.GeminiAllModelsExhaustedError, lumen_routes.RouteBudgetExceededError, lumen_errors.UserFacingInputError)):
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
