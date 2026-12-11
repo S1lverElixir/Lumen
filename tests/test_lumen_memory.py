@@ -292,7 +292,9 @@ def test_system_prompt_with_memory_binds_facts_to_their_username():
     out = lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": "@a — вес 49 кг"})
     assert "Each line belongs to the @username named on it" in out
     assert "@a — вес 49 кг" in out
-    assert lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": ""}) == "BASE"
+    from lumen.system_prompt import PRECEDENCE
+
+    assert lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": ""}) == "BASE\n\n" + PRECEDENCE
 def test_escape_prompt_brackets_used_for_legacy_provider_content():
     # Легаси-запись с объектом провайдера в content шла в обход format_entry и могла
     # притащить чужую скобочную метку в промпт (review 02.12.2026).

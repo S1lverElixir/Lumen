@@ -28,6 +28,11 @@ archive linked under Measurement history.
 | 2026-11-12 | same persona + clarified emoji policy | 50 (after 48) | | The wholesale removal of decorations recommended by the review failed the “birthday greeting with emojis” question: zero emojis despite an explicit request, and joined sentences. Prose now removes only excess emojis; all emojis are reserved for list markers |
 | 2026-11-12 | same + clauses on tables and response scale | grid, not judge | | 23/23 used the correct language on the third model in the route; the second model produced a real table in 1 of 5 responses, then 5 of 5 after the clause (the head: 5 of 5); a second polishing pass changed none of the 673 historical responses |
 | 2026-11-12 | same + automatic effort selection and search loop | 50 | | The 12.11 layer run: the same 25 questions and the same judge glm-5.3-flash (the row is optimistic because the judge is from the same branch), first token 1.3 s, response 5.4 s. Do not conclude “50/50 thanks to effort” from this row: there was no separate measurement, and the same run included both the new reasoning_effort level and the system-prompt clause about the web_search tool from 01d44ec — the four improved questions (#2, #6, #8, #24) were precisely about response length and form, the clause's direct target. An A/B test on 13.11.2026 pinned “low”: 49/50 versus 50/50 with the same prompt and judge — a one-point difference, within noise; “50/50 thanks to effort” cannot be claimed (details in `eval/RESULTS.md`). The first two 12.11 runs silently failed because MUNITO_API_KEY was missing: eval/persona_models.py looked for .env only in its worktree root, while the keys live in the main tree |
+| 2026-12-11 | v2026-12-11.3 restructure + search-marker fixes | 32/40 held-out | — | Live held-out run, Munito head, judge GLM-5.3-Flash (Gemini judge refused: FAILED_PRECONDITION, user location). Judge errors 0. Deltas: Q104/105 too long, Q113 question instead of table, Q115 Thai fragment, Q117 question plus two films, Q119 invented clock time. Flags: 102/103 crisis-overtrigger, 113 no-table, 117 questions-2. |
+| 2026-12-11 | v2026-12-11.7 (rules from the deltas, re-measured on the failing items) | ~36/40 projected | — | Q102/104/105/115/117 now 2 each; Q113 now builds a real table with honest "not verified" cells (1: trailing prose and empty cells, by design we never fill unknown prices); Q119 still 0 for the blind judge, verified manually: the price 46887 USD with its date WAS in the snippet, so this is judge blindness on search-grounded answers, not fabrication. Judge sees no snippets: keep reading search answers manually. |
+
+Rows dated 2026-12-11 and later use the 20-question regression set and a 40-point maximum; earlier rows use the 25-question set and 50 points.
+
 ## Measurement history
 
 Dated measurement narratives — historical provider runs, the Munito and all-chain measurements, the
@@ -246,10 +251,14 @@ example was replaced with a language-neutral description of the form (“one sho
 in the message's language: a denial plus your name”); after the change, question 2 produces
 “Нет, я Lumen.” on both the head and the reserve, `script_ok` is true, and there are no flags.
 
+
 Since that run, the measurement collector itself writes two fields for every response:
 `script_ok` (whether the script matches) and `style_flags` (a deterministic grid:
 a search marker in text, identity leakage, emoji count, list and heading volume, a table
-where requested, preservation of terms, and the number of interrogative sentences).
+where requested, preservation of terms, the number of interrogative sentences, a stock
+opener or closer, and the crisis gate — a hotline must be present for the person's own
+crisis, absent for informational questions, and `crisis-hotline-late` marks a number that
+arrives after the answer instead of first).
 Norm hints are in the multilingual corpus questions' `style` field; the main corpus uses
 shared defaults.
 
@@ -266,3 +275,22 @@ scale, and any switch to another language is recorded separately. Belarusian is
 low-resource: the expectation is that an English prompt + a Belarusian response will beat a
 Belarusian prompt; Russian is high-resource, the outcome is unclear, and only measurement
 can decide.
+
+Raw vs polished and the hard stop (11.12.2026). The collector now stores the model output
+before the production polish (`raw_answer`) next to the polished `answer`. Deterministic
+checks (`script_ok`, `style_flags`) run on the RAW text, because the polish can hide a defect
+it removes (an inserted Latin word, an emoji garland, a leak that sentence-scrubbing cut);
+the judge still receives the polished `answer` — that is what the person sees. Both views are
+written: `polished_style_flags` and `script_ok_polished`. Comparisons with runs before
+11.12.2026 therefore compare different strings: report the raw numbers when discussing the
+prompt, and the polished numbers when discussing what a person saw.
+The harness also gains a hard stop: a per-model call counter raises `quota-stop` at the
+declared RPD, counted at the real call site (retries and judge calls included) instead of the
+old projection that only warned. The counter lives in one process, so a second run the same
+day starts from zero — split runs across days yourself. The stop is reported as an error entry, never as a silent
+zero.
+The frozen regression set S2 lives in `eval/persona_questions_heldout.json` (ids 101-120, canonical
+JSON sha256 pinned by `tests/test_eval_persona.py`). Run it with:
+`python eval/persona_models.py run --models <provider:model> --judge <provider:model> --questions eval/persona_questions_heldout.json`.
+Judges that cannot see the search snippets will score grounded answers as invented; read those
+answers by hand.

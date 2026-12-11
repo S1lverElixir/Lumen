@@ -8330,6 +8330,54 @@ def test_successful_auto_continuation_does_not_mark_answer_interrupted(rate_guar
     lumen_chat_state.chat_state.pop(123, None)
 
 
+def test_auto_continuation_without_evidence_keeps_no_search_prefix_separate(rate_guard_setup, monkeypatch):
+    # A1 (audit 11.12.2026): cut stream, no evidence anywhere, auto-continuation
+    # succeeds. The honest prefix must survive (old code cleared the flag
+    # unconditionally) and must arrive as a separate message, never by editing
+    # the already-painted head bubble.
+    message = rate_guard_setup()
+    message.text = "какой сейчас курс доллара?"
+    state = _continue_state()
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+
+    async def empty_gather(**kwargs):
+        return [], [], False, {}
+
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", empty_gather)
+
+    calls = []
+
+    async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(ai_prompt)
+        if len(calls) == 1:
+            state["stream_interrupted"] = True
+            state["interrupted"] = True
+            return "Первая часть ответа. " * 20, True
+        return "вторая часть", True
+
+    sent: list[str] = []
+    edits: list[str] = []
+
+    async def fake_safe_reply(message, text, **kwargs):
+        sent.append(text)
+        return True
+
+    async def fake_edit(message, text, **kwargs):
+        edits.append(text)
+        return True
+
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+
+    assert len(calls) == 2, [c[:60] for c in calls]
+    prefix = lumen_chat_state._t(123, "fallback_no_live_search").strip()
+    assert any(prefix == t.strip() for t in sent), sent
+    assert not any(prefix in t for t in edits), edits
+    lumen_chat_state.chat_state.pop(123, None)
+
+
 def test_cut_stream_is_continued_automatically_once(rate_guard_setup, monkeypatch):
     # Regression from prod 11.11.2026: "generation failed" and the budget ceiling cut
     # of the answer mid-sentence; the user saw "Connection interrupted" and had to
@@ -10986,8 +11034,10 @@ def test_restore_single_chat_keeps_memory_enabled():
 
 def test_memory_prompt_is_skipped_when_paused():
     from lumen import memory as lumen_memory
+    from lumen.system_prompt import PRECEDENCE
+
     paused = {"memory_enabled": False, "memory_summary": "facts"}
-    assert lumen_memory.system_prompt_with_memory("BASE", paused) == "BASE"
+    assert lumen_memory.system_prompt_with_memory("BASE", paused) == "BASE\n\n" + PRECEDENCE
     assert lumen_chat_state._prompt_memory_summary(paused) == ""
     enabled = {"memory_enabled": True, "memory_summary": "facts"}
     assert "facts" in lumen_memory.system_prompt_with_memory("BASE", enabled)
