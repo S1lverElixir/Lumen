@@ -469,6 +469,11 @@ def _tg_outcome_unknown(value: Any) -> bool:
     return value is _TG_UNKNOWN
 
 
+# A request cannot finish in less than this; a retry below it would only produce a false
+# "unknown outcome". The same 0.05 s floor is used by the TikTok send gate.
+_TG_MIN_ATTEMPT_SEC = 0.05
+
+
 def _tg_message_budget_remaining() -> float | None:
     """Remaining message budget for the current context, or None outside message handling.
 
@@ -584,17 +589,18 @@ async def _tg_call(
                     delay = min(wait if wait is not None else 1.0, flood_sleep_max)
                     budget = _tg_message_budget_remaining()
                     if budget is not None:
-                        if budget <= 0:
-                            # The message budget is already gone: another request would start
-                            # after the deadline. A 429 is a definite non-delivery, so returning
-                            # None here stays inside the tri-state contract.
+                        if budget <= _TG_MIN_ATTEMPT_SEC:
+                            # Too little time remains: another request would start after the
+                            # deadline or be cancelled at once. A 429 is a definite non-delivery,
+                            # so returning None here stays inside the tri-state contract.
                             break
                         delay = min(delay, budget)
                     await asyncio.sleep(delay)
                     budget_after = _tg_message_budget_remaining()
                     if budget is not None and budget_after is not None:
-                        if budget_after <= 0:
-                            # The wait consumed the remaining budget: do not upload after the deadline.
+                        if budget_after <= _TG_MIN_ATTEMPT_SEC:
+                            # Too little time for an upload: a request would only be cancelled
+                            # and misreported as a possibly delivered file.
                             break
                         # A retry starts a fresh asyncio window. Clip it (and the HTTP budget)
                         # to what is left, or a stale full-size budget can outlive the message

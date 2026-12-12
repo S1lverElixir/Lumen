@@ -1023,6 +1023,26 @@ def test_tg_call_zero_retries_flood_wait_respects_the_message_deadline():
     assert len(calls) == 1
 
 
+def test_tg_call_zero_retries_flood_retry_below_the_floor_is_skipped():
+    # A retry with less than 0.05 s left cannot upload: it would only be cancelled and
+    # misreported as a possibly delivered file, so the definite 429 is returned instead.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=0.1)
+
+    started = time.monotonic()
+    token = lumen_streaming._MSG_DEADLINE.set(started + 0.12)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, call_timeout=5.0, retries=0)) is None
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        _restore_breaker_state(saved)
+    assert len(calls) == 1
+
+
 def test_tg_call_flood_retry_is_clipped_to_the_remaining_budget():
     # The extra 429 attempt starts a fresh asyncio window; without re-clipping it to the
     # budget left after the wait, it can upload for a full stale timeout past the deadline.

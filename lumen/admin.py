@@ -338,7 +338,9 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     import bot
     from urllib.parse import quote, urlsplit
     bot_token = lumen_config.BOT_TOKEN
-    tikwm_base = bot.TIKWM_API_BASE_URL
+    # Probe the first valid candidate (primary or fallback), not the raw primary: an invalid
+    # primary keeps a valid fallback, and the direct host would then show a false FAIL.
+    tikwm_base = next((candidate for candidate in bot._tikwm_proxy_candidates() if candidate), "")
     # The direct TikWM host does not receive the secret: only the proxy needs it.
     tikwm_via_proxy = bool(tikwm_base) and urlsplit(tikwm_base).hostname not in {"www.tikwm.com", "tikwm.com"}
     targets = {
