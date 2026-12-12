@@ -76,7 +76,9 @@ async def main() -> None:
         return data
 
     async def fake_build(chat_id, user_text, model_id, *, history_meta=None, current_parts=None):
-        return [{"role": "system", "content": lumen_errors.get_system_prompt(model_id)},
+        from lumen.memory import system_prompt_with_memory
+
+        return [{"role": "system", "content": system_prompt_with_memory(lumen_errors.get_system_prompt(model_id), {"memory_summary": ""})},
                 {"role": "user", "content": user_text}]
 
     lumen_routes._munito_request = fake_request
