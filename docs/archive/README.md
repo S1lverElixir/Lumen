@@ -10,6 +10,13 @@ Frozen, point-in-time reports. Each file describes the repository on the date in
 | [UI-REDESIGN-2026-12-08.md](UI-REDESIGN-2026-12-08.md) | 2026-12-08 | Requirements analysis and redesign spec behind the settings panel, `/lang` removal and first-run language flow; shipped in PR #82, current behavior is in [../CLAUDE_PARITY.md](../CLAUDE_PARITY.md) and [../../README.md](../../README.md). |
 | [audit-trim.md](audit-trim.md) | 2026-10-05 | Test/code trimming proposal (Russian original). |
 | [persona-measurements-2026-11.md](persona-measurements-2026-11.md) | 2026-11 | Persona, search and offline measurement narratives moved out of `PROMPT_EVAL.md`. |
+| [TIKTOK_AUDIT_2026-12-12.md](TIKTOK_AUDIT_2026-12-12.md) | 2026-12-12 | TikTok pipeline audit: findings F1–F12 and N1–N5. |
+| [TIKTOK_AUDIT_CROSSCHECK_2026-12-12.md](TIKTOK_AUDIT_CROSSCHECK_2026-12-12.md) | 2026-12-12 | Independent cross-check of the TikTok audit findings. |
+| [TIKTOK_FIX_REVIEW_2026-12-12.md](TIKTOK_FIX_REVIEW_2026-12-12.md) | 2026-12-12 | First adversarial review of the TikTok fix set. |
+| [TIKTOK_FIX_REVIEW_2026-12-12_ROUND2.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND2.md) | 2026-12-12 | Second adversarial review of the TikTok fix set. |
+| [TIKTOK_FIX_REVIEW_2026-12-12_ROUND3.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND3.md) | 2026-12-12 | Third adversarial review of the TikTok fix set. |
+| [TIKTOK_FIX_REVIEW_2026-12-12_ROUND4.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND4.md) | 2026-12-12 | Fourth and final adversarial review of the TikTok fix set. |
+| [TIKTOK_FINAL_VERIFICATION_2026-12-12.md](TIKTOK_FINAL_VERIFICATION_2026-12-12.md) | 2026-12-12 | Independent acceptance verification of the TikTok fix set. |
 
 The machine-readable ledger and its validator behind the engineering audit were removed from the repository on 2026-12-06 to keep a 9.4 MB generated artifact out of version control. Retrieve them from git when needed:
 

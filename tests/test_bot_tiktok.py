@@ -4204,6 +4204,15 @@ def test_tikwm_base_url_rejects_invalid_ports_and_keeps_paths():
     assert bot._normalize_tikwm_base_url("https://proxy.example.com:abc") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com:8443/api") == "https://proxy.example.com:8443/api"
     assert bot._normalize_tikwm_base_url("https://proxy.example.com/fetch/www.tikwm.com") == "https://proxy.example.com/fetch/www.tikwm.com"
+    # A torn or scheme-only paste must not become "https://http:"; port 0 would never match
+    # the middleware scope (it maps 0 to 443), so the proxy secret would silently not be sent.
+    assert bot._normalize_tikwm_base_url("http://") == ""
+    assert bot._normalize_tikwm_base_url("https://") == ""
+    assert bot._normalize_tikwm_base_url("http:/proxy.example.com") == ""
+    assert bot._normalize_tikwm_base_url("https://proxy.example.com:0") == ""
+    # A scheme-less host with a port (and an optional base path) is still accepted.
+    assert bot._normalize_tikwm_base_url("proxy.example.com:8443") == "https://proxy.example.com:8443"
+    assert bot._normalize_tikwm_base_url("proxy.example.com:8443/base") == "https://proxy.example.com:8443/base"
 
 
 def test_invalid_primary_with_a_valid_fallback_is_used(monkeypatch):
@@ -4533,6 +4542,7 @@ def test_music_retry_uses_the_same_temp_file_and_cleans_it(monkeypatch):
 
     paths = []
     exists = []
+    recorded = []
 
     class _AudioBot:
         def __init__(self):
@@ -4540,6 +4550,7 @@ def test_music_retry_uses_the_same_temp_file_and_cleans_it(monkeypatch):
 
         async def send_audio(self, **kwargs):
             self.calls += 1
+            recorded.append(kwargs)
             audio = kwargs["audio"]
             paths.append(getattr(audio, "path", None))
             exists.append(os.path.exists(getattr(audio, "path", "")) if getattr(audio, "path", None) else None)
@@ -4575,6 +4586,10 @@ def test_music_retry_uses_the_same_temp_file_and_cleans_it(monkeypatch):
     assert paths[0] is not None and paths[0] == paths[1]
     assert exists == [True, True]
     assert not os.path.exists(paths[0])
+    # Both audio sends (with and without the cover) must carry the per-request HTTP budget.
+    assert len(recorded) == 2
+    assert all(isinstance(kwargs.get("request_timeout"), int) for kwargs in recorded)
+    assert all(kwargs["request_timeout"] >= 1 for kwargs in recorded)
 
 
 def test_music_download_is_bounded_by_the_message_budget(monkeypatch):
@@ -4791,10 +4806,12 @@ def test_handle_tiktok_unknown_media_group_shows_the_dedicated_text(monkeypatch)
     from lumen import limits as lumen_limits
 
     attempts = []
+    group_kwargs = []
 
     class _DecodeFailingBot:
         async def send_media_group(self, **kwargs):
             attempts.append(1)
+            group_kwargs.append(kwargs)
             raise json.JSONDecodeError("Expecting value", "<html>", 0)
 
         async def send_photo(self, **kwargs):
@@ -4828,3 +4845,6 @@ def test_handle_tiktok_unknown_media_group_shows_the_dedicated_text(monkeypatch)
     finally:
         lumen_chat_state.chat_state.pop(999922, None)
     assert attempts == [1]
+    # The media-group send must carry the per-request HTTP budget (largest payload path).
+    assert isinstance(group_kwargs[0].get("request_timeout"), int)
+    assert group_kwargs[0]["request_timeout"] >= 1
