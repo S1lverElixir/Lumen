@@ -357,9 +357,15 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # and an avatar instead of the real title/artist/cover.
          dsp_track = None
          try:
-              dsp_track = await dsp_task
+              dsp_track = await _await_with_message_budget(dsp_task)
+         except asyncio.TimeoutError:
+              log.info("[tiktok-music] DSP metadata lookup exceeded the message budget")
          except Exception as dsp_exc:
               log.info("[tiktok-music] DSP metadata lookup skipped (error=%s)", type(dsp_exc).__name__)
+         if _tiktok_abort(message.chat.id):
+              # /stop or the deadline: the cover fetch would be new network work after it. The
+              # upload below is gated separately, so returning here only drops best-effort extras.
+              return
          if dsp_track:
               cleaned_title = dsp_track["title"]
               performer_name = dsp_track.get("artist") or performer_name
@@ -762,6 +768,10 @@ async def _try_send_tiktok_slideshow(
                         continue
                    media_items.append(InputMediaPhoto(media=BufferedInputFile(item_bytes, filename=f"photo_{idx}{photo_ext}")))
          if not media_items:
+              if _tiktok_abort(message.chat.id) == "stop":
+                   # /stop during the download phase of a photo post must remove the bubble, not
+                   # turn every skipped slide into the generic download error (R5).
+                   raise _TikTokStopped()
               # Video slides are correctly handled by the ordinary video branch, but only if play
               # really a video: on a photo post, play is audio, and via live_images.mp4
               # it was sent as video (regression 16.11.2026, review 17.11.2026).
