@@ -104,5 +104,9 @@ Streaming is covered only by mocked clients; no automated test exercises a real 
 10. A voice reply of ordinary length: the file plays in the Telegram mobile client, and the thought timer and duration match the real audio. A forced synthesis failure returns the daily reserve and says so.
 11. A draw request whose model answer is a refusal (`NONE` or `Prompt: NONE`) and one with a normal description: the first must not reach the image provider and must charge nothing.
 12. A long answer whose continuation bubble cannot be sent: the bubble keeps the "could not send the rest" note, nothing repaints it as truncated, and «продолжи» is not offered.
+13. A stream cut mid-answer with auto-continuation (fresh question): the painted head bubble stays intact, the continuation follows, and any "no live search" note arrives as its own message — never by editing the head bubble.
+14. A fresh question where the model asks for search after sources were already attached: no false "no search available" note in the retry or the final answer; a failed retry keeps the honest prefix on the first answer.
+15. A guest-message answer (inline): exactly one text result, no stream or status bubble, no file promises.
+16. A TikTok link whose source lacks a clean candidate: a watermarked fallback is acceptable and expected; a music-only page gets the honest refusal. "Draw a table" must not trigger image generation.
 
 Routing changes additionally need two owner-side checks: `/selftest` (Munito probe line, plus Gemini with the `gemini` argument) and `/stats`, whose Munito section must appear only while the provider is active. `/diag`'s `munito_api` row is the quick egress check.
