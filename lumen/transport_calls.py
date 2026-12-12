@@ -572,10 +572,11 @@ async def _tg_call(
                 break
             if isinstance(exc, TelegramRetryAfter):
                 # 429 proves the request was NOT accepted: Telegram rejected it before
-                # processing. Only a caller that disabled retries (retries=0, every TikTok
-                # send) gets one extra bounded wait+attempt; configured retries already
-                # wait on Retry-After below and keep their own attempt count
-                # (audit 2026-12-12, F2/R7). Other error paths keep the old tri-state.
+                # processing. Only a caller that disabled retries (retries=0: TikTok sends,
+                # profile reads/writes, the stop-control send) gets one extra bounded
+                # wait+attempt; configured retries already wait on Retry-After below and keep
+                # their own attempt count (audit 2026-12-12, F2/R7). Other error paths keep
+                # the old tri-state.
                 _tg_proxy_breaker.note_success()
                 if retries == 0 and not flood_retry_used:
                     flood_retry_used = True
@@ -591,9 +592,16 @@ async def _tg_call(
                         delay = min(delay, budget)
                     await asyncio.sleep(delay)
                     budget_after = _tg_message_budget_remaining()
-                    if budget is not None and budget_after is not None and budget_after <= 0:
-                        # The wait consumed the remaining budget: do not upload after the deadline.
-                        break
+                    if budget is not None and budget_after is not None:
+                        if budget_after <= 0:
+                            # The wait consumed the remaining budget: do not upload after the deadline.
+                            break
+                        # A retry starts a fresh asyncio window. Clip it (and the HTTP budget)
+                        # to what is left, or a stale full-size budget can outlive the message
+                        # deadline by the whole remaining allowance on a slow link.
+                        timeout_val = min(timeout_val, budget_after)
+                        if request_timeout is not None:
+                            kwargs["request_timeout"] = max(1, math.ceil(timeout_val))
                     total_attempts += 1
                     continue
             if _tg_is_client_error(exc):

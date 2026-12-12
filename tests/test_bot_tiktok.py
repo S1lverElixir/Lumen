@@ -3822,8 +3822,9 @@ def test_music_unknown_delivery_reports_unconfirmed_without_resend(monkeypatch):
 
 
 def test_music_drops_download_buffer_before_tagged_send(monkeypatch):
-    # N3: tagged_music_bytes aliased the download buffer, so the read allocated a second
-    # full track while the first was still alive. Behavioral check with a finalizer.
+    # N3: the tagged track used to be read into a second full-size bytes object while the
+    # download buffer was still alive. Behavioral check with a finalizer: the download buffer
+    # must be released before send_audio.
     from lumen import tiktok_flow as lumen_tiktok_flow
 
     state = {"freed": False}
@@ -3832,7 +3833,6 @@ def test_music_drops_download_buffer_before_tagged_send(monkeypatch):
         def __del__(self):
             state["freed"] = True
 
-    read_state = []
     send_state = []
 
     async def fake_download(session, url, headers=None, cap_bytes=None):
@@ -3843,11 +3843,6 @@ def test_music_drops_download_buffer_before_tagged_send(monkeypatch):
         with open(path, "wb") as f:
             f.write(bytes(data))
 
-    def fake_read(path):
-        read_state.append(state["freed"])
-        with open(path, "rb") as f:
-            return f.read()
-
     class _AudioBot:
         async def send_audio(self, **kwargs):
             send_state.append(state["freed"])
@@ -3855,7 +3850,6 @@ def test_music_drops_download_buffer_before_tagged_send(monkeypatch):
 
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
     monkeypatch.setattr(lumen_tiktok_flow, "_write_and_tag_mp3_sync", fake_write)
-    monkeypatch.setattr(lumen_tiktok_flow, "_read_file_sync", fake_read)
     monkeypatch.setattr(APP, "bot", _AudioBot())
     incoming = _FakeIncomingMessage(999803)
     incoming.message_id = 1
@@ -3869,9 +3863,7 @@ def test_music_drops_download_buffer_before_tagged_send(monkeypatch):
         asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media_data, incoming, "Auth", {}))
     finally:
         lumen_chat_state.chat_state.pop(999803, None)
-    # No full read may start while the download buffer is still referenced; the send
-    # must see the buffer released.
-    assert not any(freed is False for freed in read_state), read_state
+    # The send must see the download buffer released (the temp file owns the track now).
     assert send_state == [True], send_state
 
 
@@ -3901,6 +3893,27 @@ def test_handle_tiktok_stop_cleans_the_status_bubble(monkeypatch):
         lumen_streaming._end_stream_stop_scope(999804)
         lumen_streaming._STREAM_STOPS.pop(999804, None)
         lumen_chat_state.chat_state.pop(999804, None)
+
+
+def test_slideshow_stop_before_any_slide_raises_silently(monkeypatch):
+    # R5: a stop during the download phase of a photo post must remove the bubble, not become
+    # the generic "could not download" error from the empty-media branch.
+    from lumen import streaming as lumen_streaming
+
+    async def no_download(session, url, headers=None, cap_bytes=None):
+        return None
+
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", no_download)
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: True)
+    incoming = _FakeIncomingMessage(999931)
+    incoming.message_id = 1
+    try:
+        with pytest.raises(lumen_tiktok_flow._TikTokStopped):
+            asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
+                None, {"images": ["http://x/0.jpg"]}, incoming, None, "author", {},
+            ))
+    finally:
+        lumen_chat_state.chat_state.pop(999931, None)
 
 
 def test_slideshow_deadline_before_send_does_not_upload(monkeypatch):
@@ -4602,6 +4615,48 @@ def test_music_download_is_bounded_by_the_message_budget(monkeypatch):
         lumen_chat_state.chat_state.pop(999930, None)
     assert cancelled == [True]
     assert time.monotonic() - started < 1.2
+
+
+def test_music_dsp_stage_is_bounded_and_stops_before_the_cover(monkeypatch):
+    # N1: an unbounded await on the DSP task (and the cover fetch after it) could run past the
+    # deadline. A bounded await cancels the queued metadata lookup and the cover is not started.
+    from lumen import streaming as lumen_streaming
+
+    events = {"cover": 0}
+
+    async def slow_dsp(session, media_data):
+        await asyncio.sleep(1.0)
+        return {"title": "T", "artist": "A", "cover": "https://example.com/cover.jpg"}
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        if "cover" in url:
+            events["cover"] += 1
+        return b"x" * 16
+
+    class _AudioBot:
+        async def send_audio(self, **kwargs):
+            raise AssertionError("no upload after the deadline")
+
+    monkeypatch.setattr(lumen_tiktok_flow, "_fetch_dsp_track_metadata", slow_dsp)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(APP, "bot", _AudioBot())
+    incoming = _FakeIncomingMessage(999932)
+    incoming.message_id = 1
+    incoming.from_user = SimpleNamespace(language_code="ru")
+    media = {
+        "music": "https://example.com/song.mp3",
+        "music_info": {"title": "Song", "author": "Auth", "cover": "https://example.com/cover.jpg"},
+        "author": {"nickname": "Nick", "unique_id": "nick"},
+    }
+    token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 0.3)
+    started = time.monotonic()
+    try:
+        asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media, incoming, "Auth", {}))
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        lumen_chat_state.chat_state.pop(999932, None)
+    assert events["cover"] == 0
+    assert time.monotonic() - started < 0.8
 
 
 def test_music_tagging_failure_sends_the_original_bytes_once(monkeypatch):

@@ -1040,9 +1040,9 @@ def _nick_hints(state: dict[str, Any], clean_prompt: str) -> str:
 def _should_only_record_passively(message: Message, t: str, *, is_private: bool, is_guest: bool, mentioned: bool) -> bool:
     """True if the message is group-chat background without addressing the bot (see
     _record_passive_group_context above) and no active processing is needed at all.
-    The only exception is a TikTok link, which is ALWAYS processed, even without
-    mentioning the bot (historically intentional; see the comment in the original
-    _handle_message_core)."""
+    The only exception is a TikTok link: it is processed without a mention unless
+    TIKTOK_GROUP_REQUIRE_MENTION=1, which keeps it background like any other text
+    (see the inline comment on the branch below)."""
     if is_private or is_guest or mentioned:
         return False
     if getattr(message, "_pick_resolved", False):
