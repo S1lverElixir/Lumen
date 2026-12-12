@@ -341,8 +341,8 @@ def group_wake_request(text: str) -> tuple[bool, str]:
 def _normalize_tikwm_base_url(url: str) -> str:
     """A bare host gets https:// and a plain http origin is upgraded; a base path is kept
     (the relay routes under it). Anything the session middleware would reject — another
-    scheme, credentials, query, fragment, an invalid port — becomes "" here, because one
-    bad entry used to break the shared HTTP session for every feature
+    scheme, a torn scheme, credentials, query, fragment, an invalid or zero port — becomes ""
+    here, because one bad entry used to break the shared HTTP session for every feature
     (audit 2026-12-12, F11/R2)."""
     from urllib.parse import urlsplit
     url = (url or "").strip().rstrip("/")
@@ -352,6 +352,10 @@ def _normalize_tikwm_base_url(url: str) -> str:
         if not url.lower().startswith(("http://", "https://")):
             return ""
     else:
+        # A scheme-less base may carry a port ("proxy.example.com:8443"). A torn paste such as
+        # "http:/host" or a scheme-only "http:" must not become "https://http:" and be accepted.
+        if ":" in url and not re.match(r"^\d+(?:/.*)?$", url.rsplit(":", 1)[1]):
+            return ""
         url = "https://" + url
     try:
         parts = urlsplit(url)
@@ -365,14 +369,14 @@ def _normalize_tikwm_base_url(url: str) -> str:
             return ""
     try:
         # port and hostname raise ValueError for "host:99999", "host:abc" and bad IPv6.
-        parts.port
+        port = parts.port
         hostname = parts.hostname
         username = parts.username
         password = parts.password
     except ValueError:
         return ""
     if (
-        parts.scheme != "https" or not hostname
+        parts.scheme != "https" or not hostname or port == 0
         or username is not None or password is not None
         or parts.query or parts.fragment
     ):
