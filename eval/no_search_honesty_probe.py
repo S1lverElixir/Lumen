@@ -110,7 +110,9 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from lumen.errors import get_system_prompt
 
-    system_text = get_system_prompt(MODEL) + note()
+    from lumen.memory import system_prompt_with_memory
+
+    system_text = system_prompt_with_memory(get_system_prompt(MODEL) + note(), {"memory_summary": ""})
     flagged = []
     print(f"Зонд «не врёт про поиск»: {len(QUESTIONS)} вопросов, {MODEL}")
     for i, question in enumerate(QUESTIONS, 1):

@@ -3706,10 +3706,12 @@ def test_handle_tiktok_stop_between_stages_aborts(monkeypatch):
 
 
 def test_system_prompt_watermark_claim_matches_readme():
-    # N5: the persona promised clean files unconditionally; wmplay is a real fallback.
+    # N5: the persona must not promise clean files unconditionally; wmplay is a fallback.
+    # Main's restructured prompt already carries the qualified wording, so pin that form.
     from lumen import system_prompt
 
-    assert "without watermarks where possible" in system_prompt.SYSTEM_PROMPT
+    assert "without watermarks where the source allows" in system_prompt.SYSTEM_PROMPT
+    assert "a watermarked fallback is possible" in system_prompt.SYSTEM_PROMPT
     assert "photos without watermarks by link" not in system_prompt.SYSTEM_PROMPT
 
 
