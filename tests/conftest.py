@@ -450,15 +450,18 @@ def _instant_tikwm_throttle():
     import lumen.tiktok as _tiktok_module
     original_sleep = _tiktok_module._sleep
     original_last_ts = _tiktok_module._tikwm_last_request_ts
+    original_dsp_last_ts = _tiktok_module._dsp_last_request_ts
 
     async def _instant_sleep(_seconds: float) -> None:
         return None
 
     _tiktok_module._sleep = _instant_sleep
     _tiktok_module._tikwm_last_request_ts = None
+    _tiktok_module._dsp_last_request_ts = None
     yield
     _tiktok_module._sleep = original_sleep
     _tiktok_module._tikwm_last_request_ts = original_last_ts
+    _tiktok_module._dsp_last_request_ts = original_dsp_last_ts
 
 
 @pytest.fixture
