@@ -353,8 +353,12 @@ def _normalize_tikwm_base_url(url: str) -> str:
             return ""
     else:
         # A scheme-less base may carry a port ("proxy.example.com:8443"). A torn paste such as
-        # "http:/host" or a scheme-only "http:" must not become "https://http:" and be accepted.
-        if ":" in url and not re.match(r"^\d+(?:/.*)?$", url.rsplit(":", 1)[1]):
+        # "http:/host:8443" or "https//host" must not become a valid-looking host, so the port
+        # check looks at the authority only, not at a path or the last colon of the string.
+        if "//" in url:
+            return ""
+        authority = url.split("/", 1)[0]
+        if ":" in authority and not re.match(r"^\d+$", authority.rsplit(":", 1)[1]):
             return ""
         url = "https://" + url
     try:
@@ -392,9 +396,11 @@ def _tikwm_base_urls_from_env(name: str) -> list[str]:
             continue
         value = _normalize_tikwm_base_url(raw)
         if not value:
+            # Do not echo the value: a pasted secret is not a URL, so _safe_proxy_host would
+            # return it verbatim in the log.
             log.warning(
-                "[setup] Ignoring invalid TikWM proxy URL (host=%s): must be https without credentials, query, fragment or an invalid port.",
-                lumen_transport._safe_proxy_host(raw),
+                "[setup] Ignoring an invalid TikWM proxy URL in %s: it must be https without credentials, query, fragment or an invalid port.",
+                name,
             )
             continue
         if value not in bases:

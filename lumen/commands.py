@@ -3302,7 +3302,8 @@ once per minute. Successful probes are counted against quota."""
         # TikWM from HF is reachable only through a proxy: check the configured address
         # and the /api/ path, like real requests, rather than the direct host (audit 28.10.2026).
         from urllib.parse import urlsplit
-        tikwm_base = bot.TIKWM_API_BASE_URL
+        # Same candidate list as real downloads: an invalid primary keeps a valid fallback.
+        tikwm_base = next((candidate for candidate in bot._tikwm_proxy_candidates() if candidate), "")
         tikwm_via_proxy = bool(tikwm_base) and urlsplit(tikwm_base).hostname not in {"www.tikwm.com", "tikwm.com"}
         tikwm_headers = proxy_headers if tikwm_via_proxy else None
         net = await asyncio.gather(

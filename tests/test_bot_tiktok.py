@@ -4209,10 +4209,25 @@ def test_tikwm_base_url_rejects_invalid_ports_and_keeps_paths():
     assert bot._normalize_tikwm_base_url("http://") == ""
     assert bot._normalize_tikwm_base_url("https://") == ""
     assert bot._normalize_tikwm_base_url("http:/proxy.example.com") == ""
+    assert bot._normalize_tikwm_base_url("http:/proxy.example.com:8443") == ""
+    assert bot._normalize_tikwm_base_url("https:/proxy.example.com:8443") == ""
+    assert bot._normalize_tikwm_base_url("https//proxy.example.com") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com:0") == ""
     # A scheme-less host with a port (and an optional base path) is still accepted.
     assert bot._normalize_tikwm_base_url("proxy.example.com:8443") == "https://proxy.example.com:8443"
     assert bot._normalize_tikwm_base_url("proxy.example.com:8443/base") == "https://proxy.example.com:8443/base"
+
+
+def test_tikwm_invalid_env_value_is_not_echoed(monkeypatch, caplog):
+    # The startup warning must not print the rejected value: a pasted secret is not a URL and
+    # _safe_proxy_host would return it verbatim.
+    import logging
+
+    monkeypatch.setenv("TIKWM_API_BASE_URL", "hf_SECRET:TOKEN")
+    with caplog.at_level(logging.WARNING, logger="bot"):
+        assert bot._tikwm_base_urls_from_env("TIKWM_API_BASE_URL") == []
+    assert "hf_SECRET:TOKEN" not in caplog.text
+    assert "TIKWM_API_BASE_URL" in caplog.text
 
 
 def test_invalid_primary_with_a_valid_fallback_is_used(monkeypatch):
