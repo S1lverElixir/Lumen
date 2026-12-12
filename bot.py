@@ -348,6 +348,10 @@ def _normalize_tikwm_base_url(url: str) -> str:
     url = (url or "").strip().rstrip("/")
     if not url:
         return ""
+    # An empty query/fragment (".../?") parses as a falsy component but still breaks the
+    # f"{base}/api/?url=..." URL, so reject the delimiter, not only a parsed value.
+    if "?" in url or "#" in url:
+        return ""
     if "://" in url:
         if not url.lower().startswith(("http://", "https://")):
             return ""

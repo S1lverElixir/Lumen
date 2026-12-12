@@ -16,7 +16,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_DEFERRED_IMPORT_BOT = 62
 MAX_BOT_ATTR_READS = 132
 MAX_DISTINCT_BOT_ATTRS = 81
-MAX_HUB_OBJECT_PATCH_SITES = 136
+# Raised from 136 to 141 for the TikTok /diag + /selftest fallback-selection regressions and
+# the per-test probe semaphore: all three values live in bot.py, which is their owner.
+MAX_HUB_OBJECT_PATCH_SITES = 141
 
 
 def _product_files():
