@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import re
 import tempfile
@@ -12,16 +13,15 @@ import time
 from typing import Any
 
 import aiohttp
-from aiogram.exceptions import TelegramEntityTooLarge
 from aiogram.types import (
     BufferedInputFile,
+    FSInputFile,
     InputMediaPhoto,
     InputMediaVideo,
     Message,
 )
 
 from lumen.tiktok import (
-    TIKTOK_DOWNLOAD_MAX_BYTES,
     _original_sound_label,
     _GENERIC_ORIGINAL_SOUND_PHRASES,
     _chunk_tiktok_media_items,
@@ -47,6 +47,110 @@ from lumen import chat_state as lumen_chat_state
 # 16.11.2026).
 _TG_PHOTO_MAX_BYTES = 10 * 1024 * 1024
 _TG_VIDEO_MAX_BYTES = 50 * 1024 * 1024
+
+# Upload budgets: TELEGRAM_MEDIA_TIMEOUT (25 s) suits small media, but a 50 MB video at a
+# poor uplink exceeds it and the whole file was reported as unknown/unconfirmed. Add one
+# second per MiB of payload, capped so the per-chat lock cannot be held indefinitely
+# (audit 2026-12-12, N2).
+_TG_MEDIA_SEND_BYTES_PER_SEC = 1024 * 1024
+_TG_MEDIA_SEND_TIMEOUT_MAX_SEC = 180.0
+
+
+def _tiktok_send_timeout(payload_bytes: int) -> float:
+    """Size-derived upload budget bounded by the process cap."""
+    base = float(lumen_limits.TELEGRAM_MEDIA_TIMEOUT)
+    extra = max(0, int(payload_bytes)) / _TG_MEDIA_SEND_BYTES_PER_SEC
+    return min(_TG_MEDIA_SEND_TIMEOUT_MAX_SEC, base + extra)
+
+
+def _tiktok_request_timeout(call_timeout: float) -> int:
+    """Per-request aiogram HTTP budget in whole seconds.
+
+    IPv4AiohttpSession uses a fixed 30 s total unless the method call passes request_timeout,
+    so a payload-derived budget above that would be cut by the session and reported as an
+    unknown delivery (audit 2026-12-12, N2)."""
+    return max(1, math.ceil(call_timeout))
+
+
+def _download_reason(data: object) -> str:
+    """Outcome reason from the typed download helper; plain fakes fall back to ok/empty."""
+    reason = getattr(data, "reason", None)
+    if isinstance(reason, str):
+        return reason
+    return "ok" if data else "empty"
+
+
+def _tiktok_abort(chat_id: int) -> str | None:
+    """'stop' or 'deadline' when the message must not start more network work, else None."""
+    from lumen import streaming as lumen_streaming
+    if lumen_streaming._stream_stop_requested(chat_id):
+        return "stop"
+    remaining = lumen_streaming._msg_remaining_sec()
+    if remaining is not None and remaining <= 0:
+        return "deadline"
+    return None
+
+
+class _TikTokStopped(Exception):
+    """The person pressed /stop: abandon the flow silently and remove the status bubble."""
+
+
+async def _abort_tiktok_stage(message: Message, status: "StatusMessage | Message | None") -> bool:
+    """Stage gate for the top-level handle: True means the caller must return now."""
+    reason = _tiktok_abort(message.chat.id)
+    if reason is None:
+        return False
+    if reason == "stop":
+        # A user-initiated stop must not leave a frozen "downloading" bubble (R5).
+        await _status_delete(status)
+        return True
+    await _status_stop(status)
+    raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_generic_fail"))
+
+
+# Below this much remaining budget an upload cannot finish inside the message ceiling:
+# abort instead of starting a send that would outlive it (N1/NF2).
+_TIKTOK_SEND_MIN_BUDGET_SEC = 0.05
+
+
+def _tiktok_send_timeout_for(chat_id: int, payload_bytes: int) -> float:
+    """Size-derived upload budget clipped exactly to the remaining message budget (N1)."""
+    from lumen import streaming as lumen_streaming
+    timeout = _tiktok_send_timeout(payload_bytes)
+    remaining = lumen_streaming._msg_remaining_sec()
+    if remaining is not None:
+        timeout = min(timeout, remaining)
+    return timeout
+
+
+def _tiktok_send_window_closed(chat_id: int) -> bool:
+    """True when /stop, the deadline or a below-epsilon remainder rules out an upload."""
+    from lumen import streaming as lumen_streaming
+    if _tiktok_abort(chat_id):
+        return True
+    remaining = lumen_streaming._msg_remaining_sec()
+    return remaining is not None and remaining < _TIKTOK_SEND_MIN_BUDGET_SEC
+
+
+def _check_tiktok_send(chat_id: int) -> None:
+    """Immediately before an upload: never send after /stop or the message deadline."""
+    reason = _tiktok_abort(chat_id)
+    if reason == "stop":
+        raise _TikTokStopped()
+    if reason == "deadline" or _tiktok_send_window_closed(chat_id):
+        raise TikTokUserFacingError(lumen_chat_state._t(chat_id, "tiktok_generic_fail"))
+
+
+async def _await_with_message_budget(awaitable):
+    """Bound one in-flight stage (resolution, metadata, download) by the message budget (N1).
+
+    The 0.05 s floor lets an almost finished stage complete instead of being cancelled at a
+    near-zero remainder; it is accepted error-channel work (docs/INVARIANTS.md)."""
+    from lumen import streaming as lumen_streaming
+    remaining = lumen_streaming._msg_remaining_sec()
+    if remaining is None:
+        return await awaitable
+    return await asyncio.wait_for(awaitable, timeout=max(0.05, remaining))
 
 
 def _static_image_extension(data: bytes) -> str | None:
@@ -134,6 +238,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
     from lumen.app_context import APP
     from lumen import tiktok as lumen_tiktok
     import bot
+    # Bound once per call so the CPU/download caps are read from one place.
+    media_slot = bot._media_download_slot
+    probe_semaphore = bot._tiktok_probe_semaphore
     # TikWM returns external JSON: a corrupted field must not break MP3 delivery.
     # Copies go to DSP search, so it too sees only safe types.
     author = author if isinstance(author, str) else ""
@@ -151,18 +258,24 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
     music_url = media_data.get("music")
     if not music_url:
          return
+    if _tiktok_abort(message.chat.id):
+         return
 
     # DSP metadata (TikTok -> iTunes) does not depend on mp3: run it in parallel
     # with downloading, so as not to add 1-6s after it (audit 29.10.2026).
     dsp_task = asyncio.create_task(_fetch_dsp_track_metadata(session, media_data))
     try:
-         async with bot._media_download_slot():
+         async with media_slot():
               # The cap is Telegram's sending limit, not the default 75 MB: a track larger
               # send_audio will not accept it at all, and downloading, ffprobe, and a temporary file
               # would already have burned silently (the same fix as for video — audit 01.11.2026).
-              music_bytes = await lumen_tiktok._download_url_bin(
-                  session, music_url, headers=headers,
-                  cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
+              # Bounded like every other TikTok download: the shared session's 60 s total would
+              # otherwise hold the chat lock and the status bubble past the message deadline (N1).
+              music_bytes = await _await_with_message_budget(
+                  lumen_tiktok._download_url_bin(
+                      session, music_url, headers=headers,
+                      cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
+                  )
               )
          if not music_bytes:
               return
@@ -244,9 +357,15 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # and an avatar instead of the real title/artist/cover.
          dsp_track = None
          try:
-              dsp_track = await dsp_task
+              dsp_track = await _await_with_message_budget(dsp_task)
+         except asyncio.TimeoutError:
+              log.info("[tiktok-music] DSP metadata lookup exceeded the message budget")
          except Exception as dsp_exc:
               log.info("[tiktok-music] DSP metadata lookup skipped (error=%s)", type(dsp_exc).__name__)
+         if _tiktok_abort(message.chat.id):
+              # /stop or the deadline: the cover fetch would be new network work after it. The
+              # upload below is gated separately, so returning here only drops best-effort extras.
+              return
          if dsp_track:
               cleaned_title = dsp_track["title"]
               performer_name = dsp_track.get("artist") or performer_name
@@ -259,32 +378,29 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          cover_bytes = None
          if cover_url:
               try:
-                   async with bot._media_download_slot():
-                        cover_bytes = await lumen_tiktok._download_url_bin(session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024)
+                   async with media_slot():
+                        cover_bytes = await _await_with_message_budget(
+                             lumen_tiktok._download_url_bin(session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024)
+                        )
+              except asyncio.TimeoutError:
+                   log.warning("[tiktok] cover download exceeded the message budget")
+                   return
               except Exception as e:
                    log.warning("[tiktok] failed to download cover image (error=%s)", type(e).__name__)
 
          # prepare a preview: Telegram accepts only 320×320/≤200 KB
-         thumb_bytes = await _fit_audio_thumbnail(cover_bytes) if cover_bytes else None
+         # The resize is a CPU subprocess like video probing, so it shares the same cap:
+         # concurrent music sends across chats otherwise spawned up to 2N ffmpeg processes
+         # outside the documented ceiling (audit 2026-12-12, F5).
+         try:
+              async with probe_semaphore:
+                   thumb_bytes = await _await_with_message_budget(_fit_audio_thumbnail(cover_bytes)) if cover_bytes else None
+         except asyncio.TimeoutError:
+              log.warning("[tiktok] cover resize exceeded the message budget")
+              return
          thumbnail_file = None
          if thumb_bytes:
               thumbnail_file = BufferedInputFile(thumb_bytes, filename="cover.jpg")
-
-         # Embed metadata and cover art in the MP3 before sending so other players also see
-         #     the tags.
-         tagged_music_bytes = music_bytes
-         music_duration = 0
-         try:
-              with tempfile.TemporaryDirectory() as tmp_dir:
-                   tmp_mp3_path = os.path.join(tmp_dir, "music.mp3")
-                   # Recording and tagging are synchronous and heavy (up to 50 MB): do not block the stream or event loop.
-                   await asyncio.to_thread(_write_and_tag_mp3_sync, tmp_mp3_path, music_bytes, cleaned_title, performer_name, thumb_bytes)
-                   if os.path.exists(tmp_mp3_path) and os.path.getsize(tmp_mp3_path) > 0:
-                        tagged_music_bytes = await asyncio.to_thread(_read_file_sync, tmp_mp3_path)
-                        # Set duration explicitly: without it, Telegram shows 0:00 (the same issue as with video).
-                        music_duration = await lumen_tiktok._probe_audio_duration(tmp_mp3_path)
-         except Exception as tag_err:
-              log.warning("[tiktok] failed to write embedded tags to MP3 (error=%s)", type(tag_err).__name__)
 
          # Slashes and control characters from someone else's title → "_" (AUD-E-005),
          # otherwise the multipart filename is corrupted.
@@ -294,40 +410,104 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # и Telegram отвечает 400 -> _tg_call возвращает None -> трек молча не доходит.
          send_title = cleaned_title[:128]
          send_performer = performer_name[:64] if performer_name else performer_name
-         # Via _tg_call: breaker gate, timeout and RetryAfter instead of direct send_audio.
-         # None instead of an exception: the rest of the logic is the same as it was in except.
-         sent_audio = await lumen_transport._tg_call(
-              APP.bot.send_audio,
-              chat_id=message.chat.id,
-              audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
-              title=send_title,
-              performer=send_performer,
-              duration=music_duration if 0 < music_duration <= 3600 else None,
-              thumbnail=thumbnail_file,
-              reply_to_message_id=message.message_id,
-              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
-              # No blind retry: the retry without a cover below is the retry strategy.
-              retries=0,
-         )
-         if sent_audio is None:
-              if thumbnail_file is None:
-                   raise RuntimeError("Telegram send_audio failed: connection timeout or proxy unavailable")
-              # A TikWM cover can be large; Telegram rejects the entire send, so the track never arrives
-              # failed silently. Retry without the cover art: music matters more than the image.
-              log.warning("[tiktok] send_audio with thumbnail failed, retrying without")
+
+         # Embed metadata and cover art in the MP3, then upload from the temporary file:
+         # no second full copy is allocated for the tagged track, and the download buffer
+         # is released before the upload starts (audit 2026-12-12, N3).
+         music_duration = 0
+         audio_payload = None
+         audio_bytes = len(music_bytes) + len(thumb_bytes or b"")
+         tmp_dir_ctx = None
+         try:
+              # A worker thread cannot be cancelled: never start tagging without send budget,
+              # and never wait_for it. The TemporaryDirectory must outlive the worker, so the
+              # thread is awaited normally and its exception is observed here (NF2-R).
+              if _tiktok_send_window_closed(message.chat.id):
+                   return
+              tmp_dir_ctx = tempfile.TemporaryDirectory()
+              tmp_mp3_path = os.path.join(tmp_dir_ctx.name, "music.mp3")
+              # Recording and tagging are synchronous and heavy (up to 50 MB): do not block the stream or event loop.
+              await asyncio.to_thread(_write_and_tag_mp3_sync, tmp_mp3_path, music_bytes, cleaned_title, performer_name, thumb_bytes)
+              if os.path.exists(tmp_mp3_path) and os.path.getsize(tmp_mp3_path) > 0:
+                   audio_bytes = os.path.getsize(tmp_mp3_path) + sum(len(part) for part in (thumb_bytes,) if part)
+                   # The worker may have outlived the budget: no probe or upload after it.
+                   if _tiktok_send_window_closed(message.chat.id):
+                        return
+                   # Set duration explicitly: without it, Telegram shows 0:00 (the same issue as with video).
+                   # ffprobe is bounded by the same subprocess cap as the cover resize (F5).
+                   async with probe_semaphore:
+                        music_duration = await _await_with_message_budget(
+                             lumen_tiktok._probe_audio_duration(tmp_mp3_path)
+                        )
+                   audio_payload = FSInputFile(tmp_mp3_path, filename=f"{safe_title}.mp3")
+                   # The temp file owns the track now: drop the download buffer before the
+                   # upload so only one full copy is retained (audit 2026-12-12, N3).
+                   music_bytes = None
+         except asyncio.TimeoutError:
+              # Only the bounded probe raises this; tagging itself is never cancelled.
+              log.warning("[tiktok] music probe exceeded the message budget")
+              return
+         except Exception as tag_err:
+              log.warning("[tiktok] failed to write embedded tags to MP3 (error=%s)", type(tag_err).__name__)
+
+         try:
+              if audio_payload is None:
+                   # Tagging failed: send the downloaded bytes unchanged.
+                   audio_payload = BufferedInputFile(music_bytes, filename=f"{safe_title}.mp3")
+              if _tiktok_send_window_closed(message.chat.id):
+                   # /stop, the deadline or a below-epsilon remainder: no upload (N1/NF2).
+                   return
+              # Via _tg_call: breaker gate, timeout and RetryAfter instead of direct send_audio.
+              # None instead of an exception: the rest of the logic is the same as it was in except.
+              send_timeout = _tiktok_send_timeout_for(message.chat.id, audio_bytes)
               sent_audio = await lumen_transport._tg_call(
                    APP.bot.send_audio,
                    chat_id=message.chat.id,
-                   audio=BufferedInputFile(tagged_music_bytes, filename=f"{safe_title}.mp3"),
+                   audio=audio_payload,
                    title=send_title,
                    performer=send_performer,
                    duration=music_duration if 0 < music_duration <= 3600 else None,
+                   thumbnail=thumbnail_file,
                    reply_to_message_id=message.message_id,
-                   call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                   call_timeout=send_timeout,
+                   request_timeout=_tiktok_request_timeout(send_timeout),
+                   # No blind retry: the retry without a cover below is the retry strategy.
                    retries=0,
               )
+              if lumen_transport._tg_outcome_unknown(sent_audio):
+                   # The upload may have been accepted: never re-send, tell the person to look
+                   # at the chat first (R6/N2).
+                   await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tiktok_delivery_unconfirmed"))
+                   return
               if sent_audio is None:
-                   raise RuntimeError("Telegram send_audio failed: connection timeout or proxy unavailable")
+                   if thumbnail_file is None:
+                        raise RuntimeError("Telegram send_audio failed: connection timeout or proxy unavailable")
+                   # A TikWM cover can be large; Telegram rejects the entire send, so the track never arrives
+                   # failed silently. Retry without the cover art: music matters more than the image.
+                   log.warning("[tiktok] send_audio with thumbnail failed, retrying without")
+                   if _tiktok_send_window_closed(message.chat.id):
+                        return
+                   retry_timeout = _tiktok_send_timeout_for(message.chat.id, audio_bytes)
+                   sent_audio = await lumen_transport._tg_call(
+                        APP.bot.send_audio,
+                        chat_id=message.chat.id,
+                        audio=audio_payload,
+                        title=send_title,
+                        performer=send_performer,
+                        duration=music_duration if 0 < music_duration <= 3600 else None,
+                        reply_to_message_id=message.message_id,
+                        call_timeout=retry_timeout,
+                        request_timeout=_tiktok_request_timeout(retry_timeout),
+                        retries=0,
+                   )
+                   if lumen_transport._tg_outcome_unknown(sent_audio):
+                        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tiktok_delivery_unconfirmed"))
+                        return
+                   if sent_audio is None:
+                        raise RuntimeError("Telegram send_audio failed: connection timeout or proxy unavailable")
+         finally:
+              if tmp_dir_ctx is not None:
+                   tmp_dir_ctx.cleanup()
     except Exception as e:
          log.warning("[tiktok] failed to send music (error=%s)", type(e).__name__)
     finally:
@@ -428,7 +608,7 @@ async def _try_send_tiktok_slideshow(
          fetch_urls = _slideshow_slide_urls(media_data, images_to_fetch)
          # Overall RAM cap per post: stop downloading and skip the rest.
          post_budget = [bot.TIKTOK_SLIDESHOW_MAX_BYTES]
-         # The reserve is taken under the lock BEFORE downloading: otherwise concurrent slides break through
+         # The reserve is taken under the lock: otherwise concurrent slides break through
          # cap (audit H4, 10.2026). If the budget is occupied by reservations, wait for
          # it to free up,
          # rather than skipping the slide: they chose a 75 MB reserve for a 200 MB post and took the first three
@@ -437,12 +617,15 @@ async def _try_send_tiktok_slideshow(
          _reserved = [0]
 
          async def _reserve_budget() -> int | None:
+              from lumen import tiktok as lumen_tiktok
+              # Read through the owning module: a patched limit changes the real cap (F9).
+              per_slide_cap = lumen_tiktok.TIKTOK_DOWNLOAD_MAX_BYTES
               async with _budget_cond:
                    while True:
                         # Free space = remaining space minus what is already promised to other slides.
                         free = post_budget[0] - _reserved[0]
                         if free > 0:
-                             reservation = min(TIKTOK_DOWNLOAD_MAX_BYTES, free)
+                             reservation = min(per_slide_cap, free)
                              _reserved[0] += reservation
                              return reservation
                         # The budget is based on actual bytes — the remaining slides will not fit.
@@ -458,20 +641,65 @@ async def _try_send_tiktok_slideshow(
 
          async def _download_slide_bounded(slide_url: str) -> bytes | None:
               from lumen import tiktok as lumen_tiktok
-              reservation = await _reserve_budget()
-              if reservation is None:
+              if _tiktok_abort(message.chat.id):
                    return None
-              data = None
-              try:
-                   async with bot._tiktok_slide_download_semaphore:
-                        async with bot._media_download_slot():
-                             data = await lumen_tiktok._download_url_bin(
+              async with bot._tiktok_slide_download_semaphore:
+                   async with bot._media_download_slot():
+                        if _tiktok_abort(message.chat.id):
+                             # /stop or the deadline arrived while this slide waited for the shared
+                             # slot: starting the download now would be new work after it (R5/N1).
+                             return None
+                        # Reserve only once the media slot is held: a reservation taken while
+                        # queueing was frozen for a long time and under-capped later slides (F1).
+                        per_slide_cap = lumen_tiktok.TIKTOK_DOWNLOAD_MAX_BYTES
+                        reservation = await _reserve_budget()
+                        if reservation is None:
+                             return None
+                        data = None
+                        try:
+                             # Telegram rejects a video slide above 50 MB and a photo above
+                             # 10 MB anyway: downloading more than 50 MB per slide was wasted
+                             # bandwidth, memory and a probe (F12).
+                             data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
                                   session, slide_url, headers=headers,
-                                  cap_bytes=reservation,
-                             )
-              finally:
-                   # Return the unused reserve: actual usage is only len(data).
-                   await _release_budget(reservation, data)
+                                  cap_bytes=min(reservation, _TG_VIDEO_MAX_BYTES),
+                             ))
+                        finally:
+                             # Return the unused reserve: actual usage is only len(data).
+                             await _release_budget(reservation, data)
+                        first_cap = min(reservation, _TG_VIDEO_MAX_BYTES)
+                        # A declared/observed size above the video ceiling cannot fit on any
+                        # retry: skip it. With an unknown size one retry is kept, because the
+                        # squeezed first cap may hide a file that still fits under 50 MB
+                        # (audit 2026-12-12, R1/NF3).
+                        size_hint = getattr(data, "size_hint", None)
+                        known_over_ceiling = isinstance(size_hint, int) and size_hint > _TG_VIDEO_MAX_BYTES
+                        if (
+                             not data
+                             and _download_reason(data) == "too_big"
+                             and not known_over_ceiling
+                             and first_cap < min(per_slide_cap, _TG_VIDEO_MAX_BYTES)
+                        ):
+                             # A frozen reservation that was smaller than the slide's real size
+                             # aborted it even though the post budget still fit it. Wait for the
+                             # other slides to release and retry once with the full remainder
+                             # (F1); waiting never picks a cap below the remaining budget.
+                             async with _budget_cond:
+                                  while _reserved[0] > 0 and post_budget[0] > 0:
+                                       await _budget_cond.wait()
+                             if _tiktok_abort(message.chat.id):
+                                  return None
+                             retry_reservation = await _reserve_budget()
+                             if retry_reservation is None:
+                                  return None
+                             try:
+                                  if min(retry_reservation, _TG_VIDEO_MAX_BYTES) > first_cap:
+                                       data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
+                                            session, slide_url, headers=headers,
+                                            cap_bytes=min(retry_reservation, _TG_VIDEO_MAX_BYTES),
+                                       ))
+                             finally:
+                                  await _release_budget(retry_reservation, data)
               return data or None
 
          downloaded = list(await asyncio.gather(
@@ -493,24 +721,29 @@ async def _try_send_tiktok_slideshow(
          video_indices = [idx for idx, b in enumerate(downloaded) if b and _looks_like_video_bytes(b)]
          if video_indices:
               log.info('[tiktok] In the slideshow, %d of %d slides were recognized as video (live_images/magic bytes).', len(video_indices), len(downloaded))
+         # A video slide above Telegram's cap is discarded: skip it before spending an ffprobe
+         # and an ffmpeg run on bytes that will never be sent (audit 2026-12-12, F12).
+         capped_slides = 0
+         capped_video = {idx for idx in video_indices if len(downloaded[idx]) > _TG_VIDEO_MAX_BYTES}
+         for idx in sorted(capped_video):
+              log.warning("[tiktok] Slide %d skipped: %d MB over the 50 MB video cap.", idx, len(downloaded[idx]) // (1024 * 1024))
+              capped_slides += 1
+         probe_indices = [idx for idx in video_indices if idx not in capped_video]
          # Video-slide probing runs in parallel (gather): the calls are independent,
          # one by one takes noticeably longer.
          probe_results: dict[int, tuple[int, int, int, bytes | None]] = {}
-         if video_indices:
+         if probe_indices:
               async def _probe_bounded(item_bytes: bytes) -> tuple[int, int, int, bytes | None]:
                    from lumen import tiktok as lumen_tiktok
                    async with bot._tiktok_probe_semaphore:
                         return await lumen_tiktok._probe_and_thumbnail_from_bytes(item_bytes)
-              probed = await asyncio.gather(*(_probe_bounded(downloaded[i]) for i in video_indices))
-              probe_results = dict(zip(video_indices, probed))
+              probed = await asyncio.gather(*(_probe_bounded(downloaded[i]) for i in probe_indices))
+              probe_results = dict(zip(probe_indices, probed))
          media_items: list[Any] = []
-         capped_slides = 0
          for idx, item_bytes in enumerate(downloaded):
               if not item_bytes:
                    continue
-              if idx in probe_results and len(item_bytes) > _TG_VIDEO_MAX_BYTES:
-                   log.warning("[tiktok] Slide %d skipped: %d MB over the 50 MB video cap.", idx, len(item_bytes) // (1024 * 1024))
-                   capped_slides += 1
+              if idx in capped_video:
                    continue
               if idx not in probe_results and len(item_bytes) > _TG_PHOTO_MAX_BYTES:
                    log.warning("[tiktok] Slide %d skipped: %d MB over the 10 MB photo cap.", idx, len(item_bytes) // (1024 * 1024))
@@ -539,6 +772,10 @@ async def _try_send_tiktok_slideshow(
                         continue
                    media_items.append(InputMediaPhoto(media=BufferedInputFile(item_bytes, filename=f"photo_{idx}{photo_ext}")))
          if not media_items:
+              if _tiktok_abort(message.chat.id) == "stop":
+                   # /stop during the download phase of a photo post must remove the bubble, not
+                   # turn every skipped slide into the generic download error (R5).
+                   raise _TikTokStopped()
               # Video slides are correctly handled by the ordinary video branch, but only if play
               # really a video: on a photo post, play is audio, and via live_images.mp4
               # it was sent as video (regression 16.11.2026, review 17.11.2026).
@@ -553,6 +790,9 @@ async def _try_send_tiktok_slideshow(
               if len(media_items) == 1:
                     # A single surviving slide uses ordinary send_photo/send_video: a media group requires at least 2.
                    only_item = media_items[0]
+                   _check_tiktok_send(message.chat.id)
+                   only_timeout = _tiktok_send_timeout_for(
+                        message.chat.id, len(getattr(only_item.media, "data", b"") or b""))
                    if isinstance(only_item, InputMediaVideo):
                         # The same duration/size/thumbnail as for a group: without them
                         # a single slide went out as a raw 0:00 file (external audit 16.11.2026).
@@ -565,7 +805,8 @@ async def _try_send_tiktok_slideshow(
                              APP.bot.send_video,
                              chat_id=message.chat.id, video=only_item.media,
                              supports_streaming=True, reply_to_message_id=message.message_id,
-                             call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                             call_timeout=only_timeout,
+                             request_timeout=_tiktok_request_timeout(only_timeout),
                              # No blind retry: resending after a failure would create a duplicate.
                              retries=0,
                              **slide_kwargs,
@@ -575,8 +816,15 @@ async def _try_send_tiktok_slideshow(
                              APP.bot.send_photo,
                              chat_id=message.chat.id, photo=only_item.media,
                              reply_to_message_id=message.message_id,
-                             call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                             call_timeout=only_timeout,
+                             request_timeout=_tiktok_request_timeout(only_timeout),
                              retries=0,
+                        )
+                   if lumen_transport._tg_outcome_unknown(sent_slide):
+                        # The upload may still be in flight or lost: sending again would duplicate.
+                        # Report it honestly instead of counting the post as delivered (N2/NF1).
+                        raise TikTokUserFacingError(
+                             lumen_chat_state._t(message.chat.id, "tiktok_delivery_unconfirmed")
                         )
                    if sent_slide is None:
                         raise RuntimeError("Telegram slideshow slide send failed: connection timeout or proxy unavailable")
@@ -584,13 +832,22 @@ async def _try_send_tiktok_slideshow(
                     # Groups of 10 without a single-item tail (Telegram's strict 2–10 requirement); the first is a reply to the link.
                    chunks = _chunk_tiktok_media_items(media_items)
                    for chunk_idx, chunk in enumerate(chunks):
+                        _check_tiktok_send(message.chat.id)
+                        chunk_bytes = sum(len(getattr(item.media, "data", b"") or b"") for item in chunk)
+                        chunk_timeout = _tiktok_send_timeout_for(message.chat.id, chunk_bytes)
                         sent_chunk = await lumen_transport._tg_call(
                              APP.bot.send_media_group,
                              chat_id=message.chat.id, media=chunk,
                              reply_to_message_id=message.message_id if chunk_idx == 0 else None,
-                             call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                             call_timeout=chunk_timeout,
+                             request_timeout=_tiktok_request_timeout(chunk_timeout),
                              retries=0,
                         )
+                        if lumen_transport._tg_outcome_unknown(sent_chunk):
+                             # Same rule as a single slide: never re-send, never claim success.
+                             raise TikTokUserFacingError(
+                                  lumen_chat_state._t(message.chat.id, "tiktok_delivery_unconfirmed")
+                             )
                         if sent_chunk is None:
                              raise RuntimeError("Telegram send_media_group failed: connection timeout or proxy unavailable")
                         if chunk_idx + 1 < len(chunks):
@@ -633,7 +890,10 @@ async def _send_tiktok_single_video(
     if video_candidates:
          hit_size_limit = False
          send_failed = False
+         download_reasons: list[str] = []
          for candidate in video_candidates:
+              # Do not start another download or send after the message budget or /stop (N1).
+              _check_tiktok_send(message.chat.id)
               if candidate["size"] and candidate["size"] > bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES:
                     # Skip an oversized download in advance and set hit_size_limit so we can give
                     # an honest "too large" response.
@@ -652,13 +912,16 @@ async def _send_tiktok_single_video(
               await _status_set(status, status_msg)
 
               async with bot._media_download_slot():
-                   video_bytes = await lumen_tiktok._download_url_bin(
+                   video_bytes = await _await_with_message_budget(lumen_tiktok._download_url_bin(
                        session, candidate["url"], headers=headers,
                        # A video over the send limit will not go out anyway — cut it with the cap
                        # being sent, not the general 75MB (audit A7-5: 50-75MB were downloaded for nothing).
                        cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
-                   )
+                   ))
               if not video_bytes:
+                   # Keep why it failed: a mid-stream cap means too big, a network failure is
+                   # transient, and only a genuinely empty body means "no media" (F3).
+                   download_reasons.append(_download_reason(video_bytes))
                    continue
 
               duration, width, height = 0, 0, 0
@@ -697,11 +960,20 @@ async def _send_tiktok_single_video(
               # Through _tg_call: breaker gate, timeout, and RetryAfter. None means failure
               # sending: try the next option, as before when an exception occurred.
               # No blind retry: resending after a failure would produce a duplicate.
+              _check_tiktok_send(message.chat.id)
+              video_timeout = _tiktok_send_timeout_for(message.chat.id, len(video_bytes))
               sent_video = await lumen_transport._tg_call(
                    APP.bot.send_video, **send_kwargs,
-                   call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                   call_timeout=video_timeout,
+                   request_timeout=_tiktok_request_timeout(video_timeout),
                    retries=0,
               )
+              if lumen_transport._tg_outcome_unknown(sent_video):
+                   # The upload may have been accepted: never try the next quality, never claim
+                   # success; tell the person to check the chat first (R6/N2).
+                   raise TikTokUserFacingError(
+                        lumen_chat_state._t(message.chat.id, "tiktok_delivery_unconfirmed")
+                   )
               if sent_video is None:
                    send_failed = True
                    continue
@@ -714,11 +986,16 @@ async def _send_tiktok_single_video(
               # The variants downloaded, but none reached Telegram — an honest
               # a send error, not "content deleted".
               raise RuntimeError("Telegram send_video failed: connection timeout or proxy unavailable")
-         if hit_size_limit:
+         if hit_size_limit or "too_big" in download_reasons:
               # It downloaded, but no variant fit the limit — distinguish this from "TikTok returned nothing" (otherwise the misleading "content deleted" is shown).
                raise TikTokUserFacingError(
                    lumen_chat_state._t(message.chat.id, "tiktok_too_big")
                )
+         if "transient" in download_reasons:
+              # A network/proxy failure or a blocked download is not deleted content.
+              raise TikTokUserFacingError(
+                   lumen_chat_state._t(message.chat.id, "tiktok_fetch_fail")
+              )
 
     raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_no_media"))
 
@@ -733,10 +1010,21 @@ async def handle_tiktok(message: Message, url: str) -> None:
         message, lumen_chat_state._chat_lang(message.chat.id), lumen_chat_state._t(message.chat.id, "tiktok_processing"),
     )
     try:
+         if await _abort_tiktok_stage(message, status):
+              return
          session = await lumen_transport._get_http_session()
-         resolved_url = await lumen_tiktok._resolve_tiktok_short(session, url)
+         # A canonical post URL is already what TikWM needs: resolving it through TikTok.com
+         # cost an extra request and up to ~18 s on degraded egress. Short links still resolve
+         # (audit 2026-12-12, F4).
+         if lumen_tiktok._looks_like_resolved_tiktok_url(url):
+              resolved_url = url
+         else:
+              resolved_url = await _await_with_message_budget(lumen_tiktok._resolve_tiktok_short(session, url))
          if "?" in resolved_url:
               resolved_url = resolved_url.split("?")[0]
+
+         if await _abort_tiktok_stage(message, status):
+              return
 
          headers = {
               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
@@ -752,7 +1040,9 @@ async def handle_tiktok(message: Message, url: str) -> None:
          # &hd=1 selects the hdplay field. A 403 with an empty body for a valid URL on
          # 11-13.08.2026 was an HF IP block; route through proxy.KWM_API_BASE_URL.
          media_data = _normalize_tikwm_media_data(
-              await _fetch_tikwm_media_data_with_proxy_fallback(session, resolved_url, headers)
+              await _await_with_message_budget(
+                   _fetch_tikwm_media_data_with_proxy_fallback(session, resolved_url, headers)
+              )
          )
 
          if not media_data:
@@ -777,15 +1067,16 @@ async def handle_tiktok(message: Message, url: str) -> None:
           # Cancellation (restart/timeout) must not leave the status ticker alive for 5 minutes.
           await _status_stop(status)
           raise
+    except _TikTokStopped:
+          # /stop arrived mid-flow: remove the bubble, show no error (R5/N1).
+          await _status_delete(status)
     except Exception as exc:
-          if isinstance(exc, (TelegramEntityTooLarge, TikTokUserFacingError)):
+          if isinstance(exc, TikTokUserFacingError):
               # Known outcomes stay warnings; raw exception text may contain URLs.
               log.warning("TikTok download failed with a known, already-handled outcome (error=%s)", type(exc).__name__)
           else:
               log.error("TikTok download failed (error=%s)", type(exc).__name__)
-          if isinstance(exc, TelegramEntityTooLarge):
-               err_text = lumen_chat_state._t(message.chat.id, "tiktok_too_big")
-          elif isinstance(exc, TikTokUserFacingError):
+          if isinstance(exc, TikTokUserFacingError):
                err_text = str(exc)
           else:
                # Raw exceptions get generic text (the same logic as in the other handlers).

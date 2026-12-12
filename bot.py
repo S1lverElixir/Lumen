@@ -338,13 +338,87 @@ def group_wake_request(text: str) -> tuple[bool, str]:
 
 # TikWM proxy base: the HF IP is banned with an empty 403; only the proxy fixes it (incident 11–12.08.2026).
 # When empty, call both mirrors directly, as before.
-TIKWM_API_BASE_URL = os.getenv("TIKWM_API_BASE_URL", "").strip().rstrip("/")
+def _normalize_tikwm_base_url(url: str) -> str:
+    """A bare host gets https:// and a plain http origin is upgraded; a base path is kept
+    (the relay routes under it). Anything the session middleware would reject — another
+    scheme, a torn scheme, credentials, query, fragment, an invalid or zero port — becomes ""
+    here, because one bad entry used to break the shared HTTP session for every feature
+    (audit 2026-12-12, F11/R2)."""
+    from urllib.parse import urlsplit
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    # An empty query/fragment (".../?") parses as a falsy component but still breaks the
+    # f"{base}/api/?url=..." URL, so reject the delimiter, not only a parsed value.
+    if "?" in url or "#" in url:
+        return ""
+    if "://" in url:
+        if not url.lower().startswith(("http://", "https://")):
+            return ""
+    else:
+        # A scheme-less base may carry a port ("proxy.example.com:8443"). A torn paste such as
+        # "http:/host:8443" or "https//host" must not become a valid-looking host, so the port
+        # check looks at the authority only, not at a path or the last colon of the string.
+        if "//" in url:
+            return ""
+        authority = url.split("/", 1)[0]
+        if ":" in authority and not re.match(r"^\d+$", authority.rsplit(":", 1)[1]):
+            return ""
+        url = "https://" + url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    if parts.scheme.lower() == "http":
+        url = "https://" + url[len("http://"):]
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return ""
+    try:
+        # port and hostname raise ValueError for "host:99999", "host:abc" and bad IPv6.
+        port = parts.port
+        hostname = parts.hostname
+        username = parts.username
+        password = parts.password
+    except ValueError:
+        return ""
+    if (
+        parts.scheme != "https" or not hostname or port == 0
+        or username is not None or password is not None
+        or parts.query or parts.fragment
+    ):
+        return ""
+    return url
+
+
+def _tikwm_base_urls_from_env(name: str) -> list[str]:
+    """Normalized comma-separated bases; invalid entries are logged and dropped at import."""
+    bases: list[str] = []
+    for raw in os.getenv(name, "").split(","):
+        if not raw.strip():
+            continue
+        value = _normalize_tikwm_base_url(raw)
+        if not value:
+            # Do not echo the value: a pasted secret is not a URL, so _safe_proxy_host would
+            # return it verbatim in the log.
+            log.warning(
+                "[setup] Ignoring an invalid TikWM proxy URL in %s: it must be https without credentials, query, fragment or an invalid port.",
+                name,
+            )
+            continue
+        if value not in bases:
+            bases.append(value)
+    return bases
+
+
+_TIKWM_PRIMARY_CONFIGURED = bool(os.getenv("TIKWM_API_BASE_URL", "").strip())
+_TIKWM_PRIMARY_BASES = _tikwm_base_urls_from_env("TIKWM_API_BASE_URL")
+TIKWM_API_BASE_URL = _TIKWM_PRIMARY_BASES[0] if _TIKWM_PRIMARY_BASES else ""
 # Fallback proxies for TikWM use the same scheme as Telegram above: the fallback
 # existed only for Telegram, although the failure point is shared. Empty by default,
 # behavior without the setting does not change.
-_TIKWM_API_BASE_URL_FALLBACKS = [
-    u.strip().rstrip("/") for u in os.getenv("TIKWM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
-]
+_TIKWM_API_BASE_URL_FALLBACKS = _tikwm_base_urls_from_env("TIKWM_API_BASE_URL_FALLBACKS")
 
 def _tikwm_proxy_candidates() -> list[str]:
     """TikWM proxy addresses in attempt order: primary + fallbacks
@@ -352,11 +426,21 @@ def _tikwm_proxy_candidates() -> list[str]:
     "no proxy, direct requests to both TikWM mirrors" — in that case the list
     is always the single element [""], because direct mode has no concept of a
     "fallback proxy" (it already tries both TikWM mirrors within the request;
-    see _fetch_tikwm_media_data)."""
-    if not TIKWM_API_BASE_URL:
-        return [""]
-    candidates = [TIKWM_API_BASE_URL] + [u for u in _TIKWM_API_BASE_URL_FALLBACKS if u != TIKWM_API_BASE_URL]
-    return candidates
+    see _fetch_tikwm_media_data). Values are normalized here as well so a runtime
+    assignment cannot break the shared session. A configured but invalid primary keeps
+    its valid fallbacks instead of silently switching to direct mode (R3)."""
+    primary = _normalize_tikwm_base_url(TIKWM_API_BASE_URL)
+    fallbacks: list[str] = []
+    for raw in _TIKWM_API_BASE_URL_FALLBACKS:
+        value = _normalize_tikwm_base_url(raw)
+        if value and value not in fallbacks:
+            fallbacks.append(value)
+    if primary:
+        return [primary] + [u for u in fallbacks if u != primary]
+    if (TIKWM_API_BASE_URL.strip() or _TIKWM_PRIMARY_CONFIGURED) and fallbacks:
+        # The primary was configured but is invalid: use the backup instead of going direct.
+        return fallbacks
+    return [""]
 
 def _cloudflare_proxy_candidates() -> list[str]:
     """The Workers AI base URL enters proxy scopes only if it is actually a proxy:
@@ -1041,6 +1125,8 @@ TIKTOK_SLIDESHOW_MAX_ITEMS = 35
 TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY = lumen_limits._env_number("TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY", 2, cast=int, min_value=1)
 _tiktok_probe_semaphore = asyncio.Semaphore(TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY)
 # Slide download limit is 8: 35 slides would otherwise occupy the entire session pool (limit=40) and stall other chats (audit 04.09.2026).
+# It only bounds waiting tasks: every slide also holds the shared media slot, so the
+# effective parallelism is min(this, MEDIA_GLOBAL_CONCURRENCY) = 2 at defaults (audit 2026-12-12, F6).
 TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY = lumen_limits._env_number("TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY", 8, cast=int, min_value=1)
 _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY)
 # Shared RAM cap per post: 35 slides at 75MB in memory (up to ~2.6GB) crashed
@@ -1284,11 +1370,8 @@ GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 # downloading TikTok
 #
 # Downloader mechanics — in lumen/tiktok.py, orchestration — in lumen/tiktok_flow.py.
-# The names below are needed as `bot.X` by existing tests, so they are here too.
-
-
-# TikTok orchestration lives in lumen/tiktok_flow.py (P2); here there is only a re-export
-# names, so that `bot.X` in tests and `_handle_message_core` do not change.
+# Nothing TikTok-specific is re-exported here: callers import those modules directly
+# (audit 2026-12-12, F10 — the old comment claimed re-exports that never existed).
 
 
 from lumen import streaming as lumen_streaming
@@ -1630,9 +1713,10 @@ async def _register_bot_profile(limit: int | None = None) -> int:
     while _profile_queue and (limit is None or done < limit):
         method_name, kwargs = _profile_queue[0]
         try:
-            # retries=0: retrying on flood control only worsens the penalty.
-            # R4-03 (audit 26.11.2026): an unknown result is not success — the profile write
-            # is idempotent and will be rescheduled on the next startup; false-ok would suppress retries.
+            # retries=0: a 429 is a definite non-delivery and _tg_call gives it one bounded
+            # Retry-After retry; other failures are not retried here (profile writes are
+            # idempotent and rescheduled on the next startup). R4-03 (audit 26.11.2026): an
+            # unknown result is not success either.
             _profile_res = await lumen_transport._tg_call(getattr(lumen_app_context.APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:

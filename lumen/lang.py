@@ -4343,3 +4343,43 @@ for _key, _table in _SETTINGS_REDESIGN_STRINGS.items():
     for _pack_lang, _pack_text in _table.items():
         if _pack_lang not in _SETTINGS_REDESIGN_CORE:
             LANG_PACKS.setdefault(_pack_lang, {})[_key] = _pack_text
+
+
+# ── TikTok delivery outcome (2026-12-12, R6): a media upload whose result is unknown. ──
+# Six core languages go to STRINGS, the other 19 to LANG_PACKS; one source map keeps the
+# addition reviewable.
+_TIKTOK_DELIVERY_STRINGS: dict[str, dict[str, str]] = {
+    "tiktok_delivery_unconfirmed": {
+        "ar": "لم أتمكن من تأكيد وصول الملف إلى الدردشة — تحقق من الدردشة قبل إرسال الرابط مرة أخرى.",
+        "be": "Не ўдалося пацвердзіць, што файл дайшоў да чата — правер чат, перш чым адпраўляць спасылку зноў.",
+        "bn": "ফাইলটি চ্যাটে পৌঁছেছে কি না নিশ্চিত করতে পারিনি — লিংক আবার পাঠানোর আগে চ্যাট দেখুন।",
+        "de": "Ich konnte nicht bestätigen, dass die Datei im Chat ankam — prüfe den Chat, bevor du den Link erneut sendest.",
+        "en": "Couldn't confirm the upload reached the chat — check the chat before sending the link again.",
+        "es": "No pude confirmar que el archivo llegara al chat — revisa el chat antes de enviar el enlace otra vez.",
+        "fa": "نتوانستم تأیید کنم که فایل به چت رسیده است — پیش از ارسال دوبارهٔ لینک، چت را بررسی کن.",
+        "fil": "Hindi ko makumpirma kung nakarating ang file sa chat — tingnan ang chat bago muling ipadala ang link.",
+        "fr": "Je n'ai pas pu confirmer que le fichier est arrivé dans le chat — vérifie le chat avant de renvoyer le lien.",
+        "hi": "मैं पुष्टि नहीं कर सका कि फ़ाइल चैट तक पहुँची — लिंक दोबारा भेजने से पहले चैट देखें।",
+        "id": "Aku tidak bisa memastikan file sampai ke chat — periksa chat sebelum mengirim tautan lagi.",
+        "it": "Non ho potuto confermare che il file sia arrivato in chat — controlla la chat prima di inviare di nuovo il link.",
+        "kk": "Файлдың чатқа жеткенін растай алмадым — сілтемені қайта жібермес бұрын чатты тексер.",
+        "ms": "Saya tidak dapat mengesahkan fail sampai ke sembang — semak sembang sebelum menghantar pautan semula.",
+        "nl": "Ik kon niet bevestigen dat het bestand de chat bereikte — controleer de chat voordat je de link opnieuw stuurt.",
+        "pl": "Nie udało się potwierdzić, że plik dotarł na czat — sprawdź czat, zanim wyślesz link ponownie.",
+        "pt": "Não consegui confirmar que o arquivo chegou ao chat — verifique o chat antes de enviar o link novamente.",
+        "ru": "Не удалось подтвердить, что файл дошёл до чата — проверь чат, прежде чем отправлять ссылку снова.",
+        "th": "ฉันยืนยันไม่ได้ว่าไฟล์ไปถึงแชตแล้ว — ตรวจสอบแชตก่อนส่งลิงก์อีกครั้ง",
+        "tr": "Dosyanın sohbete ulaştığını doğrulayamadım — bağlantıyı yeniden göndermeden önce sohbeti kontrol et.",
+        "uk": "Не вдалося підтвердити, що файл дійшов до чату — перевір чат, перш ніж надсилати посилання знову.",
+        "ur": "میں تصدیق نہیں کر سکا کہ فائل چیٹ تک پہنچی — لنک دوبارہ بھیجنے سے پہلے چیٹ دیکھیں۔",
+        "uz": "Fayl chatga yetib kelganini tasdiqlay olmadim — havolani qayta yuborishdan oldin chatni tekshir.",
+        "vi": "Mình chưa xác nhận được tệp đã đến cuộc trò chuyện — hãy kiểm tra cuộc trò chuyện trước khi gửi lại liên kết.",
+        "zu": "Angikwazanga ukuqinisekisa ukuthi ifayela lifike ekhasini — hlola ikhasi ngaphambi kokuthumela isixhumanisi futhi.",
+    },
+}
+_TIKTOK_DELIVERY_CORE = ("be", "en", "es", "kk", "ru", "uk")
+for _key, _table in _TIKTOK_DELIVERY_STRINGS.items():
+    STRINGS[_key] = {_lang: _table[_lang] for _lang in _TIKTOK_DELIVERY_CORE}
+    for _pack_lang, _pack_text in _table.items():
+        if _pack_lang not in _TIKTOK_DELIVERY_CORE:
+            LANG_PACKS.setdefault(_pack_lang, {})[_key] = _pack_text

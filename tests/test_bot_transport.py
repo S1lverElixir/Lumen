@@ -851,3 +851,218 @@ def test_proxy_logs_never_pass_raw_urls():
     assert "Switching to fallback proxy: %s -> %s', old_url, new_url" not in source
     assert "_proxy_host(base) or base" not in source
     assert "switching to fallback address %s without a pause.',\n            context, _tg_proxy_breaker.trip_threshold, TELEGRAM_API_BASE_URL" not in source
+
+
+def test_tg_call_zero_retries_waits_once_for_retry_after(monkeypatch):
+    # F2 (audit 2026-12-12): 429 with retries=0 returned None immediately, so TikTok sends
+    # dropped a definite non-delivery without using the known safe retry window.
+    calls = []
+    slept = []
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=7)
+        return "ok"
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flaky, retries=0)) == "ok"
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 2
+    assert slept == [7.0]
+
+
+def test_tg_call_zero_retries_retry_after_wait_is_capped(monkeypatch):
+    calls = []
+    slept = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=999)
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=0)) is None
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 2
+    assert slept == [bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC]
+
+
+def test_tg_call_retry_after_with_retries_does_not_multiply_attempts(monkeypatch):
+    # R7: the extra flood attempt is only for retries=0. With retries=1 the configured
+    # retry path applies: two attempts, not three.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=1)
+
+    async def fake_sleep(sec):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=1)) is None
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 2
+
+
+def test_tg_call_persistent_retry_after_honors_configured_retries(monkeypatch):
+    # R7: a caller that configured retries must get N+1 attempts on a persistent 429,
+    # spaced by the Retry-After value; the flood special case is only an extra for retries=0.
+    calls = []
+    slept = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=1)
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=2)) is None
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 3
+    assert slept == [1.0, 1.0]
+
+
+def test_tg_call_forwards_request_timeout_to_the_method():
+    # N2: aiogram turns a method's request_timeout into ClientTimeout(total=...). Without
+    # forwarding it, the session's fixed 30 s total caps every media upload.
+    seen = {}
+
+    async def method(**kwargs):
+        seen.update(kwargs)
+        return "ok"
+
+    assert asyncio.run(lumen_transport._tg_call(method, retries=0)) == "ok"
+    assert "request_timeout" not in seen
+
+    seen.clear()
+    assert asyncio.run(lumen_transport._tg_call(method, request_timeout=75.2, retries=0)) == "ok"
+    assert seen == {"request_timeout": 76}
+
+
+def test_tg_call_request_timeout_overrides_the_session_total():
+    # N2 end to end on loopback: the 30 s session total is a ceiling only while the method
+    # gets no request_timeout; with it the call outlives the session timeout.
+    from aiohttp import web
+    from aiogram import Bot
+    from aiogram.client.telegram import TelegramAPIServer
+
+    async def scenario():
+        async def handler(request):
+            await asyncio.sleep(0.3)
+            return web.json_response({"ok": True, "result": True})
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        session = lumen_telegram_transport.IPv4AiohttpSession(
+            api=TelegramAPIServer.from_base(f"http://127.0.0.1:{port}"), timeout=0.1,
+        )
+        api_bot = Bot(token="123:TEST", session=session)
+        try:
+            assert await lumen_transport._tg_call(
+                api_bot.delete_webhook, call_timeout=5.0, request_timeout=5, retries=0,
+            ) is True
+            # Without the per-request budget the same slow call is cut by the session total.
+            assert lumen_transport._tg_outcome_unknown(
+                await lumen_transport._tg_call(api_bot.delete_webhook, call_timeout=5.0, retries=0)
+            )
+        finally:
+            await session.close()
+            await runner.cleanup()
+
+    saved = _save_breaker_state()
+    try:
+        asyncio.run(scenario())
+    finally:
+        _restore_breaker_state(saved)
+
+
+def test_tg_call_zero_retries_flood_wait_respects_the_message_deadline():
+    # N1/N2: the extra 429 attempt must not sleep past the message budget or start an upload
+    # after the deadline. A 429 is a definite non-delivery, so None is the honest result.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=5)
+
+    started = time.monotonic()
+    token = lumen_streaming._MSG_DEADLINE.set(started + 0.05)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=0)) is None
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        _restore_breaker_state(saved)
+    assert time.monotonic() - started < 1.0
+    assert len(calls) == 1
+
+
+def test_tg_call_zero_retries_flood_retry_below_the_floor_is_skipped():
+    # A retry with less than 0.05 s left cannot upload: it would only be cancelled and
+    # misreported as a possibly delivered file, so the definite 429 is returned instead.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=0.1)
+
+    started = time.monotonic()
+    token = lumen_streaming._MSG_DEADLINE.set(started + 0.12)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, call_timeout=5.0, retries=0)) is None
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        _restore_breaker_state(saved)
+    assert len(calls) == 1
+
+
+def test_tg_call_flood_retry_is_clipped_to_the_remaining_budget():
+    # The extra 429 attempt starts a fresh asyncio window; without re-clipping it to the
+    # budget left after the wait, it can upload for a full stale timeout past the deadline.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        if len(calls) == 1:
+            raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=0.05)
+        await asyncio.sleep(1.0)
+        return "ok"
+
+    started = time.monotonic()
+    token = lumen_streaming._MSG_DEADLINE.set(started + 0.5)
+    saved = _save_breaker_state()
+    try:
+        result = asyncio.run(lumen_transport._tg_call(flooded, call_timeout=5.0, retries=0))
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        _restore_breaker_state(saved)
+    # The second attempt is cancelled by the clipped window instead of succeeding after 1 s.
+    assert lumen_transport._tg_outcome_unknown(result)
+    assert len(calls) == 2
