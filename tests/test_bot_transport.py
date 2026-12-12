@@ -851,3 +851,93 @@ def test_proxy_logs_never_pass_raw_urls():
     assert "Switching to fallback proxy: %s -> %s', old_url, new_url" not in source
     assert "_proxy_host(base) or base" not in source
     assert "switching to fallback address %s without a pause.',\n            context, _tg_proxy_breaker.trip_threshold, TELEGRAM_API_BASE_URL" not in source
+
+
+def test_tg_call_zero_retries_waits_once_for_retry_after(monkeypatch):
+    # F2 (audit 2026-12-12): 429 with retries=0 returned None immediately, so TikTok sends
+    # dropped a definite non-delivery without using the known safe retry window.
+    calls = []
+    slept = []
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=7)
+        return "ok"
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flaky, retries=0)) == "ok"
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 2
+    assert slept == [7.0]
+
+
+def test_tg_call_zero_retries_retry_after_wait_is_capped(monkeypatch):
+    calls = []
+    slept = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=999)
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=0)) is None
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 2
+    assert slept == [bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC]
+
+
+def test_tg_call_retry_after_with_retries_does_not_multiply_attempts(monkeypatch):
+    # R7: the extra flood attempt is only for retries=0. With retries=1 the configured
+    # retry path applies: two attempts, not three.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=1)
+
+    async def fake_sleep(sec):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=1)) is None
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 2
+
+
+def test_tg_call_persistent_retry_after_honors_configured_retries(monkeypatch):
+    # R7: a caller that configured retries must get N+1 attempts on a persistent 429,
+    # spaced by the Retry-After value; the flood special case is only an extra for retries=0.
+    calls = []
+    slept = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=1)
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=2)) is None
+    finally:
+        _restore_breaker_state(saved)
+    assert len(calls) == 3
+    assert slept == [1.0, 1.0]
