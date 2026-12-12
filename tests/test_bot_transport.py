@@ -941,3 +941,83 @@ def test_tg_call_persistent_retry_after_honors_configured_retries(monkeypatch):
         _restore_breaker_state(saved)
     assert len(calls) == 3
     assert slept == [1.0, 1.0]
+
+
+def test_tg_call_forwards_request_timeout_to_the_method():
+    # N2: aiogram turns a method's request_timeout into ClientTimeout(total=...). Without
+    # forwarding it, the session's fixed 30 s total caps every media upload.
+    seen = {}
+
+    async def method(**kwargs):
+        seen.update(kwargs)
+        return "ok"
+
+    assert asyncio.run(lumen_transport._tg_call(method, retries=0)) == "ok"
+    assert "request_timeout" not in seen
+
+    seen.clear()
+    assert asyncio.run(lumen_transport._tg_call(method, request_timeout=75.2, retries=0)) == "ok"
+    assert seen == {"request_timeout": 76}
+
+
+def test_tg_call_request_timeout_overrides_the_session_total():
+    # N2 end to end on loopback: the 30 s session total is a ceiling only while the method
+    # gets no request_timeout; with it the call outlives the session timeout.
+    from aiohttp import web
+    from aiogram import Bot
+    from aiogram.client.telegram import TelegramAPIServer
+
+    async def scenario():
+        async def handler(request):
+            await asyncio.sleep(0.3)
+            return web.json_response({"ok": True, "result": True})
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        session = lumen_telegram_transport.IPv4AiohttpSession(
+            api=TelegramAPIServer.from_base(f"http://127.0.0.1:{port}"), timeout=0.1,
+        )
+        api_bot = Bot(token="123:TEST", session=session)
+        try:
+            assert await lumen_transport._tg_call(
+                api_bot.delete_webhook, call_timeout=5.0, request_timeout=5, retries=0,
+            ) is True
+            # Without the per-request budget the same slow call is cut by the session total.
+            assert lumen_transport._tg_outcome_unknown(
+                await lumen_transport._tg_call(api_bot.delete_webhook, call_timeout=5.0, retries=0)
+            )
+        finally:
+            await session.close()
+            await runner.cleanup()
+
+    saved = _save_breaker_state()
+    try:
+        asyncio.run(scenario())
+    finally:
+        _restore_breaker_state(saved)
+
+
+def test_tg_call_zero_retries_flood_wait_respects_the_message_deadline():
+    # N1/N2: the extra 429 attempt must not sleep past the message budget or start an upload
+    # after the deadline. A 429 is a definite non-delivery, so None is the honest result.
+    calls = []
+
+    async def flooded():
+        calls.append(1)
+        raise TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=5)
+
+    started = time.monotonic()
+    token = lumen_streaming._MSG_DEADLINE.set(started + 0.05)
+    saved = _save_breaker_state()
+    try:
+        assert asyncio.run(lumen_transport._tg_call(flooded, retries=0)) is None
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        _restore_breaker_state(saved)
+    assert time.monotonic() - started < 1.0
+    assert len(calls) == 1

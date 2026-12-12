@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import re
 import tempfile
@@ -60,6 +61,15 @@ def _tiktok_send_timeout(payload_bytes: int) -> float:
     base = float(lumen_limits.TELEGRAM_MEDIA_TIMEOUT)
     extra = max(0, int(payload_bytes)) / _TG_MEDIA_SEND_BYTES_PER_SEC
     return min(_TG_MEDIA_SEND_TIMEOUT_MAX_SEC, base + extra)
+
+
+def _tiktok_request_timeout(call_timeout: float) -> int:
+    """Per-request aiogram HTTP budget in whole seconds.
+
+    IPv4AiohttpSession uses a fixed 30 s total unless the method call passes request_timeout,
+    so a payload-derived budget above that would be cut by the session and reported as an
+    unknown delivery (audit 2026-12-12, N2)."""
+    return max(1, math.ceil(call_timeout))
 
 
 def _download_reason(data: object) -> str:
@@ -259,9 +269,13 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               # The cap is Telegram's sending limit, not the default 75 MB: a track larger
               # send_audio will not accept it at all, and downloading, ffprobe, and a temporary file
               # would already have burned silently (the same fix as for video — audit 01.11.2026).
-              music_bytes = await lumen_tiktok._download_url_bin(
-                  session, music_url, headers=headers,
-                  cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
+              # Bounded like every other TikTok download: the shared session's 60 s total would
+              # otherwise hold the chat lock and the status bubble past the message deadline (N1).
+              music_bytes = await _await_with_message_budget(
+                  lumen_tiktok._download_url_bin(
+                      session, music_url, headers=headers,
+                      cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
+                  )
               )
          if not music_bytes:
               return
@@ -439,6 +453,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    return
               # Via _tg_call: breaker gate, timeout and RetryAfter instead of direct send_audio.
               # None instead of an exception: the rest of the logic is the same as it was in except.
+              send_timeout = _tiktok_send_timeout_for(message.chat.id, audio_bytes)
               sent_audio = await lumen_transport._tg_call(
                    APP.bot.send_audio,
                    chat_id=message.chat.id,
@@ -448,7 +463,8 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    duration=music_duration if 0 < music_duration <= 3600 else None,
                    thumbnail=thumbnail_file,
                    reply_to_message_id=message.message_id,
-                   call_timeout=_tiktok_send_timeout_for(message.chat.id, audio_bytes),
+                   call_timeout=send_timeout,
+                   request_timeout=_tiktok_request_timeout(send_timeout),
                    # No blind retry: the retry without a cover below is the retry strategy.
                    retries=0,
               )
@@ -465,6 +481,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    log.warning("[tiktok] send_audio with thumbnail failed, retrying without")
                    if _tiktok_send_window_closed(message.chat.id):
                         return
+                   retry_timeout = _tiktok_send_timeout_for(message.chat.id, audio_bytes)
                    sent_audio = await lumen_transport._tg_call(
                         APP.bot.send_audio,
                         chat_id=message.chat.id,
@@ -473,7 +490,8 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                         performer=send_performer,
                         duration=music_duration if 0 < music_duration <= 3600 else None,
                         reply_to_message_id=message.message_id,
-                        call_timeout=_tiktok_send_timeout_for(message.chat.id, audio_bytes),
+                        call_timeout=retry_timeout,
+                        request_timeout=_tiktok_request_timeout(retry_timeout),
                         retries=0,
                    )
                    if lumen_transport._tg_outcome_unknown(sent_audio):
@@ -759,6 +777,8 @@ async def _try_send_tiktok_slideshow(
                     # A single surviving slide uses ordinary send_photo/send_video: a media group requires at least 2.
                    only_item = media_items[0]
                    _check_tiktok_send(message.chat.id)
+                   only_timeout = _tiktok_send_timeout_for(
+                        message.chat.id, len(getattr(only_item.media, "data", b"") or b""))
                    if isinstance(only_item, InputMediaVideo):
                         # The same duration/size/thumbnail as for a group: without them
                         # a single slide went out as a raw 0:00 file (external audit 16.11.2026).
@@ -771,7 +791,8 @@ async def _try_send_tiktok_slideshow(
                              APP.bot.send_video,
                              chat_id=message.chat.id, video=only_item.media,
                              supports_streaming=True, reply_to_message_id=message.message_id,
-                             call_timeout=_tiktok_send_timeout_for(message.chat.id, len(getattr(only_item.media, "data", b"") or b"")),
+                             call_timeout=only_timeout,
+                             request_timeout=_tiktok_request_timeout(only_timeout),
                              # No blind retry: resending after a failure would create a duplicate.
                              retries=0,
                              **slide_kwargs,
@@ -781,7 +802,8 @@ async def _try_send_tiktok_slideshow(
                              APP.bot.send_photo,
                              chat_id=message.chat.id, photo=only_item.media,
                              reply_to_message_id=message.message_id,
-                             call_timeout=_tiktok_send_timeout_for(message.chat.id, len(getattr(only_item.media, "data", b"") or b"")),
+                             call_timeout=only_timeout,
+                             request_timeout=_tiktok_request_timeout(only_timeout),
                              retries=0,
                         )
                    if lumen_transport._tg_outcome_unknown(sent_slide):
@@ -798,11 +820,13 @@ async def _try_send_tiktok_slideshow(
                    for chunk_idx, chunk in enumerate(chunks):
                         _check_tiktok_send(message.chat.id)
                         chunk_bytes = sum(len(getattr(item.media, "data", b"") or b"") for item in chunk)
+                        chunk_timeout = _tiktok_send_timeout_for(message.chat.id, chunk_bytes)
                         sent_chunk = await lumen_transport._tg_call(
                              APP.bot.send_media_group,
                              chat_id=message.chat.id, media=chunk,
                              reply_to_message_id=message.message_id if chunk_idx == 0 else None,
-                             call_timeout=_tiktok_send_timeout_for(message.chat.id, chunk_bytes),
+                             call_timeout=chunk_timeout,
+                             request_timeout=_tiktok_request_timeout(chunk_timeout),
                              retries=0,
                         )
                         if lumen_transport._tg_outcome_unknown(sent_chunk):
@@ -923,9 +947,11 @@ async def _send_tiktok_single_video(
               # sending: try the next option, as before when an exception occurred.
               # No blind retry: resending after a failure would produce a duplicate.
               _check_tiktok_send(message.chat.id)
+              video_timeout = _tiktok_send_timeout_for(message.chat.id, len(video_bytes))
               sent_video = await lumen_transport._tg_call(
                    APP.bot.send_video, **send_kwargs,
-                   call_timeout=_tiktok_send_timeout_for(message.chat.id, len(video_bytes)),
+                   call_timeout=video_timeout,
+                   request_timeout=_tiktok_request_timeout(video_timeout),
                    retries=0,
               )
               if lumen_transport._tg_outcome_unknown(sent_video):
