@@ -5,9 +5,11 @@ import asyncio
 import contextlib
 import contextvars
 import logging
+import math
 import os
 import re
 import socket
+import sys
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -467,6 +469,20 @@ def _tg_outcome_unknown(value: Any) -> bool:
     return value is _TG_UNKNOWN
 
 
+def _tg_message_budget_remaining() -> float | None:
+    """Remaining message budget for the current context, or None outside message handling.
+
+    Read through sys.modules: importing lumen.streaming here would load the whole chat
+    pipeline from startup code, and a context without it cannot have a deadline set."""
+    streaming = sys.modules.get("lumen.streaming")
+    if streaming is None:
+        return None
+    try:
+        return streaming._msg_remaining_sec()
+    except Exception:
+        return None
+
+
 def _tg_cancelled_unknown(exc: asyncio.CancelledError, *methods: Any) -> bool:
     """Whether cancellation interrupted a Telegram mutation whose delivery is unknown."""
     if not getattr(exc, "_lumen_tg_unknown", False):
@@ -486,10 +502,15 @@ async def _tg_proxy_failure_marked(method: Any, reason: str) -> None:
         raise
 
 
-async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, retries: int = 1, **kwargs: Any) -> Any:
+async def _tg_call(
+    method: Any, *args: Any, call_timeout: float | None = None, retries: int = 1,
+    request_timeout: float | None = None, **kwargs: Any,
+) -> Any:
     # Contract: the method result or None (breaker down, client error,
     # the request definitely failed) or _TG_UNKNOWN (it may have succeeded: timeout/disconnect after
     # send). _TG_UNKNOWN is falsy, but not None (R4-03, audit 26.11.2026).
+    # request_timeout is the aiogram per-request HTTP budget: pass it when the call must
+    # outlive the session's fixed total (see IPv4AiohttpSession.timeout).
     import bot
     now = bot.time.monotonic()
     flood_sleep_max = bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC
@@ -503,6 +524,11 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
     failure_counted = False
     flood_retry_used = False
     timeout_val = call_timeout if call_timeout is not None else 35.0
+    if request_timeout is not None:
+        # aiogram turns this into ClientTimeout(total=...) for one request. Without it the
+        # session's fixed total (30 s) silently caps every call, including the media budget
+        # that is derived from the payload size (audit 2026-12-12, N2).
+        kwargs["request_timeout"] = max(1, math.ceil(request_timeout))
     total_attempts = retries + 1
     attempt = 0
     while attempt < total_attempts:
@@ -554,7 +580,20 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
                 if retries == 0 and not flood_retry_used:
                     flood_retry_used = True
                     wait = _tg_retry_after_sec(exc)
-                    await asyncio.sleep(min(wait if wait is not None else 1.0, flood_sleep_max))
+                    delay = min(wait if wait is not None else 1.0, flood_sleep_max)
+                    budget = _tg_message_budget_remaining()
+                    if budget is not None:
+                        if budget <= 0:
+                            # The message budget is already gone: another request would start
+                            # after the deadline. A 429 is a definite non-delivery, so returning
+                            # None here stays inside the tri-state contract.
+                            break
+                        delay = min(delay, budget)
+                    await asyncio.sleep(delay)
+                    budget_after = _tg_message_budget_remaining()
+                    if budget is not None and budget_after is not None and budget_after <= 0:
+                        # The wait consumed the remaining budget: do not upload after the deadline.
+                        break
                     total_attempts += 1
                     continue
             if _tg_is_client_error(exc):

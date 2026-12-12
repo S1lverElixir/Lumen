@@ -2084,6 +2084,8 @@ def test_handle_tiktok_unknown_video_delivery_surfaces_the_unconfirmed_outcome(m
         asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
         shown = [text for msg in incoming.sent for text, _ in msg.edits]
         assert len(attempts) == 1
+        # N2: the video send carries the per-request HTTP budget, not only the outer call timeout.
+        assert attempts[0].get("request_timeout"), attempts[0].keys()
         assert music_calls == []
         assert shown[-1] == lumen_chat_state._t(999459, "tiktok_delivery_unconfirmed")
     finally:
@@ -3950,6 +3952,7 @@ def test_slideshow_send_timeout_is_clipped_to_the_message_budget(monkeypatch):
 
     async def fake_tg_call(method, *args, **kwargs):
         recorded["call_timeout"] = kwargs.get("call_timeout")
+        recorded["request_timeout"] = kwargs.get("request_timeout")
         return SimpleNamespace()
 
     async def fake_download(session, url, headers=None, cap_bytes=None):
@@ -3982,6 +3985,10 @@ def test_slideshow_send_timeout_is_clipped_to_the_message_budget(monkeypatch):
         lumen_chat_state.chat_state.pop(999806, None)
     assert recorded.get("call_timeout") is not None
     assert 0 < recorded["call_timeout"] <= 5.0, recorded
+    # N2: the same budget must reach aiogram as the per-request HTTP timeout, otherwise the
+    # session's fixed 30 s total cuts the upload and it is reported as unknown.
+    assert isinstance(recorded.get("request_timeout"), int), recorded
+    assert recorded["request_timeout"] >= recorded["call_timeout"], recorded
 
 
 def test_handle_tiktok_metadata_stage_is_bounded_by_the_message_budget(monkeypatch):
@@ -4555,6 +4562,46 @@ def test_music_retry_uses_the_same_temp_file_and_cleans_it(monkeypatch):
     assert paths[0] is not None and paths[0] == paths[1]
     assert exists == [True, True]
     assert not os.path.exists(paths[0])
+
+
+def test_music_download_is_bounded_by_the_message_budget(monkeypatch):
+    # N1: the main track download was the only TikTok download without the budget gate; the
+    # shared session's 60 s total could hold the chat lock past the message deadline.
+    from lumen import streaming as lumen_streaming
+
+    cancelled = []
+
+    async def slow_download(session, url, headers=None, cap_bytes=None):
+        try:
+            await asyncio.sleep(1.5)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        return b"x" * 16
+
+    class _AudioBot:
+        async def send_audio(self, **kwargs):
+            raise AssertionError("upload must not start after the deadline")
+
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", slow_download)
+    monkeypatch.setattr(APP, "bot", _AudioBot())
+    incoming = _FakeIncomingMessage(999930)
+    incoming.message_id = 1
+    incoming.from_user = SimpleNamespace(language_code="ru")
+    media = {
+        "music": "https://example.com/song.mp3",
+        "music_info": {"title": "Song", "author": "Auth", "cover": ""},
+        "author": {"nickname": "Nick", "unique_id": "nick"},
+    }
+    token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 0.5)
+    started = time.monotonic()
+    try:
+        asyncio.run(lumen_tiktok_flow._send_tiktok_music(None, media, incoming, "Auth", {}))
+    finally:
+        lumen_streaming._MSG_DEADLINE.reset(token)
+        lumen_chat_state.chat_state.pop(999930, None)
+    assert cancelled == [True]
+    assert time.monotonic() - started < 1.2
 
 
 def test_music_tagging_failure_sends_the_original_bytes_once(monkeypatch):
