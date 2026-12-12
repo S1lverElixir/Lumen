@@ -241,10 +241,11 @@ markdown variant @ 20260625112313; support `personalization`.
 
 What this means for Lumen (stage 7):
 
-- Lumen uses one flat English block of 137 lines with sections and headings.
-  The structure could be changed to tags or short sections, but only with persona
-  measurements: the current form scores 50/50 on 25 questions.
-- Lumen has explicit CURRENT INFORMATION and RESPONSE LANGUAGE sections that Claude
+- Lumen uses one flat English block with sections and headings. The 11.12.2026
+  restructure kept the flat block but added an explicit precedence ladder emitted last
+  (after the memory block); an after-only measurement on the S2 regression set accompanies
+  that change (`docs/PROMPT_EVAL.md`), and a fresh before-run is still owed.
+- Lumen has explicit TRUTH AND SEARCH and LANGUAGE AND ADDRESS sections that Claude
   does not. For a Telegram bot with 25 languages and an external snippet block, this is
   an intentional difference: keep them, but verify that they do not contradict each
   other or duplicate tool rules.
@@ -293,7 +294,7 @@ and `owner decision`.
 | Stream smoothness | Client-side rendering | Telegram edits: tick 0.55 s, slot 0.3 s (private chat), 1.8 s (group); a short response takes 1-2 frames — a transport limit | accepted difference: Telegram constraints |
 | Input images | Sees all images in the conversation | 2 latest photos, 4 when explicitly referenced; every extra image costs tokens and bandwidth | accepted difference based on cost |
 | Image generation | No native generation | `/draw`: Cloudflare klein (generation and edits) → Pollinations; budget in Neuron, document above 10 MB | ChatGPT is the reference, not Claude |
-| System prompt | XML tags, with no sections on search, language, or emojis | Flat English block with explicit sections on search, language, and the emoji ban; 50/50 on the working corpus (16.11, first token 4.4 s) | accepted difference; rewrite only with measurements |
+| System prompt | XML tags, with no sections on search, language, or emojis | Flat English block with explicit sections on search, language, and the emoji ban; restructured 11.12.2026 with an explicit precedence ladder (emitted last, after memory) and a static-core fingerprint — live before/after measurement still pending, so the 50/50 corpus claim stays tied to the 16.11 measurement | accepted difference; rewrite only with measurements |
 | Tone and format | Prose by default, minimal formatting, lists of 1-2 sentences, no filler | Same + stricter emoji policy (like 4.5-4.8), “you” by decision on 25.09 | parity in spirit |
 | Languages | No language rule in the 2026 prompt | 25 packs; responds in the question's language (25/25 in the 12.11 measurement) | parity in results |
 | Tools | web_search, web_fetch, code execution, memory, artifacts | web_search + read_page; no code execution or artifacts | accepted difference: Telegram and the free tier |
@@ -304,7 +305,7 @@ and `owner decision`.
 
 1. Inline citations: decision on the form and persona measurement.
 2. Search loop on the Gemini reserve: code is ready (`lumen/agent_gemini.py`, off by default) as of 16.11.2026; a live run on the reserve head is needed.
-3. Prompt structure rewrite: not started; only with live before/after measurements.
+3. Prompt structure rewrite: code-side restructure landed 11.12.2026 (v2026-12-11.8, incident map in `eval/prompt_incident_map.md`); the S2 run so far is after-only, and a fresh capability set plus a before-run are still owed before any parity claim changes.
 4. Deep research (10+ searches) does not fit the message budget: phase budgets need recalculation,
    and `MESSAGE_TOTAL_BUDGET_SEC` may need to be raised together with the relay.
 5. Live Stop-control smoke test: the control is enabled in production; verify `/stop`, partial-text retention and continuation after deployment.

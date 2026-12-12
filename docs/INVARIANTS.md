@@ -53,6 +53,8 @@ Contracts that reviews found the hard way. Each one must not regress; tests pin 
 - The diagnostic trace stores salted id hashes and placeholders instead of usernames; `read_since` is owner-only and the archive lives in a private repository.
 - Once the keyed layer is exhausted, the same turn falls through to the free layers: the person gets search, not silence.
 - A `[[SEARCH]]` request never reaches rate-limit marks, unavailable marks, quota marks, the empty-answer quarantine counter or the `model_failures` stat.
+- A planner answering with the bare marker instead of a tool call gets one counted direct fetch (Munito and Gemini planners alike) and no re-plan; the in-loop fallback fetch is suppressed for that turn, while the separate post-hoc freshness retry may still fetch once by the person's wording. The marker never reaches a status bubble, the transcript or query arguments.
+- The "no live search" prefix survives exactly when the kept answer was generated without evidence: the kept-evidence flag is set on a successful generation pass (first, marker-retry, post-hoc retry) when that pass had sources injected or was grounded in live search, and the canned fallback text clears it. Snippets already injected in the prompt therefore count as evidence once an answer is generated from that prompt. Auto-continuation does not change it, and its note goes out as a separate message, never by editing the already-painted head bubble.
 - Page-reading attempt and per-person shares are reserved synchronously before the first await; failure or cancellation refunds the personal share while the global attempt continues to protect relay traffic.
 
 ## Logging
