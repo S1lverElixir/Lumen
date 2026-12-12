@@ -4780,7 +4780,9 @@ def _setup_selftest_fakes(monkeypatch, fail_heads=()):
         return SimpleNamespace()
 
     async def fake_probe(session, url, *, timeout_sec=6.0, redact="", headers=None):
+        fake_probe.urls.append(url)
         return {"status": 200, "elapsed_sec": 0.2, "ok": True}
+    fake_probe.urls = []
 
     async def fake_tg_call(method, *args, **kwargs):
         fake_tg_call.text = args[0] if args else kwargs.get("text", "")
@@ -4805,6 +4807,18 @@ def test_cmd_selftest_denies_non_owner_without_probing(monkeypatch):
     asyncio.run(lumen_commands.cmd_selftest(incoming))
     assert not hasattr(fake_tg_call, "text")
     assert calls == []
+
+
+def test_cmd_selftest_probes_the_valid_tikwm_fallback(monkeypatch):
+    # R3: /selftest must use the first valid candidate, like real downloads; an invalid
+    # primary with a valid fallback otherwise probes the blocked direct host and shows FAIL.
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 444003)
+    monkeypatch.setattr(bot, "TIKWM_API_BASE_URL", "ftp://broken")
+    monkeypatch.setattr(bot, "_TIKWM_API_BASE_URL_FALLBACKS", ["https://fallback.example"])
+    calls, fake_tg_call = _setup_selftest_fakes(monkeypatch)
+    asyncio.run(lumen_commands.cmd_selftest(_make_selftest_message(999714, 444003)))
+    assert "https://fallback.example/api/" in lumen_admin.probe_url.urls
+    assert "https://www.tikwm.com" not in lumen_admin.probe_url.urls
 
 
 def test_cmd_selftest_group_only_for_owner(monkeypatch):

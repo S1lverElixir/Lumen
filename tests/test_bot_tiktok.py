@@ -3288,6 +3288,9 @@ def test_music_probe_work_respects_probe_semaphore(monkeypatch):
     monkeypatch.setattr(lumen_tiktok, "_write_mp3_tags", lambda *a, **k: None)
     monkeypatch.setattr(lumen_tiktok, "_probe_audio_duration", fake_probe)
     monkeypatch.setattr(APP, "bot", _AudioBot())
+    # A contended module-global semaphore binds to this asyncio.run loop and a later test
+    # that contends it gets "bound to a different event loop". Use a per-test object.
+    monkeypatch.setattr(bot, "_tiktok_probe_semaphore", asyncio.Semaphore(bot.TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY))
     chat_ids = [999710, 999711, 999712, 999713]
 
     async def scenario():
@@ -3916,6 +3919,39 @@ def test_slideshow_stop_before_any_slide_raises_silently(monkeypatch):
         lumen_chat_state.chat_state.pop(999931, None)
 
 
+def test_slideshow_stop_does_not_start_queued_downloads(monkeypatch):
+    # R5/N1: every slide coroutine is created at once; a slide that waited for the shared
+    # media slot must re-check /stop before starting its download.
+    from lumen import streaming as lumen_streaming
+
+    stop = [False]
+    started = []
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        started.append(url)
+        if len(started) == 1:
+            # Let the other queued tasks pass their first gate before the stop appears.
+            await asyncio.sleep(0.02)
+            stop[0] = True
+        await asyncio.sleep(0.02)
+        return _photo_payload()
+
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stop[0])
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    incoming = _FakeIncomingMessage(999933)
+    incoming.message_id = 1
+    media_data = {"images": [f"http://x/{i}.jpg" for i in range(4)]}
+    try:
+        with pytest.raises(lumen_tiktok_flow._TikTokStopped):
+            asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
+                None, media_data, incoming, None, "author", {},
+            ))
+    finally:
+        lumen_chat_state.chat_state.pop(999933, None)
+    # Only the slides already in flight may have started; the queued ones must stop silently.
+    assert len(started) <= bot.MEDIA_GLOBAL_CONCURRENCY, started
+
+
 def test_slideshow_deadline_before_send_does_not_upload(monkeypatch):
     # R5/N1: the deadline was checked only between top-level stages, so a download that
     # outlived the budget still triggered the upload.
@@ -4213,6 +4249,8 @@ def test_tikwm_base_url_rejects_invalid_ports_and_keeps_paths():
     assert bot._normalize_tikwm_base_url("https:/proxy.example.com:8443") == ""
     assert bot._normalize_tikwm_base_url("https//proxy.example.com") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com:0") == ""
+    assert bot._normalize_tikwm_base_url("https://proxy.example.com/?") == ""
+    assert bot._normalize_tikwm_base_url("https://proxy.example.com/#") == ""
     # A scheme-less host with a port (and an optional base path) is still accepted.
     assert bot._normalize_tikwm_base_url("proxy.example.com:8443") == "https://proxy.example.com:8443"
     assert bot._normalize_tikwm_base_url("proxy.example.com:8443/base") == "https://proxy.example.com:8443/base"

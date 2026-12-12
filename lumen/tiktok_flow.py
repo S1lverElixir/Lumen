@@ -645,6 +645,10 @@ async def _try_send_tiktok_slideshow(
                    return None
               async with bot._tiktok_slide_download_semaphore:
                    async with bot._media_download_slot():
+                        if _tiktok_abort(message.chat.id):
+                             # /stop or the deadline arrived while this slide waited for the shared
+                             # slot: starting the download now would be new work after it (R5/N1).
+                             return None
                         # Reserve only once the media slot is held: a reservation taken while
                         # queueing was frozen for a long time and under-capped later slides (F1).
                         per_slide_cap = lumen_tiktok.TIKTOK_DOWNLOAD_MAX_BYTES
