@@ -106,3 +106,23 @@ protected files, and no secret, user data or media bytes were added.
 
 **Blockers: none.** Acceptance is limited to the local scope above; the four live owner-only
 checks in section 4 remain unverified.
+
+## 6. Post-merge addendum (PR #89)
+
+After this verification was written, the branch was committed and PR #89 was opened; `main` had
+advanced to `00c9aa1` (PRs #86–#88), so `origin/main` was merged into `agent/tiktok-audit` (merge
+commit `8c21403`). The conflict in `lumen/system_prompt.py` was resolved by taking main's
+restructured prompt, which already contains the qualified "without watermarks where the source
+allows" wording and the watermarked-fallback note; the N5 test was updated to that form
+(`tests/test_bot_tiktok.py:3708`). The PR net diff vs `origin/main` is **19 files** (13 code/docs/test
+files + 6 archive reports), and there is **no net `lumen/system_prompt.py` change**.
+
+Post-merge verification on the merged tree:
+
+- targeted suite: **473 passed**, 0 failed, 0 skipped
+- full gate: **3508 passed, 2 skipped, 0 failed**
+- pyflakes: **rc=0**
+- `git diff --check`: **rc=0**; no secret patterns in the diff
+
+The earlier 3494/13-file numbers in sections 1–5 are the pre-merge record; the post-merge numbers
+above are authoritative for PR #89.
