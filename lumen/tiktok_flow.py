@@ -399,8 +399,13 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # concurrent music sends across chats otherwise spawned up to 2N ffmpeg processes
          # outside the documented ceiling (audit 2026-12-12, F5).
          try:
-              async with probe_semaphore:
-                   thumb_bytes = await _await_with_message_budget(_fit_audio_thumbnail(cover_bytes)) if cover_bytes else None
+              # The wait for the shared probe slot is part of the stage: bound it too, or a
+              # large slideshow holding the slots keeps this handler past the deadline.
+              async def _thumb_under_semaphore() -> bytes | None:
+                   async with probe_semaphore:
+                        return await _fit_audio_thumbnail(cover_bytes)
+
+              thumb_bytes = await _await_with_message_budget(_thumb_under_semaphore()) if cover_bytes else None
          except asyncio.TimeoutError:
               log.warning("[tiktok] cover resize exceeded the message budget")
               return
@@ -440,11 +445,13 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    if _tiktok_send_window_closed(message.chat.id):
                         return
                    # Set duration explicitly: without it, Telegram shows 0:00 (the same issue as with video).
-                   # ffprobe is bounded by the same subprocess cap as the cover resize (F5).
-                   async with probe_semaphore:
-                        music_duration = await _await_with_message_budget(
-                             lumen_tiktok._probe_audio_duration(tmp_mp3_path)
-                        )
+                   # ffprobe is bounded by the same subprocess cap as the cover resize (F5), and the
+                   # wait for that shared slot is part of the bounded stage.
+                   async def _duration_under_semaphore() -> int:
+                        async with probe_semaphore:
+                             return await lumen_tiktok._probe_audio_duration(tmp_mp3_path)
+
+                   music_duration = await _await_with_message_budget(_duration_under_semaphore())
                    audio_payload = FSInputFile(tmp_mp3_path, filename=f"{safe_title}.mp3")
                    # The temp file owns the track now: drop the download buffer before the
                    # upload so only one full copy is retained (audit 2026-12-12, N3).
@@ -923,9 +930,9 @@ async def _send_tiktok_single_video(
               await _status_set(status, status_msg)
 
               async with bot._media_download_slot():
-                   if _tiktok_abort(message.chat.id):
-                        # /stop or the deadline arrived while queued for the shared slot.
-                        raise _TikTokStopped()
+                   # Stop/deadline may have arrived while queued for the shared slot; this also
+                   # distinguishes /stop (silent) from the deadline (user-facing error).
+                   _check_tiktok_send(message.chat.id)
                    video_bytes = await _await_with_message_budget(lumen_tiktok._download_url_bin(
                        session, candidate["url"], headers=headers,
                        # A video over the send limit will not go out anyway — cut it with the cap

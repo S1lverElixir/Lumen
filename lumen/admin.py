@@ -398,6 +398,10 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         headers = None
         if name == "configured_tg_proxy" and lumen_transport_calls.TELEGRAM_API_BASE_URL != "https://api.telegram.org":
             headers = proxy_headers
+        elif name == "tikwm" and tikwm_via_proxy:
+            # The relay requires the same secret as real downloads; without it /diag shows
+            # a false FAIL for a working protected proxy.
+            headers = proxy_headers
         elif name == "cloudflare_ai" and lumen_images.cloudflare_configured():
             # The token is only in the header and only to Cloudflare itself: it is not in the URL,
             # therefore the probe_url error branch does not expose it. A 403 here is not a dead
