@@ -355,6 +355,10 @@ def _normalize_tikwm_base_url(url: str) -> str:
     if "://" in url:
         if not url.lower().startswith(("http://", "https://")):
             return ""
+        # A second scheme after a valid one ("http://https://host") is a torn paste: urlsplit
+        # would take the second scheme as the host and every request would go to host "https".
+        if "://" in url.split("://", 1)[1]:
+            return ""
     else:
         # A scheme-less base may carry a port ("proxy.example.com:8443"). A torn paste such as
         # "http:/host:8443" or "https//host" must not become a valid-looking host, so the port
@@ -387,6 +391,21 @@ def _normalize_tikwm_base_url(url: str) -> str:
         parts.scheme != "https" or not hostname or port == 0
         or username is not None or password is not None
         or parts.query or parts.fragment
+    ):
+        return ""
+    # The middleware compares the raw urlsplit path, while aiohttp/yarl normalizes the actual
+    # request URL (dot segments, percent-encoding, IDN, IPv6 zone, backslashes). A base that
+    # normalizes to a different scope would never receive the proxy secret: reject it here.
+    try:
+        from yarl import URL
+        probe = URL(f"{url}/api/?url=x")
+    except (TypeError, ValueError):
+        return ""
+    scope_path = (parts.path or "").rstrip("/")
+    if (
+        probe.host != (parts.hostname or "")
+        or probe.port != (parts.port or 443)
+        or not (probe.path == scope_path or probe.path.startswith(scope_path + "/"))
     ):
         return ""
     return url

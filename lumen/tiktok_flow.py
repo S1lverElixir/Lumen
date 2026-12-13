@@ -266,6 +266,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
     dsp_task = asyncio.create_task(_fetch_dsp_track_metadata(session, media_data))
     try:
          async with media_slot():
+              if _tiktok_abort(message.chat.id):
+                   # /stop or the deadline arrived while queued for the shared slot: no download.
+                   return
               # The cap is Telegram's sending limit, not the default 75 MB: a track larger
               # send_audio will not accept it at all, and downloading, ffprobe, and a temporary file
               # would already have burned silently (the same fix as for video — audit 01.11.2026).
@@ -379,6 +382,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          if cover_url:
               try:
                    async with media_slot():
+                        if _tiktok_abort(message.chat.id):
+                             # Queued for the slot while /stop or the deadline arrived.
+                             return
                         cover_bytes = await _await_with_message_budget(
                              lumen_tiktok._download_url_bin(session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024)
                         )
@@ -657,6 +663,9 @@ async def _try_send_tiktok_slideshow(
                              return None
                         data = None
                         try:
+                             if _tiktok_abort(message.chat.id):
+                                  # The reservation wait can also outlive /stop or the deadline.
+                                  return None
                              # Telegram rejects a video slide above 50 MB and a photo above
                              # 10 MB anyway: downloading more than 50 MB per slide was wasted
                              # bandwidth, memory and a probe (F12).
@@ -693,6 +702,8 @@ async def _try_send_tiktok_slideshow(
                              if retry_reservation is None:
                                   return None
                              try:
+                                  if _tiktok_abort(message.chat.id):
+                                       return None
                                   if min(retry_reservation, _TG_VIDEO_MAX_BYTES) > first_cap:
                                        data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
                                             session, slide_url, headers=headers,
@@ -912,6 +923,9 @@ async def _send_tiktok_single_video(
               await _status_set(status, status_msg)
 
               async with bot._media_download_slot():
+                   if _tiktok_abort(message.chat.id):
+                        # /stop or the deadline arrived while queued for the shared slot.
+                        raise _TikTokStopped()
                    video_bytes = await _await_with_message_budget(lumen_tiktok._download_url_bin(
                        session, candidate["url"], headers=headers,
                        # A video over the send limit will not go out anyway — cut it with the cap
