@@ -5,9 +5,11 @@ import asyncio
 import contextlib
 import contextvars
 import logging
+import math
 import os
 import re
 import socket
+import sys
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,6 +26,7 @@ from aiogram.exceptions import (
     TelegramMigrateToChat,
     TelegramNetworkError,
     TelegramNotFound,
+    TelegramRetryAfter,
     TelegramUnauthorizedError,
 )
 
@@ -466,6 +469,25 @@ def _tg_outcome_unknown(value: Any) -> bool:
     return value is _TG_UNKNOWN
 
 
+# A request cannot finish in less than this; a retry below it would only produce a false
+# "unknown outcome". The same 0.05 s floor is used by the TikTok send gate.
+_TG_MIN_ATTEMPT_SEC = 0.05
+
+
+def _tg_message_budget_remaining() -> float | None:
+    """Remaining message budget for the current context, or None outside message handling.
+
+    Read through sys.modules: importing lumen.streaming here would load the whole chat
+    pipeline from startup code, and a context without it cannot have a deadline set."""
+    streaming = sys.modules.get("lumen.streaming")
+    if streaming is None:
+        return None
+    try:
+        return streaming._msg_remaining_sec()
+    except Exception:
+        return None
+
+
 def _tg_cancelled_unknown(exc: asyncio.CancelledError, *methods: Any) -> bool:
     """Whether cancellation interrupted a Telegram mutation whose delivery is unknown."""
     if not getattr(exc, "_lumen_tg_unknown", False):
@@ -485,12 +507,18 @@ async def _tg_proxy_failure_marked(method: Any, reason: str) -> None:
         raise
 
 
-async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, retries: int = 1, **kwargs: Any) -> Any:
+async def _tg_call(
+    method: Any, *args: Any, call_timeout: float | None = None, retries: int = 1,
+    request_timeout: float | None = None, **kwargs: Any,
+) -> Any:
     # Contract: the method result or None (breaker down, client error,
     # the request definitely failed) or _TG_UNKNOWN (it may have succeeded: timeout/disconnect after
     # send). _TG_UNKNOWN is falsy, but not None (R4-03, audit 26.11.2026).
+    # request_timeout is the aiogram per-request HTTP budget: pass it when the call must
+    # outlive the session's fixed total (see IPv4AiohttpSession.timeout).
     import bot
     now = bot.time.monotonic()
+    flood_sleep_max = bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC
     if _tg_proxy_breaker.is_down(now):
         # The breaker is already open: skip the call and preserve the silent None result.
         # Log at most once per cooldown; None here is not a successful response.
@@ -499,8 +527,17 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
     last_exc = None
     unknown_outcome = False
     failure_counted = False
+    flood_retry_used = False
     timeout_val = call_timeout if call_timeout is not None else 35.0
-    for attempt in range(retries + 1):
+    if request_timeout is not None:
+        # aiogram turns this into ClientTimeout(total=...) for one request. Without it the
+        # session's fixed total (30 s) silently caps every call, including the media budget
+        # that is derived from the payload size (audit 2026-12-12, N2).
+        kwargs["request_timeout"] = max(1, math.ceil(request_timeout))
+    total_attempts = retries + 1
+    attempt = 0
+    while attempt < total_attempts:
+        attempt += 1
         try:
             result = await asyncio.wait_for(method(*args, **kwargs), timeout=timeout_val)
             _tg_proxy_breaker.note_success()
@@ -538,6 +575,41 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
                 await _tg_proxy_failure_marked(method, "вызове (помеченный неизвестный исход)")
                 failure_counted = True
                 break
+            if isinstance(exc, TelegramRetryAfter):
+                # 429 proves the request was NOT accepted: Telegram rejected it before
+                # processing. Only a caller that disabled retries (retries=0: TikTok sends,
+                # profile reads/writes, the stop-control send) gets one extra bounded
+                # wait+attempt; configured retries already wait on Retry-After below and keep
+                # their own attempt count (audit 2026-12-12, F2/R7). Other error paths keep
+                # the old tri-state.
+                _tg_proxy_breaker.note_success()
+                if retries == 0 and not flood_retry_used:
+                    flood_retry_used = True
+                    wait = _tg_retry_after_sec(exc)
+                    delay = min(wait if wait is not None else 1.0, flood_sleep_max)
+                    budget = _tg_message_budget_remaining()
+                    if budget is not None:
+                        if budget <= _TG_MIN_ATTEMPT_SEC:
+                            # Too little time remains: another request would start after the
+                            # deadline or be cancelled at once. A 429 is a definite non-delivery,
+                            # so returning None here stays inside the tri-state contract.
+                            break
+                        delay = min(delay, budget)
+                    await asyncio.sleep(delay)
+                    budget_after = _tg_message_budget_remaining()
+                    if budget is not None and budget_after is not None:
+                        if budget_after <= _TG_MIN_ATTEMPT_SEC:
+                            # Too little time for an upload: a request would only be cancelled
+                            # and misreported as a possibly delivered file.
+                            break
+                        # A retry starts a fresh asyncio window. Clip it (and the HTTP budget)
+                        # to what is left, or a stale full-size budget can outlive the message
+                        # deadline by the whole remaining allowance on a slow link.
+                        timeout_val = min(timeout_val, budget_after)
+                        if request_timeout is not None:
+                            kwargs["request_timeout"] = max(1, math.ceil(timeout_val))
+                    total_attempts += 1
+                    continue
             if _tg_is_client_error(exc):
                 # Client error — valid JSON from Telegram, proxy is healthy:
                 # without resetting the counter, a series of "garbage" proxy responses after one
@@ -602,12 +674,14 @@ async def _tg_call(method: Any, *args: Any, call_timeout: float | None = None, r
                 await _tg_proxy_failure_marked(method, "вызове (сетевой сбой без текстовых признаков)")
                 failure_counted = True
                 break
-            if attempt < retries:
+            if attempt <= retries:
                 # Wait retry_after for flood control; use a short backoff for everything else.
                 # Cap the sleep: a long retry_after would otherwise hold the chat lock
                 # beyond the route budget (audit 10.2026). Retrying after the cap is still allowed.
-                wait = _tg_retry_after_sec(exc) or 0.5 * (attempt + 1)
-                await asyncio.sleep(min(wait, bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC))
+                wait = _tg_retry_after_sec(exc) or 0.5 * attempt
+                await asyncio.sleep(min(wait, flood_sleep_max))
+            else:
+                break
     if (
         last_exc is not None
         and not unknown_outcome
