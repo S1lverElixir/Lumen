@@ -3952,6 +3952,109 @@ def test_slideshow_stop_does_not_start_queued_downloads(monkeypatch):
     assert len(started) <= bot.MEDIA_GLOBAL_CONCURRENCY, started
 
 
+def test_video_download_does_not_start_after_stop_while_queued(monkeypatch):
+    # R5/N1: a video waiting for the shared media slot must not download after /stop.
+    from lumen import streaming as lumen_streaming
+
+    stop = [False]
+    downloads = []
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        downloads.append(url)
+        return b"\x00" * 100
+
+    async def fake_probe_dims(path):
+        return 0, 0, 0
+
+    async def fake_thumb(path, duration):
+        return None
+
+    class _Bot:
+        pass
+
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stop[0])
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_probe_video_dimensions", fake_probe_dims)
+    monkeypatch.setattr(lumen_tiktok, "_generate_video_thumbnail", fake_thumb)
+    monkeypatch.setattr(APP, "bot", _Bot())
+    incoming = _FakeIncomingMessage(999934)
+    incoming.message_id = 1
+    media = {"play": "https://tikwm.com/sd.mp4", "author": {"nickname": "N"}}
+
+    async def scenario():
+        hold1 = bot._media_download_slot()
+        await hold1.__aenter__()
+        hold2 = bot._media_download_slot()
+        await hold2.__aenter__()
+        try:
+            task = asyncio.create_task(lumen_tiktok_flow._send_tiktok_single_video(
+                None, media, incoming, None, "author", {}))
+            await asyncio.sleep(0.01)
+            assert downloads == []
+            stop[0] = True
+            await hold1.__aexit__(None, None, None)
+            with pytest.raises(lumen_tiktok_flow._TikTokStopped):
+                await task
+        finally:
+            await hold2.__aexit__(None, None, None)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        lumen_chat_state.chat_state.pop(999934, None)
+    assert downloads == []
+
+
+def test_music_download_does_not_start_after_stop_while_queued(monkeypatch):
+    # R5/N1: the track download was the same queued-slot gap as the video and slide paths.
+    from lumen import streaming as lumen_streaming
+
+    stop = [False]
+    downloads = []
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        downloads.append(url)
+        return b"x" * 16
+
+    class _AudioBot:
+        async def send_audio(self, **kwargs):
+            return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stop[0])
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(APP, "bot", _AudioBot())
+    incoming = _FakeIncomingMessage(999935)
+    incoming.message_id = 1
+    incoming.from_user = SimpleNamespace(language_code="ru")
+    media = {
+        "music": "https://example.com/song.mp3",
+        "music_info": {"title": "Song", "author": "Auth", "cover": ""},
+        "author": {"nickname": "Nick", "unique_id": "nick"},
+    }
+
+    async def scenario():
+        hold1 = bot._media_download_slot()
+        await hold1.__aenter__()
+        hold2 = bot._media_download_slot()
+        await hold2.__aenter__()
+        try:
+            task = asyncio.create_task(lumen_tiktok_flow._send_tiktok_music(
+                None, media, incoming, "Auth", {}))
+            await asyncio.sleep(0.01)
+            assert downloads == []
+            stop[0] = True
+            await hold1.__aexit__(None, None, None)
+            await task
+        finally:
+            await hold2.__aexit__(None, None, None)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        lumen_chat_state.chat_state.pop(999935, None)
+    assert downloads == []
+
+
 def test_slideshow_deadline_before_send_does_not_upload(monkeypatch):
     # R5/N1: the deadline was checked only between top-level stages, so a download that
     # outlived the budget still triggered the upload.
@@ -4251,6 +4354,14 @@ def test_tikwm_base_url_rejects_invalid_ports_and_keeps_paths():
     assert bot._normalize_tikwm_base_url("https://proxy.example.com:0") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com/?") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com/#") == ""
+    # A second scheme, a backslash, a percent/dot-segment path, IDN and an IPv6 zone all
+    # normalize differently in yarl than in the middleware, so the secret would not be sent.
+    assert bot._normalize_tikwm_base_url("http://https://proxy.example.com") == ""
+    assert bot._normalize_tikwm_base_url("https://proxy.example.com\\api") == ""
+    assert bot._normalize_tikwm_base_url("https://proxy.example.com/a%20b") == ""
+    assert bot._normalize_tikwm_base_url("https://proxy.example.com/a/../b") == ""
+    assert bot._normalize_tikwm_base_url("https://xn--80ak6aa92e.com") == ""
+    assert bot._normalize_tikwm_base_url("https://[fe80::1%25eth0]") == ""
     # A scheme-less host with a port (and an optional base path) is still accepted.
     assert bot._normalize_tikwm_base_url("proxy.example.com:8443") == "https://proxy.example.com:8443"
     assert bot._normalize_tikwm_base_url("proxy.example.com:8443/base") == "https://proxy.example.com:8443/base"
