@@ -472,14 +472,33 @@ def _checked_redirect_url(current_url: str, location: str | None) -> str | None:
     return next_url
 
 
-async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: dict | None = None, *, cap_bytes: int | None = None) -> bytes | None:
+class _DownloadResult(bytes):
+    """Downloaded bytes plus an outcome reason: ok, too_big, transient or empty.
+
+    A bytes subclass, so existing byte consumers (`if not data`, len(), BufferedInputFile)
+    keep working; orchestration reads `.reason` to tell an oversized file from a network
+    failure and from a genuinely empty body (audit 2026-12-12, F3)."""
+
+    reason: str
+    # Declared Content-Length when the server sent one, otherwise the bytes observed before
+    # an abort (a lower bound). Used to skip a retry the size already rules out (R1/NF3).
+    size_hint: int | None
+
+    def __new__(cls, data: bytes = b"", reason: str = "ok", size_hint: int | None = None) -> "_DownloadResult":
+        obj = super().__new__(cls, data)
+        obj.reason = reason
+        obj.size_hint = size_hint
+        return obj
+
+
+async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: dict | None = None, *, cap_bytes: int | None = None) -> _DownloadResult:
     # URL from another service's JSON (TikWM): download only http(s) (AUD-D-003)
     # and only from public addresses (SSRF guard below). cap_bytes is a separate cap
     # the caller (video is trimmed by Telegram's send limit, not the general 75MB).
     # A non-string in place of a link previously crashed urlsplit and the entire post.
     if not isinstance(url, str):
         log.warning("[download] Refusing non-string URL (type=%s).", type(url).__name__)
-        return None
+        return _DownloadResult(b"", "transient")
     cap = cap_bytes if cap_bytes is not None else TIKTOK_DOWNLOAD_MAX_BYTES
     # Parsing happens inside the guard: urlsplit raises ValueError for an address with "]" in
     # the host ("https://p16]x.com/v.mp4"), and such links come from third-party JSON.
@@ -488,14 +507,14 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
         parts = urllib.parse.urlsplit(url)
     except ValueError as parse_exc:
         log.warning("[download] Refusing unparsable URL (error=%s)", type(parse_exc).__name__)
-        return None
+        return _DownloadResult(b"", "transient")
     if parts.scheme.lower() not in ("http", "https"):
         log.warning("[download] Refusing non-HTTP(S) URL (scheme=<non-http-scheme>).")
-        return None
+        return _DownloadResult(b"", "transient")
     if not await asyncio.to_thread(_host_resolves_to_public, parts.hostname):
         # Do not write signed URLs (signature in the query) to the general log — see _log_safe_url.
         log.warning("[download] Refusing non-public host for URL %s.", _log_safe_url(url))
-        return None
+        return _DownloadResult(b"", "transient")
     if headers is None:
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
@@ -510,11 +529,11 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
                     # Hop resolution is also offloaded: it happens inside getaddrinfo, so we do not block the loop.
                     next_url = await asyncio.to_thread(_checked_redirect_url, current_url, resp.headers.get("Location"))
                     if next_url is None:
-                        return None
+                        return _DownloadResult(b"", "transient")
                     current_url = next_url
                     continue
                 if resp.status != 200:
-                    return None
+                    return _DownloadResult(b"", "transient")
                 # Test stubs may lack .url; a real response with
                 # with author redirects disabled, this is the current URL, and each hop is already
                 # checked above. Keep the check as the last line of defense.
@@ -522,33 +541,36 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
                 final_host = urllib.parse.urlsplit(str(final_url)).hostname if final_url is not None else None
                 if final_host is not None and not await asyncio.to_thread(_host_resolves_to_public, final_host):
                     log.warning("[download] Refusing redirect to non-public host %r.", final_host)
-                    return None
+                    return _DownloadResult(b"", "transient")
                 # Content-Length allows an early rejection BEFORE downloading (the server may lie
                 #     or omit it; the same check is performed on the stream below).
                 content_length = resp.headers.get("Content-Length")
+                declared_size: int | None = None
                 if content_length is not None:
                     try:
-                        if int(content_length) > cap:
+                        declared_size = int(content_length)
+                        if declared_size > cap:
                             log.warning("[download] Refusing to download %s: Content-Length %s exceeds the %d byte cap.", _log_safe_url(current_url), content_length, cap)
-                            return None
+                            return _DownloadResult(b"", "too_big", size_hint=declared_size)
                     except ValueError:
-                        pass
+                        declared_size = None
                 chunks: list[bytes] = []
                 total = 0
                 async for chunk in resp.content.iter_chunked(65536):
                     total += len(chunk)
                     if total > cap:
                         log.warning("[download] Aborting download of %s: exceeded the %d byte cap mid-stream.", _log_safe_url(current_url), cap)
-                        return None
+                        # The declared size may be absent; the observed bytes are a lower bound.
+                        return _DownloadResult(b"", "too_big", size_hint=declared_size if declared_size is not None else total)
                     chunks.append(chunk)
-                return b"".join(chunks)
+                return _DownloadResult(b"".join(chunks), "ok" if total else "empty", size_hint=declared_size)
         log.warning("[download] Too many redirects for %s.", _log_safe_url(url))
-        return None
+        return _DownloadResult(b"", "transient")
     except Exception as e:
         # Log the URL without its signature (see _log_safe_url): an aiohttp exception's text sometimes
         # contains the entire URL.
         log.warning("[download] Failed to download %s (error=%s)", _log_safe_url(url), type(e).__name__)
-    return None
+    return _DownloadResult(b"", "transient")
 
 
 # How long to wait for a hung communicate after kill before removing the task (audit 06.10.2026).
@@ -782,10 +804,28 @@ def _cache_dsp_track(sound_id: str, value: dict[str, str] | None) -> None:
         _DSP_TRACK_CACHE.pop(next(iter(_DSP_TRACK_CACHE)))
 _DSP_DISABLED_UNTIL = 0.0
 _DSP_PAGE_TIMEOUT_SEC = 6.0
+# TikTok pages and the iTunes Lookup API are third-party endpoints too: space them like
+# TikWM instead of firing a burst from every original-sound track (audit 2026-12-12, F7).
+_DSP_MIN_INTERVAL_SEC = 1.1
+_dsp_last_request_ts: float | None = None
+_dsp_throttle_lock = asyncio.Lock()
 _DSP_PAGE_UAS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
 )
+
+
+async def _dsp_throttle() -> None:
+    """Shared spacing for DSP page and iTunes lookup calls (same mechanics as _tikwm_throttle)."""
+    global _dsp_last_request_ts
+    async with _dsp_throttle_lock:
+        now = time.monotonic()
+        if _dsp_last_request_ts is not None:
+            wait = _dsp_last_request_ts + _DSP_MIN_INTERVAL_SEC - now
+            if wait > 0:
+                await _sleep(wait)
+                now = time.monotonic()
+        _dsp_last_request_ts = now
 
 
 def _find_tt2dsp_song_id(obj: Any) -> str | None:
@@ -822,19 +862,36 @@ def _extract_tt2dsp_song_id(html: str) -> str | None:
     return _find_tt2dsp_song_id(data)
 
 
-async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, unique_id: str) -> str | None:
+# Page outcome for _tiktok_dsp_song_id: only a valid page without a DSP track ("ok") may
+# cache a negative result for the sound id (audit 2026-12-12, N4/R4).
+_DSP_PAGE_OK = "ok"
+_DSP_PAGE_MISSING = "missing"
+_DSP_PAGE_PAUSED = "paused"
+_DSP_PAGE_UNAVAILABLE = "unavailable"
+
+
+async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, unique_id: str) -> tuple[str | None, str]:
     global _DSP_DISABLED_UNTIL
-    if not video_id or not unique_id or time.monotonic() < _DSP_DISABLED_UNTIL:
-        return None
+    if not video_id or not unique_id:
+        return None, _DSP_PAGE_UNAVAILABLE
+    if time.monotonic() < _DSP_DISABLED_UNTIL:
+        return None, _DSP_PAGE_PAUSED
     url = f"https://www.tiktok.com/@{urllib.parse.quote(unique_id.lstrip('@'))}/video/{video_id}?lang=en"
     hydration_seen = False
+    missing_content = False
     for ua in _DSP_PAGE_UAS:
         try:
+            await _dsp_throttle()
             async with session.get(
                 url,
                 headers={"User-Agent": ua, "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.google.com/"},
                 timeout=aiohttp.ClientTimeout(total=_DSP_PAGE_TIMEOUT_SEC),
             ) as resp:
+                if resp.status in (404, 410):
+                    # Removed or private post: this content has no DSP metadata, but other
+                    # tracks still can. A 404 is not anti-bot evidence (audit 2026-12-12, N4).
+                    missing_content = True
+                    break
                 if resp.status != 200:
                     continue
                 # The TikTok page and the iTunes response are read with a cap, like TikWM:
@@ -845,21 +902,28 @@ async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, uni
                     continue
                 html = raw_html.decode("utf-8", errors="ignore")
             if '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"' in html:
+                # A valid page without a DSP track is an original sound: a second UA cannot
+                # invent one, and refetching it cost a full page load (audit 2026-12-12, F7).
                 hydration_seen = True
-            song_id = _extract_tt2dsp_song_id(html)
-            if song_id:
-                return song_id
+                song_id = _extract_tt2dsp_song_id(html)
+                if song_id:
+                    return song_id, _DSP_PAGE_OK
+                break
         except Exception as exc:
             log.info("[tiktok-music] DSP page fetch failed (error=%s), trying next UA/fallback", type(exc).__name__)
     if hydration_seen:
         # The TikTok page is valid, but has no DSP track: this is an original
         # the sound. Do not disable DSP for 5 minutes for subsequent licensed
-        # tracks (audit 29.10.2026); this sound_id is already cached as None.
-        return None
+        # tracks (audit 29.10.2026); the caller caches None for this sound id.
+        return None, _DSP_PAGE_OK
+    if missing_content:
+        # 404/410: this content has no DSP metadata, but the sound may be used by other
+        # videos. Never cache the negative result for the sound id (N4/R4).
+        return None, _DSP_PAGE_MISSING
     # TikTok returned no markup (anti-bot/network): do not hammer it on every download.
     _DSP_DISABLED_UNTIL = time.monotonic() + 300.0
     log.warning("[tiktok-music] DSP metadata unavailable for 5 minutes (TikTok page unreachable), using TikWM fields.")
-    return None
+    return None, _DSP_PAGE_UNAVAILABLE
 
 
 async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[dict[str, str] | None, bool]:
@@ -867,6 +931,7 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
     failures: otherwise, a single iTunes timeout would permanently deprive the track
     of exact fields (audit 16.11.2026)."""
     try:
+        await _dsp_throttle()
         async with session.get(
             "https://itunes.apple.com/lookup",
             params={"id": song_id, "entity": "song"},
@@ -923,10 +988,12 @@ async def _fetch_dsp_track_metadata(session: aiohttp.ClientSession, media_data: 
     # Cache None only when the page was actually read and contains no DSP track.
     # Cooldown/unavailability is not a death sentence for the audio; otherwise one anti-bot would forever
     # sent the track to TikWM fields before restart (external audit 16.11.2026).
-    was_paused = time.monotonic() < _DSP_DISABLED_UNTIL
-    song_id = await _tiktok_dsp_song_id(session, video_id, unique_id)
+    song_id, page_state = await _tiktok_dsp_song_id(session, video_id, unique_id)
     if not song_id:
-        if sound_id and not was_paused and time.monotonic() >= _DSP_DISABLED_UNTIL:
+        # Only a valid hydration page without a DSP track proves an original sound.
+        # A 404 page, a cooldown or an anti-bot page says nothing about the sound:
+        # another video using it must still fetch (N4/R4).
+        if sound_id and page_state == _DSP_PAGE_OK and time.monotonic() >= _DSP_DISABLED_UNTIL:
             _cache_dsp_track(sound_id, None)
         return None
     track, transient = await _itunes_track(session, song_id)
