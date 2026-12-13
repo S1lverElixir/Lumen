@@ -443,6 +443,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    audio_bytes = os.path.getsize(tmp_mp3_path) + sum(len(part) for part in (thumb_bytes,) if part)
                    # The worker may have outlived the budget: no probe or upload after it.
                    if _tiktok_send_window_closed(message.chat.id):
+                        # The worker has finished, so an explicit cleanup is safe here; relying
+                        # on the finalizer would hide a failed rmtree without an error channel.
+                        tmp_dir_ctx.cleanup()
                         return
                    # Set duration explicitly: without it, Telegram shows 0:00 (the same issue as with video).
                    # ffprobe is bounded by the same subprocess cap as the cover resize (F5), and the
@@ -458,6 +461,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    music_bytes = None
          except asyncio.TimeoutError:
               # Only the bounded probe raises this; tagging itself is never cancelled.
+              # The worker has finished, so the temp dir can be removed explicitly.
+              if tmp_dir_ctx is not None:
+                   tmp_dir_ctx.cleanup()
               log.warning("[tiktok] music probe exceeded the message budget")
               return
          except Exception as tag_err:
