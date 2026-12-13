@@ -393,6 +393,10 @@ def _normalize_tikwm_base_url(url: str) -> str:
         or parts.query or parts.fragment
     ):
         return ""
+    # A path starting with "//" (from a torn "https://https//host" paste) would be parsed as
+    # an authority-like fragment and never matches the middleware scope.
+    if (parts.path or "").startswith("//"):
+        return ""
     # The middleware compares the raw urlsplit path, while aiohttp/yarl normalizes the actual
     # request URL (dot segments, percent-encoding, IDN, IPv6 zone, backslashes). A base that
     # normalizes to a different scope would never receive the proxy secret: reject it here.

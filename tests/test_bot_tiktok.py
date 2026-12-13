@@ -4005,6 +4005,51 @@ def test_video_download_does_not_start_after_stop_while_queued(monkeypatch):
     assert downloads == []
 
 
+def test_video_deadline_while_queued_reports_the_generic_error(monkeypatch):
+    # N1: a deadline while queued must keep the user-facing error, not be mistaken for /stop
+    # (which deletes the bubble silently).
+    from lumen import streaming as lumen_streaming
+
+    downloads = []
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        downloads.append(url)
+        return b"\x00" * 100
+
+    class _Bot:
+        pass
+
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(APP, "bot", _Bot())
+    incoming = _FakeIncomingMessage(999936)
+    incoming.message_id = 1
+    media = {"play": "https://tikwm.com/sd.mp4", "author": {"nickname": "N"}}
+
+    async def scenario():
+        hold1 = bot._media_download_slot()
+        await hold1.__aenter__()
+        hold2 = bot._media_download_slot()
+        await hold2.__aenter__()
+        token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 0.1)
+        try:
+            task = asyncio.create_task(lumen_tiktok_flow._send_tiktok_single_video(
+                None, media, incoming, None, "author", {}))
+            await asyncio.sleep(0.15)
+            await hold1.__aexit__(None, None, None)
+            with pytest.raises(lumen_tiktok.TikTokUserFacingError) as caught:
+                await task
+            assert str(caught.value) == lumen_chat_state._t(999936, "tiktok_generic_fail")
+        finally:
+            lumen_streaming._MSG_DEADLINE.reset(token)
+            await hold2.__aexit__(None, None, None)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        lumen_chat_state.chat_state.pop(999936, None)
+    assert downloads == []
+
+
 def test_music_download_does_not_start_after_stop_while_queued(monkeypatch):
     # R5/N1: the track download was the same queued-slot gap as the video and slide paths.
     from lumen import streaming as lumen_streaming
@@ -4357,6 +4402,7 @@ def test_tikwm_base_url_rejects_invalid_ports_and_keeps_paths():
     # A second scheme, a backslash, a percent/dot-segment path, IDN and an IPv6 zone all
     # normalize differently in yarl than in the middleware, so the secret would not be sent.
     assert bot._normalize_tikwm_base_url("http://https://proxy.example.com") == ""
+    assert bot._normalize_tikwm_base_url("https://https//relay.example.com") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com\\api") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com/a%20b") == ""
     assert bot._normalize_tikwm_base_url("https://proxy.example.com/a/../b") == ""
@@ -4836,6 +4882,61 @@ def test_music_dsp_stage_is_bounded_and_stops_before_the_cover(monkeypatch):
         lumen_chat_state.chat_state.pop(999932, None)
     assert events["cover"] == 0
     assert time.monotonic() - started < 0.8
+
+
+def test_music_probe_semaphore_wait_is_bounded_by_the_message_budget(monkeypatch):
+    # N1: waiting for the shared probe slot was unbounded; a large slideshow can hold it.
+    from lumen import streaming as lumen_streaming
+
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(bot, "_tiktok_probe_semaphore", sem)
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        return b"x" * 16
+
+    class _AudioBot:
+        async def send_audio(self, **kwargs):
+            raise AssertionError("no upload after the deadline")
+
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(APP, "bot", _AudioBot())
+    incoming = _FakeIncomingMessage(999937)
+    incoming.message_id = 1
+    incoming.from_user = SimpleNamespace(language_code="ru")
+    media = {
+        "music": "https://example.com/song.mp3",
+        "music_info": {"title": "Song", "author": "Auth", "cover": "https://example.com/cover.jpg"},
+        "author": {"nickname": "Nick", "unique_id": "nick"},
+    }
+
+    async def scenario():
+        await sem.acquire()
+
+        async def release_later():
+            await asyncio.sleep(1.0)
+            sem.release()
+
+        token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 0.3)
+        release = asyncio.create_task(release_later())
+        started = time.monotonic()
+        try:
+            await lumen_tiktok_flow._send_tiktok_music(None, media, incoming, "Auth", {})
+        finally:
+            elapsed = time.monotonic() - started
+            lumen_streaming._MSG_DEADLINE.reset(token)
+            release.cancel()
+            try:
+                await release
+            except asyncio.CancelledError:
+                pass
+        return elapsed
+
+    try:
+        elapsed = asyncio.run(scenario())
+    finally:
+        lumen_chat_state.chat_state.pop(999937, None)
+    # With the bound the wait is cancelled at ~0.3 s; without it the semaphore is held for 1 s.
+    assert elapsed < 0.6
 
 
 def test_music_tagging_failure_sends_the_original_bytes_once(monkeypatch):

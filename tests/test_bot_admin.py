@@ -1916,9 +1916,10 @@ def test_diag_probes_the_valid_tikwm_fallback(monkeypatch):
             return object()
 
         async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
-            seen.append(url)
+            seen.append((url, headers))
             return {"ok": True, "status": 200, "elapsed_sec": 0.0}
 
+        monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "s" * 32)
         monkeypatch.setattr(bot, "TIKWM_API_BASE_URL", "ftp://broken")
         monkeypatch.setattr(bot, "_TIKWM_API_BASE_URL_FALLBACKS", ["https://fallback.example"])
         monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
@@ -1928,8 +1929,13 @@ def test_diag_probes_the_valid_tikwm_fallback(monkeypatch):
             _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
     finally:
         lumen_config.ADMIN_PANEL_KEY = original_key
-    assert "https://fallback.example/api/" in seen
-    assert "https://www.tikwm.com" not in seen
+    urls = [url for url, _headers in seen]
+    assert "https://fallback.example/api/" in urls
+    assert "https://www.tikwm.com" not in urls
+    # A protected relay must receive the same secret as real downloads.
+    assert [headers for url, headers in seen if url == "https://fallback.example/api/"] == [
+        {"X-Lumen-Proxy-Secret": "s" * 32}
+    ]
 
 
 def test_diag_reports_persisted_consent_unknown(monkeypatch):

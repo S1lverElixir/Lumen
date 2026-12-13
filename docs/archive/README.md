@@ -15,7 +15,7 @@ Frozen, point-in-time reports. Each file describes the repository on the date in
 | [TIKTOK_FIX_REVIEW_2026-12-12.md](TIKTOK_FIX_REVIEW_2026-12-12.md) | 2026-12-12 | First adversarial review of the TikTok fix set. |
 | [TIKTOK_FIX_REVIEW_2026-12-12_ROUND2.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND2.md) | 2026-12-12 | Second adversarial review of the TikTok fix set. |
 | [TIKTOK_FIX_REVIEW_2026-12-12_ROUND3.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND3.md) | 2026-12-12 | Third adversarial review of the TikTok fix set. |
-| [TIKTOK_FIX_REVIEW_2026-12-12_ROUND4.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND4.md) | 2026-12-12 | Fourth and final adversarial review of the TikTok fix set. |
+| [TIKTOK_FIX_REVIEW_2026-12-12_ROUND4.md](TIKTOK_FIX_REVIEW_2026-12-12_ROUND4.md) | 2026-12-12 | Fourth adversarial review of the TikTok fix set. |
 | [TIKTOK_FINAL_VERIFICATION_2026-12-12.md](TIKTOK_FINAL_VERIFICATION_2026-12-12.md) | 2026-12-12 | Independent acceptance verification of the TikTok fix set. |
 
 The machine-readable ledger and its validator behind the engineering audit were removed from the repository on 2026-12-06 to keep a 9.4 MB generated artifact out of version control. Retrieve them from git when needed:
