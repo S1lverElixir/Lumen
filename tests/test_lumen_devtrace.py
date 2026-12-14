@@ -9,7 +9,7 @@ import bot
 from lumen import devtrace as lumen_devtrace
 from tests.bot_test_helpers import _FakeAdminRequest
 from lumen import config as lumen_config
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import message_core as lumen_message_core
 from lumen import quotas as lumen_quotas
@@ -1637,3 +1637,18 @@ def test_trace_hash_uses_the_derived_secret(monkeypatch):
     monkeypatch.setattr(lumen_config, "_ADMIN_SECRET_SEED", "second-seed")
     second = lumen_devtrace._hash_id(42)
     assert first and second and first != second
+
+def test_evicted_optout_still_fails_closed_from_the_chat_snapshot():
+    # The quota consent map is capped and keeps the newest decisions, so an older opt-out can
+    # be evicted while its chat lives on. The chat's own snapshot still says "off": collection
+    # must stay off rather than fall back to the default "on".
+    cid = 53
+    lumen_quotas.GLOBAL_QUOTA.setdefault(lumen_chat_state.TRACE_OPTOUT_KEY, {}).pop(str(cid), None)
+    lumen_chat_state.chat_state[cid] = {"history": [], "trace_optout": 100.0}
+    try:
+        assert lumen_chat_state._collection_enabled(cid) is False
+        # A later explicit "on" in the snapshot wins, exactly as a /settings change does.
+        lumen_chat_state.chat_state[cid]["trace_clean_after"] = 200.0
+        assert lumen_chat_state._collection_enabled(cid) is True
+    finally:
+        lumen_chat_state.chat_state.pop(cid, None)

@@ -544,13 +544,6 @@ def test_live_munito_model_ids_are_known_to_leak_detection():
         assert model_id in lumen_router_config._KNOWN_MODEL_IDS_FOR_LEAK_DETECTION
 
 
-# ─────────────────── TEXT_MODEL_ORDER renamed, alias preserved ───────────────────
-
-def test_text_model_order_alias_still_works():
-    assert lumen_router_config.TEXT_MODEL_ORDER is lumen_router_config._KNOWN_MODEL_IDS_FOR_LEAK_DETECTION
-    assert "nvidia/nemotron-3-super-120b-a12b:free" in lumen_router_config.TEXT_MODEL_ORDER
-
-
 # ─────────────────── GEMINI_TTS_MODELS centralized ───────────────────
 
 def test_gemini_tts_models_centralized_in_router_config():

@@ -2,7 +2,7 @@
 
 > Dated experiment log: sections are point-in-time records, newest measurements appended at the
 > bottom. They document what was measured and are not current instructions; the live harness method
-> is in [README.md](README.md).
+> is in [HARNESS_EVAL.md](HARNESS_EVAL.md).
 
 Experiment: does automatically editing `AGENTS.md` help an agent solve tasks
 (the method from google-research/harness2, but without the framework itself).
@@ -254,7 +254,7 @@ provider. `eval/provider_caps_probe.py` was added — 10 requests, one per pair
 The failure is an `invalid_request_error` with a `param`, not a timeout or a 5xx, so
 `_MUNITO_CAPS` may silently drop the parameter for these two models rather than
 blame the network. A 400 for "the wrong parameter" arrives in 0.14-0.16 s —
-that is, the test in `tests/test_bot_routes.py`, which emulates it with a fake 400,
+that is, the test in `tests/test_route_execution.py`, which emulates it with a fake 400,
 checks the code's behavior, not a provider fact: the fact now comes from this run.
 
 ## What a live persona run showed (12.11.2026, 25 questions)

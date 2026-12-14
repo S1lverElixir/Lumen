@@ -36,6 +36,14 @@ __pycache__/
 .venv/
 venv/
 
+# Локальные IDE и агентские каталоги: в CI их нет, но локальная сборка из
+# основного checkout тащила бы в образ чужие worktrees (.qoder/worktrees) со
+# всем их состоянием
+.qoder/
+.freebuff/
+.idea/
+.vscode/
+
 # Эфемерное состояние — не должно "запекаться" в образ со старого билда
 bot.log
 bot.log.*
@@ -56,3 +64,6 @@ devtrace*.jsonl*
 !lumen/devtrace.py
 
 .DS_Store
+.coverage
+.coverage.*
+coverage.xml

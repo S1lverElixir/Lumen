@@ -60,8 +60,8 @@ Sources: `agents-and-tools/tool-use/web-search-tool` @ 20261115132940 and
 What this means for Lumen (gaps):
 
 - The cap of 1 search at `medium` and 2 at `high`/`xhigh` is below even a simple factual
-  question (1–3). Fixed on 16.11.2026: `medium` 2, `high` 2, `xhigh` 3 with a hard phase
-  cap of 45 s; going further (3 at high) requires recalculating the message budget.
+  question (1–3). Fixed on 16.11.2026 and raised on 14.12.2026: `medium` 2, `high` 3, `xhigh` 3 with a
+  hard phase cap of 45 s.
 - Claude's citations are tied to claims and include the quoted fragment; Lumen has a
   “Sources” block at the end. The form must be decided against the reference while
   accounting for Telegram.
@@ -198,9 +198,9 @@ it before and after each chunk; partial text remains and is stored in history; a
 notice is added; automatic continuation is not started. The question's author or the owner
 can stop it; another person's call is silently ignored; the command is not in the menu,
 with the `STOP_COMMAND_ENABLED` switch. Quota consumption for an interrupted response:
-the stream does not have time to charge the limit before the stop (the “one update,
-one charge” flag is set only on a successful response), and this is intentional: the
-person did not receive a complete response. There is no evidence of how Claude handles
+a stop before the first chunk refunds the reservation (the stream never charged it);
+stopping after text was shown counts as answered, because the person did receive a
+response (the “one update, one charge” flag is set on the first non-empty streamed answer). There is no evidence of how Claude handles
 this; the reference entry is marked as an observation.
 
 ### 6. Claude.ai system prompt

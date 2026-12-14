@@ -38,7 +38,7 @@ from lumen.tiktok import (
 from lumen.status import StatusMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
@@ -492,6 +492,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    request_timeout=_tiktok_request_timeout(send_timeout),
                    # No blind retry: the retry without a cover below is the retry strategy.
                    retries=0,
+                   **lumen_transport._reply_context(message),
               )
               if lumen_transport._tg_outcome_unknown(sent_audio):
                    # The upload may have been accepted: never re-send, tell the person to look
@@ -518,6 +519,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                         call_timeout=retry_timeout,
                         request_timeout=_tiktok_request_timeout(retry_timeout),
                         retries=0,
+                        **lumen_transport._reply_context(message),
                    )
                    if lumen_transport._tg_outcome_unknown(sent_audio):
                         await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tiktok_delivery_unconfirmed"))
@@ -834,6 +836,7 @@ async def _try_send_tiktok_slideshow(
                              # No blind retry: resending after a failure would create a duplicate.
                              retries=0,
                              **slide_kwargs,
+                             **lumen_transport._reply_context(message),
                         )
                    else:
                         sent_slide = await lumen_transport._tg_call(
@@ -843,6 +846,7 @@ async def _try_send_tiktok_slideshow(
                              call_timeout=only_timeout,
                              request_timeout=_tiktok_request_timeout(only_timeout),
                              retries=0,
+                             **lumen_transport._reply_context(message),
                         )
                    if lumen_transport._tg_outcome_unknown(sent_slide):
                         # The upload may still be in flight or lost: sending again would duplicate.
@@ -866,6 +870,7 @@ async def _try_send_tiktok_slideshow(
                              call_timeout=chunk_timeout,
                              request_timeout=_tiktok_request_timeout(chunk_timeout),
                              retries=0,
+                             **lumen_transport._reply_context(message),
                         )
                         if lumen_transport._tg_outcome_unknown(sent_chunk):
                              # Same rule as a single slide: never re-send, never claim success.
@@ -972,6 +977,7 @@ async def _send_tiktok_single_video(
                    "video": BufferedInputFile(video_bytes, filename="tiktok.mp4"),
                    "reply_to_message_id": message.message_id,
                    "supports_streaming": True,
+                   **lumen_transport._reply_context(message),
               }
               if duration:
                    send_kwargs["duration"] = duration

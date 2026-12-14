@@ -45,6 +45,7 @@ from lumen.state_storage import (
     _storage_read_text as _lumen_storage_read_text,
     _storage_delete_text as _lumen_storage_delete_text,
     _chat_storage_path as _lumen_chat_storage_path,
+    _drop_surrogates_deep,
 )
 
 # Re-export for the bot.py/tests seam: bot.X and lcs.X see the same quota objects.
@@ -211,6 +212,46 @@ def _storage_write_text(key: str, path: Path, text: str) -> None:
 def _storage_read_text(key: str, path: Path) -> str | None:
     return _lumen_storage_read_text(_storage_config(), key, path)
 
+
+# The startup load reads the journal, the index and one key per chat with a single attempt
+# each, and the fail-closed guards never read a snapshot again: one transient failure (a 429
+# inside the fan-out) froze that chat, the index or the whole state until the next redeploy.
+# A few attempts with backoff absorb a blip. Retries share a budget, so a backend that is
+# down rather than flaky adds seconds here, not 2.5 s per key over thousands of chats.
+_STARTUP_READ_ATTEMPTS = 3
+_STARTUP_READ_BACKOFF_SEC = (0.5, 2.0)
+_STARTUP_READ_RETRY_BUDGET = 6
+_startup_retry_sleep = time.sleep  # seam: the test suite does not wait
+_startup_retry_lock = threading.Lock()
+_startup_retries_left = _STARTUP_READ_RETRY_BUDGET
+
+
+def _reset_startup_read_retries() -> None:
+    global _startup_retries_left
+    with _startup_retry_lock:
+        _startup_retries_left = _STARTUP_READ_RETRY_BUDGET
+
+
+def _startup_read_text(key: str, path: Path) -> str | None:
+    """_storage_read_text for the startup load only: retries a transient read failure."""
+    global _startup_retries_left
+    attempt = 0
+    while True:
+        try:
+            return _storage_read_text(key, path)
+        except Exception:
+            attempt += 1
+            with _startup_retry_lock:
+                retry = attempt < _STARTUP_READ_ATTEMPTS and _startup_retries_left > 0
+                if retry:
+                    _startup_retries_left -= 1
+            if not retry:
+                raise
+            log.warning(
+                "[state] Reading %s failed (attempt %d/%d) — retrying", key, attempt, _STARTUP_READ_ATTEMPTS,
+            )
+            _startup_retry_sleep(_STARTUP_READ_BACKOFF_SEC[min(attempt, len(_STARTUP_READ_BACKOFF_SEC)) - 1])
+
 def _storage_delete_text(key: str, path: Path) -> None:
     _lumen_storage_delete_text(_storage_config(), key, path)
 
@@ -234,8 +275,9 @@ def _replacement_journal_document(pending: dict[int, ChatJournalEntry]) -> dict[
     return {"schema_version": CHAT_REPLACEMENT_SCHEMA_VERSION, "pending": serialized}
 
 
-def _read_replacement_journal_unlocked() -> dict[int, ChatJournalEntry]:
-    raw = _storage_read_text(CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE)
+def _read_replacement_journal_unlocked(reader: Any = None) -> dict[int, ChatJournalEntry]:
+    # Looked up at call time: tests patch lumen.chat_state._storage_read_text.
+    raw = (reader or _storage_read_text)(CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE)
     if raw is None:
         return {}
     parsed = _validate_replacement_journal(json.loads(raw))
@@ -271,7 +313,7 @@ def _load_replacement_journal() -> bool:
     global _replacement_generations, _journal_deletion_ids, _replacement_ambiguous_clears
     with _replacement_journal_lock:
         try:
-            pending = _read_replacement_journal_unlocked()
+            pending = _read_replacement_journal_unlocked(_startup_read_text)
         except Exception as exc:
             with _replacement_state_lock:
                 _replacement_generations = {}
@@ -674,6 +716,9 @@ def _restore_single_chat(cid: int, s: dict[str, Any]) -> None:
     """Expands a serialized snapshot of one chat (see _serialize_chat_state) back into chat_state[cid]: shared logic between the new per-chat read format and the one-time migration from the old shared blob (see load_state_from_disk).
 
 Legacy model fields are ignored: routing is automatic; schema is only a placeholder for now."""
+    # Lone surrogates from an edited or provider-written backup would break every later
+    # UTF-8 write of this chat; they carry no information, so drop them before restoring.
+    s = _drop_surrogates_deep(s)
     # Freeze a chat only for deletion: a load failure must not cause partial
     #     history to be overwritten; preserve the warning.
     if not isinstance(s, dict):
@@ -2035,6 +2080,7 @@ def _load_state_from_disk() -> None:
     # A new attempt clears the old refusal; a failure below will set it again.
     _state_load_failed = False
     _quota_load_failed = False
+    _reset_startup_read_retries()
     replacement_journal_failed = not _load_replacement_journal()
     _replacement_journal_load_failed = replacement_journal_failed
     if replacement_journal_failed:
@@ -2049,19 +2095,26 @@ def _load_state_from_disk() -> None:
     _replacement_publication_dirty.clear()
     _index_retry_last_ts = 0.0
     _chat_snapshot_unloaded.clear()
-    interrupted_deletions = _restore_pending_replacement_chats()
+    # The quota snapshot is the authoritative consent store, and its load replaces the
+    # consent maps wholesale. A chat recovered from the replacement journal merges its
+    # opt-out into those maps, so the quota load has to happen first: the other order
+    # silently re-enabled trace collection for such a chat until the next restart.
     quota_loaded = lumen_quotas.load_global_quota()
+    interrupted_deletions = _restore_pending_replacement_chats()
     if quota_loaded:
         _drain_consent_migrations()
     if replacement_journal_failed:
         # Without the pending set, an old snapshot cannot be distinguished from a
-        # replacement. Load nothing and keep every persistence write blocked.
+        # replacement. Load nothing and keep every persistence write blocked, but apply the
+        # same fail-closed consent rule as every other exit: an absent quota snapshot with
+        # chats present must not leave trace collection on.
+        _fail_closed_if_consent_missing(quota_loaded)
         return
 
     index_raw = None
     index_read_failed = False
     try:
-        index_raw = _storage_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
+        index_raw = _startup_read_text(CHAT_INDEX_KEY, CHAT_INDEX_FILE)
     except Exception as exc:
         index_read_failed = True
         _state_load_failed = True
@@ -2095,7 +2148,7 @@ def _load_state_from_disk() -> None:
 
             def _read_one(cid: int) -> tuple[int, object]:
                 try:
-                    return cid, _storage_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
+                    return cid, _startup_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
                 except Exception as exc:
                     return cid, exc
 
@@ -2439,10 +2492,27 @@ def _collection_enabled(chat_id: int | None) -> bool:
     try:
         if not _collection_settings_available():
             return False
+        key = str(chat_id)
         optout = _trace_optout_map()
         # Validate the second map too: a corrupt cutoff must fail closed, not silently drop it.
-        _trace_clean_after_map()
-        return str(chat_id) not in optout
+        clean_map = _trace_clean_after_map()
+        if key in optout:
+            return False
+        # The quota map is capped, and the trim keeps the newest decisions: an older opt-out
+        # can be evicted while the chat lives on. Its own snapshot carries the last effective
+        # stamps, so an opt-out that survived there still wins over the default "on".
+        state = chat_state.get(chat_id)
+        if isinstance(state, dict):
+            mirrored_optout = _consent_stamp(state.get("trace_optout"))
+            # A newer opt-in recorded in the live quota map beats the snapshot mirror;
+            # a future stamp is not trusted here, exactly as in the restore merge.
+            live_clean = _consent_stamp(clean_map.get(key))
+            if live_clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
+                live_clean = 0.0
+            mirrored_clean = max(_consent_stamp(state.get("trace_clean_after")), live_clean)
+            if mirrored_optout and mirrored_optout >= mirrored_clean:
+                return False
+        return True
     except Exception:
         return False
 
@@ -3290,7 +3360,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
 async def _summarize_text(text: str) -> str:
     from lumen.app_context import APP
     from lumen import streaming as lumen_streaming
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     """Updated chat memory: Gemini flash-lite, then the Munito head; empty means failure."""
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras

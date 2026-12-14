@@ -136,7 +136,7 @@ def test_entity_topic_drops_role_words():
 
 
 def test_wikidata_returns_current_leader_with_start_date():
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     out = _run(_WikidataSession())
     assert out, "Wikidata-слой обязан дать руководителя"
     assert "Набиуллина" in out[0]["snippet"]
@@ -148,13 +148,13 @@ def test_wikidata_returns_current_leader_with_start_date():
 def test_wikidata_skips_finished_appointments():
     # Only an appointment with no end date counts as current; otherwise the model would name
     # the current chairperson, rather than the one who left.
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     assert _run(_WikidataSession(expired=True)) == []
 
 
 def test_wikidata_gives_up_on_rate_limit(monkeypatch):
     # A 429 from Wikimedia is no reason to chew through the message budget: the layer returns empty immediately.
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     calls = []
     monkeypatch.setattr(lumen_search, "log", types.SimpleNamespace(info=lambda *args: calls.append(args)))
     assert _run(_WikidataSession(rate_limited=True)) == []
@@ -164,7 +164,7 @@ def test_wikidata_gives_up_on_rate_limit(monkeypatch):
 def test_reference_cache_serves_repeated_query():
     # A repeated identical question must not hit Wikimedia: the limit counts requests,
     # not by volume (measurement 11.11.2026).
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     session = _WikidataSession()
     first = _run(session)
     second = _run(session)
@@ -190,7 +190,7 @@ def test_wikidata_navigates_around_declined_term():
     # Prod 11.11.2026: the index has unknown “bank of Russia,” while the slice “bank russi” gives
     # Q806651: the layer must reach the slice rather than stop at an inflected
     # form.
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(
         {"банка россии": [], "банк росси": ["Q806651"]},
         {"Q806651": _leader_claims()},
@@ -202,7 +202,7 @@ def test_wikidata_navigates_around_declined_term():
 def test_wikidata_cuts_compound_question_tail():
     # Production 11.11.2026: “...and what is the key rate” — a second fact, the index with it
     # finds nothing; the tail after the conjunction is cut off as a separate candidate.
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(
         {"центральный банк россии": ["Q806651"]},
         {"Q806651": _leader_claims()},
@@ -214,7 +214,7 @@ def test_wikidata_cuts_compound_question_tail():
 def test_wikidata_keeps_prepositions_in_english_names():
     # Prod 11.11.2026: the index does not know "Central Bank Russia", while "Central Bank of
     # Russia" — it knows; prepositions in names are not discarded.
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(
         {"central bank of russia": ["Q806651"]},
         {"Q806651": _leader_claims()},
@@ -227,7 +227,7 @@ def test_wikidata_keeps_prepositions_in_english_names():
 def test_wikidata_takes_entity_with_leader_claim_not_first_hit():
     # Production 11.11.2026: "United Kingdom" produces a news headline without statements —
     # take the Q with an open P488/P6/P169, not the first one found.
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(
         {"цб россии": ["Q99018474", "Q806651"]},
         {"Q806651": _leader_claims()},
@@ -239,7 +239,7 @@ def test_wikidata_takes_entity_with_leader_claim_not_first_hit():
 def test_wikidata_respects_deadline_without_requests():
     # The candidate loop must not start network requests after the deadline:
     # the message budget is shared, and there are now up to eight candidates (measurement 11.11.2026).
-    lumen_search.clear_reference_cache()
+    lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession({"цб россии": ["Q806651"]}, {"Q806651": _leader_claims()})
 
     async def scenario():

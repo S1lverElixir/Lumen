@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
-from lumen.state_storage import _has_finite_json_numbers, _is_json_integer
+from lumen.state_storage import _drop_surrogates_deep, _has_finite_json_numbers, _is_json_integer
 from lumen import config as lumen_config
 
 log = logging.getLogger("bot")
@@ -250,6 +250,9 @@ def _read_global_quota() -> dict[str, Any] | None:
 def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
     """Replace live quota buckets with a validated snapshot on the caller's thread."""
     import lumen.chat_state as lcs
+    # A lone surrogate in any stored string would make the next strict UTF-8 flush fail
+    # forever; it carries no data, so remove it at the restore boundary.
+    loaded = _drop_surrogates_deep(loaded)
     for provider in _QUOTA_PROVIDERS:
         if provider in loaded:
             if isinstance(loaded[provider], dict):
@@ -1367,15 +1370,19 @@ def _refund_user_daily(
 
 
 def _user_key_for_message(message: Any) -> int | None:
-    """The author's user_id or the nearest stable identifier (as with rate limiting)."""
+    """The author's user_id or the nearest stable identifier (as with rate limiting).
+
+    A message sent on behalf of a chat is charged to that chat: Telegram gives such messages
+    one shared fake `from_user` (the same id for every anonymous admin and every channel
+    forward), and charging it put them all on a single daily allowance."""
     if message is None:
         return None
-    from_user = getattr(message, "from_user", None)
-    if from_user is not None and getattr(from_user, "id", None) is not None:
-        return from_user.id
     sender_chat = getattr(message, "sender_chat", None)
     if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
         return sender_chat.id
+    from_user = getattr(message, "from_user", None)
+    if from_user is not None and getattr(from_user, "id", None) is not None:
+        return from_user.id
     chat = getattr(message, "chat", None)
     return getattr(chat, "id", None) if chat is not None else None
 
