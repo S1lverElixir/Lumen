@@ -289,7 +289,8 @@ export function isPrivateAddress(ip: string): boolean {
   // нулями, IPv4-mapped в полной форме, Teredo и site-local проходили как
   // публичные (ревью 17.11.2026).
   const n = ipv6ToBigInt(ip);
-  if (n === null) return false;
+  // Fail closed: an unparsable resolver answer must never be treated as public.
+  if (n === null) return true;
   if (n === 0n || n === 1n) return true; // :: и ::1
   const top96 = n >> 32n;
   const lowV4 = Number(n & 0xffffffffn);

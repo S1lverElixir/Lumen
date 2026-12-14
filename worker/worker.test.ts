@@ -374,3 +374,70 @@ test("/fetch: 304 без тела тоже даёт 502", async () => {
   );
   assert.equal(resp.status, 502);
 });
+
+test("private addresses cover IPv4-embedded IPv6 tails", () => {
+  assert.equal(isPrivateAddress("::ffff:127.0.0.1"), true);
+  assert.equal(isPrivateAddress("::ffff:8.8.8.8"), false);
+  assert.equal(isPrivateAddress("2002:0808:0808::1"), true);
+});
+
+test("DoH returns only answers of the requested address family", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    Answer: [
+      { type: 1, data: "93.184.216.34" },
+      { type: 28, data: "2606:2800:220:1::1" },
+    ],
+  }), { status: 200, headers: { "content-type": "application/dns-json" } })) as typeof fetch;
+  try {
+    assert.deepEqual(await resolveViaDoh("example.com", "A"), ["93.184.216.34"]);
+    assert.deepEqual(await resolveViaDoh("example.com", "AAAA"), ["2606:2800:220:1::1"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("read target handles bad URL, local names, unresolved and failing resolvers", async () => {
+  const bad = await resolveReadTarget("https://[broken");
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.equal(bad.status, 400);
+  const local = await resolveReadTarget("https://localhost/");
+  assert.equal(local.ok, false);
+  if (!local.ok) assert.equal(local.message, "Host is not a public name");
+  const noDns = await resolveReadTarget("https://example.com/", async () => { throw new Error("nx"); });
+  assert.equal(noDns.ok, false);
+  if (!noDns.ok) assert.equal(noDns.status, 502);
+  const ipv6Only = async (_name: string, type: "A" | "AAAA") =>
+    type === "A" ? Promise.reject(new Error("nx")) : ["2606:2800:220:1::1"];
+  assert.equal((await resolveReadTarget("https://example.com/", ipv6Only)).ok, true);
+});
+
+test("read page maps fetch timeout and network failure to 504 and 502", async () => {
+  const url = new URL("https://proxy/read?url=" + encodeURIComponent("https://example.com/"));
+  const dns = async () => ["93.184.216.34"];
+  const timeoutFetch = (() => { throw new DOMException("timed out", "TimeoutError"); }) as typeof fetch;
+  assert.equal((await handleReadPage(new Request(url), url, timeoutFetch, dns, 500)).status, 504);
+  const failingFetch = (() => { throw new Error("boom"); }) as typeof fetch;
+  assert.equal((await handleReadPage(new Request(url), url, failingFetch, dns, 500)).status, 502);
+});
+
+test("/fetch maps upstream timeout and network failure to 504 and 502", async () => {
+  const req = () => new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", {
+    headers: { [PROXY_AUTH_HEADER]: SECRET },
+  });
+  const timeoutFetch = (() => { throw new DOMException("timed out", "TimeoutError"); }) as typeof fetch;
+  assert.equal((await handleRequest(req(), timeoutFetch, SECRET)).status, 504);
+  const failingFetch = (() => { throw new Error("boom"); }) as typeof fetch;
+  assert.equal((await handleRequest(req(), failingFetch, SECRET)).status, 502);
+});
+
+test("malformed resolver answers are rejected fail-closed", async () => {
+  for (const ip of ["1:2:3:4:5:6:7:8:9", "1::2::3", "12345::1", "::ffff:999.1.2.3"]) {
+    assert.equal(isPrivateAddress(ip), true, ip);
+  }
+  const badDns = async (_name: string, type: "A" | "AAAA") =>
+    type === "A" ? [] : ["::ffff:999.1.2.3"];
+  const rejected = await resolveReadTarget("https://example.com/", badDns);
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) assert.equal(rejected.status, 403);
+});

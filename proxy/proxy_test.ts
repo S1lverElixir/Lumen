@@ -676,3 +676,72 @@ Deno.test("read: зависший DNS отсекается дедлайном, �
   assertEquals((raced as Response).status, 504);
   assert(!fetched, "при зависшем DNS fetch не запускается");
 });
+
+Deno.test("read: special IPv6 ranges and invalid IPv4 octets stay non-public", () => {
+  for (const ip of ["198.18.0.1", "2001::1", "2002::1"]) {
+    assert(isPrivateAddress(ip), "expected private: " + ip);
+  }
+  assert(isPrivateAddress("1.2.3.999"), "out-of-range IPv4 octet must be non-public");
+});
+
+Deno.test("read: warnOnTruncation propagates upstream errors and cancels upstream", async () => {
+  assertEquals(warnOnTruncation(null, 10, "example.com"), null);
+  const broken = new ReadableStream<Uint8Array>({
+    start(controller) { controller.error(new Error("upstream broke")); },
+  });
+  const wrappedBroken = warnOnTruncation(broken, 10, "example.com")!;
+  let caught = false;
+  try {
+    await new Response(wrappedBroken).arrayBuffer();
+  } catch (err) {
+    caught = err instanceof Error && err.message.includes("upstream broke");
+  }
+  assert(caught, "upstream stream error must reach the client");
+
+  let cancelledReason: unknown = null;
+  const source = new ReadableStream<Uint8Array>({
+    cancel(reason) { cancelledReason = reason; },
+  });
+  const wrapped = warnOnTruncation(source, 10, "example.com")!;
+  await wrapped.cancel("client gone");
+  assertEquals(cancelledReason, "client gone");
+});
+
+Deno.test("read: resolveReadTarget rejects bad URL and unresolved names", async () => {
+  const bad = await resolveReadTarget("https://[broken");
+  assert(!bad.ok, "bad URL must be rejected");
+  if (!bad.ok) assertEquals(bad.status, 400);
+  const none = async () => { throw new Error("no records"); };
+  const unresolved = await resolveReadTarget("https://example.com/", none);
+  assert(!unresolved.ok, "unresolved host must be rejected");
+  if (!unresolved.ok) {
+    assertEquals(unresolved.status, 502);
+    assertEquals(unresolved.message, "Host did not resolve");
+  }
+  const ipv6Only = async (_name: string, type: "A" | "AAAA") =>
+    type === "A" ? Promise.reject(new Error("nx")) : Promise.resolve(["2606:2800:220:1::1"]);
+  const ok = await resolveReadTarget("https://example.com/", ipv6Only);
+  assert(ok.ok, "an AAAA-only public host must resolve");
+});
+
+Deno.test("read: upstream timeout and failure during fetch map to 504 and 502", async () => {
+  const u = "https://proxy.test/read?url=" + encodeURIComponent("https://example.com/");
+  const publicDns = async () => ["93.184.216.34"];
+  const timeoutFetch = (() => { throw new DOMException("timed out", "TimeoutError"); }) as typeof fetch;
+  const timed = await handleReadPage(new Request(u), new URL(u), timeoutFetch, publicDns, 500);
+  assertEquals(timed.status, 504);
+  const failingFetch = (() => { throw new Error("boom"); }) as typeof fetch;
+  const failed = await handleReadPage(new Request(u), new URL(u), failingFetch, publicDns, 500);
+  assertEquals(failed.status, 502);
+});
+
+Deno.test("read: malformed resolver answers are rejected fail-closed", async () => {
+  const malformed = ["1:2:3:4:5:6:7:8:9", "1::2::3", "1:2:3:4:5:6:7::8:9", "12345::1"];
+  for (const ip of malformed) {
+    assert(isPrivateAddress(ip), "malformed address must be non-public: " + ip);
+  }
+  const badDns = async (_name: string, type: "A" | "AAAA") => type === "AAAA" ? malformed : [];
+  const rejected = await resolveReadTarget("https://example.com/", badDns);
+  assert(!rejected.ok, "malformed DNS answer must be rejected");
+  if (!rejected.ok) assertEquals(rejected.status, 403);
+});
