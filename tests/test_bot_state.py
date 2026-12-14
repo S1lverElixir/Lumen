@@ -28,9 +28,9 @@ from tests.bot_test_helpers import (
 )
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import commands as lumen_commands
 from lumen import message_core as lumen_message_core
@@ -11067,3 +11067,54 @@ def test_gemini_prompt_paths_use_the_pause_aware_helper():
     for module in (lumen_routes, lumen_streaming):
         source = pathlib.Path(module.__file__).read_text(encoding="utf-8")
         assert "_prompt_memory_summary(state)" in source, module.__name__
+
+def test_state_write_propagates_a_real_fsync_failure(tmp_path, monkeypatch):
+    # A filesystem that cannot fsync this file is tolerated; a real I/O error is not. Swallowing
+    # every OSError renamed a snapshot into place after a failed fsync, which is the data loss the
+    # fsync was added for (F-048).
+    import errno as _errno
+    from lumen import state_storage as lss
+
+    cfg = lss.StorageConfig(use_upstash=False, upstash_url="", upstash_token="", chats_dir=tmp_path)
+    target = tmp_path / "chat.json"
+
+    def failing_fsync(fd):
+        raise OSError(_errno.EIO, "I/O error")
+
+    monkeypatch.setattr(lss.os, "fsync", failing_fsync)
+    with pytest.raises(OSError):
+        lss._storage_write_text(cfg, "key", target, "{}")
+    assert not target.exists()
+    # A failed write must not leave its unique .tmp file behind for the 10 s retry cycle.
+    assert not list(tmp_path.glob("*.tmp*"))
+
+    def unsupported_fsync(fd):
+        raise OSError(_errno.EINVAL, "fsync not supported")
+
+    monkeypatch.setattr(lss.os, "fsync", unsupported_fsync)
+    lss._storage_write_text(cfg, "key", target, "{}")
+    assert target.read_text(encoding="utf-8") == "{}"
+
+def test_quota_key_charges_a_chat_sent_message_to_the_chat():
+    # Telegram gives every anonymous admin and every channel post the same fake from_user, so
+    # charging that id put unrelated chats on a single daily allowance. A message sent on
+    # behalf of a chat is charged to the chat.
+    anon = SimpleNamespace(
+        from_user=SimpleNamespace(id=1087968824), sender_chat=SimpleNamespace(id=-100458),
+        chat=SimpleNamespace(id=-100458),
+    )
+    assert lq._user_key_for_message(anon) == -100458
+    plain = SimpleNamespace(from_user=SimpleNamespace(id=42), sender_chat=None, chat=SimpleNamespace(id=-1009))
+    assert lq._user_key_for_message(plain) == 42
+
+
+def test_rate_limit_key_prefers_sender_chat_over_the_shared_fake_sender():
+    from lumen.message_core import _rate_limit_key_for_message
+
+    anon = SimpleNamespace(
+        from_user=SimpleNamespace(id=1087968824), sender_chat=SimpleNamespace(id=-100458),
+        chat=SimpleNamespace(id=-100458),
+    )
+    assert _rate_limit_key_for_message(anon) == -100458
+    plain = SimpleNamespace(from_user=SimpleNamespace(id=42), sender_chat=None, chat=SimpleNamespace(id=-1009))
+    assert _rate_limit_key_for_message(plain) == 42

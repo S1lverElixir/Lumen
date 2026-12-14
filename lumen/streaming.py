@@ -62,14 +62,14 @@ from lumen.typing_pace import (
     take_edit_slot as _pace_take_edit_slot,
 )
 from lumen.status import _spinner_glyph
-from lumen.rich import NO_LINK_PREVIEW, _rich_html_with_limit
+from lumen.sending import NO_LINK_PREVIEW, _rich_html_with_limit
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 
@@ -245,14 +245,42 @@ def _stream_deadline(overall_start_ts: float, now_piece: float) -> float:
     return deadline
 
 
-def _stream_wait(bot: Any, deadline: float | None) -> float:
+def _deadline_now(deadline: float | list[float] | None) -> float | None:
+    """Resolve a deadline that the stream loop may extend while chunks keep arriving.
+
+    The loop extends a live stream past the route budget (production 11.11.2026: a 5,700-character
+    answer was cut at 35 seconds). The chunk generator is created before that loop and used to
+    capture the original float, so after the route budget expired every chunk was awaited with
+    the 0.1 s floor and any normal pause between tokens ended the answer. Passing one box makes
+    the extension visible to the generator."""
+    if isinstance(deadline, list):
+        return deadline[0] if deadline else None
+    return deadline
+
+
+def _note_stream_finish(stream_meta: dict | None, value: Any) -> None:
+    """Remember how the provider ended the stream. Without it a reply cut by the output cap
+    reached the chat as a finished answer: no truncation note, no auto-continuation, and the
+    trace marked it complete (the non-streaming path has always recorded finish_reason)."""
+    if stream_meta is None or value is None or value == "":
+        return
+    text = str(value)
+    if "MAX_TOKENS" in text:
+        text = "length"
+    stream_meta["finish_reason"] = text
+
+
+def _stream_wait(bot: Any, deadline: float | list[float] | None) -> float:
     """Timeout for ONE streaming operation: no longer than the inter-chunk gap and no longer than
 the remaining route budget. Previously the wait bypassed the budget, so a chunk could wait
 STREAM_CHUNK_TIMEOUT_SEC after it had already been exhausted (audit 26.09.2026). We do not lower
 the value below 0.1s: that would still be an immediate TimeoutError."""
-    return max(0.1, min(bot.STREAM_CHUNK_TIMEOUT_SEC, _remaining_budget(deadline)))
+    return max(0.1, min(bot.STREAM_CHUNK_TIMEOUT_SEC, _remaining_budget(_deadline_now(deadline))))
 
-async def _gemini_stream_pieces(model_id: str, call_contents: list, gconfig, *, deadline: float | None = None):
+async def _gemini_stream_pieces(
+    model_id: str, call_contents: list, gconfig, *,
+    deadline: float | list[float] | None = None, stream_meta: dict | None = None,
+):
     """Chunks from Gemini (a thin wrapper over generate_content_stream).
 
     In google-genai 2.27.0 this is an async def: the call must be awaited (SDK example:
@@ -269,6 +297,9 @@ async def _gemini_stream_pieces(model_id: str, call_contents: list, gconfig, *, 
                 chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=_stream_wait(bot, deadline))
             except StopAsyncIteration:
                 break
+            candidates = getattr(chunk, "candidates", None)
+            if isinstance(candidates, list) and candidates:
+                _note_stream_finish(stream_meta, getattr(candidates[0], "finish_reason", None))
             try:
                 piece = getattr(chunk, "text", "") or ""
             except Exception:
@@ -283,7 +314,7 @@ async def _gemini_stream_pieces(model_id: str, call_contents: list, gconfig, *, 
 
 async def _sse_pieces(
     session, url: str, headers: dict[str, str], payload: dict, *, err_cls, provider_label: str,
-    deadline: float | None = None,
+    deadline: float | list[float] | None = None, stream_meta: dict | None = None,
 ):
     """Shared parsing of OpenAI-compatible SSE (Munito returns
     `data: {\"choices\":[{\"delta\":{\"content\":...}}]}` and a final `data: [DONE]`).
@@ -297,7 +328,9 @@ async def _sse_pieces(
     try:
         # Headers without a total hung forever and held the chat lock until restart (audit 29.09.2026).
         # Bound admission by the route attempt while still consuming the stream body chunk by chunk.
-        resp = await asyncio.wait_for(post_cm.__aenter__(), timeout=lumen_routes._attempt_timeout(bot, deadline))
+        resp = await asyncio.wait_for(
+            post_cm.__aenter__(), timeout=lumen_routes._attempt_timeout(bot, _deadline_now(deadline)),
+        )
     except BaseException:
         with contextlib.suppress(Exception):
             await post_cm.__aexit__(None, None, None)
@@ -324,17 +357,28 @@ async def _sse_pieces(
                 obj = json.loads(data_str)
             except Exception:
                 continue
+            # A gateway can send valid JSON of the wrong shape ("data: null", a list, a
+            # null element or an array delta). That used to raise halfway through a shown
+            # answer, which was then closed as interrupted even though the stream was fine.
+            if not isinstance(obj, dict):
+                continue
             err_obj = obj.get("error")
             if err_obj:
                 err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
                 err_code = err_obj.get("code") if isinstance(err_obj, dict) else None
                 raise err_cls(err_msg or f"{provider_label} returned an error in the stream body", status_code=err_code)
             choices = obj.get("choices") or []
-            if not choices:
+            if not isinstance(choices, list) or not choices:
                 continue
-            delta = choices[0].get("delta") or {}
-            piece = delta.get("content") or ""
-            if piece:
+            first_choice = choices[0]
+            if not isinstance(first_choice, dict):
+                continue
+            _note_stream_finish(stream_meta, first_choice.get("finish_reason"))
+            delta = first_choice.get("delta") or {}
+            if not isinstance(delta, dict):
+                continue
+            piece = delta.get("content")
+            if isinstance(piece, str) and piece:
                 yield piece
     finally:
         with contextlib.suppress(Exception):
@@ -365,7 +409,11 @@ async def _remember_turn(
     await lumen_chat_state._trim_history(state["history"], state)
 
 
-async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline: float | None = None, effort: str | None = None):
+async def _munito_stream_pieces(
+    model_id: str, messages: list[dict], *,
+    deadline: float | list[float] | None = None, effort: str | None = None,
+    stream_meta: dict | None = None,
+):
     """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured 05.11.2026: first token 0.24s at the chain head)."""
     if not lumen_config.MUNITO_API_KEY:
         raise lumen_routes.MunitoAPIError("MUNITO_API_KEY is not set")
@@ -379,6 +427,7 @@ async def _munito_stream_pieces(model_id: str, messages: list[dict], *, deadline
         session, f"{lumen_config.MUNITO_BASE_URL}/chat/completions", headers,
         {"model": model_id, "messages": messages, "stream": True, **_munito_payload_extras(effort, model_id)},
         err_cls=lumen_routes.MunitoAPIError, provider_label="Munito", deadline=deadline,
+        stream_meta=stream_meta,
     ):
         yield piece
 
@@ -410,16 +459,21 @@ def _stop_reply_keyboard(chat_id: int):
 
 async def _run_streaming_reply(
     chat_id: int, user_text: str, message: Message, *, provider: str, model_id: str, piece_agen,
-    deadline: float | None = None, status=None, history_text=None,
+    deadline: float | list[float] | None = None, status=None, history_text=None,
     reuse_placeholder: Message | None = None, wait_started: float | None = None,
-    history_meta: dict | None = None,
+    history_meta: dict | None = None, provenance: dict | None = None,
+    stream_meta: dict | None = None,
 ) -> tuple[str | None, Message | None]:
     """Streaming: a chunk generator plus placeholder, chunking, throttling, interruption on
     a leak/injection, HTML finalization, and history recording. Returns (answer, placeholder):
     success -> (text, None); failure before display -> (None, placeholder for the next model);
     failure after display -> (displayed text plus marker, None)."""
+    # A box, not a bare float: the chunk generator created by the caller reads this same
+    # deadline on every wait, and a live stream extends it past the route budget below.
+    deadline_box = deadline if isinstance(deadline, list) else None
+    deadline = _deadline_now(deadline)
     from lumen.app_context import APP
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen import chat_state as lumen_chat_state
     import bot
     state = lumen_chat_state.get_state(chat_id)
@@ -731,6 +785,8 @@ async def _run_streaming_reply(
             # which the relay cuts off; the chat lock is still held for MESSAGE_TOTAL_BUDGET_SEC.
             if deadline is not None:
                 deadline = _stream_deadline(overall_start_ts, now_piece)
+                if deadline_box is not None:
+                    deadline_box[0] = deadline
                 if now_piece > deadline:
                     raise lumen_routes.RouteBudgetExceededError([f"{provider}:{model_id}"])
             first_piece = first_piece_ts is None
@@ -818,6 +874,7 @@ async def _run_streaming_reply(
                     APP.bot.send_message, chat_id=message.chat.id, text=open_html,
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
+                    **lumen_transport._reply_context(message),
                 )
                 if lumen_transport._tg_outcome_unknown(new_msg):
                     # Review I21 round 2 (26.11.2026): the continuation bubble is edited
@@ -937,6 +994,7 @@ async def _run_streaming_reply(
                     text=_md_to_html(next_chunk),
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
+                    **lumen_transport._reply_context(message),
                 )
                 if lumen_transport._tg_outcome_unknown(new_msg):
                     # The continuation may already be delivered. Stop without the definite-failure
@@ -1035,7 +1093,7 @@ async def _run_streaming_reply(
                     )
                 if edited is None:
                     # The last line of defense is plain text without markdown syntax.
-                    from lumen.rich import _strip_markdown
+                    from lumen.sending import _strip_markdown
                     await lumen_transport._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                         _strip_markdown(plain_text), parse_mode=None, call_timeout=15.0,
@@ -1111,7 +1169,7 @@ async def _run_streaming_reply(
                     # 503/404 and other "unavailable" errors get a cooldown on the same terms
                     # (production 05.10.2026: without it, five 3.x models repeated for
                     # on every message, wasting 22 seconds per attempt).
-                    from lumen.routes import _mark_model_unavailable
+                    from lumen.route_execution import _mark_model_unavailable
                     _mark_model_unavailable(provider, model_id, exc)
             except Exception:
                 pass
@@ -1255,6 +1313,14 @@ async def _run_streaming_reply(
     if not turn_committed:
         await _remember_turn(state, history_text, user_text, final_answer, history_meta)
     lumen_quotas._record_quota_usage(provider, model_id)
+    if provenance is not None:
+        finish_reason = (stream_meta or {}).get("finish_reason")
+        if finish_reason:
+            # How the answer ended, for the truncation note, auto-continuation and the trace.
+            # Only a successful return reaches here; a failed stream keeps its own markers.
+            provenance["finish_reason"] = str(finish_reason)
+            if str(finish_reason) == "length":
+                log.info("[stream] %s/%s hit the output cap", provider, model_id)
     # Judge smoothness over the typing window, not the whole answer: the first chunk might
     # arrive at second 15, yielding frames=4 — not jumps, but a short tail after
     # of a long wait (prod 11.11.2026: frames=4 max_step=848 sec=20.4 was read
@@ -1266,7 +1332,7 @@ async def _run_streaming_reply(
              paint_frames, paint_max_step, len(final_answer), _now_end - overall_start_ts, _ttft, _paint_span)
     return final_answer, None
 
-async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None) -> tuple[str | None, Message | None]:
+async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None, provenance: dict | None = None) -> tuple[str | None, Message | None]:
     """The _run_streaming_reply wrapper for Gemini (builds contents/config)."""
     from lumen import chat_state as lumen_chat_state
     conf = GEMINI_MODELS.get(model_id, {})
@@ -1277,17 +1343,29 @@ async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, 
     call_contents, gconfig = lumen_routes._build_gemini_call_config(
         model_id, contents, memory_summary=lumen_chat_state._prompt_memory_summary(state), effort=effort,
     )
-    piece_agen = _gemini_stream_pieces(model_id, call_contents, gconfig, deadline=deadline)
-    return await _run_streaming_reply(chat_id, user_text, message, provider="gemini", model_id=model_id, piece_agen=piece_agen, deadline=deadline, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta)
+    deadline_box = deadline if isinstance(deadline, list) else (
+        [deadline] if deadline is not None else None
+    )
+    stream_meta: dict = {}
+    piece_agen = _gemini_stream_pieces(
+        model_id, call_contents, gconfig, deadline=deadline_box, stream_meta=stream_meta,
+    )
+    return await _run_streaming_reply(chat_id, user_text, message, provider="gemini", model_id=model_id, piece_agen=piece_agen, deadline=deadline_box, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta, provenance=provenance, stream_meta=stream_meta)
 
-async def _try_munito_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None) -> tuple[str | None, Message | None]:
+async def _try_munito_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None, provenance: dict | None = None) -> tuple[str | None, Message | None]:
     """_run_streaming_reply wrapper for Munito (SSE via chat/completions), with untrimmed memory; see ask_munito_text."""
     messages = await lumen_routes._build_openai_turn_messages(
         chat_id, user_text, model_id, history_meta=history_meta,
     )
     # The generator goes through bot.: tests replace _munito_stream_pieces with a fake.
-    piece_agen = _munito_stream_pieces(model_id, messages, deadline=deadline, effort=effort)
-    return await _run_streaming_reply(chat_id, user_text, message, provider="munito", model_id=model_id, piece_agen=piece_agen, deadline=deadline, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta)
+    deadline_box = deadline if isinstance(deadline, list) else (
+        [deadline] if deadline is not None else None
+    )
+    stream_meta: dict = {}
+    piece_agen = _munito_stream_pieces(
+        model_id, messages, deadline=deadline_box, effort=effort, stream_meta=stream_meta,
+    )
+    return await _run_streaming_reply(chat_id, user_text, message, provider="munito", model_id=model_id, piece_agen=piece_agen, deadline=deadline_box, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta, provenance=provenance, stream_meta=stream_meta)
 
 # ── Stream-stop flags and per-update deadline (B2.3 from bot.py).
 # Overall message deadline: every stage takes min(its timeout, remaining time), or

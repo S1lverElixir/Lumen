@@ -38,7 +38,7 @@ from lumen.tiktok import (
 from lumen.status import StatusMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
@@ -308,6 +308,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
               # No blind retry: the retry without a cover below is the retry strategy.
               retries=0,
+              **lumen_transport._reply_context(message),
          )
          if sent_audio is None:
               if thumbnail_file is None:
@@ -325,6 +326,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    reply_to_message_id=message.message_id,
                    call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                    retries=0,
+                   **lumen_transport._reply_context(message),
               )
               if sent_audio is None:
                    raise RuntimeError("Telegram send_audio failed: connection timeout or proxy unavailable")
@@ -569,6 +571,7 @@ async def _try_send_tiktok_slideshow(
                              # No blind retry: resending after a failure would create a duplicate.
                              retries=0,
                              **slide_kwargs,
+                             **lumen_transport._reply_context(message),
                         )
                    else:
                         sent_slide = await lumen_transport._tg_call(
@@ -577,6 +580,7 @@ async def _try_send_tiktok_slideshow(
                              reply_to_message_id=message.message_id,
                              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                              retries=0,
+                             **lumen_transport._reply_context(message),
                         )
                    if sent_slide is None:
                         raise RuntimeError("Telegram slideshow slide send failed: connection timeout or proxy unavailable")
@@ -590,6 +594,7 @@ async def _try_send_tiktok_slideshow(
                              reply_to_message_id=message.message_id if chunk_idx == 0 else None,
                              call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                              retries=0,
+                             **lumen_transport._reply_context(message),
                         )
                         if sent_chunk is None:
                              raise RuntimeError("Telegram send_media_group failed: connection timeout or proxy unavailable")
@@ -682,6 +687,7 @@ async def _send_tiktok_single_video(
                    "video": BufferedInputFile(video_bytes, filename="tiktok.mp4"),
                    "reply_to_message_id": message.message_id,
                    "supports_streaming": True,
+                   **lumen_transport._reply_context(message),
               }
               if duration:
                    send_kwargs["duration"] = duration

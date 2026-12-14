@@ -74,9 +74,14 @@ MUNITO_BASE_URL = (os.getenv("MUNITO_BASE_URL", "").strip() or "https://api.muni
 OWNER_ID: int | None = None
 for env_name in ("OWNER_ID", "BOT_OWNER_ID", "ADMIN_ID", "TELEGRAM_OWNER_ID"):
     val = os.getenv(env_name, "").strip()
-    if val and val.isdigit():
+    # str.isdigit() accepts digit-like characters such as "²" that int() rejects: one typo in
+    # the variable crashed the whole import. The value itself is never logged.
+    if not val:
+        continue
+    if val.isascii() and val.isdigit():
         OWNER_ID = int(val)
         break
+    _log.warning("[setup] %s is not a numeric Telegram user id — ignoring it.", env_name)
 # ADMIN_SECRET_SEED — an independent salt for secrets (otherwise everything was derived from BOT_TOKEN and rotated only with it). An empty seed with an empty token means a random process secret, not a hardcoded string.
 _ADMIN_SECRET_SEED_ENV = os.getenv("ADMIN_SECRET_SEED", "").strip()
 if not _ADMIN_SECRET_SEED_ENV and BOT_TOKEN and (os.getenv("SPACE_ID") or os.getenv("SPACE_HOST")):

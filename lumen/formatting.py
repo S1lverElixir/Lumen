@@ -13,7 +13,13 @@ _URL_LABEL_RE = re.compile(r"^(?:https?://|www\.)", re.IGNORECASE)
 # this looks like garbage instead of an answer (05.11.2026 backup corpus: 39 characters
 # 'User Safety: safe' in full and raw <|tool_call_start|> at 167).
 _SAFETY_LABEL_RE = re.compile(r"^[ \t]*(?:user|response|prompt) safety[ \t]*:.*$", re.IGNORECASE | re.MULTILINE)
-_TOOL_CALL_SPAN_RE = re.compile(r"<\|[^|>]{0,40}\|>(?:.*?<\|[^|>]{0,40}\|>)?", re.DOTALL)
+# Paired removal only for tool-call markers: a pair of ordinary special tokens that a
+# user asks about ("<|start|> and <|end|>") used to lose everything between them.
+_TOOL_CALL_SPAN_RE = re.compile(
+    r"<\|[^|>\n]{0,40}(?:tool|im_start|im_end|endoftext)[^|>\n]{0,40}\|>"
+    r"(?:.*?<\|[^|>\n]{0,40}(?:tool|im_start|im_end|endoftext)[^|>\n]{0,40}\|>)?",
+    re.DOTALL | re.IGNORECASE,
+)
 # The group-turn labels are internal to the prompt, but a model that sees a
 # "[Lumen to @x, 21:33]" line in its own history can open the reply with that label, and the
 # person reads a marker instead of an answer (group, 02.12.2026). A line must begin with one of
@@ -615,8 +621,18 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     """(address without the tail, tail). Return the tail to the text: "_" is italics,
     ")" closes a parenthetical phrase, and Cyrillic continues the sentence (review 17.11.2026)."""
     cut = len(url)
-    for i, ch in enumerate(url):
-        if "\u0400" <= ch <= "\u04FF":
+    # A host that starts with a non-ASCII letter is an IDN and stays whole; a Cyrillic or
+    # Arabic word glued after an ASCII host is a sentence tail and is cut (review 17.11.2026,
+    # extended to every script on 14.12.2026). After the host, any non-ASCII character is a
+    # tail: the Cyrillic-only rule left Arabic, Chinese and Greek words inside the link.
+    scheme_end = url.find("://")
+    host_start = scheme_end + 3 if scheme_end != -1 else 0
+    path_start = url.find("/", host_start)
+    host_end = path_start if path_start != -1 else len(url)
+    host = url[host_start:host_end]
+    scan_from = host_end if host and not host[0].isascii() else host_start
+    for i in range(scan_from, len(url)):
+        if not url[i].isascii():
             cut = i
             break
     clean = url[:cut]
@@ -625,6 +641,43 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     while clean.endswith(")") and clean.count(")") > clean.count("("):
         clean = clean[:-1]
     return clean, url[len(clean):]
+
+
+_HTML_TAG_RE = re.compile(r"</?([a-zA-Z][\w-]*)(?:\s[^<>]*)?/?>")
+_VOID_HTML_TAGS = frozenset({"br", "hr", "img"})
+
+
+def _repair_html_nesting(html: str) -> str:
+    """Close crossed tags in the right order.
+
+    The regex phases are nesting-blind: "**bold *italic** still*" produced
+    "<b>bold <i>italic</b> still</i>", which Telegram rejects with "can't parse entities"
+    and the whole chunk falls back to plain text. A closing tag now closes everything opened
+    after its partner; a stray closing tag is dropped. Code content is escaped, so it cannot
+    be mistaken for a tag here."""
+    out: list[str] = []
+    stack: list[str] = []
+    pos = 0
+    for m in _HTML_TAG_RE.finditer(html):
+        out.append(html[pos:m.start()])
+        pos = m.end()
+        raw = m.group(0)
+        name = m.group(1).lower()
+        if raw.startswith("</"):
+            if name not in stack:
+                continue
+            while stack and stack[-1] != name:
+                out.append(f"</{stack.pop()}>")
+            stack.pop()
+            out.append(f"</{name}>")
+            continue
+        out.append(raw)
+        if name not in _VOID_HTML_TAGS and not raw.endswith("/>"):
+            stack.append(name)
+    out.append(html[pos:])
+    while stack:
+        out.append(f"</{stack.pop()}>")
+    return "".join(out)
 
 
 def _md_to_html(text: str) -> str:
@@ -664,6 +717,7 @@ def _md_to_html(text: str) -> str:
     """
     if not text:
         return ""
+    text = _sanitize_text(text)
 
     # ── Phase 0: convert the model's raw HTML to markdown before escaping, or '&lt;b&gt;' remains visible.
     # <br> into a sentinel; leave <blockquote> untouched.
@@ -821,7 +875,7 @@ def _md_to_html(text: str) -> str:
     # <b>/<i> higher up in the code; code examples with a literal <br> are rare.
     text = text.replace("\x00BR\x00", "\n")
 
-    return text
+    return _repair_html_nesting(text)
 
 
 def _rich_inline(text: str) -> str:
@@ -890,6 +944,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     and sendRichMessage falls back to it on an API error (see bot.py)."""
     if not text:
         return ""
+    text = _sanitize_text(text)
 
     # The same <br> sentinel as in _md_to_html above, but expanded to <br/>
     # (a valid rich line-break tag, including inside <td> cells).
@@ -1055,7 +1110,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 
     text = text.replace("\x00BR\x00", "<br/>")
 
-    return text
+    return _repair_html_nesting(text)
 
 
 def _strip_markdown(text: str) -> str:
@@ -1065,6 +1120,7 @@ def _strip_markdown(text: str) -> str:
     arrived as-is). It removes syntax only, not words."""
     if not text:
         return ""
+    text = _sanitize_text(text)
     # Hide bare URLs before cleanup: "_" inside them is not emphasis.
     _urls: dict[str, str] = {}
     _code: dict[str, str] = {}
@@ -1099,11 +1155,22 @@ def _strip_markdown(text: str) -> str:
     return text
 
 
+def _sanitize_text(text: str) -> str:
+    """Drop lone surrogates before conversion.
+
+    A provider can send U+D800 inside a JSON string; that character breaks every UTF-16/UTF-8
+    encode on the way to Telegram, including _tg_len and chunking. NUL is left alone here:
+    the placeholder machinery is built around it and its own tests pin that behavior."""
+    if not any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+        return text
+    return "".join(char for char in text if not (0xD800 <= ord(char) <= 0xDFFF))
+
+
 def _tg_len(text: str) -> int:
     """Length as measured by Telegram: UTF-16 code units, not code points (an emoji
     outside the BMP takes 2 units, so 3,000 of them already overflow despite
     having only 3,000 "short" characters)."""
-    return len(text.encode("utf-16-le")) // 2
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _take_prefix_by_units(text: str, max_units: int) -> str:
@@ -1217,6 +1284,7 @@ def _split_text_chunks(text: str, max_len: int = 4096) -> list[str]:
 Extracted from bot.py (monolith split, September 2026): a pure string function with no Telegram or runtime dependencies, like _md_to_html above. The 4096 default duplicates TG_MAX_LEN from bot.py verbatim (importing that constant would create a circular import): both locations track Telegram's limit and must change with it.
 
 The limit is enforced twice: the markdown itself is split in units (non-BMP emoji count as 2), then each chunk is checked against the length of the resulting HTML. Markup expands text, so a "4095-character" chunk could otherwise get a 400 response from Telegram. Code fences are not split; long ones are divided line by line and reopened."""
+    text = _sanitize_text(text)
     if not text:
         return [text]
     pieces: list[tuple[bool, str]] = []

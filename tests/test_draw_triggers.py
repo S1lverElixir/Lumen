@@ -21,10 +21,10 @@ from lumen.message_parse import (
     _match_trigger_with_fillers,
 )
 from lumen import config as lumen_config
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import media_flow as lumen_media_flow
 from lumen import message_core as lumen_message_core
 
@@ -533,3 +533,10 @@ def test_weak_english_draw_prefix_needs_a_visual_object():
     assert _draw_trigger_is_visual("draw a", " summary card of the stats") is True
     assert _draw_trigger_is_visual("нарисуй", " таблицу сравнения") is True
     assert _draw_trigger_is_visual("sketch", " a list of ideas") is False
+
+def test_variant_phrase_after_a_capital_i_keeps_the_original_offsets():
+    # str.lower() can change length ("İ" -> "i̇"), so offsets taken from the lowered copy cut a
+    # wrong span of the prompt that actually reaches the image provider.
+    from lumen.message_parse import _split_image_variants
+
+    assert _split_image_variants("İ 3 варианта кота") == (3, "İ кота")

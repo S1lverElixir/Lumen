@@ -19,10 +19,10 @@ import bot
 from lumen import agent as lumen_agent
 from tests.bot_test_helpers import _FakeStatus
 from lumen import config as lumen_config
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import streaming as lumen_streaming
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import message_core as lumen_message_core
 
 

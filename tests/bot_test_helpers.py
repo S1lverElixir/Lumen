@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import asyncio
 import bot
 from lumen import telegram_transport as lumen_telegram_transport
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import tiktok as lumen_tiktok
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP

@@ -1538,8 +1538,8 @@ def _cache_put(key: str, items: list[dict]) -> None:
     _reference_cache[key] = (time.monotonic(), list(items))
 
 
-def clear_reference_cache() -> None:
-    """For tests: the cache survives calls between cases."""
+def reset_reference_cache_for_tests() -> None:
+    """The cache survives calls between cases; tests clear it explicitly."""
     _reference_cache.clear()
 
 # ───────────────────────── leaders from Wikidata ─────────────────────────

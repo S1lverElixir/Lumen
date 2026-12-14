@@ -10,6 +10,7 @@ otherwise tests that swap credentials on the fly would stop working.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import math
@@ -47,7 +48,10 @@ class StorageConfig:
 # ─────────────────── Upstash Redis REST API client ───────────────────
 
 def _upstash_request(url: str, token: str, command_path: str, *, method: str = "GET", body: bytes | None = None) -> Any:
-    """Synchronous request to the Upstash Redis REST API. It deliberately uses urllib.request from the standard library rather than aiohttp or a separate SDK, avoiding a new pip dependency for one integration. Called only from save_*/load_* in bot.py: load_* runs once at startup before traffic, while save_* already runs in a separate thread via asyncio.to_thread (see _flush_dirty_state in bot.py), so this blocking call does not block the event loop."""
+    """Synchronous request to the Upstash REST API: urllib from the standard library, no extra
+    dependency for one integration. Called only from the helpers below, which chat_state.py and
+    quotas.py use: reads happen at startup and recovery, while writes run in a worker thread
+    (_flush_dirty_state in bot.py), so the blocking call stays off the event loop."""
     full_url = f"{url}/{command_path}"
     req = _urllib_request.Request(full_url, data=body, method=method)
     req.add_header("Authorization", f"Bearer {token}")
@@ -89,14 +93,26 @@ def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> 
     # в тот же .tmp, что и незавершённый to_thread периодического флаша, —
     # перемешанный JSON валил загрузку состояния в _state_load_failed.
     temp_path = path.with_name(f"{path.name}.tmp{uuid.uuid4().hex[:8]}")
-    with open(temp_path, "w", encoding="utf-8") as f:
-        f.write(text)
-        # fsync before rename: otherwise a hard kill lost the latest snapshot even though the file
-        # had already changed (F-048, 17.11.2026). A filesystem without fsync: suppress.
-        with contextlib.suppress(Exception):
-            f.flush()
-            os.fsync(f.fileno())
-    temp_path.replace(path)
+    try:
+        with open(temp_path, "w", encoding="utf-8") as f:
+            f.write(text)
+            # fsync before rename: otherwise a hard kill lost the latest snapshot even though the file
+            # had already changed (F-048, 17.11.2026). A filesystem that cannot fsync this file is
+            # tolerated; a real I/O failure is not. Suppressing every OSError meant an ENOSPC or EIO
+            # still renamed a possibly empty file into place, which is the loss F-048 was about.
+            try:
+                f.flush()
+                os.fsync(f.fileno())
+            except OSError as exc:
+                if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS):
+                    raise
+        temp_path.replace(path)
+    except BaseException:
+        # A failed write used to leave the unique .tmp file behind, and the 10 s retry cycle
+        # then filled the disk exactly when the disk was already failing.
+        with contextlib.suppress(OSError):
+            temp_path.unlink(missing_ok=True)
+        raise
 
 
 def _storage_read_text(cfg: StorageConfig, key: str, path: Path) -> str | None:
@@ -135,7 +151,7 @@ def _serialize_chat_state(
     trace_optout: float | None = None, trace_clean_after: float | None = None,
 ) -> dict[str, Any]:
     """Builds a JSON-serializable snapshot of ONE chat, sharing logic between
-    persistence and manual export (see /export_state in bot.py).
+    persistence and manual export (see /export_state in lumen/admin.py).
 
     Since automatic model routing introduced \"gemini_model\"/
     \"openrouter_text_model\"/\"chat_provider\", these are NO LONGER stored here.
@@ -147,11 +163,11 @@ def _serialize_chat_state(
     the model parameter (measured /models = [\"sana\"]), so there is nothing to
     keep in state. Old persistent records that still contain these fields
     (created before the corresponding changes) are silently ignored on read;
-    see _restore_single_chat in bot.py, which never attempts to read them.
+    see _restore_single_chat in lumen/chat_state.py, which never attempts to read them.
     \"quota\" was removed on August 26, 2026 (technical-debt audit) because the
     field was dead: it was written to ChatState and serialized here but never
     read. Actual quota accounting lives entirely in the module-level
-    GLOBAL_QUOTA (bot.py); per-chat quota was never actually used. Old records
+    GLOBAL_QUOTA (lumen/quotas.py); per-chat quota was never actually used. Old records
     with this field in storage are silently ignored on read, like the other
     removed fields above.
 
@@ -178,7 +194,7 @@ def _serialize_chat_state(
         # on restart and made all chats “active”; time.time() survives it.
         "last_activity": state.get("last_activity", 0.0),
         # The chat's system-message language (see lumen/lang.py, /settings in bot.py).
-        # Old snapshots without the field correspond to “en” — see _chat_lang in bot.py.
+        # Old snapshots without the field correspond to “en” — see _chat_lang in lumen/chat_state.py.
         "lang": state.get("lang", "en"),
         "memory_enabled": bool(state.get("memory_enabled", True)),
         # Флаг оборванного хода: без него после деплоя «продолжи» отрицает ответ,
@@ -245,6 +261,32 @@ def _validate_replacement_journal(value: Any) -> dict[int, ChatJournalEntry] | N
             return None
         result[chat_id] = parsed_entry
     return result
+
+
+_SURROGATE_RE = re.compile("[" + chr(0xD800) + "-" + chr(0xDFFF) + "]")
+
+
+def _drop_lone_surrogates(text: str) -> str:
+    return _SURROGATE_RE.sub("", text)
+
+
+def _drop_surrogates_deep(value: Any) -> Any:
+    """Rebuild a parsed snapshot without lone surrogates.
+
+    json accepts a "\\ud800" escape and the strict UTF-8 write does not: one such string in a
+    restored chat or quota snapshot made every later flush fail. Cleaning at restore loses only
+    the impossible code point, which is the fail-open direction."""
+    if isinstance(value, str):
+        return _drop_lone_surrogates(value)
+    if isinstance(value, list):
+        return [_drop_surrogates_deep(item) for item in value]
+    if isinstance(value, dict):
+        cleaned: dict[Any, Any] = {}
+        for key, item in value.items():
+            new_key = _drop_lone_surrogates(key) if isinstance(key, str) else key
+            cleaned[new_key] = _drop_surrogates_deep(item)
+        return cleaned
+    return value
 
 
 def _is_finite_positive_number(value: Any) -> bool:
@@ -325,7 +367,11 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
         return False
     if not isinstance(snapshot.get("memory_enabled", True), bool):
         return False
-    if not isinstance(snapshot.get("last_draw_prompt"), str):
+    # The draw context entered the snapshot on 2026-11-10 without a schema bump, and
+    # memory_enabled later still: a schema-2 snapshot written before those dates carries
+    # none of them. Requiring them here unloaded such a chat at every startup and it was
+    # never saved again (the restore defaults every one of these fields).
+    if not isinstance(snapshot.get("last_draw_prompt", ""), str):
         return False
     replacement_generation = snapshot.get("replacement_generation")
     if replacement_generation is not None and not _is_replacement_generation(replacement_generation):
@@ -334,8 +380,8 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
         value = snapshot.get(field)
         if value is not None and not _is_finite_positive_number(value):
             return False
-    for field in ("last_activity", "last_drawn_at"):
-        value = snapshot.get(field)
+    for field, default in (("last_activity", 0.0), ("last_drawn_at", 0.0)):
+        value = snapshot.get(field, default)
         if (not isinstance(value, (int, float)) or isinstance(value, bool)
                 or not math.isfinite(value)):
             return False
@@ -344,7 +390,7 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
         if value is not None and not _is_json_integer(value):
             return False
     for field in ("draw_versions", "draw_redo"):
-        versions = snapshot.get(field)
+        versions = snapshot.get(field, [])
         if (not isinstance(versions, list)
                 or not all(isinstance(item, dict) and isinstance(item.get("file_id"), str)
                            for item in versions)):
@@ -356,7 +402,7 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
 
 def _quota_day_reset_in_sec() -> float:
     """Seconds until midnight America/Los_Angeles, when daily counters reset.
-    The same timezone as _current_quota_day above."""
+    The same timezone as _current_quota_day below."""
     from datetime import timedelta
     try:
         from zoneinfo import ZoneInfo

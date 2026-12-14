@@ -1,4 +1,4 @@
-"""Regressions from the 17.11.2026 review: routing, state protection, quotas, /tts.
+"""State protection, quota recovery, routing and /tts regressions from the 17.11.2026 review.
 
 Each test fails on the code before the corresponding fix and passes after it.
 """
@@ -19,7 +19,7 @@ from lumen import images as lumen_images
 from lumen import model_speed as lumen_model_speed
 import lumen.quotas as lq
 from lumen import router_config as lumen_router_config
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 import lumen.state_storage as lss
 from lumen import status as lumen_status
 import pytest
@@ -27,7 +27,7 @@ from tests.bot_test_helpers import _FakeIncomingMessage
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import state_storage as lumen_state_storage

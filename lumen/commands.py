@@ -60,7 +60,7 @@ from lumen import log_context as lumen_log_context
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 
@@ -549,7 +549,7 @@ _DRAW_ACK_ONLY_RE = re.compile(
     r"^(?:sure|of course|ok|okay|yes|да|конечно|без\s+проблем|разумеется"
     # Круг 9: в edit-режиме «Right away!» и «All set!» проходили однословный гейт и становились
     # буквальным указанием для правки изображения.
-    # Круг 15 (панель draw): edit-ветка проверяет только однословный гейт (py:808),
+    # Круг 15 (панель draw): edit-ветка проверяет только однословный гейт,
     # поэтому междометия нужны и здесь, а не только в _DRAW_CHATTER_RE.
     r"|right\s+away|all\s+set|готово|всё\s+готово|сейчас"
     r"|perfect|great|excellent|wonderful|understood|noted"
@@ -695,7 +695,7 @@ async def _draw_llm_description(
 ) -> str:
     """One short Munito request for an image description: '' means the model
 is unavailable, the answer is unusable, or no budget remains."""
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     if not _munito_active() or not user_text.strip():
         return ""
@@ -812,7 +812,7 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
     during URL parsing (proof 09.11.2026: metadata from the finished JPEG), and the model
     draws something random. If translation fails or times out, use the original, as before.
     """
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     import bot
     from lumen.router_config import _MUNITO_ORDER, _munito_active, _munito_payload_extras
     if prompt.isascii() or not _munito_active():
@@ -1271,6 +1271,7 @@ async def inline_draw(
                 reply_markup=reply_markup,
                 reply_to_message_id=message.message_id,
                 call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                **lumen_transport._reply_context(message),
             )
             _draw_send_inflight = False
             if sent is None:
@@ -1625,6 +1626,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
         reply_markup=markup,
         reply_to_message_id=message.message_id,
         call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+        **lumen_transport._reply_context(message),
     )
     if not sent:
         # Sending failed (None), or the outcome is unknown (_TG_UNKNOWN, false but not None, review I23 26.11.2026, R3-06): leave the lists unchanged — state must not be advanced
@@ -1786,7 +1788,12 @@ async def cmd_draw(message: Message) -> None:
         return
     # A photo caption is also a command: "/draw make it blue" in a reply/caption means an edit.
     text = message.text or message.caption or ""
-    prompt = text.partition(" ")[2].strip()
+    # Any whitespace separates the command from its argument: Telegram clients paste
+    # newlines and tabs.
+    parts = text.split(maxsplit=1)
+    prompt = parts[1].strip() if len(parts) > 1 else ""
+    # A blank command answers before the limiter on purpose: a typo must not consume the
+    # rate-limit window (pinned by test_blank_commands_do_not_consume_quota).
     if not prompt:
         await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
         return
@@ -1847,7 +1854,7 @@ async def _gemini_tts_bytes(text: str) -> tuple[bytes, str, str]:
     # Distinguish a daily quota from a minute-level burst just like the text route:
     # otherwise one 429 would remove the TTS model from the quota until midnight.
     def _is_daily_quota(e: Exception) -> bool:
-        from lumen import routes as lumen_routes
+        from lumen import route_execution as lumen_routes
         err_txt = lumen_errors._error_text(e).strip() or e.__class__.__name__
         return lumen_routes._is_gemini_daily_quota(err_txt)
 
@@ -2245,6 +2252,7 @@ async def inline_tts(message: Message, text: str) -> None:
                 "duration": voice_duration if voice_duration > 0 else None,
                 "reply_to_message_id": message.message_id if i == 0 else None,
                 "call_timeout": lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                **lumen_transport._reply_context(message),
             }
             # Флаг ставится вплотную к await: сборка аргументов - не сетевой вызов, и её
             # отказ не должен оставлять чанк заряженным (review 30.11.2026, V2).
@@ -2320,7 +2328,10 @@ async def cmd_tts(message: Message) -> None:
     from lumen import chat_state as lumen_chat_state
     if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
-    text = message.text.partition(" ")[2].strip() if message.text else ""
+    text = message.text or message.caption or ""
+    parts = text.split(maxsplit=1)
+    text = parts[1].strip() if len(parts) > 1 else ""
+    # Blank first, limiter second: a typo must not consume the window (same rule as /draw).
     if not text:
         await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_empty"))
         return
@@ -3240,7 +3251,7 @@ async def cmd_selftest(message: Message) -> None:
 and the network (Telegram proxy, TikWM) through /diag logic. Gemini only with an explicit
 argument, because its quota is the scarcest. Owner only, DMs only, no more than
 once per minute. Successful probes are counted against quota."""
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen import admin as lumen_admin
     from lumen import transport_calls as lumen_transport_calls
     from lumen import chat_state as lumen_chat_state

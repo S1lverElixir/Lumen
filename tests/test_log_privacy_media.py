@@ -1,4 +1,4 @@
-"""Круг 25, пакет B: загрузка медиа логирует класс и числовой статус, а не текст узла."""
+"""Media download logs carry the exception class and numeric status, never the node text or file token."""
 import asyncio
 import logging
 import pathlib
@@ -13,7 +13,7 @@ import yarl
 from multidict import CIMultiDict
 from lumen import limits as lumen_limits
 from lumen import errors as lumen_errors
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen.app_context import APP
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -155,7 +155,7 @@ def test_tg_log_text_has_no_dangling_colon():
 def test_routes_provider_status_is_structured_only():
     # Поведение покрыто test_exc_struct_status_*; здесь держим сам выбор seams на живом
     # сайте фолбэка, где число из текста провайдера раньше печаталось как HTTP-статус.
-    with open(REPO / "lumen/routes.py", encoding="utf-8") as fh:
+    with open(REPO / "lumen/route_execution.py", encoding="utf-8") as fh:
         src = fh.read()
     assert "_exc_status = lumen_errors._exc_struct_status(exc)" in src
     assert "_exc_status = bot._exception_http_status(exc)" not in src

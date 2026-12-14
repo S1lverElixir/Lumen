@@ -246,18 +246,6 @@ async def _resolve_edit_references(
     return collected[:2]
 
 
-async def _resolve_edit_reference(
-    message: Any, state: dict[str, Any], *, is_private: bool, implicit: bool,
-) -> tuple[bytes, str] | None:
-    """The first edit reference. Kept for single calls and tests;
-    the multi-image path must go through _resolve_edit_references, otherwise
-    the second reference is silently lost (review 10.11.2026)."""
-    refs = await _resolve_edit_references(
-        message, state, is_private=is_private, implicit=implicit,
-    )
-    return refs[0] if refs else None
-
-
 async def _download_message_attachment(source: Any) -> tuple[bytes, str, str] | None:
     """Attachment bytes go straight into memory: a temporary disk file (writing and reading
 back up to 20 MB) was an unnecessary round trip for every attachment."""

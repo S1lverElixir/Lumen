@@ -15,7 +15,7 @@ import pytest
 
 import bot
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
@@ -23,7 +23,7 @@ from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls
 from lumen import images as lumen_images
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import message_core as lumen_message_core
 from lumen.app_context import APP
 from lumen import telegram_transport as lumen_telegram_transport

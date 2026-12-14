@@ -15,7 +15,7 @@ from lumen.status import StatusMessage, discard_status_start
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import lang as lumen_lang
 from lumen import transport_calls as lumen_transport_calls
@@ -583,3 +583,24 @@ def test_status_send_disables_link_previews(monkeypatch):
     monkeypatch.setattr(lumen_transport, "_tg_call", capture)
     asyncio.run(lumen_status._send_status_message(incoming, "https://example.com"))
     assert captured["link_preview_options"] == LinkPreviewOptions(is_disabled=True)
+
+def test_resume_restarts_a_finished_ticker(monkeypatch):
+    # After 300 s the ticker returns and leaves a done task in _task; resume() used to see
+    # a non-None task and do nothing, so the status stayed frozen after a search pass.
+    async def scenario():
+        status = StatusMessage(message=_FakeSentMessage(), lang="en")
+        done = asyncio.get_running_loop().create_future()
+        done.set_result(None)
+        status._task = done
+        gate = asyncio.Event()
+
+        async def wait_forever():
+            await gate.wait()
+
+        monkeypatch.setattr(status, "_tick", wait_forever)
+        status.resume()
+        assert status._task is not done and not status._task.done()
+        gate.set()
+        await asyncio.gather(status._task, return_exceptions=True)
+
+    asyncio.run(scenario())

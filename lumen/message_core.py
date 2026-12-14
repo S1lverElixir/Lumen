@@ -85,14 +85,14 @@ from lumen.search import (
 )
 from lumen.security import _looks_like_injection_probe
 from lumen.status import StatusMessage, discard_status_start
-from lumen.rich import NO_LINK_PREVIEW
+from lumen.sending import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
 from lumen import limits as lumen_limits
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 
@@ -265,7 +265,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
         # EFFORT_AUTO=0 (effort=None) disables the entire loop — the existing invariant,
         # and the owner's AGENT_MAX_SEARCHES=0 flora limit bypass (review 16.11.2026).
         max_searches = 1
-    if search_daily_budget_left() <= 0:
+    if not search_daily_budget_left():
         # Daily request ceiling reached: the loop will not find anything anyway,
         # but can still spend model planning calls (up to three per message).
         # Silently return the old branch — it will honestly return emptiness and a mark
@@ -646,6 +646,11 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     # Re-check after the buffer wait and the lock: a ban issued in between must
     # stop even the passive history record, not only the model turn below.
     if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(main_msg)):
+        return
+    # Same fail-closed rule as the single-message path: a passive album is written to history
+    # without the daily reservation, and the ban map is unknown while the quota load failed.
+    if lumen_chat_state._quota_load_failed and not lumen_chat_state._is_owner(
+            getattr(getattr(main_msg, "from_user", None), "id", None)):
         return
     if _album_passes_to_background(main_msg):
         t_text = main_msg.text or main_msg.caption or ""
@@ -1035,11 +1040,15 @@ def _should_only_record_passively(message: Message, t: str, *, is_private: bool,
 
 
 def _rate_limit_key_for_message(message: Message) -> int:
-    """Rate-limit key: without from_user (a channel post), use sender_chat/chat.id; otherwise paid-provider limits could be bypassed."""
+    """Rate-limit key: a message on behalf of a chat is limited as that chat, not under
+    Telegram's shared fake from_user; otherwise paid-provider limits could be bypassed, or
+    every anonymous admin would share one window."""
+    sender_chat = getattr(message, "sender_chat", None)
+    if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
+        return sender_chat.id
     if message.from_user:
         return message.from_user.id
-    sender_chat = getattr(message, "sender_chat", None)
-    return sender_chat.id if sender_chat else message.chat.id
+    return message.chat.id
 
 
 # A reference to a past conversation, not to the external world: such phrases must not trigger a request
@@ -1344,12 +1353,14 @@ async def _handle_message_core(
     from lumen import tiktok_flow as lumen_tiktok_flow
     from lumen import router_config as lumen_router_config
     from lumen import streaming as lumen_streaming
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen import commands as lumen_commands
     from lumen import chat_state as lumen_chat_state
     from lumen import media_flow as lumen_media_flow
     import bot
     # A group upgraded to a supergroup gets a new chat id; carry the trace consent over.
+    # bot._handle_message runs the same migration before the lock; this copy is the fallback
+    # for callers that enter the core directly (tests and the guest path).
     migrate_to = getattr(message, "migrate_to_chat_id", None)
     migrate_from = getattr(message, "migrate_from_chat_id", None)
     if migrate_to is not None:
@@ -1388,6 +1399,14 @@ async def _handle_message_core(
             _wake_rest = _wake_rest_new
     # Start for measuring response latency next.
     _trace_start = time.monotonic()
+
+    # The quota snapshot also holds the ban list. While it cannot be loaded, the addressed
+    # path refuses every non-owner in the reservation; passive background, the album buffer and
+    # the TikTok download branch skip that reservation, so they would read an empty ban map and
+    # let a banned author through. Fail closed once, before those branches.
+    if lumen_chat_state._quota_load_failed and not lumen_chat_state._is_owner(
+            getattr(getattr(message, "from_user", None), "id", None)):
+        return
 
     if _should_only_record_passively(message, t, is_private=is_private, is_guest=is_guest, mentioned=mentioned):
         # Passive background is the only place where state is needed BEFORE the limit.
@@ -1640,7 +1659,7 @@ async def _handle_message_core(
                         message, state, is_private=is_private, implicit=False,
                     )
                 except lumen_media_flow._MediaTooLargeError as exc:
-                    # Круг 27 (панель C, находка C-1): на ветке стиля (:1311) это исключение
+                    # Круг 27 (панель C, находка C-1): на ветке стиля выше это исключение
                     # ловился, а здесь нет - прикреплённый файл выше капа превращал
                     # «нарисуй это» в молчание (исключение уходило в @dp.errors).
                     if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
@@ -1765,12 +1784,12 @@ async def _handle_message_core(
 
     media_too_big_mb = 0
     try:
-        med_name, media_tuple = await _resolve_incoming_media(
+        _, media_tuple = await _resolve_incoming_media(
             message, state, clean_prompt, is_private=is_private,
         )
     except lumen_media_flow._MediaTooLargeError as exc:
         # File larger than the download cap: an honest refusal below instead of a blind answer.
-        med_name, media_tuple = "", None
+        media_tuple = None
         media_too_big_mb = max(1, round(exc.cap_bytes / (1024 * 1024)))
     except Exception as exc:
         # The network/proxy did not return the file: the exception escaped the handler,
@@ -2216,7 +2235,7 @@ async def _handle_message_core(
                 return
             ans, reply_already_sent = await lumen_routes._run_route(
                 message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
-                media=gemini_media_list, media_filename=med_name,
+                media=gemini_media_list,
                 youtube_url=youtube_url_to_analyze, allow_stream=allow_stream,
                 deadline=route_deadline, provenance=provenance, status=status,
                 history_text=history_text, history_meta=history_meta, effort=effort,
@@ -2326,7 +2345,7 @@ async def _handle_message_core(
                 # a dead bubble (allow_stream from the first pass has nothing to do with it).
                 ans, reply_already_sent = await lumen_routes._run_route(
                     message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
-                    media=gemini_media_list, media_filename=med_name,
+                    media=gemini_media_list,
                     youtube_url=youtube_url_to_analyze, allow_stream=not is_guest,
                     deadline=route_deadline, provenance=provenance, status=status,
                     history_text=history_text, history_meta=history_meta, effort=effort,
@@ -2376,7 +2395,7 @@ async def _handle_message_core(
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
-                        media=gemini_media_list, media_filename=med_name,
+                        media=gemini_media_list,
                         youtube_url=youtube_url_to_analyze, allow_stream=False,
                         deadline=route_deadline, provenance=provenance,
                         history_text=history_text, history_meta=history_meta, effort=effort,
@@ -2424,7 +2443,7 @@ async def _handle_message_core(
                     # финальный блок считает ответ оборванным и поднимает interrupted у уже
                     # полного текста; с персистентностью interrupted (r33A) это пережило бы
                     # и рестарт. Повторный обрыв внутри самой дописки не теряется:
-                    # lumen_streaming поднимает interrupted напрямую (строка 1146).
+                    # lumen_streaming поднимает interrupted напрямую (_run_streaming_reply).
                     state.pop("stream_interrupted", None)
                 except Exception as exc:
                     log.warning("[stream] Auto-continuation failed, keeping the partial answer: %s",

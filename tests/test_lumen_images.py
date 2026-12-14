@@ -567,3 +567,102 @@ def test_retry_after_header_cannot_be_infinite_or_year_long():
     assert lumen_images._retry_after_sec(_R({"Retry-After": "nan"})) == 0.0
     assert lumen_images._retry_after_sec(_R({"Retry-After": "30"})) == 30.0
     assert lumen_images._retry_after_sec(_R({"Retry-After": "  "})) is None
+
+def test_error_strings_keeps_plain_string_entries_and_top_message():
+    detail = lumen_images._error_strings(
+        {"errors": ["first"], "message": "top", "messages": ["second"]},
+    )
+    assert "first" in detail and "top" in detail and "second" in detail
+
+
+def test_retry_after_rejects_an_unparsable_date():
+    resp = SimpleNamespace(headers={"Retry-After": "definitely not a date"})
+    assert lumen_images._retry_after_sec(resp) is None
+
+
+def test_retry_after_treats_a_naive_date_as_utc(monkeypatch):
+    from datetime import datetime as _datetime, timezone as _timezone
+
+    naive = _datetime.now(_timezone.utc).replace(tzinfo=None, microsecond=0)
+    monkeypatch.setattr(lumen_images, "parsedate_to_datetime", lambda raw: naive)
+    resp = SimpleNamespace(headers={"Retry-After": "whenever"})
+    value = lumen_images._retry_after_sec(resp)
+    assert value is not None
+    assert 0 <= value <= 86400
+
+
+def test_read_capped_image_ignores_a_bad_content_length():
+    resp = _FakeResp(headers={"Content-Length": "abc"}, chunks=(JPEG,))
+    assert asyncio.run(lumen_images._read_capped_image(resp)) == JPEG
+
+
+def test_encoded_prompt_respects_the_encoded_cap():
+    prompt = "\U0001f600" * lumen_images.IMAGE_PROMPT_MAX_CHARS
+    encoded = lumen_images._encoded_prompt(prompt)
+    assert len(encoded) <= lumen_images.IMAGE_URL_ENCODED_MAX_CHARS
+    # A partial percent-escape would break the URL path: unquoting must give whole emoji only.
+    decoded = urllib.parse.unquote(encoded)
+    assert decoded
+    assert set(decoded) == {"\U0001f600"}
+
+
+def test_take_image_bytes_rejects_empty_and_unacceptable_formats():
+    for body, ctype in ((b"", "image/jpeg"), (b"plain", "image/gif"), (b"plain", "text/plain")):
+        with pytest.raises(lumen_images.ImageProviderError):
+            lumen_images._take_image_bytes(body, ctype, "Probe")
+
+
+def test_image_dimensions_webp_variants_and_broken_jpeg():
+    vp8x = bytearray(30)
+    vp8x[0:4] = b"RIFF"
+    vp8x[8:12] = b"WEBP"
+    vp8x[12:16] = b"VP8X"
+    vp8x[24:27] = (99).to_bytes(3, "little")
+    vp8x[27:30] = (49).to_bytes(3, "little")
+    assert lumen_images.image_dimensions(bytes(vp8x)) == (100, 50)
+
+    vp8 = bytearray(30)
+    vp8[0:4] = b"RIFF"
+    vp8[8:12] = b"WEBP"
+    vp8[12:16] = b"VP8 "
+    vp8[26:28] = (320).to_bytes(2, "little")
+    vp8[28:30] = (240).to_bytes(2, "little")
+    assert lumen_images.image_dimensions(bytes(vp8)) == (320, 240)
+
+    vp8l = bytearray(30)
+    vp8l[0:4] = b"RIFF"
+    vp8l[8:12] = b"WEBP"
+    vp8l[12:16] = b"VP8L"
+    bits = (199 << 14) | 299
+    vp8l[21:25] = bits.to_bytes(4, "little")
+    assert lumen_images.image_dimensions(bytes(vp8l)) == (300, 200)
+
+    # A zero-length JPEG segment and a non-FF byte before the marker: no crash, no size.
+    assert lumen_images.image_dimensions(JPEG) is None
+    assert lumen_images.image_dimensions(b"\xff\xd8\x00\xff\xd8") is None
+
+
+def test_size_for_reference_zero_dimension_is_square():
+    assert lumen_images.size_for_reference((0, 100)) == (1024, 1024)
+
+
+def test_cloudflare_result_status_and_base64_failures():
+    with pytest.raises(lumen_images.ImageBudgetExhaustedError):
+        lumen_images._cloudflare_image_result(402, None, {"errors": [{"message": "free tier"}]})
+    with pytest.raises(lumen_images.ImageProviderError):
+        lumen_images._cloudflare_image_result(200, None, {"success": True, "result": {"image": "abc"}})
+
+
+def test_cloudflare_oversized_body_is_a_classified_error(cf_configured, monkeypatch):
+    monkeypatch.setattr(lumen_images, "IMAGE_MAX_BYTES", 10)
+    resp = _FakeResp(status=200, headers={"Content-Length": "100"}, chunks=(b"x" * 100,))
+    with pytest.raises(lumen_images.ImageProviderError):
+        asyncio.run(cf_configured._cloudflare_text_to_image(_FakeSession(resp), "cat"))
+
+
+def test_cloudflare_edit_requires_configuration_and_a_reference(cf_configured, monkeypatch):
+    with pytest.raises(lumen_images.ImageProviderError):
+        asyncio.run(lumen_images._cloudflare_edit_to_image(_FakeSession(_image_resp()), "p", b""))
+    monkeypatch.setattr(lumen_images, "CLOUDFLARE_ACCOUNT_ID", "")
+    with pytest.raises(lumen_images.ImageProviderError):
+        asyncio.run(lumen_images._cloudflare_edit_to_image(_FakeSession(_image_resp()), "p", b"ref"))
