@@ -29,11 +29,11 @@ Trigger matching lives in `lumen/message_parse.py`, dispatch in `lumen/message_c
 
 ### Aspect ratio
 
-Aspect ratio comes from the user's own words, never from the rewritten description: explicit markers (16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 4:5, 21:9 in Cyrillic and Latin `x`, «вертикальная», «панорамная», «widescreen») win. Otherwise the artifact picks a ChatGPT-like default: poster or book cover → 2:3, phone wallpaper or story → 9:16, banner or preview → 16:9, logo or avatar → 1:1. Single adjectives are excluded, and digit boundaries are required so "13:45" is not read as 3:4. An edit reuses the orientation of its first reference.
+Aspect ratio comes from the user's own words, never from the rewritten description: explicit markers (16:9, 9:16, 4:3, 3:4, 3:2, 2:3, 4:5, 5:4, 1:1, 21:9 in Cyrillic and Latin `x`, «вертикальная», «панорамная», «widescreen») win. Otherwise the artifact picks a ChatGPT-like default: poster or book cover → 2:3, phone wallpaper or story → 9:16, banner or preview → 16:9, logo or avatar → 1:1. Single adjectives are excluded, and digit boundaries are required so "13:45" is not read as 3:4. An edit reuses the orientation of its first reference.
 
 ### Versions
 
-Every generation appends `{file_id, mime, prompt, user, ts}` to `draw_versions` (capped at five) and clears `draw_redo`, because a redo after a new drawing would return a picture from another branch. «верни предыдущий вариант» moves the last version to `draw_redo` and re-sends the new last one by `file_id` — no provider call and no personal slot; «верни обратно» walks back. The re-send carries the «Ещё вариант» keyboard, strips it from the previous anchor, refreshes `last_draw_prompt`/`last_drawn_at`, and enters media history like any generation. Someone else's picture in a group is refused with the same rule as the pick button; an empty history answers `draw_no_versions`; `/reset` forgets both lists and removes the keyboard. Both lists are part of the chat snapshot.
+Every generation appends `{file_id, mime, prompt, user, ts, as_document}` to `draw_versions` (capped at five) and clears `draw_redo`, because a redo after a new drawing would return a picture from another branch. «верни предыдущий вариант» moves the last version to `draw_redo` and re-sends the new last one by `file_id` — no provider call and no personal slot; «верни обратно» walks back. The re-send carries the «Ещё вариант» keyboard, strips it from the previous anchor, refreshes `last_draw_prompt`/`last_drawn_at`, and enters media history like any generation. Someone else's picture in a group is refused with the same rule as the pick button; an empty history answers `draw_no_versions`; `/reset` forgets both lists and removes the keyboard. Both lists are part of the chat snapshot.
 
 ## TikTok
 
@@ -51,7 +51,7 @@ TTS uses the Gemini TTS models in `GEMINI_TTS_MODELS` only. A call counts as suc
 
 The container is sniffed from bytes, not from the promised mime: the MPEG frame header is read with the real version and layer bit positions, an `ID3` prefix counts as a tag rather than proof of a playable MP3, and ADTS (`FFF1`/`FFF9` with a profile other than the reserved `11`) is recognized as AAC. When ffmpeg produced no output for something merely guessed to be MP3, the call fails instead of sending a silent or undecodable note. Known limit: a PCM stream that ffmpeg wraps into a noisy-but-valid OGG still ships.
 
-A rate limit anywhere in the exception chain keeps its verdict, so an exhausted model gets its one-minute cooldown. `/tts` falls back on cancellation during synthesis, on the status bubble, on status deletion and in the send loop; one `ERROR` record per model per call is kept, and the logging path itself never raises. Daily voice limits follow the per-feature quota family.
+A rate limit anywhere in the exception chain keeps its verdict, so an exhausted model gets the 10-minute cooldown (`QUOTA_RATE_LIMIT_COOLDOWN_SEC`). `/tts` falls back on cancellation during synthesis, on the status bubble, on status deletion and in the send loop; one `ERROR` record per model per call is kept, and the logging path itself never raises. Daily voice limits follow the per-feature quota family.
 
 ## Voice and audio input
 

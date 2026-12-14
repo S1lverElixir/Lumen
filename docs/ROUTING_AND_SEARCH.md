@@ -33,7 +33,7 @@ The reason for one primary plus one reserve: Munito's free tier answers `503 no 
 | Draw request | Cloudflare Workers AI first, Pollinations as the reserve |
 | TikTok link | TikWM download path, no chat model involved |
 
-Within a provider block the order is re-sorted by measured latency before the first call (`lumen/model_speed.py`); provider blocks keep their place. Each model is tried at most once: a timeout, `429` or `5xx` moves to the next candidate. The worst case is therefore bounded by the route length times `ROUTE_MODEL_TIMEOUT_SEC`, and the whole route by `ROUTE_TOTAL_BUDGET_SEC`.
+Within a provider block the order is re-sorted by measured latency before the first call (`lumen/model_speed.py`); provider blocks keep their place. Each model is tried at most once: a timeout, `429` or `5xx` moves to the next candidate. The worst case is therefore bounded by the route length times `ROUTE_MODEL_TIMEOUT_SEC`, and the whole route by `ROUTE_TOTAL_BUDGET_SEC` (a live stream may extend toward `STREAM_ROUTE_MAX_SEC`, clamped by `MESSAGE_TOTAL_BUDGET_SEC`).
 
 ## Freshness classification
 
@@ -92,7 +92,7 @@ A freshness-flagged message does not search the user's wording once. It first ru
 - The phase carries its own deadline (`evidence_phase_budget_sec`: 44 s at medium, 45 s at high/xhigh) because it runs before the route budget exists. A planning call gets the phase remainder minus one external search, capped at 16 s (`_STEP_CALL_MAX_SEC`), and is skipped if what remains cannot feed both the call and a search.
 - The answering call is deliberately not given the planning transcript: measured behavior showed both heads ignoring a transcript without a `tools` field and answering from memory. Evidence reaches the route as the usual snippet block plus `evidence_trace` listing the queries actually executed, so the model cannot cite a search it never ran. The loop produces evidence; it is not a second answer path.
 - Degradation is the invariant. An unsupported model, a failed planning call, an empty result, `AGENT_TURN_ENABLED=0`, `AGENT_MAX_SEARCHES=0`, `EFFORT_AUTO=0`, `WEB_SEARCH_ENABLED=0` or a route without a Munito head falls back to one `fetch_web_snippets(clean_prompt)` or to no search, with the honest "answered without live search" note only when both are empty. A request for search is not a model failure: it is never counted toward cooldowns, quarantine or `model_failures`.
-- Outbound searches share one process-wide daily ceiling (`WEB_SEARCH_DAILY_LIMIT`, shown in `/stats`), because one counted fetch fans out to 9–18 HTTP requests across several hosts; the ceiling is a storm guard, not a polite quota.
+- Outbound searches share one process-wide daily ceiling (`WEB_SEARCH_DAILY_LIMIT`, shown in `/stats`), because one counted fetch fans out to up to 19 HTTP requests across several hosts; the ceiling is a storm guard, not a polite quota.
 
 **Zone 2.** A regex-silent message that is substantive (`search_planner_skipped` skips greetings, thanks, acks, laughter, emoji-only, bare commands and anything under 12 characters) also runs one agent phase with a floor of one search slot at any auto effort, because the decision itself needs the planning call. With `EFFORT_AUTO=0` or `AGENT_MAX_SEARCHES=0` the loop stays fully off. Zone-2 prompts carry today's date like freshness prompts. The model declining to search is a normal outcome: there is no fallback fetch and no "answered without live search" note, because on a non-freshness message that note would be a lie.
 

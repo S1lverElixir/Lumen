@@ -66,7 +66,8 @@ machine Groq returns 403: in that case, only a `munito:` judge remains, and its 
 should be read optimistically.
 
 Munito-head responses are collected with the production payload: `reasoning_effort` comes
-from `_munito_payload_extras()`, so the measurement captures exactly what the bot sends.
+from the same `_munito_payload_extras()`, but the level is picked from the question text alone;
+the heavy/freshness/correction/history context that production also passes is not reproduced.
 The judge is called with a neutral system prompt and without this field — a low-effort judge
 itself reduces assessment quality. A result counts only when the judge returns a JSON object with
 an explicit integer `score` of 0, 1 or 2 (the exact strings `"0"`, `"1"` and `"2"` remain accepted).
@@ -77,13 +78,13 @@ and the command exits nonzero.
 Variables for the eval environment only (they do not exist in the bot runtime, so do not
 look for them in `ENVIRONMENT.md`):
 
-- `LUMEN_ENV_DIR` — where to look for `.env` with keys. The worktree file has none
-  (`.gitignore`), and the default points to the main tree. If the variable points to a
+- `LUMEN_ENV_DIR` — where to look for `.env` with keys. An unset value points only at this repository; in a worktree set it to the main tree
+  explicitly (the worktree file is ignored by git). If the variable points to a
   nonexistent directory, the run does not fail at startup; instead, every question fails
   separately with backoff. This looks like “the model is not responding,” not “the key is
   missing” (measured on 12.11.2026).
 - `PROBE_EFFORT` — override automatic effort selection in `eval/agent_loop_probe.py`. This
-  is needed to remove the search ceiling: at `medium` it is two searches (`high` is also 2,
+  is needed to remove the search ceiling: at `medium` it is two searches (`high` is also 3,
   `xhigh` is 3), and there would be no way to measure query refinement after results with a
   ceiling of 1.
 
