@@ -4,7 +4,7 @@
 
 ## Checks run
 
-- [ ] `pyflakes bot.py lumen/*.py tests/*.py`
+- [ ] `pyflakes bot.py lumen/*.py tests/*.py eval/*.py`
 - [ ] `pytest -q`
 - [ ] Conditional gate for touched components (proxy, worker, dependencies, Docker)
 - [ ] Documentation updated in the owning file from `docs/README.md`
