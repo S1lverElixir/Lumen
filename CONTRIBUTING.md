@@ -10,16 +10,18 @@ Use Python 3.13. Install the runtime and development dependencies:
 pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-Do not start the bot locally unless you own live credentials and a webhook. Tests stub the credentials and empty provider keys, so a local `.env` cannot send a test to a live API.
+Do not start the bot locally unless you own live credentials and a webhook: `python bot.py` is webhook-only on port 7860 and registers `https://$SPACE_HOST/webhook` (default `silverelixir-lumen.hf.space`), so never run it with the production token unless that host is intended. Tests stub the credentials and empty provider keys, so a local `.env` cannot send a test to a live API.
 
 ## Gates
 
-Run before opening a pull request:
+Run before opening a pull request (PowerShell does not expand globs — use Git Bash, or pass an explicit file list):
 
 ```bash
-pyflakes bot.py lumen/*.py tests/*.py
+pyflakes bot.py lumen/*.py tests/*.py eval/*.py
 pytest -q
 ```
+
+Coverage: CI runs `coverage run --branch --source=lumen,bot -m pytest -q` and fails below 88% total. Reproduce locally with the same two commands (`coverage` is pinned in `requirements-dev.txt`). The last measured baseline is 89% (statements 91%, branches 85%); the weakest modules are listed by `coverage report --sort=cover`.
 
 Conditional gates for touched components:
 

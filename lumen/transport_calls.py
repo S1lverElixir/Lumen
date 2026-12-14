@@ -46,6 +46,24 @@ from lumen import errors as lumen_errors
 
 log = logging.getLogger("bot")
 
+
+def _reply_context(message: Any) -> dict[str, Any]:
+    """Send fields that Message.answer()/reply() copy from the incoming message and a bare
+    chat_id call silently drops.
+
+    A forum topic is the visible case: the first chunk is sent as a reply inside the topic, while
+    every following chunk, TTS part or slideshow lands in General. A business connection is the
+    same class of bug for Business chats."""
+    context: dict[str, Any] = {}
+    if getattr(message, "is_topic_message", False):
+        thread_id = getattr(message, "message_thread_id", None)
+        if isinstance(thread_id, int) and not isinstance(thread_id, bool):
+            context["message_thread_id"] = thread_id
+    business_connection_id = getattr(message, "business_connection_id", None)
+    if isinstance(business_connection_id, str) and business_connection_id:
+        context["business_connection_id"] = business_connection_id
+    return context
+
 # Deferred closures of old aiogram sessions: keep references so garbage collection
 # does not kill the task prematurely.
 _deferred_session_closes: set[asyncio.Task] = set()
@@ -106,6 +124,35 @@ async def _rotate_telegram_proxy() -> bool:
                 _safe_proxy_host(old_url), _safe_proxy_host(new_url))
     return new_idx != 0
 
+def _valid_proxy_scopes(urls: list[str]) -> list[str]:
+    """Keep only bases the auth middleware accepts.
+
+    A single bad TikWM value (http, credentials, a query) made proxy_auth_middlewares raise
+    while creating the shared session, so every feature that uses it failed, not just TikTok.
+    An invalid entry is dropped: the request then goes out without the proxy secret."""
+    valid: list[str] = []
+    for base in urls:
+        if not base:
+            continue
+        try:
+            parsed = urlsplit(base)
+            parsed.port
+        except ValueError:
+            continue
+        if (
+            parsed.scheme != "https" or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment
+        ):
+            log.warning(
+                "[transport] Ignoring invalid proxy base (host=%s): needs https, a host, "
+                "no credentials, query or fragment", parsed.hostname or "?",
+            )
+            continue
+        valid.append(base)
+    return valid
+
+
 async def _get_http_session() -> aiohttp.ClientSession:
     from lumen.app_context import APP
     import bot
@@ -123,7 +170,8 @@ async def _get_http_session() -> aiohttp.ClientSession:
             middlewares=proxy_auth_middlewares(
                 proxy_secret=lumen_config.LUMEN_PROXY_SECRET,
                 proxy_base_urls=(
-                    *_TELEGRAM_PROXY_CANDIDATES, *bot._tikwm_proxy_candidates(),
+                    *_TELEGRAM_PROXY_CANDIDATES,
+                    *_valid_proxy_scopes(bot._tikwm_proxy_candidates()),
                     *bot._cloudflare_proxy_candidates(),
                 ),
             ),

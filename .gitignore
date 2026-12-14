@@ -36,3 +36,6 @@ audit/
 .vscode/
 .qoder/
 worker/.wrangler/
+.coverage
+.coverage.*
+coverage.xml

@@ -1292,3 +1292,47 @@ def test_strip_provider_artifacts_keeps_ordinary_brackets_in_prose():
     # Not our label shapes: a schedule line and a mid-sentence citation keep their brackets.
     prose = "[Встреча, 15:00] в парке\nСм. [1] и [Lumen]"
     assert lumen_formatting._strip_provider_artifacts(prose) == prose
+
+
+def test_tag_replacement_survives_case_folding_length_change():
+    # lower() changes length for İ/ß: indices from the copy shifted tags.
+    assert "İstanbul <b>bold</b> ok" in lumen_formatting._md_to_html("İstanbul <b>bold</b> ok")
+    assert "<code>rm -rf</code>" in lumen_formatting._md_to_html("DİKKAT: <code>rm -rf</code>")
+
+
+def test_delimited_replacement_keeps_old_semantics():
+    sample = "\\(" + "a" + chr(10) + "b" + "\\)"
+    assert lumen_formatting._replace_delimited(sample, "\\(", "\\)", lambda s: "M",
+                                                 allow_newlines=False) == sample
+    inline = "\\(x\\)"
+    assert lumen_formatting._replace_delimited(inline, "\\(", "\\)", lambda s: "M") == "M"
+    empty = "\\[\\]"
+    assert lumen_formatting._replace_delimited(empty, "\\[", "\\]", lambda s: "M", min_len=1) == empty
+
+def test_crossed_markdown_emphasis_produces_valid_nesting():
+    # Telegram rejects "<b>bold <i>italic</b> still</i>" and the whole chunk loses formatting.
+    assert lumen_formatting._md_to_html("**bold *italic** still* end") == "<b>bold <i>italic</i></b> still end"
+
+
+def test_lone_surrogates_do_not_break_chunking():
+    chunks = lumen_formatting._split_text_chunks("bad " + chr(0xD800) + " tail")
+    assert chunks == ["bad  tail"]
+
+
+def test_bare_url_tail_is_cut_for_any_non_ascii_script():
+    clean, tail = lumen_formatting._split_bare_url("https://example.com/path" + chr(0x647) + chr(0x630))
+    assert clean == "https://example.com/path"
+    assert tail == chr(0x647) + chr(0x630)
+    # An IDN host stays whole: a cut inside the host destroys the address.
+    idn = "https://" + chr(0x43F) + chr(0x440) + chr(0x438) + chr(0x43C) + chr(0x435) + chr(0x440) + ".rf/path"
+    assert lumen_formatting._split_bare_url(idn) == (idn, "")
+
+
+def test_provider_artifacts_keep_ordinary_special_tokens():
+    keep = "Tokens <|start|> and <|end|> separate them"
+    assert lumen_formatting._strip_provider_artifacts(keep) == keep
+    call = "x <|tool_call_start|>[google(q)]<|tool_call_end|> y"
+    assert lumen_formatting._strip_provider_artifacts(call) == "x  y"
+    # Chat-template scaffolding is not an answer either.
+    scaffold = "x <|im_start|>assistant\nhello\n<|im_end|> y"
+    assert lumen_formatting._strip_provider_artifacts(scaffold) == "x  y"

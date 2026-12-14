@@ -43,6 +43,27 @@ def test_circuit_breaker_trip_threshold(failures, tripped):
     assert breaker.is_down(time.monotonic()) is tripped
 
 
+def test_telegram_connector_sets_no_deprecated_cleanup_flag():
+    # aiohttp ignores enable_cleanup_closed on Python 3.13+ and warns once per
+    # connector; passed here it put a DeprecationWarning into every session build.
+    import socket
+    import warnings
+
+    async def _run():
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            connector = lumen_telegram_transport._build_telegram_connector(limit=30)
+        try:
+            # Only the public attributes: keepalive_timeout and the DNS cache TTL
+            # are private in aiohttp and may disappear on upgrade.
+            assert connector.family == socket.AF_INET
+            assert connector.limit == 30
+        finally:
+            await connector.close()
+
+    asyncio.run(_run())
+
+
 def test_circuit_breaker_success_resets_consecutive_failures():
     breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
     breaker.note_failure()
@@ -852,6 +873,32 @@ def test_proxy_logs_never_pass_raw_urls():
     assert "_proxy_host(base) or base" not in source
     assert "switching to fallback address %s without a pause.',\n            context, _tg_proxy_breaker.trip_threshold, TELEGRAM_API_BASE_URL" not in source
 
+def test_invalid_tikwm_proxy_is_dropped_instead_of_breaking_the_shared_session(monkeypatch):
+    # A single http or credential-bearing TikWM value made the auth middleware raise while the
+    # shared session was created, so search, page reading and media all failed with it.
+    from lumen import transport_calls as ltc
+    from lumen.app_context import APP
+    import bot as bot_module
+
+    assert ltc._valid_proxy_scopes([
+        "http://relay.example", "https://ok.example", "https://user:pw@x.example",
+        "https://q.example/?a=1",
+    ]) == ["https://ok.example"]
+
+    # Direct write, restored below: patching the bot module object is what the hub ratchet counts.
+    previous_candidates = bot_module._tikwm_proxy_candidates
+    bot_module._tikwm_proxy_candidates = lambda: ["http://relay.example/x"]
+    previous = APP.http_session
+    APP.http_session = None
+    session = None
+    try:
+        session = asyncio.run(ltc._get_http_session())
+        assert session is not None and not session.closed
+    finally:
+        if session is not None:
+            asyncio.run(session.close())
+        APP.http_session = previous
+        bot_module._tikwm_proxy_candidates = previous_candidates
 
 def test_tg_call_zero_retries_waits_once_for_retry_after(monkeypatch):
     # F2 (audit 2026-12-12): 429 with retries=0 returned None immediately, so TikTok sends

@@ -81,7 +81,7 @@ The [documentation index](docs/README.md) routes every file. The main references
    ```bash
    curl -H "Authorization: Bearer <ADMIN_PANEL_KEY>" https://<space-host>/webhook_url
    ```
-   Fill the `register_url_template` it returns by hand, with curl — never open a token URL in a browser.
+   Fill the `register_url_template` it returns by hand, with curl — never open a token URL in a browser. After five failed attempts the process exits and the platform restarts the container; registering manually breaks the loop on the next start.
 5. `WEBHOOK_SECRET` and `ADMIN_PANEL_KEY` are derived from `ADMIN_SECRET_SEED`; fetch them with `/admin_keys`, which takes `BOT_TOKEN` as its bearer.
 
 Hugging Face Spaces' outbound IPs are blocked by Telegram's API, so a small proxy is required. See [Proxy setup](#proxy-setup) and [Operations](docs/OPERATIONS.md#deploy-paths) for the complete deploy picture.
@@ -113,7 +113,7 @@ Except for the unauthenticated `GET /` readiness check, all endpoints below requ
 |---|---|
 | `GET /` | Unauthenticated in-memory readiness check (`{"status", "ready"}`); the container healthcheck uses it. |
 | `GET /diag` | Checks outbound network reachability (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations, etc.) from inside the container. |
-| `GET /webhook_url` | Shows the computed webhook URL and a ready-to-open registration link. |
+| `GET /webhook_url` | Shows the computed webhook URL and a registration URL template to fill in by hand and call with curl — never open it in a browser. |
 | `GET /export_state` | Dumps all chat histories and quota counters as JSON, for manual backup. |
 | `GET /devtrace?n=200` | Tails the diagnostic trace as JSON. Collection is on by default; `/settings` stops new records per chat. |
 
@@ -139,11 +139,27 @@ Owner-only commands stay out of the menu on purpose:
 |---|---|---|
 | `/stats` | bot owner, DMs only | Active chat count, uptime, per-model quota usage, build stamp. |
 | `/logs` | bot owner, DMs only | Sends `bot.log` with secrets redacted. |
-| `/selftest [gemini]` | bot owner, DMs only, once a minute | Live probe of the route heads plus the Telegram proxy and TikWM. Successful probes count against quota. |
-| `/ban <target> [reason]` / `/unban <target>` (or as a reply) | bot owner, DMs and groups | Blocks or unblocks a user. The target can be a numeric ID (channel/group IDs in `-100…` form included), an `@username` (or bare username, or a `t.me/<name>` link) the bot knows from chats it has seen messages in, a mention (including of a user without a username), a `tg://user?id=…` link, or the author of the replied-to message (for a forwarded message, its original author; for a message sent on behalf of a chat — a channel post, an anonymous admin, a forward from such a chat — that chat). An optional reason can follow the target — replying `/ban <reason>` bans the replied author — and re-banning with a new reason replaces it (the original date stays; reasons are capped at 512 characters). A short number under six digits in front of a reply counts as the start of the reason, not an ID, and a bare first word there is reason text too: name a target from a reply with `@username`, a link or an ID. Banned users are fully ignored and the ban survives restarts. |
-| `/banlist` | bot owner, DMs only | Shows bans newest first: ID, @username/name snapshot, ban date and reason when recorded; long lists are cut whole-line with a shown/total counter. |
+| `/selftest [gemini]` | bot owner, DMs only, once a minute | Liveness probe of the route heads plus the Telegram proxy and TikWM (not a full production-config check). Probes spend provider tokens, but locally they run as service calls: they add nothing to `/stats` counters and do not clear exhaustion or cooldown marks. |
+| `/ban <target> [reason]` / `/unban <target>` | bot owner, DMs and groups | Blocks or unblocks a user, by target or as a reply to their message. Banned users are fully ignored; bans survive restarts. |
+| `/banlist` | bot owner, DMs only | Bans newest first: ID, `@username` or name snapshot, ban date and reason when recorded; long lists are cut whole-line with a shown/total counter. |
 
-Owner-only commands (`/logs`, `/stats`, `/selftest`, `/ban`, `/unban`, `/banlist`) sent by anyone else are silently ignored everywhere — no reply, no model turn, no chat or trace record — and a forwarded copy of one never runs either. A plain `@username` the bot has no record of cannot be resolved (the Bot API offers no username-to-ID lookup for people), so the bot answers with a hint instead of guessing. Known limits: resolution only sees senders recorded in currently loaded chats and stored ban snapshots, so a single stale username snapshot can still point at a former holder of a recycled name (several matches refuse as ambiguous, except `/unban`, which narrows to the still-banned matches); and downgrading to a build without ban annotations keeps the bans but loses their reasons.
+Sent by anyone else, these commands are silently ignored everywhere: no reply, no model turn, no chat or trace record. A forwarded copy never runs either. In a group the owner still gets a one-line localized refusal for `/logs`, `/stats`, `/selftest` and `/banlist`; non-owners stay silent.
+
+**Ban targets.** `<target>` may be:
+
+- a numeric ID, including `-100…` channel and group IDs;
+- an `@username`, a bare username or a `t.me/<name>` link that the bot has seen in the chats it reads;
+- a mention, including of a user without a username;
+- a `tg://user?id=…` link;
+- the author of the replied-to message. For a forward that is the original author; for a message sent on behalf of a chat (a channel post, an anonymous admin, a forward from such a chat) it is that chat.
+
+An optional reason follows the target, and replying `/ban <reason>` bans the replied-to author. Re-banning with a new reason replaces it and keeps the original date; reasons are capped at 512 characters. In front of a reply, a number under six digits or a bare word counts as the start of the reason, not as a target: name a target there with `@username`, a link or an ID.
+
+Known limits:
+
+- The Bot API offers no username-to-ID lookup for people, so a plain `@username` the bot has no record of cannot be resolved; the bot answers with a hint instead of guessing.
+- Resolution sees only senders recorded in loaded chats and stored ban snapshots. A single stale snapshot can therefore point at a former holder of a recycled name; several matches refuse as ambiguous, except `/unban`, which narrows to the still-banned matches.
+- Downgrading to a build without ban annotations keeps the bans but loses their reasons.
 
 The bot keeps one chronological chat memory of up to 200 messages, with older messages folded into a long-term summary where every fact stays attached to its author. Photos are kept as Telegram references. `/reset` clears the memory and its summary.
 
@@ -153,6 +169,8 @@ The bot keeps one chronological chat memory of up to 200 messages, with older me
 pip install -r requirements.txt -r requirements-dev.txt
 pytest -q
 ```
+
+CI runs the same suite under branch coverage and fails below 88% total. Reproduce it with `coverage run --branch --source=lumen,bot -m pytest -q` and `coverage report --sort=cover --fail-under=88`; the current baseline is 89% (statements 91%, branches 85%).
 
 Test files in `tests/` follow the module split: direct module suites plus `test_bot_*` suites by domain, with shared fakes in `bot_test_helpers.py`. Eval, CI-contract, offline-isolation, state-backup and search-trigger suites protect the tooling and deployment contracts. `conftest.py` stubs required credentials and empties provider keys, so a local `.env` cannot send a test to a live API.
 

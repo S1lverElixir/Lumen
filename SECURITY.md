@@ -14,7 +14,7 @@ Secrets in `.env` and environment variables are never committed (see
 `.gitignore`). If a key has leaked, say so directly and it will be rotated.
 
 Scope: the Telegram bot process, the admin endpoints on the Hugging Face Space
-(`/admin_keys`, `/export_state`, `/devtrace`, `/webhook_url`, `/diag` — never
+(`/admin_keys`, `/export_state`, `/devtrace`, `/devtrace/export`, `/webhook_url`, `/diag` — never
 call them from outside; they expose keys or chat content when authorized) and
 the Deno relay. A leaked `LUMEN_PROXY_SECRET` grants authenticated relay access
 and can enable abuse of its allowlisted upstreams; it does not by itself reveal

@@ -8,7 +8,7 @@ from lumen import agent as lumen_agent
 from lumen import router_config as lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
 from lumen import quotas as lumen_quotas
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport_calls
 from lumen import config as lumen_config
 from lumen import streaming as lumen_streaming
@@ -608,7 +608,7 @@ def test_planning_calls_are_counted_in_stats_and_usage(monkeypatch):
          "usage": {"prompt_tokens": 6409, "completion_tokens": 12, "total_tokens": 6421}},
     ])
 
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
 
     monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: events.append(name))
     monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kw: usage.append(kw))

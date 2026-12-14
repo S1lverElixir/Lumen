@@ -135,7 +135,6 @@ _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION: list[str] = [
     "deepseek-ai/deepseek-v4-flash",
     "zai-org/glm-5.3-flash",
 ]
-TEXT_MODEL_ORDER = _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION  # алиас для обратной совместимости
 # Аудит 02.08.2026 (логи + каталог): laguna-s-2.1 и ling-3.0-flash, калибровку не проходили (только факт free-квоты).
 
 def _is_quota_exhausted(provider: str, model_id: str) -> bool:
