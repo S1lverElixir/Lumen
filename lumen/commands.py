@@ -3028,12 +3028,14 @@ def _build_logs_attachment() -> str | None:
     fd, temp_log_path = tempfile.mkstemp(prefix="logs_", suffix=".txt")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="ignore") as f:
+            fd = None
             f.write(log_content)
     except Exception:
-        try:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(Exception):
             os.unlink(temp_log_path)
-        except Exception:
-            pass
         raise
     return temp_log_path
 
