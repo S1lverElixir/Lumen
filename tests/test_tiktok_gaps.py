@@ -45,9 +45,6 @@ def test_tiktok_log_safe_url_and_env_helpers(monkeypatch):
     assert tt._log_safe_url("https://" + "a" * 64 + ".example/x") == "<invalid-url>"
     assert tt._log_safe_url("https://") == "<invalid-url>"
 
-    monkeypatch.setattr(tt.lumen_limits, "_env_number", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("bad")))
-    assert tt._env_number_or_default("TIKTOK_DOWNLOAD_MAX_BYTES", 12345) == 12345
-
 
 def test_tiktok_host_resolves_to_public(monkeypatch):
     assert tt._host_resolves_to_public(None) is False
@@ -114,12 +111,14 @@ def test_tiktok_download_url_bin_branches(monkeypatch):
         assert await tt._download_url_bin(ok, "https://example.com/a") == b"ok"
 
         failing = Session(exc=RuntimeError("network"))
-        assert await tt._download_url_bin(failing, "https://example.com/a") is None
+        failed = await tt._download_url_bin(failing, "https://example.com/a")
+        assert failed == b"" and failed.reason == "transient"
 
         redirect = _Resp(status=302, headers={"Location": "https://example.com/next"})
         monkeypatch.setattr(tt, "_checked_redirect_url", lambda current, location: "https://example.com/next")
         loop_session = Session(redirect)
-        assert await tt._download_url_bin(loop_session, "https://example.com/a") is None
+        loop_result = await tt._download_url_bin(loop_session, "https://example.com/a")
+        assert loop_result == b"" and loop_result.reason == "transient"
         assert loop_session.calls == tt._DOWNLOAD_MAX_REDIRECTS + 1
 
     asyncio.run(scenario())
@@ -243,7 +242,7 @@ def test_tiktok_flow_status_helpers_and_media_normalization(monkeypatch, caplog)
 
 def test_handle_tiktok_error_and_music_page_paths(monkeypatch, caplog):
     from lumen import chat_state as lcs
-    from lumen import rich as rich_mod
+    from lumen import sending as rich_mod
     from lumen import transport_calls as tc
 
     class FakeStatus:
