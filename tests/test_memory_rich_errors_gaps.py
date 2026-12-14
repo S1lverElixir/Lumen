@@ -7,8 +7,8 @@ from lumen import errors as lumen_errors
 from lumen import limits as lumen_limits
 from lumen import memory as lumen_memory
 from lumen import message_parse as lumen_message_parse
-from lumen import rich as lumen_rich
-from lumen import routes as lumen_routes
+from lumen import sending as lumen_rich
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen.app_context import APP
 

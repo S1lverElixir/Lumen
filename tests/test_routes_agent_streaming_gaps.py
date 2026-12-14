@@ -13,7 +13,7 @@ from lumen import agent as agent_mod
 from lumen import agent_gemini as agent_gemini_mod
 from lumen import chat_state as lcs
 from lumen import media_flow as media_flow_mod
-from lumen import routes as routes_mod
+from lumen import route_execution as routes_mod
 from lumen import streaming as streaming_mod
 from lumen.app_context import APP
 
