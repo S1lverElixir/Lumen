@@ -677,6 +677,151 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
     lumen_chat_state.chat_state.pop(123, None)
 
 
+def test_search_marker_after_evidence_second_prompt_has_no_unavailable_note(rate_guard_setup, monkeypatch):
+    # First pass already brought sources, yet the model still answered [[SEARCH]].
+    # The retry prompt must not claim that no web search is available: the sources
+    # are already in turn_reference (audit 11.12.2026, T1a).
+    from lumen import search as lumen_search
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "когда вышла Fable 5.2?"
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    fake_status = _FakeStatus()
+    prompts: list[str] = []
+    passes = {"n": 0}
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        fake_status.started = (key, timed)
+        return fake_status
+
+    async def fake_turn(**kw):
+        return _turn(queries=["Fable 5.2 релиз дата"], snippets=[
+            {"title": "Релиз", "url": "https://example.org/r", "snippet": "3 ноября 2026",
+             "publisher": "example.org"}])
+
+    async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
+        prompts.append(ai_prompt)
+        passes["n"] += 1
+        if passes["n"] == 1:
+            raise lumen_search._SearchRequested(None)
+        return "Fable 5.2 вышла 3 ноября 2026", False
+
+    monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+
+    assert passes["n"] == 2, "ретрай после маркера обязан состояться"
+    assert "No web search is available" not in prompts[1]
+    assert "3 ноября 2026" in prompts[1]
+    lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_search_marker_twice_after_evidence_keeps_honest_prefix_on_fallback(rate_guard_setup, monkeypatch):
+    # Both passes only emit [[SEARCH]] although sources were already gathered.
+    # The kept text is the canned fallback (no successful generation), so the
+    # honest no-live-search prefix must stay (guard against the kept-evidence fix
+    # suppressing it via the sticky snippets flag).
+    from lumen import search as lumen_search
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "когда вышла Fable 5.2?"
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+    fake_status = _FakeStatus()
+    prompts: list[str] = []
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        fake_status.started = (key, timed)
+        return fake_status
+
+    async def fake_turn(**kw):
+        return _turn(queries=["Fable 5.2 релиз дата"], snippets=[
+            {"title": "Релиз", "url": "https://example.org/r", "snippet": "3 ноября 2026",
+             "publisher": "example.org"}])
+
+    async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
+        prompts.append(ai_prompt)
+        raise lumen_search._SearchRequested(None)
+
+    sent: list[str] = []
+
+    async def fake_safe_reply(message, text, **kwargs):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr("lumen.message_core.StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+
+    assert len(prompts) == 2
+    assert "No web search is available" not in prompts[1]
+    prefix = lumen_chat_state._t(123, "fallback_no_live_search").strip()
+    assert sent and prefix in sent[-1]
+    lumen_chat_state.chat_state.pop(123, None)
+
+
+def test_gather_without_search_reports_none_not_fetch(monkeypatch):
+    # Zone 2 without a loop and without a fallback fetch spends no request: the trace must say
+    # "none", not "fetch", otherwise offline branch analysis reads a fetch that never ran.
+    from lumen import message_core as lumen_message_core
+
+    async def boom(*args, **kwargs):
+        raise AssertionError("fetch must not run")
+
+    monkeypatch.setattr(lumen_message_core, "fetch_web_snippets", boom)
+    monkeypatch.setattr("lumen.router_config.agent_max_searches", lambda effort: 0)
+
+    async def scenario():
+        return await lumen_message_core._gather_web_evidence(
+            chat_id=1, user_prompt="x", clean_prompt="x", previous="", route=[],
+            effort=None, status=None, deadline=None, history_meta=None,
+            allow_fallback_fetch=False, zone2=True,
+        )
+
+    snippets, queries, used, stats = asyncio.run(scenario())
+    assert snippets == [] and queries == [] and used is False
+    assert stats.get("search_mode") == "none", stats
+
+
+def test_gather_marker_fetch_suppresses_plain_fallback(monkeypatch):
+    # The planner already spent its one fetch on the bare marker; the plain fallback fetch in the
+    # same gather must not repeat it (single spend per turn).
+    from lumen import message_core as lumen_message_core
+
+    marker_turn = _turn(queries=["x"], snippets=[])
+    marker_turn.marker_fetch_done = True
+
+    async def fake_turn(**kwargs):
+        return marker_turn
+
+    fetches: list[str] = []
+
+    async def fake_fetch(text, **kwargs):
+        fetches.append(text)
+        return []
+
+    monkeypatch.setattr("lumen.router_config.agent_max_searches", lambda effort: 1)
+    monkeypatch.setattr("lumen.message_core._munito_head", lambda route: "m-1")
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr(lumen_message_core, "fetch_web_snippets", fake_fetch)
+
+    async def scenario():
+        return await lumen_message_core._gather_web_evidence(
+            chat_id=1, user_prompt="x", clean_prompt="x", previous="", route=[("munito", "m-1")],
+            effort="medium", status=None, deadline=None, history_meta=None,
+        )
+
+    _snippets, _queries, used, stats = asyncio.run(scenario())
+    assert fetches == [], fetches
+    assert used is False
+    assert stats.get("marker_fetch_done") is True
+    assert stats.get("search_mode") == "planner_munito"
+
+
 def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monkeypatch):
     # The bubble decorates the answer: editing the status must not leave the person
     # without text (review 12.11.2026: status calls in message_core omitted suppress).

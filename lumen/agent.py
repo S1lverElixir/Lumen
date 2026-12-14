@@ -212,6 +212,7 @@ class AgentTurnResult:
         self.searches = 0
         self.searched = False
         self.failed = False
+        self.marker_fetch_done = False
 
     @property
     def has_evidence(self) -> bool:
@@ -258,7 +259,9 @@ def _parse_query(arguments: Any) -> str:
     query = arguments.get("query") or arguments.get("q") or arguments.get("search_query") or ""
     if not isinstance(query, str):
         return ""
-    return " ".join(query.split())[:200].strip()
+    from lumen.search import strip_search_marker
+
+    return " ".join(strip_search_marker(query).split())[:200].strip()
 
 
 def _clean_preamble(text: str) -> str:
@@ -266,7 +269,9 @@ def _clean_preamble(text: str) -> str:
     from lumen import security as lumen_security
     from lumen.formatting import _strip_provider_artifacts
 
-    line = " ".join((text or "").split())
+    from lumen.search import strip_search_marker
+
+    line = " ".join(strip_search_marker(" ".join((text or "").split())).split())
     if not line:
         return ""
     # Without contextlib.suppress: it hid an AttributeError caused by a wrong filter name, and
@@ -401,7 +406,7 @@ async def _one_read(url: str, *, timeout: float) -> str | None:
 async def run_search_turn(
     *, chat_id: int, user_prompt: str, clean_prompt: str, model_id: str, effort: str | None,
     max_searches: int, status: Any = None, deadline: float | None = None,
-    history_meta: dict | None = None,
+    history_meta: dict | None = None, previous: str = "",
 ) -> AgentTurnResult:
     """The model requests a search — the bot searches — the model refines the query.
 
@@ -463,7 +468,8 @@ async def run_search_turn(
             result.failed = True
             break
         calls = message.get("tool_calls") or []
-        preamble = _clean_preamble(message.get("content") or "")
+        raw_content = message.get("content") or ""
+        preamble = _clean_preamble(raw_content)
         if preamble and preamble not in result.preambles:
             result.preambles.append(preamble)
             # One edit below the preamble for the whole turn: a second on the same step takes away
@@ -472,6 +478,44 @@ async def run_search_turn(
                 with contextlib.suppress(Exception):
                     await status.set_action(preamble, timed=False)
         if not calls:
+            # Bare [[SEARCH]] instead of a tool call: one direct fetch by the clean
+            # prompt, no re-plan (audit 11.12.2026, T1b). Substantive text that merely
+            # mentions the marker is not a request (search_marker_requested).
+            from lumen.search import search_marker_requested
+
+            if (not result.marker_fetch_done and searches_left > 0
+                    and search_marker_requested(raw_content)):
+                result.marker_fetch_done = True
+                marker_query = " ".join((clean_prompt or "").split())[:200].strip()
+                if marker_query:
+                    if status is not None:
+                        shown = _safe_query_text(marker_query)
+                        with contextlib.suppress(Exception):
+                            if shown:
+                                await status.set_phase("progress_search_query", query=shown)
+                            else:
+                                await status.set_phase("progress_searching")
+                    budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
+                    step_budget = min(web_search_timeout_sec(), budget_left)
+                    items = await _one_search(marker_query, budget_sec=step_budget, context=previous or clean_prompt)
+                    if not isinstance(items, list):
+                        items = []
+                    result.steps += 1
+                    result.searches += 1
+                    if items:
+                        searches_left = max(0, searches_left - 1)
+                        result.searched = True
+                    if marker_query not in result.queries:
+                        result.queries.append(marker_query)
+                    by_query[_norm_query(marker_query)] = items
+                    diag = getattr(items, "diagnostics", None)
+                    if isinstance(diag, dict):
+                        for name, count in diag.items():
+                            result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
+                    for item in items:
+                        url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
+                        result.by_url.setdefault(url, item)
+                    result.snippets = list(result.by_url.values())
             # The model decided search was unnecessary: the stage is over; continue with the normal route.
             break
         planned_search: list[tuple[dict, str]] = []
@@ -559,7 +603,7 @@ async def run_search_turn(
         found_fresh = 0
         if fresh:
             got = await asyncio.gather(
-                *(_one_search(query, budget_sec=per_query, context=clean_prompt) for _call, query in fresh),
+                *(_one_search(query, budget_sec=per_query, context=previous or clean_prompt) for _call, query in fresh),
                 return_exceptions=True,
             )
             for (_call, query), snippets in zip(fresh, got, strict=True):
@@ -607,9 +651,11 @@ async def run_search_turn(
                 result.pages.append({"url": url, "text": text})
                 result.reads += 1
 
+        from lumen.search import strip_search_marker as _strip_marker
+
         messages.append({
             "role": "assistant",
-            "content": message.get("content") or "",
+            "content": _strip_marker(message.get("content") or ""),
             "tool_calls": [
                 {
                     "id": call.get("id"),

@@ -1932,6 +1932,39 @@ def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
         lumen_config.ADMIN_PANEL_KEY = original_key
 
 
+def test_diag_probes_the_valid_tikwm_fallback(monkeypatch):
+    # R3: an invalid primary keeps a valid fallback; /diag must probe the fallback, not the
+    # direct host, or the owner sees a false FAIL while downloads work.
+    original_key = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    seen = []
+    try:
+        async def _fake_session():
+            return object()
+
+        async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
+            seen.append((url, headers))
+            return {"ok": True, "status": 200, "elapsed_sec": 0.0}
+
+        monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "s" * 32)
+        monkeypatch.setattr(bot, "TIKWM_API_BASE_URL", "ftp://broken")
+        monkeypatch.setattr(bot, "_TIKWM_API_BASE_URL_FALLBACKS", ["https://fallback.example"])
+        monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
+        monkeypatch.setattr(lumen_admin, "_diag_budget_sec", lambda: 1.0)
+        monkeypatch.setattr(lumen_admin, "probe_url", _fake_probe)
+        asyncio.run(lumen_admin.network_diagnostics(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_key
+    urls = [url for url, _headers in seen]
+    assert "https://fallback.example/api/" in urls
+    assert "https://www.tikwm.com" not in urls
+    # A protected relay must receive the same secret as real downloads.
+    assert [headers for url, headers in seen if url == "https://fallback.example/api/"] == [
+        {"X-Lumen-Proxy-Secret": "s" * 32}
+    ]
+
+
 def test_diag_reports_persisted_consent_unknown(monkeypatch):
     # Consent stays unknown after recovery because the flag was cleared: /diag must show
     # the persisted marker, otherwise a silent privacy switch-off looks healthy.

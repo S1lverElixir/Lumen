@@ -490,7 +490,7 @@ def test_persona_run_returns_nonzero_for_any_evaluation_error(monkeypatch, tmp_p
         if failure == "judge":
             return {"error": "judge failed", "score": None}
         if failure == "malformed_judge":
-            monkeypatch.setattr(persona_models, "call_with_retry", lambda *a, **kw: ("not JSON, criterion 2 mentioned", 1, 1))
+            monkeypatch.setattr(persona_models, "call_with_retry", lambda *a, **kw: ("not JSON, criterion 2 mentioned", 1, 1, False))
             monkeypatch.setattr(persona_models.time, "sleep", lambda seconds: None)
             return real_judge(*args)
         return {"score": 2, "reason": "ok"}

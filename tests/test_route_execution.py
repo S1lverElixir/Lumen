@@ -1382,6 +1382,17 @@ def test_get_system_prompt_header_english():
     assert "CURRENT TIME INFORMATION" in lumen_errors.get_system_prompt()
 
 
+def test_static_prompt_fingerprint_pins_prompt_version():
+    import hashlib
+
+    from lumen import system_prompt
+
+    assert system_prompt.PROMPT_VERSION == "2026-12-11.8"
+    assert system_prompt.STATIC_PROMPT_FINGERPRINT == "1eb522441e2cfc30aba818949697de07e113455c17273f4da744610afabfa43c"
+    recomputed = hashlib.sha256((system_prompt.SYSTEM_PROMPT + system_prompt.PRECEDENCE).encode("utf-8")).hexdigest()
+    assert recomputed == system_prompt.STATIC_PROMPT_FINGERPRINT
+
+
 def test_ask_munito_text_success_records_munito_quota(monkeypatch):
     # A successful response is charged to the "munito" quota, as with other providers:
     # /stats and /diag read exactly this.

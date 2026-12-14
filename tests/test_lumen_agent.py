@@ -127,6 +127,62 @@ def test_search_turn_stops_when_model_declines_to_search(monkeypatch):
     assert result.snippets == []
 
 
+def test_search_turn_marker_only_text_fetches_once_with_clean_prompt(monkeypatch):
+    # Planner answered with the bare [[SEARCH]] marker instead of a tool call:
+    # exactly one fetch by the clean prompt, no re-plan (audit 11.12.2026, T1b).
+    calls, queries = _install(monkeypatch, [_text_message("[[SEARCH]]")])
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="кто сейчас главный тренер сборной?",
+            clean_prompt="кто сейчас главный тренер сборной?", model_id="m-1",
+            effort="medium", max_searches=2, previous="а он точно не в клубе?",
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == ["кто сейчас главный тренер сборной?"]
+    assert len(calls) == 1, "marker fetch must not re-plan"
+    assert result.marker_fetch_done is True
+    assert result.searched is True
+    assert result.snippets
+
+
+def test_search_turn_substantive_text_with_marker_does_not_fetch(monkeypatch):
+    # "Не знаю. [[SEARCH]]" is not a marker-only request: no fetch, no loop.
+    calls, queries = _install(monkeypatch, [_text_message("Не знаю. [[SEARCH]]")])
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="новости", clean_prompt="новости", model_id="m-1",
+            effort="medium", max_searches=2,
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == []
+    assert len(calls) == 1
+    assert result.snippets == []
+
+
+def test_search_turn_marker_fetch_empty_never_loops(monkeypatch):
+    # Marker fetch returned nothing: still exactly one planning call and one fetch.
+    calls, queries = _install(
+        monkeypatch, [_text_message("[[SEARCH]]"), _text_message("[[SEARCH]]")],
+        snippets_by_query={"новости": []},
+    )
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="новости", clean_prompt="новости", model_id="m-1",
+            effort="medium", max_searches=2,
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == ["новости"]
+    assert len(calls) == 1
+    assert result.marker_fetch_done is True
+    assert result.snippets == []
+
+
 def test_search_turn_caps_steps_and_never_loops_forever(monkeypatch):
     # The model loops on clarifications: the loop must stop at the step ceiling,
     # otherwise the message budget is spent on planning instead of the answer.
