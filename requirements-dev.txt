@@ -3,13 +3,15 @@
 #
 # Использование:
 #   pip install -r requirements.txt -r requirements-dev.txt
-#   pytest tests/test_bot_routes.py -v
+#   pytest tests/<file>.py -v
 # pyflakes — обязательный линт-гейт перед каждой поставкой (см. правила проекта),
 # но раньше нигде не был задекларирован как зависимость — версия и сам факт его
 # наличия зависели от того, что оказалось установлено в окружении конкретного
 # разработчика. Пин версии как и у остального — воспроизводимость гейта.
 -r requirements.txt
 pytest==9.2.0
+# Branch coverage gate (CI step in .github/workflows/ci.yml); also used by the optional local check.
+coverage==7.18.0
 pyflakes==4.1.0
 # Executable workflow-contract tests parse the actual YAML.
 PyYAML==6.0.4
