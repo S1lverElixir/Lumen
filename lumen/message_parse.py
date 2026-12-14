@@ -126,15 +126,20 @@ _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "че�
 def _split_image_variants(text: str) -> tuple[int, str]:
     """(number of options, text without the quantity phrase): “2 cat options” ->
     (2, “cat”), so the number does not reach the model and the repeat (“another option”)."""
-    low = (text or "").lower()
-    m = _VARIANTS_RE.search(low)
+    # Match the ORIGINAL text with IGNORECASE: str.lower() can change length (İ -> i̇), and
+    # slices taken from the lowered copy then cut the wrong span of the prompt.
+    source = text or ""
+    m = _VARIANTS_RE.search(source)
     if m:
-        cleaned = (text[:m.start()] + " " + text[m.end():]).strip()
+        cleaned = (source[:m.start()] + " " + source[m.end():]).strip()
         return int(m.group(1)), re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
     for word, num in _VARIANTS_WORDS.items():
-        mm = re.search(r"(?<!\w)" + word + r"\s+(?:вариант\w*|картинк\w*|изображени\w*|versions?|variants?)", low)
+        mm = re.search(
+            r"(?<!\w)" + word + r"\s+(?:вариант\w*|картинк\w*|изображени\w*|versions?|variants?)",
+            source, re.IGNORECASE,
+        )
         if mm:
-            cleaned = (text[:mm.start()] + " " + text[mm.end():]).strip()
+            cleaned = (source[:mm.start()] + " " + source[mm.end():]).strip()
             return num, re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
     return 1, text
 

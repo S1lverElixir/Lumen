@@ -111,7 +111,7 @@ def _media_marker(media: Any) -> str:
 
 def _plain_value(value: Any) -> str:
     """Text of one history field: v0/v1 stored raw provider objects instead of strings."""
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     if isinstance(value, str):
         return value.strip()
     if isinstance(value, (dict, list)):
@@ -459,8 +459,3 @@ def summary_batch(
     body = "\n".join(lines)
     suffix = "…" if consumed < len(entries) else ""
     return f"{head}Messages leaving the short-term window:\n{body}{suffix}".strip(), consumed
-
-
-def summary_input(previous: str, entries: list[dict[str, Any]], *, max_chars: int = 16000) -> str:
-    """Summary input: previous memory plus turns leaving the window."""
-    return summary_batch(previous, entries, max_chars=max_chars)[0]

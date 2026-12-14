@@ -15,7 +15,7 @@ from google.genai import errors as genai_errors
 
 import bot
 from lumen.app_context import APP
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport
 from lumen import quotas as lumen_quotas
 

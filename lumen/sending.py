@@ -1,4 +1,4 @@
-"""lumen/rich.py — message sending: guests, Rich Messages, chunking.
+"""lumen/sending.py — message sending: guests, Rich Messages, chunking.
 """
 from __future__ import annotations
 
@@ -106,7 +106,9 @@ def _answer_sender(message: Message):
             # Text as a separate kwarg: partial(chat_id=...) + positional text
             # caused "multiple values for argument 'chat_id'" and killed the stream
             # with responses in DMs (production 28.10.2026).
-            return await APP.bot.send_message(chat_id=chat.id, text=text, **kwargs)
+            return await APP.bot.send_message(
+                chat_id=chat.id, text=text, **lumen_transport._reply_context(message), **kwargs,
+            )
         return _send
     return message.reply
 
@@ -130,7 +132,8 @@ async def _try_send_rich(message: Message, rich_html: str, *, is_first_chunk: bo
     call_timeout = kwargs.pop("call_timeout", lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
     res = await lumen_transport._tg_call(
         sender, chat_id=message.chat.id, rich_message=InputRichMessage(html=rich_html),
-        reply_parameters=reply_parameters, call_timeout=call_timeout, **kwargs,
+        reply_parameters=reply_parameters, call_timeout=call_timeout,
+        **lumen_transport._reply_context(message), **kwargs,
     )
     if lumen_transport._tg_outcome_unknown(res):
         return res
@@ -207,7 +210,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                 chat_id=message.chat.id, text=_md_to_html(chunk) if parse_html else chunk,
                 call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 parse_mode=ParseMode.HTML if parse_html else None,
-                **chunk_kwargs,
+                **lumen_transport._reply_context(message), **chunk_kwargs,
             )
             if res is None and parse_html:
                 await lumen_transport._tg_call(
@@ -215,7 +218,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
                     chat_id=message.chat.id, text=_strip_markdown(chunk),
                     call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,
-                    **chunk_kwargs,
+                    **lumen_transport._reply_context(message), **chunk_kwargs,
                 )
 
 async def _safe_reply(message: Message, text: str, parse_html: bool = True, **kwargs: Any) -> None:

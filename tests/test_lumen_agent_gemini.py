@@ -9,7 +9,7 @@ from lumen import agent_gemini as lumen_agent_gemini
 from lumen.agent import WEB_SEARCH_TOOL
 from lumen.search import format_snippets_for_prompt, web_search_max_results
 from lumen import streaming as lumen_streaming
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen.app_context import APP
 
 

@@ -22,10 +22,10 @@ from tests.bot_test_helpers import _FakeStatus, _run_core_capturing_prompt
 from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import router_config as lumen_router_config
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import quotas as lumen_quotas
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen.app_context import APP
 
 _DEAD_SEARCH_QUOTA = {("gemini", "gemini-2.5-flash"), ("gemini", "gemini-2.5-flash-lite")}
@@ -732,7 +732,7 @@ def test_search_marker_never_reaches_the_chat_inside_an_answer():
     # The model emitted the marker and still wrote an answer: the internal token must
     # be truncated instead of going to chat (measurement 11.11.2026 — only the marker saw
     # the "marker only" branch; the admixture in the text was displayed as is).
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     assert lumen_routes._raise_if_search_requested("[[SEARCH]] Обычный ответ", "munito", "m-x") == "Обычный ответ"
     assert lumen_routes._raise_if_search_requested("Обычный ответ", "munito", "m-x") == "Обычный ответ"
     with pytest.raises(lumen_routes._SearchRequested):

@@ -1,4 +1,4 @@
-"""tests/test_audit_fixes_30_11.py — регрессии третьего круга адверсариального ревью Sentry-слоя."""
+"""Regressions of the Sentry and error-tracking layer, plus inline TTS and draw answer paths."""
 from __future__ import annotations
 
 import asyncio
@@ -23,11 +23,11 @@ from sentry_sdk.utils import exceptions_from_error_tuple
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import media_flow as lumen_media_flow
 from lumen import state_storage as lumen_state_storage
 from lumen import transport_calls as lumen_transport_calls

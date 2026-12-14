@@ -324,7 +324,7 @@ async def _plan_call(
 ) -> dict | None:
     """Sends a new query to the search engine. None is not an empty result: the caller
     preserves the previous context and can make a different decision based on it."""
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import _munito_model_supports, _munito_payload_extras
 
     if not _munito_model_supports(model_id, "tools"):
@@ -364,7 +364,7 @@ async def _plan_call(
     if not choices:
         lumen_quotas._record_stats_event("model_failures")
         return None
-    from lumen.routes import _log_llm_usage, _usage_from_openai_response
+    from lumen.route_execution import _log_llm_usage, _usage_from_openai_response
 
     _pt, _ct, _tt = _usage_from_openai_response(resp)
     # The planner is not written to the response quota (it is not a response), but its tokens
@@ -414,7 +414,7 @@ async def run_search_turn(
     call is forbidden. max_searches limits the NUMBER OF SEARCHES: parallel
     tool_calls in one step each count as a query; otherwise one step became three
     network calls."""
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen import streaming as lumen_streaming
     result = AgentTurnResult()
     if max_searches <= 0:

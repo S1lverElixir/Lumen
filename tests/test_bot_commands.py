@@ -25,10 +25,10 @@ from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
 from lumen import router_config as lumen_router_config
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import media_flow as lumen_media_flow
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import message_core as lumen_message_core
 from lumen import lang as lumen_lang
 from lumen import state_storage as lumen_state_storage
@@ -2584,10 +2584,8 @@ def test_draw_command_edits_photo_when_prompt_is_edit_verb(rate_guard_setup, mon
     )
 
 
-def test_resolve_edit_reference_prefers_reply_photo_over_last_media(monkeypatch):
+def test_resolve_edit_references_prefers_reply_photo_over_last_media(monkeypatch):
     # The replied-to image is more important than the “last photo”: the user explicitly named the image.
-    from lumen.media_flow import _resolve_edit_reference
-
     reply_photo = SimpleNamespace(file_id="reply-fid", mime_type="image/jpeg")
     reply = SimpleNamespace(photo=None, document=reply_photo)
     message = SimpleNamespace(
@@ -2604,10 +2602,10 @@ def test_resolve_edit_reference_prefers_reply_photo_over_last_media(monkeypatch)
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
     monkeypatch.setattr(lumen_media_flow, "_save_media_to_history", lambda *a, **k: None)
-    got = asyncio.run(_resolve_edit_reference(
+    got = asyncio.run(lumen_media_flow._resolve_edit_references(
         message, state, is_private=True, implicit=True,
     ))
-    assert got == (b"img-bytes", "image/jpeg")
+    assert got == [(b"img-bytes", "image/jpeg")]
     assert fetched == [("reply-fid", "image/jpeg")]
 
 
@@ -2619,11 +2617,9 @@ def _edit_ref_message(user_id=7):
     )
 
 
-def test_resolve_edit_reference_finds_generated_image_in_bucket(monkeypatch):
+def test_resolve_edit_references_finds_generated_image_in_bucket(monkeypatch):
     # Prod 10.11.2026: "edit" after /draw went to the text model because
     # the generated image lives only in recent_media_ids, not in the general log.
-    from lumen.media_flow import _resolve_edit_reference
-
     state = {
         "recent_media_ids": {"7": [("gen-fid", "image/jpeg")]},
         "last_drawn_at": time.time(),
@@ -2636,15 +2632,15 @@ def test_resolve_edit_reference_finds_generated_image_in_bucket(monkeypatch):
         return b"img-bytes", "image/jpeg"
 
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
-    got = asyncio.run(_resolve_edit_reference(_edit_ref_message(), state, is_private=True, implicit=True))
-    assert got == (b"img-bytes", "image/jpeg")
+    got = asyncio.run(lumen_media_flow._resolve_edit_references(
+        _edit_ref_message(), state, is_private=True, implicit=True,
+    ))
+    assert got == [(b"img-bytes", "image/jpeg")]
     assert fetched == [("gen-fid", "image/jpeg")]
 
 
-def test_resolve_edit_reference_strong_verb_needs_recent_photo(monkeypatch):
+def test_resolve_edit_references_strong_verb_needs_recent_photo(monkeypatch):
     # "Change the password" after an old photo is not an edit; a fresh photo is.
-    from lumen.media_flow import _resolve_edit_reference
-
     async def fake_fetch(fid, mime):
         return b"img-bytes", "image/jpeg"
 
@@ -2659,17 +2655,19 @@ def test_resolve_edit_reference_strong_verb_needs_recent_photo(monkeypatch):
         }
 
     stale = make_state(time.time() - bot.DRAW_EDIT_CONTEXT_TTL_SEC - 5)
-    assert asyncio.run(_resolve_edit_reference(_edit_ref_message(), stale, is_private=True, implicit=True)) is None
+    assert asyncio.run(lumen_media_flow._resolve_edit_references(
+        _edit_ref_message(), stale, is_private=True, implicit=True,
+    )) == []
 
     fresh = make_state(time.time())
-    assert asyncio.run(_resolve_edit_reference(_edit_ref_message(), fresh, is_private=True, implicit=True)) == (b"img-bytes", "image/jpeg")
+    assert asyncio.run(lumen_media_flow._resolve_edit_references(
+        _edit_ref_message(), fresh, is_private=True, implicit=True,
+    )) == [(b"img-bytes", "image/jpeg")]
 
 
-def test_resolve_edit_reference_weak_verb_uses_fresh_generation_only(monkeypatch):
+def test_resolve_edit_references_weak_verb_uses_fresh_generation_only(monkeypatch):
     # “add a star” without a reply — edit the fresh generation (production 10.11.2026),
     # but an old generation or someone else's photo does not become context.
-    from lumen.media_flow import _resolve_edit_reference
-
     async def fake_fetch(fid, mime):
         return b"img-bytes", "image/jpeg"
 
@@ -2680,7 +2678,9 @@ def test_resolve_edit_reference_weak_verb_uses_fresh_generation_only(monkeypatch
         "last_drawn_at": time.time(),
         "last_drawn_user": 7,
     }
-    assert asyncio.run(_resolve_edit_reference(_edit_ref_message(), fresh, is_private=True, implicit=False)) == (b"img-bytes", "image/jpeg")
+    assert asyncio.run(lumen_media_flow._resolve_edit_references(
+        _edit_ref_message(), fresh, is_private=True, implicit=False,
+    )) == [(b"img-bytes", "image/jpeg")]
 
     stale = {
         "recent_media_ids": {"7": [("gen-fid", "image/jpeg")]},
@@ -2690,14 +2690,18 @@ def test_resolve_edit_reference_weak_verb_uses_fresh_generation_only(monkeypatch
     async def must_not_fetch(*args, **kwargs):
         raise AssertionError("stale generation must not be an edit context")
     monkeypatch.setattr(lumen_media_flow, "_fetch_media", must_not_fetch)
-    assert asyncio.run(_resolve_edit_reference(_edit_ref_message(), stale, is_private=True, implicit=False)) is None
+    assert asyncio.run(lumen_media_flow._resolve_edit_references(
+        _edit_ref_message(), stale, is_private=True, implicit=False,
+    )) == []
 
     foreign = {
         "recent_media_ids": {"7": [("gen-fid", "image/jpeg")]},
         "last_drawn_at": time.time(),
         "last_drawn_user": 8,
     }
-    assert asyncio.run(_resolve_edit_reference(_edit_ref_message(), foreign, is_private=True, implicit=False)) is None
+    assert asyncio.run(lumen_media_flow._resolve_edit_references(
+        _edit_ref_message(), foreign, is_private=True, implicit=False,
+    )) == []
 
 
 def test_inline_draw_edit_keeps_reference_orientation(monkeypatch):
@@ -4855,7 +4859,7 @@ def test_cmd_selftest_first_run_after_boot_not_throttled(monkeypatch):
 
 def test_selftest_short_error_redacts_org_id():
     # Prod 05.10.2026: Groq error text carried an organization ID — internal details even in a private chat.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     err = lumen_routes._selftest_short_error(RuntimeError(
         "Request too large for model `qwen/qwen3.8-27b` in organization `org_01m321tq18eqksff96hz17m7es` service tier"))
     assert "org_01m321tq18eqksff96hz17m7es" not in err
@@ -4908,7 +4912,7 @@ def test_cmd_selftest_reports_failed_head(monkeypatch):
 def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monkeypatch):
     # Honest accounting: a successful probe goes to the very front of the text route and adds +1 to the quota.
     from lumen import model_speed as lumen_model_speed
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
     seen = {}
@@ -4939,7 +4943,7 @@ def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monke
 
 def test_selftest_llm_head_munito_error_returns_false_without_quota(monkeypatch):
     # Failure does not consume quota (as in ask_*); otherwise an error would cost as much as an answer.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import _MUNITO_ORDER
     head = _MUNITO_ORDER[0]
 
@@ -8526,7 +8530,7 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
     # Gemini probe: the outcome resets the quarantine counter, but the quota and latency EMA
     # do not move: this is a service ping, not an answer to the user.
     from lumen import model_speed as lumen_model_speed
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]
 
@@ -8562,7 +8566,7 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
 def test_selftest_llm_head_gemini_empty_feeds_quarantine(monkeypatch):
     # An empty Gemini probe is also a bad outcome, as in the chain.
     from lumen import router_config as lumen_router_config
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import GEMINI_DEFAULT_CHAIN
     head = GEMINI_DEFAULT_CHAIN[0]
 
@@ -10692,3 +10696,57 @@ def test_settings_rate_limited_has_no_reply_header_in_a_private_chat(monkeypatch
         lumen_chat_state.chat_state.pop(998207, None)
         asyncio.run(real_bot.session.close())
 
+
+def test_mention_detection_needs_a_word_boundary(monkeypatch):
+    # "@LumenAI_bot_helper" and "support@lumenai_bot.example" are somebody else's address:
+    # the substring test made the bot answer a request meant for another bot under a
+    # mangled prompt, and charged a model call for it.
+    # Direct write, restored below: patching the bot module object is what the hub ratchet counts.
+    previous_username = bot.BOT_USERNAME
+    bot.BOT_USERNAME = "LumenAI_bot"
+    group = SimpleNamespace(type=bot.ChatType.GROUP)
+
+    def message(text):
+        return SimpleNamespace(chat=group, text=text, caption=None, reply_to_message=None)
+
+    try:
+        assert bot.message_mentions_bot(message("привет @LumenAI_bot")) is True
+        assert bot.message_mentions_bot(message("пиши @LumenAI_bot_helper")) is False
+        assert bot.message_mentions_bot(message("support@lumenai_bot.example")) is False
+        assert bot.clean_mention("@LumenAI_bot_helper") == "@LumenAI_bot_helper"
+        assert bot.clean_mention("@LumenAI_bot привет") == "привет"
+    finally:
+        bot.BOT_USERNAME = previous_username
+
+
+def test_draw_and_tts_take_their_argument_after_any_whitespace(monkeypatch):
+    # Telegram clients paste newlines and tabs, and a caption is a command too: splitting on a
+    # literal space discarded the argument and replied with the empty-argument notice.
+    import lumen.message_core as lumen_message_core
+    from lumen import commands as lumen_commands
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    async def not_limited(message):
+        return False
+
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", not_limited)
+    captured = {}
+
+    async def fake_draw(message, prompt, *, variants=1, reference=None):
+        captured["draw"] = (prompt, variants)
+
+    monkeypatch.setattr(lumen_commands, "inline_draw_variants", fake_draw)
+    draw_message = _FakeIncomingMessage(998032)
+    draw_message.text = "/draw\nкот"
+    asyncio.run(lumen_commands.cmd_draw(draw_message))
+    assert captured["draw"] == ("кот", 1)
+
+    async def fake_tts(message, text):
+        captured["tts"] = text
+
+    monkeypatch.setattr(lumen_commands, "inline_tts", fake_tts)
+    tts_message = _FakeIncomingMessage(998033)
+    tts_message.text = None
+    tts_message.caption = "/tts\tпривет"
+    asyncio.run(lumen_commands.cmd_tts(tts_message))
+    assert captured["tts"] == "привет"

@@ -44,13 +44,13 @@ os.environ["PROMPT_REQUEST_LAST"] = "1"
 os.environ["STOP_BUTTON_ENABLED"] = "0"
 # Provider keys — empty only: otherwise bot.py below would pick up .env
 # developer, and the test reaches a live API (network, someone else's quota, instability).
-# MUNITO_ENABLED/MUNITO_KEEP_FALLBACKS are disabled along with the key: experimental mode
+# MUNITO_ENABLED is disabled along with the key: the experimental mode is
 # read from the environment when the router is imported and must not depend on the local .env.
 # Cloudflare keys must be in the list: lumen_images reads them at import, and a local
 # .env could otherwise send tests to live Workers AI (network, someone else's quota, instability).
 for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE_UPSTASH",
-                      "GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENROUTER_KEY", "SENTRY_DSN",
-                      "MUNITO_API_KEY", "MUNITO_ENABLED", "MUNITO_KEEP_FALLBACKS", "MUNITO_REASONING_EFFORT",
+                      "GROQ_API_KEY", "SENTRY_DSN",
+                      "MUNITO_API_KEY", "MUNITO_ENABLED", "MUNITO_REASONING_EFFORT",
                       "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
                       # Agent-search keys: with a local .env, the test would call a paid API.
                       "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
@@ -119,7 +119,7 @@ bot.STOP_BUTTON_ENABLED = False
 from lumen import limits as lumen_limits
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import streaming as lumen_streaming
@@ -442,6 +442,16 @@ def _instant_typing_pace():
     _bot_module._typing_sleep = _instant_sleep
     yield
     _bot_module._typing_sleep = original_typing_sleep
+
+
+@pytest.fixture(autouse=True)
+def _instant_startup_read_retry():
+    """The startup load retries a transient storage read with a real backoff (0.5 s, 2 s).
+    Tests that script a failing read would otherwise pay that wait on every attempt."""
+    original_sleep = lumen_chat_state._startup_retry_sleep
+    lumen_chat_state._startup_retry_sleep = lambda _seconds: None
+    yield
+    lumen_chat_state._startup_retry_sleep = original_sleep
 
 
 @pytest.fixture(autouse=True)

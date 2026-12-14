@@ -244,10 +244,6 @@ def _current_secrets() -> tuple[str, ...]:
     return result
 
 
-def _replace_mn_insensitive(text: str, needle: str) -> str:
-    return _replace_mn_multi(text, [needle])
-
-
 def _replace_mn_multi(text: str, needles: list[str]) -> str:
     # Match on an Mn/Me-stripped shadow and map spans back: a secret split
     # by combining marks (which the invisible set does not strip, and which

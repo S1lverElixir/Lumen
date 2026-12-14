@@ -30,7 +30,7 @@ from tests.bot_test_helpers import (
     _run_send_tiktok_music,
 )
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 from lumen import transport_calls as lumen_transport_calls
 from lumen.app_context import APP

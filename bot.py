@@ -1,7 +1,4 @@
-"""Lumen is a Munito-based Telegram bot with Gemini fallback, in webhook mode.
-Dialog history is 100 messages; TikTok goes through TikWM without watermarks;
-image generation uses Cloudflare Workers AI with Pollinations fallback, and speech uses Gemini TTS.
-"""
+"""Lumen: a Telegram bot on Munito AI with a Gemini reserve; this module is the composition root."""
 
 from __future__ import annotations
 
@@ -98,12 +95,6 @@ def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
               for value in (globals().get(name), _cfgd.get(name), _getenv(name, ""))
               if isinstance(value, str) and len(value) >= _min_len]
     return tuple(sorted(set(values), key=len, reverse=True))
-
-
-# Current-chat label on every processing line: aiogram prints only update
-# Source of the request contributing to model quarantine: two chats belonging
-# to one person are
-
 
 
 def _safe_log_label(value: object, limit: int = 64) -> str:
@@ -1118,19 +1109,15 @@ async def _trace_inbound_message(handler, event, data):
 
 
 
-# Transport chain lives in lumen/transport_calls.py (B2.2a); here only re-exports.
 from lumen import transport_calls as lumen_transport_calls
 from lumen import message_core as lumen_message_core
-# Transport belongs in lumen/transport_calls.py.
 
-
-# Markdown-to-HTML conversion, JSON utilities
-
-# Conversion of markdown/LaTeX/tables to Telegram HTML — pure functions in lumen/formatting.py.
 
 _PRUNE_SENTINEL = object()
 
 def _json_prune_defaults(val: Any) -> Any:
+    # aiogram Default sentinels mean "leave the Bot API default": they cannot be serialized,
+    # so such fields are dropped from the payload before it is sent.
     if val.__class__.__name__ == "Default":
         return _PRUNE_SENTINEL
     if isinstance(val, dict):
@@ -1143,18 +1130,6 @@ def _json_prune_defaults(val: Any) -> Any:
     if isinstance(val, (list, tuple)):
         return [v for v in (_json_prune_defaults(i) for i in val) if v is not _PRUNE_SENTINEL]
     return val
-
-# Transport calls live in lumen/transport_calls.py (P2).
-
-# Sending (rich/guests/ch-text) lives in lumen/rich.py, media downloading in
-# lumen/media_flow.py (P2): here it is only a re-export of names.
-
-# error parsing
-
-# model list
-#
-# Model configuration and routing live in lumen/router_config.py (imported where the former GEMINI_MODELS was; only names actually used).
-# The error layer lives in lumen/errors.py (P2): only name re-exports are here.
 
 # The shape of chat_state[chat_id] is the ChatState TypedDict in lumen/chat_state.py.
 
@@ -1220,10 +1195,9 @@ def _log_inflight_result(task: asyncio.Task) -> None:
             exc_info=(type(safe), safe, safe.__traceback__),
         )
 
-# HTTP layer (app, secret gates, /healthz, /admin_keys, /webhook_url, /webhook,
-# /diag, /export_state) lives in lumen/admin.py (P2): here only the names are re-exported,
-# so that `bot.X` in tests and main() do not change. Secrets are printed here below —
-# tests patch bot.WEBHOOK_SECRET/bot.ADMIN_PANEL_KEY directly.
+# The HTTP layer (app, secret gates, `/`, `/admin_keys`, `/webhook_url`, `/webhook`,
+# `/diag`, `/export_state`, `/devtrace`) lives in lumen/admin.py and reaches the bot
+# through `import bot` inside its handlers.
 
 
 # guest_message is a valid Update field from the Bot API (guest mode: changelog and
@@ -1237,49 +1211,16 @@ ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "guest_message
 
 log.info(
     '[setup] Persistent storage: %s',
-    "Upstash Redis" if lumen_config.USE_UPSTASH else f"локальный файл в {lumen_chat_state._STATE_DIR} (см. README про эфемерность на HF Spaces)"
+    "Upstash Redis" if lumen_config.USE_UPSTASH else f"local file in {lumen_chat_state._STATE_DIR} (ephemeral on HF Spaces, see README)",
 )
 
 # Storage is in lumen/state_storage.py + lumen/chat_state.py.
-
-
-# `_urllib_request` is no longer used in bot.py — the Upstash client moved to
-# lumen/state_storage.py. Kept for tests that patch `bot._urllib_request.urlopen`
-# (Like CHAT_STATE_SCHEMA_VERSION; see the explanation of __all__ in the first block at the top of the file.)
 
 # Throttling for notifying the owner that the Gemini quota is fully exhausted (see
 # _handle_message_core) — without it, the same alert would be sent for EVERY
 # a message requiring Gemini until the quota recovers (it may take all day).
 GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 
-
-
-# image generation (Cloudflare Workers AI + Pollinations reserve)
-#
-# Image generation belongs in lumen/images.py (pure functions; the caller passes the session).
-
-
-# Pure media utilities belong in lumen/media.py; the network part remains here
-# (it needs a session, BOT_TOKEN, and bot.get_file).
-# (import lumen_lang is at the top of the file, next to system_prompt: _MODEL_ERROR_MESSAGES
-# already uses it at module level above in the file),
-# media loading
-
-
-
-
-# Model lists and route health live in lumen/router_config.py — here only
-# the code that actually calls the API.
-
-# ─────────────────── protection against provider/model leaks and prompt injection ───────────────────
-# Leak/injection detectors are pure functions in lumen/security.py (import only what
-#     is used).
-# (_INJECTION_PROBE_REPLY is no longer imported here: the response to provocations
-# is now taken from lumen/lang.py according to the chat language — see the injection_probe_reply key)
-
-
-# LLM routing lives in lumen/routes.py (P2): this is only a re-export
-# names, so `bot.X` in tests and `_handle_message_core` do not change.
 
 # downloading TikTok
 #
@@ -1305,20 +1246,16 @@ _typing_sleep = asyncio.sleep
 _dots_sleep = asyncio.sleep
 
 
-
-
-# Needed only by tests as `bot.X` (see the explanation of __all__ in the first block
-# at the top of the file).
-
+# Mentions depend on BOT_USERNAME, which this module owns; the general triggers
+# and reply markers live in lumen/message_parse.py.
 def clean_mention(text: str) -> str:
-    return re.sub(rf"@{re.escape(BOT_USERNAME)}", "", text, flags=re.IGNORECASE).strip()
+    # Boundaries matter: "@Lumen_helper" and "support@lumen.example" are somebody else's
+    # address, not a mention of this bot (review 14.12.2026). An empty username would make
+    # the pattern a bare "@" and eat it, so keep the text as is then.
+    if not BOT_USERNAME:
+        return text.strip()
+    return re.sub(rf"(?<!\w)@{re.escape(BOT_USERNAME)}(?!\w)", "", text, flags=re.IGNORECASE).strip()
 
-# Triggers, reply markers, media categories, and the "no file" mark live in
-# lumen/message_parse.py (imported above) — only clean_mention remains here
-# (requires BOT_USERNAME) and message_mentions_bot below.
-
-# Prompt-injection protection (input prefilter) has been moved to lumen/security.py together
-# with protection against identity leaks (see the import next to _detect_identity_leak above).
 
 def message_mentions_bot(message: Message) -> bool:
     # chat None (a raw update without a chat) — there is nowhere to look for mentions; do not crash the update.
@@ -1327,7 +1264,7 @@ def message_mentions_bot(message: Message) -> bool:
     if message.chat.type == ChatType.PRIVATE:
          return True
     t = message.text or message.caption or ""
-    if f"@{BOT_USERNAME}".lower() in t.lower():
+    if BOT_USERNAME and re.search(rf"(?<!\w)@{re.escape(BOT_USERNAME)}(?!\w)", t, re.IGNORECASE):
          return True
     if message.reply_to_message and message.reply_to_message.from_user:
          if message.reply_to_message.from_user.username and message.reply_to_message.from_user.username.lower() == BOT_USERNAME.lower():
@@ -1433,7 +1370,7 @@ async def handle_message(message: Message) -> None:
 async def _handle_message(message: Message) -> None:
     # The command is unregistered, so it would otherwise reach the model as text: a paid turn
     # in a DM and a passive background record in a group (review A, 09.12.2026).
-    if _is_removed_lang_command(getattr(message, "text", None)):
+    if _is_removed_lang_command(getattr(message, "text", None) or getattr(message, "caption", None)):
         return
     # Owner-only commands typed by anyone else are dropped before the ban
     # check, media grouping and any chat-state access: no reply, no model
@@ -1523,7 +1460,7 @@ async def _handle_message(message: Message) -> None:
     # album and guest diverged in their protections (audit 28.10.2026 + 01.11.2026).
     await lumen_message_core._run_under_chat_lock(message, lambda: lumen_message_core._handle_message_core(message))
 
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 
 # setWebhook: attempts with exponential backoff starting from a base (audit D4, 30.09.2026).
@@ -1908,7 +1845,7 @@ def _require_bot_token() -> str:
     # An empty token previously died inside Bot() with TokenValidationError and caused restarts:
     # exit immediately with a clear reason.
     if not lumen_config.BOT_TOKEN:
-        log.error("[setup] BOT_TOKEN пуст — задайте BOT_TOKEN/TELEGRAM_BOT_TOKEN и перезапустите.")
+        log.error("[setup] BOT_TOKEN is empty — set BOT_TOKEN or TELEGRAM_BOT_TOKEN and restart.")
         raise SystemExit(1)
     return lumen_config.BOT_TOKEN
 
@@ -2061,6 +1998,20 @@ async def main() -> None:
                 await asyncio.wait_for(asyncio.to_thread(lumen_chat_state._flush_state_now), timeout=15.0)
             except asyncio.TimeoutError:
                 log.warning('[state] Final flush exceeded 15s; abandoning the remainder.')
+        if lumen_chat_state._quota_load_failed:
+            # Storage may have recovered while the bot ran. Without one attempt the final save
+            # refuses outright and every mutation made during the outage is lost: a new ban
+            # comes back after the restart. The throttle is bypassed because this is the last
+            # chance to merge; a failure only costs the usual warning.
+            try:
+                lumen_quotas._quota_retry_last_ts = 0.0
+                # The async recovery reads in a worker thread and applies and merges on the
+                # event loop, so the final save below cannot run against a half-merged dict.
+                await asyncio.wait_for(
+                    lumen_quotas.recover_global_quota_async(), timeout=10.0,
+                )
+            except Exception as exc:
+                log.warning("[quota] Shutdown recovery attempt failed: %s", type(exc).__name__)
         if lumen_chat_state._quota_dirty:
             try:
                 await asyncio.wait_for(asyncio.to_thread(lumen_chat_state.save_global_quota), timeout=10.0)
