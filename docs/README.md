@@ -20,6 +20,6 @@ Related material outside this directory:
 - [AGENTS.md](../AGENTS.md): canonical policy for AI coding agents.
 - [SECURITY.md](../SECURITY.md): vulnerability reporting.
 - [CONTRIBUTING.md](../CONTRIBUTING.md): local setup, gates and pull-request flow.
-- [eval/README.md](../eval/README.md) and [eval/RESULTS.md](../eval/RESULTS.md): evaluation harness and its dated experiment log.
+- [eval/README.md](../eval/README.md): offline checks, live probes and the persona corpus; the agent-harness experiment is in [eval/HARNESS_EVAL.md](../eval/HARNESS_EVAL.md) with its dated log in [eval/RESULTS.md](../eval/RESULTS.md).
 
 Conventions: living documents are written in US English and present tense, describe current behavior, and link instead of duplicating. Dated incident evidence belongs in a one-line "why" reference or in the archive. `AGENTS.md` remains the single source of agent policy; this index only routes readers.

@@ -20,7 +20,7 @@ Fill the `register_url_template` it returns by hand, with curl — never open a 
 
 ### Deno proxy
 
-`deploy-proxy.yml` runs on every green CI run on `main` and validates the workflow every time, but the two deploy steps are gated by the repository variable `DENO_PROXY_DEPLOY=1`. Until that variable is set, a run whose deploy steps are skipped never means the proxy was updated. The older diff-only condition was removed because GitHub runs CI once per push for the new tip only, and a proxy commit inside a multi-commit push never got a run of its own; deploying unchanged code is idempotent.
+`deploy-proxy.yml` runs on every green CI run on `main` and validates the workflow every time, and can also be dispatched by hand on `main` (a green CI run for that SHA is still required); both deploy steps are gated by the repository variable `DENO_PROXY_DEPLOY=1`. Until that variable is set, a run whose deploy steps are skipped never means the proxy was updated. The older diff-only condition was removed because GitHub runs CI once per push for the new tip only, and a proxy commit inside a multi-commit push never got a run of its own; deploying unchanged code is idempotent.
 
 The OIDC exchange to Deno Deploy is currently broken (the CLI receives the sign-in page), and Deno Deploy has announced shutdown in April 2027. The workflow passes the optional `DENO_DEPLOY_TOKEN` repository secret; an empty value keeps the OIDC path. While the relay is not re-shipped it keeps its previous revision, `/read` answers `401`, and page reading pauses itself; the bot logs `[read-page] relay <host> does not accept our proxy secret (HTTP 401)`.
 
@@ -46,7 +46,7 @@ LUMEN_PROXY_SECRET=<random string of at least 32 printable ASCII characters>
 
 - The secret is required on every proxy and on the bot when proxies are used. Use the same independently generated value on primary and fallback instances; random bytes encoded as hex are recommended. Without it the proxy returns `503` and the bot fails at startup for a configured proxy.
 - The secret travels only in `X-Lumen-Proxy-Secret`, never in URLs or `Authorization`. The header is removed before the upstream request; Telegram bot-token paths and upstream `Authorization` stay unchanged.
-- The proxy forwards only to an explicit host allowlist: `api.telegram.org`, `www.tikwm.com`, `tikwm.com`, and `api.cloudflare.com` restricted to `/client/v4/accounts/<id>/ai/...` because the image token rides in `Authorization`.
+- The proxy forwards only to an explicit host allowlist: `api.telegram.org`, `www.tikwm.com`, `tikwm.com`, and `api.cloudflare.com` restricted to `/client/v4/accounts/<id>/ai/run/...` and `/ai/models/...` because the image token rides in `Authorization`.
 - Missing or wrong credentials return `401`; no valid server secret returns `503`; upstream failures return a generic `502`; redirects are rejected. The bot applies proxy auth to aiogram, raw Telegram and file requests, and TikWM metadata requests, including configured fallbacks.
 - Deploy the updated bot client first, then the protected proxy: old clients cannot use the protected proxy. Proxy deployment is separate from the HF auto-deploy; shipping a proxy change is the owner's step.
 
@@ -54,7 +54,7 @@ Local serving requires `--allow-env=LUMEN_PROXY_SECRET` and network permission. 
 
 ## Diagnostics
 
-All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>`, except `/admin_keys` which uses `BOT_TOKEN`.
+`GET /` is the only unauthenticated endpoint: an in-memory readiness check for the container healthcheck. Every other endpoint requires `Authorization: Bearer <ADMIN_PANEL_KEY>`, except `/admin_keys`, which uses `BOT_TOKEN`, and `POST /webhook`, which Telegram authenticates with `X-Telegram-Bot-Api-Secret-Token`. FastAPI `/docs`, `/redoc` and `/openapi.json` are disabled, and every response carries `Cache-Control: no-store`.
 
 | Endpoint | Purpose |
 |---|---|
@@ -68,9 +68,22 @@ All endpoints require `Authorization: Bearer <ADMIN_PANEL_KEY>`, except `/admin_
 
 ## Backup and restore
 
-Chat state and quota counters survive redeploys only when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are both set; otherwise they live on the container's ephemeral disk and reset on rebuild. `/export_state` produces a manual JSON backup. The scheduled backup workflow is owner plumbing, not an agent command.
+Chat state and quota counters survive redeploys only when `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are both set; otherwise they live on the container's ephemeral disk and reset on rebuild. `/export_state` produces a manual JSON backup. The scheduled backup workflow is owner plumbing, not an agent command: it runs daily at 03:00 UTC, refuses to commit into a non-private repository or a payload that fails the structural contract, and can alert through the optional `STATE_ALERT_*` secrets. `/export_state` answers 503 with `retry: true` while state is loading, after a failed load, while the snapshot is incomplete, or when validation fails.
 
-The diagnostic trace is ephemeral for the same reason. `trace-backup.yml` exports it every six hours through `/devtrace/export`, appends NDJSON to `devtrace/YYYY-MM.jsonl` in the private backup repository and stores the last exported `ts` in `devtrace/cursor.txt`. It shares `SPACE_HOST`, `ADMIN_PANEL_KEY`, `STATE_BACKUP_REPO` and `STATE_BACKUP_TOKEN` with the state backup, refuses a non-private repository, and prints only counts and timestamps. Only schema v2 records are exported (v1 lines were written before handle folding), month files older than 90 days are deleted from the working tree, and a full page holds back its trailing same-timestamp group instead of splitting it (a group covering the whole page is returned whole when it is provably complete — the next record differs or none follows), so the cursor never advances past unexported records sharing the boundary timestamp (a single group larger than the page — or any tie group at a manual limit of 1 — cannot drain with a scalar ts cursor; writer stamps are unique, so this needs foreign duplicate stamps; drain such a group (up to the 20000 endpoint cap) once manually with a larger limit via `/devtrace/export`). `/settings` stops new records; it does not rewrite records already archived. Git history still keeps older revisions of a deleted month file, so the working-tree limit is not a cryptographic purge. If the state backup fails, the trace backup fails for the same secret drift; fix the two secrets first. Malformed records (invalid UTF-8, excessive nesting, non-canonical timestamps, non-finite or surrogate fields) are skipped rather than exported; future timestamps are deferred until the wall clock passes them (loudly logged, but a deferral longer than the retained trace volume can still rotate unexported records away), and the writer's own timestamps stay monotonic across wall-clock steps and restarts in writer-produced trace files. If the trace files are wiped while the stored cursor is ahead of the wall clock, a cursor more than a day ahead is ignored automatically (retained records are re-exported; duplicates possible), while a cursor at most a day ahead filters the records written in that window permanently (they stay at or below the cursor even after the wall clock passes it) — the cursor-ahead warning in the bot log is the signal to reset such a cursor manually. Raw trace files are never shipped in the Docker image or git.
+The diagnostic trace is ephemeral for the same reason. `trace-backup.yml` exports it every six hours through `/devtrace/export`, appends NDJSON to `devtrace/YYYY-MM.jsonl` in the private backup repository and stores the last exported `ts` in `devtrace/cursor.txt`. It shares `SPACE_HOST`, `ADMIN_PANEL_KEY`, `STATE_BACKUP_REPO` and `STATE_BACKUP_TOKEN` with the state backup, refuses a non-private repository, and prints only counts and timestamps.
+
+- **Records and retention.** Only schema v2 records are exported (v1 lines were written before handle folding). Month files older than 90 days are deleted from the working tree; git history still keeps their older revisions, so this limit is not a cryptographic purge.
+- **Cursor safety.** A full page holds back its trailing same-timestamp group instead of splitting it, so the cursor never advances past unexported records that share the boundary timestamp. A group is returned whole when it is provably complete: the next record differs or none follows.
+- **Cursor limit.** A single timestamp group larger than the page cannot drain with a scalar `ts` cursor, and neither can any tie group at a manual limit of 1. Writer stamps are unique, so this needs foreign duplicate stamps; drain such a group once by hand with a larger limit (up to the 20000 endpoint cap).
+- **Consent.** `/settings` stops new records; it does not rewrite records already archived.
+- **Malformed records** (invalid UTF-8, excessive nesting, non-canonical timestamps, non-finite or surrogate fields) are skipped rather than exported.
+- **Future timestamps** are deferred until the wall clock passes them. The deferral is logged, but one longer than the retained trace volume can still rotate unexported records away. The writer's own timestamps stay monotonic across wall-clock steps and restarts in files it produced.
+- **Wiped trace files with a stored cursor.** A cursor more than a day ahead of the wall clock is ignored automatically: retained records are re-exported, duplicates are possible. A cursor at most a day ahead filters the records written in that window permanently. The cursor-ahead warning in the bot log is the signal to reset such a cursor by hand.
+- **Shared secrets.** If the state backup fails, the trace backup fails for the same secret drift; fix the two secrets first.
+
+Raw trace files are never shipped in the Docker image or git.
+
+To restore an `/export_state` file by hand: stop the bot, write every `chats[id]` to `chats/<id>.json` (or `lumen:chat:<id>`), rebuild `chat_index.json` (or `lumen:chat_index`) from those ids, write `global_quota` to `global_quota.json` (or `lumen:global_quota`), then start the bot and check `state.index_unreadable` and `state.consent_unknown` in `/diag`.
 
 Local state files are per-chat JSON plus `chat_index.json` and `global_quota.json`; `chats/`, `devtrace*.jsonl*`, `export_state.json*` and their rotation files are excluded from the Docker image and from git. Restore with the storage protections intact: chat writers honor `_state_load_failed` and `_chat_snapshot_unloaded`, index writes honor `_state_load_failed`, quota writers honor `_quota_load_failed`, and deletion goes through the protected deletion queue.
 
@@ -96,13 +109,16 @@ Streaming is covered only by mocked clients; no automated test exercises a real 
 4. A Munito `503 no free capacity` (or an emptied `MUNITO_API_KEY`): the message must be answered by the Gemini reserve.
 5. An image without a live-info need: Munito vision answers it, and a multi-photo album arrives whole.
 6. A fresh question (currency rate, weather): the snippet block reaches the Munito head and the answer carries today's date honestly.
-6a. The same question in a group with the bot mentioned: the bubble shows the model's query, closes as one checked step, and typing stays smooth under the shared edit budget.
-6b. The loop by hand: check `[router] … effort=` and `[agent] … steps= searches= planning_ms=` in Space logs; then `AGENT_TURN_ENABLED=0` and restart — the answer is unchanged apart from the missing step line; then `EFFORT_AUTO=0` — no `[agent]` line appears.
-7. A site link and a YouTube link: both go to Gemini, and a user over `DAILY_USER_GEMINI_LIMIT` gets the honest refusal.
-8. A voice note: Groq Whisper transcribes first and the text answers through the normal route; with Whisper unavailable the audio still reaches Gemini.
-9. Media under a flaky relay: send a photo, then cut the relay so it returns a non-HTTP answer or a truncated body. Exactly one photo arrives, the charge is not refunded for a delivered file, and the breaker counts the node. Repeat with a plain HTTP 502 page: the message still reaches the user through the backup address.
-10. A voice reply of ordinary length: the file plays in the Telegram mobile client, and the thought timer and duration match the real audio. A forced synthesis failure returns the daily reserve and says so.
-11. A draw request whose model answer is a refusal (`NONE` or `Prompt: NONE`) and one with a normal description: the first must not reach the image provider and must charge nothing.
-12. A long answer whose continuation bubble cannot be sent: the bubble keeps the "could not send the rest" note, nothing repaints it as truncated, and «продолжи» is not offered.
+7. The same question in a group with the bot mentioned: the bubble shows the model's query, closes as one checked step, and typing stays smooth under the shared edit budget.
+8. The loop by hand: check `[router] … effort=` and `[agent] … steps= searches= planning_ms=` in Space logs; then `AGENT_TURN_ENABLED=0` and restart — the answer is unchanged apart from the missing step line; then `EFFORT_AUTO=0` — no `[agent]` line appears.
+9. A site link and a YouTube link: both go to Gemini, and a user over `DAILY_USER_GEMINI_LIMIT` gets the honest refusal.
+10. A voice note: Groq Whisper transcribes first and the text answers through the normal route; with Whisper unavailable the audio still reaches Gemini.
+11. Media under a flaky relay: send a photo, then cut the relay so it returns a non-HTTP answer or a truncated body. Exactly one photo arrives, the charge is not refunded for a delivered file, and the breaker counts the node. Repeat with a plain HTTP 502 page: the message still reaches the user through the backup address.
+12. A voice reply of ordinary length: the file plays in the Telegram mobile client, and the thought timer and duration match the real audio. A forced synthesis failure returns the daily reserve and says so.
+13. A draw request whose model answer is a refusal (`NONE` or `Prompt: NONE`) and one with a normal description: the first must not reach the image provider and must charge nothing.
+14. A long answer whose continuation bubble cannot be sent: the bubble keeps the "could not send the rest" note, nothing repaints it as truncated, and «продолжи» is not offered.
+
+15. Stop: in a forum group send a long prompt, tap the inline Stop control; in a DM use `/stop`. The partial answer stays, «продолжи» resumes it, and another user's stop is ignored and logged.
+16. Page reading: ask a fresh question whose snippets are thin; the phase reads one top page and the text reaches the prompt. A model-invented URL is refused, and a relay `401` pauses reading for 30 minutes with a snippet-only answer.
 
 Routing changes additionally need two owner-side checks: `/selftest` (Munito probe line, plus Gemini with the `gemini` argument) and `/stats`, whose Munito section must appear only while the provider is active. `/diag`'s `munito_api` row is the quick egress check.
