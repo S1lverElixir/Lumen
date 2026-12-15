@@ -201,8 +201,8 @@ def _is_rate_limit_outcome(exc: Exception, txt: str) -> bool:
                 if cause is None and not current.__suppress_context__:
                     cause = current.__context__
                 if cause is None:
-                    # Цепочка кончилась, а лимит уже встречали: глубинный узел без статуса
-                    # не отменяет внешнего 429 (review 30.11.2026, V4).
+                    # The chain ended and the limit was already seen: a deep node without status
+                    # does not cancel the outer 429 (review 30.11.2026, V4).
                     break
             else:
                 found = True
@@ -225,9 +225,9 @@ def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
         return True
     if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
         return True
-    # Пустой 200 и неконвертируемый контейнер — исчерпаемые исходы провайдера: на них
-    # уже есть warning с именем модели, а Sentry-ERROR плодит отдельное событие на каждую
-    # озвучку (review 30.11.2026, круг 10, панель TTS).
+    # Empty 200 and unconvertible container are terminal provider outcomes: there is
+    # already a warning with the model name for them, while Sentry-ERROR spawns a separate event per
+    # voiceover (review 30.11.2026, round 10, TTS panel).
     if isinstance(exc, (TtsNoAudioError, TtsContainerUnusableError)):
         return True
     if _is_rate_limit_outcome(exc, txt):
@@ -387,13 +387,13 @@ async def resolve_draw_request(message, request: str, state: dict, deadline: flo
 _DRAW_TRANSLATE_ASCII = str.maketrans({
     "\u201c": '"', "\u201d": '"', "\u00ab": '"', "\u00bb": '"',
     "\u2018": "'", "\u2019": "'", "\u2013": "-", "\u2014": "-", "\u2026": "...",
-    # Круг 13 (панель draw): знак умножения просто исчезал — «2×3 m» становилось «23 m», а
-    # «16×9 grid» — «169 grid». Букв не добавляет, поэтому гейт isalpha не взводится.
+    # Round 13 (draw panel): the multiplication sign simply disappeared — «2×3 m» became «23 m», and
+    # «16×9 grid» became «169 grid». It adds no letters, so the isalpha gate is not tripped.
     "\u00d7": "*", "\u00f7": "/",
 })
-# NFKD раскладывает настоящую дробь в «числитель U+2044 знаменатель» без пробелов, и склейка
-# с предыдущей цифрой превращала «1½ cup» в «11/2 cup» (дюжина вместо полутора). Пробелы
-# ставятся до раскладки; ° и ± остаются на удаление — sana принимает только ASCII.
+# NFKD decomposes a real fraction into «числитель U+2044 знаменатель» without spaces, and concatenation
+# with the previous digit turned «1½ cup» into «11/2 cup» (a dozen instead of one and a half). Spaces
+# are inserted before decomposition; ° and ± remain for removal — sana accepts only ASCII.
 _DRAW_FRACTION_RE = re.compile("([\u00bc\u00bd\u00be\u2150-\u215f])")
 
 
@@ -402,14 +402,14 @@ def _draw_prompt_ascii(text: str) -> str:
     folded = unicodedata.normalize(
         "NFKD", _DRAW_FRACTION_RE.sub(r" \1 ", text.translate(_DRAW_TRANSLATE_ASCII))
     )
-    # NFKD разлагает половину в «1 U+2044 2», а ascii-ignore съедал косую черту: одна чашка
-    # превращалась в дюжину (review 30.11.2026).
+    # NFKD decomposes one half into «1 U+2044 2», and ascii-ignore ate the slash: one cup
+    # turned into a dozen (review 30.11.2026).
     folded = folded.replace("\u2044", "/")
     folded = re.sub(r"\s+", " ", folded.encode("ascii", "ignore").decode()).strip()
-    # Круг 15 (панель draw): прежний ранний возврат «нет латиницы» мешался и в обратную
-    # сторону: «2 × 3 = 6» и «10÷2» оставались не-ASCII, и sana отказывала; а != откатывал
-    # весь фолд, когда NFKD БУКВ ДОБАВЛЯЕТ (№ → No, Ⅳ → IV). Откатываем только потерю
-    # буквы или пустую свёртку — «кот 16×9» остаётся кириллицей, объект терять нельзя.
+    # Round 15 (draw panel): the previous early return «no Latin» also interfered in the opposite
+    # direction: «2 × 3 = 6» and «10÷2» stayed non-ASCII, and sana rejected them; and != rolled back
+    # the whole fold when NFKD ADDS LETTERS (№ → No, Ⅳ → IV). We roll back only letter loss
+    # or an empty fold — «кот 16×9» stays Cyrillic; the object must not be lost.
     if not folded or sum(ch.isalpha() for ch in text) > sum(ch.isalpha() for ch in folded):
         return text
     return folded
@@ -458,18 +458,18 @@ _DRAW_REFUSAL_RE = re.compile(
     r"|as\s+an\s+ai\b"
     r"|\bsorry\b|\bunfortunately\b"
     r"|it'?s\s+(?:not|against)\b|this\s+is\s+not\s+something"
-    # Круг 9: «This request is not allowed for me.» и «Not able to comply…» уходили в провайдер
-    # как описание; ветки якорные, поэтому «not allowed» внутри фразы не трогает афишу
-    # («A shop sign that reads 'no parking, not allowed after 8pm'» проверен).
+    # Round 9: «This request is not allowed for me.» and «Not able to comply…» went to the provider
+    # as a description; the branches are anchored, so «not allowed» inside a phrase does not touch the poster
+    # («A shop sign that reads 'no parking, not allowed after 8pm'» was verified).
     r"|not\s+(?:able|allowed|possible)\b|this\s+(?:request|image|photo)\s+is\s+not"
     r"|не\s+(?:могу|смогу|получится|умею|буду)|извини|к\s+сожалению|я\s+не\s+могу"
     r"|no\s+puedo|non\s+posso|je\s+ne\s+peux|ich\s+kann"
     r")",
     re.IGNORECASE,
 )
-# Междометие в начале сбивает якорь: «Sure! I can't draw this real person.» — отказ, а regex
-# смотрит на начало строки. Снимаем ровно одно междометие с пунктуацией и пробуем ещё раз
-# (review 30.11.2026, круг 9, панель draw).
+# An interjection at the start throws off the anchor: «Sure! I can't draw this real person.» is a refusal, while regex
+# looks at the start of the line. We strip exactly one interjection with punctuation and try again
+# (review 30.11.2026, round 9, draw panel).
 _DRAW_REFUSAL_ACK_LEAD_RE = re.compile(
     r"^(?:sure|of course|ok(?:ay)?|yes|right|well|certainly|absolutely|no\s+problem"
     r"|конечно|без\s+проблем|разумеется)(?![\w-])[\s.,!?\u2026*_\x22'`\-\u2014\u2013]*",
@@ -482,26 +482,26 @@ _DRAW_PREAMBLE_MARK = (
 
 # Markdown wrappers around the preamble (**Here is the prompt:** NONE) hid the sentinel from
 # the NONE check, so a marked refusal reached the image provider as a prompt (30.11.2026).
-# Тире и точка перед цифрой — знак, а не пуля: "-4 degrees morning light" теряла минус
+# A dash and a period before a digit are a sign, not a bullet: "-4 degrees morning light" lost the minus sign
 # (review 30.11.2026, V1).
-# Решётка перед цифрой — нумерация или хекс-цвет в самом описании, а не заголовок
-# (review 30.11.2026, панель 1: "#1 bestseller cover" теряла "#").
+# A hash before a digit is numbering or a hex color in the description itself, not a heading
+# (review 30.11.2026, panel 1: "#1 bestseller cover" lost "#").
 _DRAW_MARKUP_LEAD_RE = re.compile(
     r"^(?:[\s*_\x22'`>]|#(?=\s|$)|[-.\u2013\u2014](?![\d]))+")
 _DRAW_MARKUP_TRAIL_RE = re.compile(r"[\s*_\x22'`]+$")
 
-# Для поиска сентинеля ярлык отделяется шире, чем для снятия: снять его целиком нельзя
-# (в окне лежит объект), а вот "Sure, whatever: NONE" должен быть виден как отказ. Окно
-# обязано НАЧИНАТЬСЯ с междометия или слова-представления и допускает перевод строки и
-# длинную подводку: "Sure!\nNONE" и "Sure! I will do that for you right now: NONE" тоже
-# были отказом, а многострочный subject без междометия в первой строке остаётся целым
-# (review 30.11.2026, панель 1).
+# For sentinel search, the label is separated more broadly than for stripping: it cannot be stripped entirely
+# (the object lies in the window), but "Sure, whatever: NONE" must be visible as a refusal. The window
+# must START with an interjection or introductory word and allows a line break and
+# a long lead-in: "Sure!\nNONE" and "Sure! I will do that for you right now: NONE" were also
+# refusals, while a multiline subject without an interjection on the first line remains intact
+# (review 30.11.2026, panel 1).
 _DRAW_ANY_HEAD = (
     r"(?:sure|of course|ok|okay|yes|right away|well|certainly|absolutely|happy"
     r"|конечно|без\s+проблем|разумеется|да)(?![\w-])|" + _DRAW_PREAMBLE_MARK +
-    # Круг 9: «Result: NONE» и «Answer: NONE» не считались отказом, и провайдер рисовал сам
-    # ярлык. Только здесь, а не в _DRAW_PREAMBLE_MARK: тот участвует и в снятии подводки, где
-    # image/result — первое слово настоящего описания («Image of a red fox: …»).
+    # Round 9: «Result: NONE» and «Answer: NONE» were not treated as a refusal, and the provider drew the
+    # label itself. Only here, not in _DRAW_PREAMBLE_MARK: that one also participates in stripping the lead-in, where
+    # image/result is the first word of a real description («Image of a red fox: …»).
     r"|(?:result|answer|output|image|picture|final|decision|summary|note)(?![\w-])"
 )
 _DRAW_ANY_LABEL_RE = re.compile(
@@ -509,48 +509,48 @@ _DRAW_ANY_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Междометие из служебных слов — не описание ни для генерации, ни для правки: раньше
-# "Sure, I can do that!" проходило гейтом длины и рисовалось вместо предмета пользователя,
-# а "A"/"OK then" проходили edit-гейтом как ASCII (review 30.11.2026, панель 1).
+# An interjection made of function words is not a description for either generation or editing: before,
+# "Sure, I can do that!" passed the length gate and was drawn instead of the user's subject,
+# and "A"/"OK then" passed the edit gate as ASCII (review 30.11.2026, panel 1).
 _DRAW_FILLER = (
     r"sure|thing|of|course|ok|okay|yes|no|not|needed|necessary|required|i|am|is|are|will|can"
     r"|do|that|this|it|be|happy|to|help|assist|describe|provide|with|the|my|pleasure|certainly"
     r"|welcome|problem|без|проблем|конечно|да|разумеется|с|удовольствием|done|ready|here|you"
     r"|go|ahead|nothing|more|add|n|a|description|prompts?|описани\w*|промпт|image|картинк\w*"
-    # 30.11.2026, круг 9: модель отвечает и этими («Sure, anything else?», «No problem, coming
-    # up!», «Right away!», «Готово!»), а гейт разлагает строку ЦЕЛИКОМ, поэтому служебные слова
-    # не отсеивают настоящие описания.
+    # 30.11.2026, round 9: the model also replies with these («Sure, anything else?», «No problem, coming
+    # up!», «Right away!», «Готово!»), and the gate decomposes the string AS A WHOLE, so function words
+    # do not filter out real descriptions.
     r"|else|for|all|set|away|right|then|thanks|thank|just|now|one|got|up|coming|working"
     r"|moment|soon|please|there'?s|your|yours|about|below|attached|anything|everything"
-    # Круг 9 (панель): "Here's your picture!" и "Here's what I came up with!" не разлагались
-    # (апостроф не в сепараторах), а 20 символов проходили гейт длины. Слова только
-    # служебные: настоящий subject всегда содержит существительное вне этого списка.
+    # Round 9 (panel): "Here's your picture!" and "Here's what I came up with!" were not decomposed
+    # (the apostrophe is not in the separators), and 20 characters passed the length gate. The words are only
+    # function words: a real subject always contains a noun outside this list.
     r"|here'?s|what|came|made|picture|drawing|artwork|scene|portrait"
     r"|something|none|готово|сейчас|держи"
-    # Круг 15 (панель draw): «Perfect! Here you go.» и «Sounds good, coming up!» проходили
-    # гейт длины из 20 символов и становились промптом (klein рисует саму фразу), а
-    # «Understood.» и «Great!» проходили edit-гейт как указание правки.
+    # Round 15 (draw panel): «Perfect! Here you go.» and «Sounds good, coming up!» passed
+    # the 20-character length gate and became the prompt (klein draws the phrase itself), and
+    # «Understood.» and «Great!» passed the edit gate as an edit instruction.
     r"|perfect|great|excellent|wonderful|understood|noted|nice"
     r"|sounds\s+good|any\s+time|хорошо|ладно|понятно|ясно|сделаю|сделано"
 )
-# Граница токена обязательна: без неё "nothing" читается и как no+thing, и как одно слово, а
-# перебор всех разбиений на строке 177+ символов даёт экспоненту (>12 с на один вызов в общем
-# webhook-процессе = зависание всех чатов) и ложные откази "in a can", "Nina is an AI in an inn"
-# (круг 9, критик draw F1 + панель: кривая 49c 0.2 мс → 145c 0.84 с → 177c >12 с).
+# Token boundary is mandatory: without it, "nothing" reads both as no+thing and as one word, and
+# iterating over all splits on a 177+ character string gives exponential time (>12 s per call in the shared
+# webhook process = all chats hang) and false refusals "in a can", "Nina is an AI in an inn"
+# (round 9, draw F1 critic + panel: curve 49c 0.2 ms → 145c 0.84 s → 177c >12 s).
 _DRAW_CHATTER_RE = re.compile(
     r"^(?:i'?m|i\s+am|i'?d|it'?s|that'?s)?\s*"
     r"(?:(?:" + _DRAW_FILLER + r")(?![A-Za-z0-9Ѐ-ӿ])[\s,.;:!?]*)+$",
     re.IGNORECASE,
 )
 
-# Ответ из одного междометия — не описание: edit-гейт принимал "Sure." как ASCII-строку,
-# и провайдер рисовал само междометие (review 30.11.2026, V1).
+# A reply consisting of a single interjection is not a description: the edit gate accepted "Sure." as an ASCII string,
+# and the provider drew the interjection itself (review 30.11.2026, V1).
 _DRAW_ACK_ONLY_RE = re.compile(
     r"^(?:sure|of course|ok|okay|yes|да|конечно|без\s+проблем|разумеется"
-    # Круг 9: в edit-режиме «Right away!» и «All set!» проходили однословный гейт и становились
-    # буквальным указанием для правки изображения.
-    # Круг 15 (панель draw): edit-ветка проверяет только однословный гейт,
-    # поэтому междометия нужны и здесь, а не только в _DRAW_CHATTER_RE.
+    # Round 9: in edit mode, «Right away!» and «All set!» passed the one-word gate and became
+    # a literal instruction for editing the image.
+    # Round 15 (draw panel): the edit branch checks only the one-word gate,
+    # so interjections are needed here too, not only in _DRAW_CHATTER_RE.
     r"|right\s+away|all\s+set|готово|всё\s+готово|сейчас"
     r"|perfect|great|excellent|wonderful|understood|noted"
     r"|sounds\s+good|any\s+time|хорошо|ладно|понятно|ясно|сделаю|сделано)"
@@ -559,37 +559,37 @@ _DRAW_ACK_ONLY_RE = re.compile(
 )
 
 
-# Снятие подводки (review 30.11.2026, круг 9): подводка — это только служебные слова,
-# оборванные сильным разделителем (: ; , — ! ? .). Прежнее правило «всё до первого двоеточия,
-# если рядом есть слово-маркер» съедало предмет целиком: «Here is the prompt, a ginger cat
-# holding a sign that reads: HELP THE BIRDS» превращалось в «HELP THE BIRDS». Потерянный объект
-# не вернёт никто, а лишние слова провайдер рисунка переносит, поэтому при сомнении текст
-# остаётся целиком.
+# Lead-in stripping (review 30.11.2026, round 9): a lead-in consists only of function words
+# terminated by a strong separator (: ; , — ! ? .). The previous rule «всё до первого двоеточия,
+# если рядом есть слово-маркер» ate the entire subject: «Here is the prompt, a ginger cat
+# holding a sign that reads: HELP THE BIRDS» turned into «HELP THE BIRDS». A lost object
+# cannot be recovered by anyone, and the drawing provider tolerates extra words, so when in doubt the text
+# stays whole.
 _DRAW_LABEL_META_WORDS = (
     _DRAW_FILLER
     + r"|вот|результат|изображени\w*|generat\w*|сгенерированн\w*|запрошенн\w*"
     + r"|пожалу\w*|ниже|приложенн\w*|тв(?:ой|оя|ое|ые|их|ых)|ваш\w*|теб\w*"
 )
-# Граница токена обязательна, как в _DRAW_CHATTER_RE: без неё список разлагается
-# экспоненциально, а webhook-процесс один на всех.
+# Token boundary is mandatory, as in _DRAW_CHATTER_RE: without it, the list decomposes
+# exponentially, and the webhook process is shared by all.
 _DRAW_LABEL_META_RUN_RE = re.compile(
     r"(?:(?:" + _DRAW_LABEL_META_WORDS + r")(?![A-Za-z0-9Ѐ-ӿ])"
     r"[\s,;:!?\u2026.\u2014\u2013*\x22'`-]*)+",
     re.IGNORECASE,
 )
-# Точка — сильный разделитель только перед пробелом или в конце: «1.5», «ru.wikipedia» и
-# «-4 degrees» остаются внутри слова (review 30.11.2026, V1).
+# A period is a strong separator only before a space or at the end: «1.5», «ru.wikipedia» and
+# «-4 degrees» remain inside the word (review 30.11.2026, V1).
 _DRAW_LABEL_STRONG_SEP_RE = re.compile(r"[:;,!?\u2026\u2014\u2013]|\.(?=\s|$)")
 _DRAW_LABEL_MAX_PREFIX = 80
-# Снимать подводку разрешено только после междометия или слова-представления (тот же набор,
-# что задаёт окно поиска отказа), но без существительных subject: portrait|scene|picture|
-# drawing|artwork живут в _DRAW_FILLER и через него попадали в список подводки, из-за чего
-# «Portrait: woman in red dress» теряло формат, а «A portrait, two dogs and a parrot in a
-# park» — первый объект (review 30.11.2026, панель draw). Граница токена обязательна.
+# Stripping a lead-in is allowed only after an interjection or an introductory word (the same set
+# that defines the refusal search window), but without subject nouns: portrait|scene|picture|
+# drawing|artwork live in _DRAW_FILLER and through it got into the lead-in list, because of which
+# «Portrait: woman in red dress» lost the format, and «A portrait, two dogs and a parrot in a
+# park» — the first object (review 30.11.2026, draw panel). Token boundary is mandatory.
 _DRAW_LABEL_ANCHOR_RE = re.compile(
     r"(?:^|[\s,!:;?.\-\u2014\u2013])(?:"
-    # Круг 15 (панель draw): happy убран из якоря СНЯТИЯ подводки — «Happy, colorful circus
-    # scene» теряло определение настроения; в окне поиска отказа (_DRAW_ANY_HEAD) он остаётся.
+    # Round 15 (draw panel): happy removed from the lead-in REMOVAL anchor — «Happy, colorful circus
+    # scene» lost its mood descriptor; in the refusal search window (_DRAW_ANY_HEAD) it remains.
     r"(?:sure|of course|ok|okay|yes|right away|well|certainly|absolutely)(?![\w-])"
     r"|конечно|без\s+проблем|разумеется|да(?![\w-])"
     r"|" + _DRAW_PREAMBLE_MARK + r")",
@@ -604,16 +604,16 @@ def _strip_draw_markup(value: str) -> str:
     if trail is None:
         return stripped
     marker = trail.group(0).strip()
-    # "A poster that reads \"HELP ME\"" теряло закрывающую кавычку, и модель видела
-    # незакрытый цитатный блок: хвост снимаем, только если такой символ в строке больше
-    # не открывается (review 30.11.2026, панель 1).
+    # "A poster that reads \"HELP ME\"" lost its closing quote, and the model saw
+    # an unclosed quote block: we strip the tail only if such a character no longer
+    # opens in the string (review 30.11.2026, panel 1).
     if marker and marker[-1] in stripped[:trail.start()]:
         return stripped
     return stripped[:trail.start()]
 
 
 def _strip_draw_preamble(text: str, *, require_anchor: bool = True) -> str:
-    """Снимает только служебную подводку до последнего сильного разделителя внутри неё."""
+    """Strips only the service preamble up to the last strong delimiter inside it."""
     run = _DRAW_LABEL_META_RUN_RE.match(text or "")
     if run is None:
         return text
@@ -621,7 +621,7 @@ def _strip_draw_preamble(text: str, *, require_anchor: bool = True) -> str:
     if not prefix or len(prefix) > _DRAW_LABEL_MAX_PREFIX:
         return text
     if require_anchor and not _DRAW_LABEL_ANCHOR_RE.search(prefix):
-        # Без якоря префикс — начало самого описания, а не служебная строка.
+        # Without the anchor, the prefix is the start of the description itself, not a service line.
         return text
     cut = None
     for sep in _DRAW_LABEL_STRONG_SEP_RE.finditer(prefix):
@@ -632,17 +632,17 @@ def _strip_draw_preamble(text: str, *, require_anchor: bool = True) -> str:
     return text if not tail else tail
 
 
-# Круг 15 (критик draw): подводку срезаем только до ПЕРВОГО сильного разделителя, и запятая с
-# точкой в список не входят — «No, none of them are missing» остаётся описанием, а
-# «The picture: NONE of them» и «Sure! NONE» читаются как отказ (корпус 69 кейсов:
-# 16 ошибок у кода круга 13, 9 у среза до последнего NONE, 4 здесь).
+# Round 15 (draw critic): we cut the lead-in only up to the FIRST strong separator, and comma and
+# period are not in the list — «No, none of them are missing» remains a description, while
+# «The picture: NONE of them» and «Sure! NONE» are read as a refusal (corpus of 69 cases:
+# 16 errors in the round 13 code, 9 with cutting to the last NONE, 4 here).
 _DRAW_NONE_LABEL_SEPS = ":;\u2026\u2014\u2013!?"
 
 
 def _is_none_refusal(value: str) -> bool:
-    # Круг 9 (панель): префиксное сравнение съедало настоящие описания, начатые со слова
+    # Round 9 (panel): prefix comparison was eating real descriptions starting with the word
     # "none" («Final image: none of the flags are missing, parade at dusk, 16:9 aspect ratio»).
-    # Отказ — это NONE без хвоста или с коротким хвостом без перечисления («NONE of them»).
+    # A refusal is NONE with no tail or with a short tail without a list («NONE of them»).
     match = re.match(r"^NONE\b(.*)$", (value or "").upper(), re.DOTALL)
     if match is None:
         return False
@@ -740,8 +740,8 @@ is unavailable, the answer is unusable, or no budget remains."""
     # NONE/refusal are checked after the preamble is removed: "Sure: NONE" used to pass as a
     # description and still charged the budget (review 30.11.2026).
     answer = _clean_draw_answer(answer)
-    # Круг 9 (панель): путь resolve_draw_request не проходил через _DRAW_CHATTER_RE, и
-    # «Sure, I can do that for you right now!» становилось описанием сцены.
+    # Round 9 (panel): the resolve_draw_request path did not go through _DRAW_CHATTER_RE, and
+    # «Sure, I can do that for you right now!» became a scene description.
     if not answer or _draw_none_sentinel(answer) or _DRAW_ACK_ONLY_RE.match(answer) or _DRAW_CHATTER_RE.match(answer):
         return ""
     if _meta_refusal(answer):
@@ -771,9 +771,9 @@ async def _prepare_draw_prompt(prompt: str, deadline: float, *, edit: bool = Fal
     # The 20-character gate is calibrated for a scene description. An edit is the opposite:
     # _DRAW_EDIT_SYSTEM asks for a short instruction, so "Make it night" was thrown away in
     # favour of the user's Cyrillic wording that klein does not accept (review 30.11.2026).
-    # Гейт длины calibrated for a scene description, so filler had to be caught separately:
+    # Length gate calibrated for a scene description, so filler had to be caught separately:
     # a 20-character "Sure, I can do that!" is chatter, not a subject, and a short ASCII edit
-    # still has to look like words (review 30.11.2026, панель 1).
+    # still has to look like words (review 30.11.2026, panel 1).
     usable = bool(prepared) and not _DRAW_CHATTER_RE.match(prepared) and not _DRAW_ACK_ONLY_RE.match(prepared)
     if usable and (len(prepared) >= 20 or (
             edit and answer and prepared.isascii() and len(prepared) >= 3
@@ -953,8 +953,8 @@ async def inline_draw(
     # R3-02 (26.11.2026 audit): if Telegram has already accepted the photo, generation
     # is paid, a daily-slot refund on cancellation in later awaits is not allowed.
     sent_ok = False
-    # Флаг присваивается только в ветке отправки, а читают его терминальные обработчики:
-    # без инициализации ошибка до первой отправки падала с UnboundLocalError (30.11.2026).
+    # The flag is assigned only in the send branch, but terminal handlers read it:
+    # without initialization, an error before the first send crashed with UnboundLocalError (30.11.2026).
     _draw_send_inflight = False
     # Initialize before try: handlers read this flag, and a provider failure
     # may arrive before it is assigned (review 10.11.2026).
@@ -1297,9 +1297,9 @@ async def inline_draw(
                     _draw_send_inflight = False
             if sent is None:
                 raise RuntimeError("Telegram send_photo/send_document failed: connection timeout or proxy unavailable")
-            # Любое исключение отсюда ниже означает, что запрос уже ушёл: слот остаётся
-            # заряженным, как в ветке отмены. Заряжает его sent_ok ниже, а не флаг отправки
-            # (review 30.11.2026, круг 10).
+            # Any exception from here down means the request has already gone out: the slot stays
+            # charged, as in the cancel branch. It is charged by sent_ok below, not by the send flag
+            # (review 30.11.2026, round 10).
             # R3-02 (audit 26.11.2026): a network await removing the old keyboard
             # moved here to the end (after marks and mark_state_dirty): previously cancellation
             # on it sent control to except with the photo already delivered, but without anchors and versions.
@@ -1341,9 +1341,9 @@ async def inline_draw(
                             _versions = _state.setdefault("draw_versions", [])
                             _versions.append({
                                 "file_id": _vfid, "mime": _vmime or "image/jpeg",
-                                # file_id привязан к типу вложения: документ в send_photo
-                                # Telegram отвергает (400), и возврат версии молчал
-                                # (review 30.11.2026, панель 2).
+                                # file_id is tied to the attachment type: Telegram rejects a document in send_photo
+                                # (400), and the version return was silent
+                                # (review 30.11.2026, panel 2).
                                 "as_document": getattr(sent, "document", None) is not None,
                                 "prompt": prompt, "user": uid, "ts": time.time(),
                             })
@@ -1373,8 +1373,8 @@ async def inline_draw(
             # than "messages" — audit 01.11.2026).
             lumen_quotas._record_stats_event("messages_received")
             lumen_quotas._record_stats_event("answers_sent")
-            # При неизвестном исходе новое фото может отсутствовать в чате, а старое - быть
-            # единственной рабочей кнопкой: её снятие оставляло чат вообще без управления
+            # With an unknown outcome, the new photo may be absent from the chat, while the old one is
+            # the only working button: removing it left the chat with no controls at all
             # (review 30.11.2026, V1).
             if reference is None and _prev_drawn and _markup_editor is not None and not _draw_unknown:
                 with contextlib.suppress(Exception):
@@ -1521,8 +1521,8 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     if entry is None:
         # No entry — fallback will create a zero one; refusal is not guaranteed.
         return False
-    # Круг 18 (панель Q): мусорный счётчик читается нулём — как и раньше это значит «не блокировать»,
-    # но Infinity больше не бросает OverflowError из advisory-проверки серии.
+    # Round 18 (panel Q): a garbage counter reads as zero — as before, that means «do not block»,
+    # but Infinity no longer throws OverflowError from the series advisory check.
     used_draw = lq._daily_field(entry, "draw")
     used_total = lq._daily_field(entry, "total")
     return (used_draw >= lumen_quotas._user_daily_limit(uid, "draw", entry)
@@ -1606,8 +1606,8 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             return False
         undone.append(versions.pop())
         target = versions[-1]
-    # Владелец потока мог вернуть и чужой кадр той же темы: правило то же, что у кнопки
-    # "Другой вариант" (review 30.11.2026, панель 2).
+    # The thread owner could also return someone else's frame of the same topic: the same rule as for the
+    # "Другой вариант" button (review 30.11.2026, panel 2).
     target_user = target.get("user") if isinstance(target, dict) else None
     if (target_user is not None and uid is not None and target_user != uid
             and not lumen_chat_state._is_owner(uid)):
@@ -1635,9 +1635,9 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
         if sent is None and not any(
             lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)
         ):
-            # Отказ определён: без ответа человек видел тишину и повторял команду
-            # (review 30.11.2026, панель 2). Неизвестный исход молчит, чтобы не
-            # dublровать доставку. A ban during the resend silences it too.
+            # Refusal is defined: without a reply, the person saw silence and repeated the command
+            # (review 30.11.2026, panel 2). Unknown outcome stays silent so as not to
+            # duplicate delivery. A ban during the resend silences it too.
             await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_err_generic"))
         return False
     # R3-03 (audit 26.11.2026): state is written immediately after a confirmed
@@ -1820,7 +1820,7 @@ async def cmd_draw(message: Message) -> None:
                     ))
                 return
             except Exception as exc:
-                # Круг 25 (B): под этим except лежит загрузка вложения, то есть текст узла.
+                # Round 25 (B): under this except lies the attachment upload, i.e. the node text.
                 log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", lumen_errors._exc_struct_label(exc))
         # A ban during the reference resolve must not reach generation.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
@@ -1907,10 +1907,10 @@ def _split_tts_chunks(text: str, limit: int) -> list[str]:
     return chunks or [text[:limit]]
 
 
-# Вторичная страховка «пустого» OGG (не env). Основной признак — молчаливый ffprobe: заголовок
-# Opus без пакетов даёт пустую duration, любой реальный файл даёт число. Порог по размеру
-# сверху: 135 Б без пакетов против 166 Б на одном сэмпле и 451 Б на тоне 1 мс (промер
-# ffmpeg/ffprobe 9.0.2, круги 12-13, панель TTS).
+# Secondary safeguard for the «пустого» OGG (not env). The main sign is silent ffprobe: an
+# Opus header without packets yields an empty duration, while any real file yields a number. The size threshold
+# as an upper bound: 135 B without packets versus 166 B for one sample and 451 B for a 1 ms tone (measurement
+# ffmpeg/ffprobe 9.0.2, rounds 12-13, TTS panel).
 _TTS_EMPTY_OGG_MAX_BYTES = 200
 
 
@@ -1921,22 +1921,22 @@ inline_tts without a logic change — chunks follow the same path as single text
     log.info('[tts] Synthesis received from %s, mime_type=%s, bytes=%d', used_tts_model, mime_type, len(pcm_bytes))
 
     # determine the source format
-    # Круг 11 (панель TTS): mime здесь не источник истины — у ответа без mime стоит default
-    # «audio/mp3», и сырой PCM уходил в чат неиграбельным speech.mp3. Решают магические байты.
+    # Round 11 (TTS panel): mime is not the source of truth here — for a response without mime the default is
+    # «audio/mp3», and raw PCM went to the chat as an unplayable speech.mp3. Magic bytes decide.
     mp3_is_guess = False
     if _looks_like_mp3(pcm_bytes):
         src_ext = ".mp3"
         raw_audio = pcm_bytes
-        # Круг 15 (панель TTS, критик C2): вера в MP3 по четырём байтам кадра — догадка, а
-        # ID3-тег — намерение энкодера. Разделяем, чтобы отказ по нераскодированному входу не
-        # убивал легальный passthrough файла с тегом (круг 10).
+        # Round 15 (TTS panel, critic C2): believing in MP3 by the four frame bytes is a guess, while
+        # an ID3 tag is the encoder's intent. We separate them so a refusal on undecoded input does not
+        # kill a legitimate passthrough of a file with a tag (round 10).
         mp3_is_guess = pcm_bytes[:3] != b"ID3"
     elif pcm_bytes.startswith(b'RIFF') or "wav" in mime_type:
         src_ext = ".wav"
         raw_audio = pcm_bytes
     elif (container_ext := _tts_container_ext(pcm_bytes)) is not None:
-        # Сжатый контейнер нельзя оборачивать как PCM: ffmpeg делал из него беззвучный OGG
-        # длительностью 1 с, и он списывал нейроны (круг 13, панель TTS).
+        # A compressed container must not be wrapped as PCM: ffmpeg turned it into a silent OGG
+        # of duration 1 s, and it charged neurons (round 13, TTS panel).
         src_ext = container_ext
         raw_audio = pcm_bytes
     else:
@@ -1981,8 +1981,8 @@ inline_tts without a logic change — chunks follow the same path as single text
                     )
                     probe_out, _ = await _communicate_process(probe, timeout=10)
                     raw_dur = probe_out.decode().strip()
-                    # Круг 15 (панель TTS): probed ставился после float(), и нечисловой stdout
-                    # при rc=0 оставлял size-проверку невыполненной. Флаг — факт запуска зонда.
+                    # Round 15 (TTS panel): probed was set after float(), and non-numeric stdout
+                    # at rc=0 left the size check unexecuted. The flag is the fact that the probe ran.
                     probed = True
                     try:
                         voice_duration = max(1, round(float(raw_dur))) if raw_dur else 0
@@ -1991,34 +1991,34 @@ inline_tts without a logic change — chunks follow the same path as single text
                 except Exception as probe_exc:
                     log.warning("[tts] ffprobe failed: %s", probe_exc)
                 if probed and voice_duration == 0 and len(final_audio) < _TTS_EMPTY_OGG_MAX_BYTES:
-                    # Круг 11 (панель TTS): ffmpeg даёт rc=0 и 135-байтовый OGG без единого
-                    # аудио-пакета («Output file is empty, nothing was encoded»), ffprobe
-                    # подтверждает пустоту. Такое голосовое уходило в чат беззвучным 0:00 и
-                    # списывало нейроны; при отказе самого ffprobe решение не принимаем.
+                    # Round 11 (TTS panel): ffmpeg returns rc=0 and a 135-byte OGG with no
+                    # audio packet at all («Output file is empty, nothing was encoded»), ffprobe
+                    # confirms the emptiness. Such a voice message went to the chat as a silent 0:00 and
+                    # charged neurons; if ffprobe itself fails, we make no decision.
                     empty_ogg = True
                 log.info("[tts] OGG/Opus: %d bytes, duration: %ds", len(final_audio), voice_duration)
             else:
                 log.warning("[tts] ffmpeg OGG conversion failed, falling back to raw audio")
                 fallback_ext = src_ext
-                # ffmpeg запустился и не создал выход: контейнер не распознан. Отсутствует сам
-                # ffmpeg или таймаут — это Exception-ветка ниже, где passthrough остаётся.
+                # ffmpeg started and produced no output: the container is not recognized. ffmpeg itself
+                # missing or a timeout is the Exception branch below, where passthrough remains.
                 decode_failed = True
     except Exception as conv_exc:
         log.warning("[tts] ffmpeg conversion error: %s", conv_exc, exc_info=True)
         fallback_ext = src_ext
     if empty_ogg:
-        # Проверка поднята из-под except: фолбэк на исходный контейнер только ухудшил бы
-        # исход, а беззвучное сообщение платить за синтез не должно (круг 11, панель TTS).
+        # The check was raised out from under except: falling back to the original container would only worsen
+        # the outcome, and a silent message must not pay for synthesis (round 11, TTS panel).
         raise TtsContainerUnusableError(
             "Не удалось получить голосовой контейнер, пригодный для отправки."
         )
     if fallback_ext is not None:
-        # sendVoice принимает только OGG/MP3: WAV-фолбэк гарантировал отказ отправки —
-        # платный синтез, лишний аплоад через relay и тот же tts_err_generic, только без
-        # шанса на успех (review 30.11.2026, круг 10).
-        # Круг 15 (панель TTS, критик C2): сырой PCM, начинающийся с ff fb 90 64, проходил
-        # проверку ниже ровно тем же предикатом, который отправил его в mp3-ветку. Если ffmpeg
-        # запустился и файл не распаковал, догадка опровергнута — отказ и возврат резерва.
+        # sendVoice accepts only OGG/MP3: the WAV fallback guaranteed a send failure —
+        # paid synthesis, an extra upload through relay and the same tts_err_generic, just with no
+        # chance of success (review 30.11.2026, round 10).
+        # Round 15 (TTS panel, critic C2): raw PCM starting with ff fb 90 64 passed
+        # the check below by exactly the same predicate that sent it to the mp3 branch. If ffmpeg
+        # started and did not unpack the file, the guess is disproved — refusal and return of the reserve.
         if ((decode_failed and mp3_is_guess) or fallback_ext != ".mp3"
                 or not _looks_like_mp3(raw_audio)):
             raise TtsContainerUnusableError(
@@ -2029,11 +2029,11 @@ inline_tts without a logic change — chunks follow the same path as single text
 
 
 def _refund_tts_left(uid, reservation, keep: int) -> None:
-    """Возвращает ровно непотреблённую часть резерва озвучки.
+    """Returns exactly the unconsumed part of the voiceover reservation.
 
-    `reservation.total` уменьшается каждой выдачей внутри _refund_user_daily, поэтому вторая
-    попытка вернуть те же чанки даёт 0: двойной возврат (два голоса доставлены, списан ноль)
-    стал арифметически невозможен (review 30.11.2026)."""
+    `reservation.total` is reduced by each issuance inside _refund_user_daily, so a second
+    attempt to return the same chunks yields 0: double refund (two voices delivered, zero charged)
+    became arithmetically impossible (review 30.11.2026)."""
     left = int(getattr(reservation, "total", 0) or 0) - max(0, keep)
     if left > 0:
         lumen_quotas._refund_user_daily(uid, reservation=reservation, total=left, tts=left)
@@ -2074,8 +2074,8 @@ async def inline_tts(message: Message, text: str) -> None:
             )
             return
         _tts_entry = lumen_quotas._user_daily_peek(uid)
-        # Круг 18 (панель Q): общий читатель счётчиков вместо int() с try/except — у Infinity
-        # int() бросает OverflowError, которого в кортеже не было, и отказ ронял /tts целиком.
+        # Round 18 (panel Q): a shared counter reader instead of int() with try/except — int()
+        # throws OverflowError for Infinity, which was not in the tuple, and the refusal crashed /tts entirely.
         _tts_over_total = lq._daily_field(_tts_entry, "total") + len(chunks) > lumen_quotas._user_daily_limit(uid, "total", _tts_entry)
         _tts_over_tts = lq._daily_field(_tts_entry, "tts") + len(chunks) > lumen_quotas._user_daily_limit(uid, "tts", _tts_entry)
         if lumen_chat_state._user_daily_total_exhausted(uid, _tts_entry) or _tts_over_total:
@@ -2254,32 +2254,32 @@ async def inline_tts(message: Message, text: str) -> None:
                 "call_timeout": lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
                 **lumen_transport._reply_context(message),
             }
-            # Флаг ставится вплотную к await: сборка аргументов - не сетевой вызов, и её
-            # отказ не должен оставлять чанк заряженным (review 30.11.2026, V2).
+            # The flag is set right next to await: assembling arguments is not a network call, and its
+            # failure must not leave the chunk charged (review 30.11.2026, V2).
             _tts_send_inflight = True
             sent = await lumen_transport._tg_call(APP.bot.send_voice, **voice_kwargs)
             _tts_send_inflight = False
             if lumen_transport._tg_outcome_unknown(sent):
-                # R4-03: Telegram мог принять файл, но объекта сообщения у нас нет. Чанк
-                # остаётся заряженным, остаток не досылается: рваная озвучка без единого
-                # слова оказалась хуже честного предупреждения (review 30.11.2026).
+                # R4-03: Telegram may have accepted the file, but we have no message object. The chunk
+                # stays charged, the rest is not sent: a ragged voiceover with not a single
+                # word turned out worse than an honest warning (review 30.11.2026).
                 delivered += 1
                 _tts_unknown = True
                 break
             if sent is None:
                 send_failed = True
                 break
-            # sent_count считал попытки, а не доставки: после ветки «sent is None» исключение
-            # из _safe_reply возвращало уже отданный чанк повторно, и при лимите 5 из двух
-            # доставленных голосов не оставалось ни одного (review 30.11.2026).
+            # sent_count counted attempts, not deliveries: after the «sent is None» branch, an exception
+            # from _safe_reply returned an already delivered chunk again, and with a limit of 5, of two
+            # delivered voice messages not one remained (review 30.11.2026).
             delivered += 1
         if send_failed or _tts_unknown:
             _refund_tts_left(uid, _tts_reservation, delivered)
             # Do not leave the user without a message: the status has already been removed.
-            # Часть озвучки уже в чате — честнее сказать про усечение, чем про отказ.
-            # Неизвестный исход последнего чанка: весь текст был отправлен на синтез, а
-            # доставлен он мог быть или не быть. Озвучить «усечение» здесь значит соврать,
-            # поэтому молчим, как до фикса (review 30.11.2026).
+            # Part of the voiceover is already in the chat — it is more honest to mention truncation than refusal.
+            # Unknown outcome of the last chunk: all the text was sent for synthesis, but
+            # it may or may not have been delivered. Announcing «усечение» here would be a lie,
+            # so we stay silent, as before the fix (review 30.11.2026).
             if (send_failed or delivered < len(voices) or shortened) and not any(
                 lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)
             ):
@@ -2291,9 +2291,9 @@ async def inline_tts(message: Message, text: str) -> None:
                     ),
                 )
             if delivered:
-                # Голос в чате есть на ЛЮБОЙ из двух веток: и при неизвестном исходе, и при
-                # отказе досылать остаток. Без пары событий /stats считал, что ответов было
-                # больше, чем входящих сообщений (review 30.11.2026, круг 9).
+                # There is a voice in the chat on EITHER of the two branches: both on an unknown outcome and on
+                # refusal to send the rest. Without the pair of events, /stats thought there were more
+                # responses than incoming messages (review 30.11.2026, round 9).
                 lumen_quotas._record_stats_event("messages_received")
                 lumen_quotas._record_stats_event("answers_sent")
             return
@@ -2308,11 +2308,11 @@ async def inline_tts(message: Message, text: str) -> None:
         _refund_tts_left(uid, _tts_reservation, _keep)
         raise
     except Exception:
-        # Не отмена: исключение из уже отправленного запроса тоже означает неизвестный исход,
-        # поэтому этот чанк остаётся заряженным, а остальные возвращаются.
+        # Not a cancellation: an exception from an already sent request also means an unknown outcome,
+        # so this chunk stays charged and the rest are returned.
         _refund_tts_left(uid, _tts_reservation, delivered + (1 if _tts_send_inflight else 0))
         raise
-    # Усечение по общему дедлайну: за чанки, которых нет, не заряжаем.
+    # Truncation by the shared deadline: we do not charge for chunks that do not exist.
     _refund_tts_left(uid, _tts_reservation, len(voices))
     # Both counters in the pair: without messages_received, there were more 'answers' than
     # "messages" (slash commands and triggers leave the core earlier; audit 01.11.2026).
@@ -2490,7 +2490,7 @@ async def cmd_reset(message: Message) -> None:
         lumen_chat_state._t(message.chat.id, "reset_done")
     )
 
-# ── Settings (/settings): language, memory and privacy in one Claude-style panel. ──
+# Settings (/settings): language, memory and privacy in one Claude-style panel.
 # Buttons carry no flags or decorative emoji; the only marker is ✓ on the current language.
 
 _SETTINGS_BACK = "settings:open"

@@ -677,9 +677,9 @@ def test_telegram_api_call_network_error_keeps_cause(monkeypatch):
 
 
 def test_telegram_api_call_ok_false_hides_node_text(monkeypatch):
-    # Круг 19 (панель X1): раньше текст содержал code+description узла; description —
-    # произвольный текст узла, который вызывающие места печатают в warning. Теперь
-    # остаются только method, HTTP-статус и числовой error_code.
+    # Round 19 (panel X1): previously the text contained the node's code+description; description is
+    # arbitrary node text that callers print in a warning. Now
+    # only method, HTTP status, and numeric error_code remain.
     body = {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
 
     class _Resp:
@@ -716,10 +716,10 @@ def test_telegram_api_call_ok_false_hides_node_text(monkeypatch):
 
 
 def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
-    # Круг 19 (панель X1): враждебный узел на loopback кладёт в description текст чужого
-    # сообщения и URL-кодированный осколок BOT_TOKEN; вызывающие места (bot.py try_setup,
-    # lumen_rich._answer_guest_text) печатают str(exc) в log.warning. Проверяем всю цепочку:
-    # тело узла -> RuntimeError -> запись лога, отформатированная штатными форматтерами.
+    # Round 19 (panel X1): a hostile node on loopback puts another message's text into description
+    # and a URL-encoded fragment of BOT_TOKEN; call sites (bot.py try_setup,
+    # lumen_rich._answer_guest_text) print str(exc) to log.warning. We check the whole chain:
+    # node body -> RuntimeError -> log record formatted by the standard formatters.
     import logging
     from aiohttp import web
 
@@ -755,7 +755,7 @@ def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
         try:
             with pytest.raises(RuntimeError) as exc_info:
                 await lumen_transport_calls.telegram_api_call("setWebhook", {"url": "https://example/hook"})
-            # Ровно то же обращение, что в bot.py try_setup (набор attempt/N failed):
+            # Exactly the same call as in bot.py try_setup (the attempt/N failed set):
             bot.log.warning("[webhook] setWebhook attempt 1/3 failed: %s", exc_info.value)
         finally:
             bot.log.removeHandler(cap)
@@ -772,7 +772,7 @@ def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
     assert "Привет, Люмен" not in text
     assert frag not in text
     assert "%3A" not in text and "%3C" not in text and "%2D" not in text
-    # Диагностика сохранена: метод и числовой код остаются для отладки старта и flood 429.
+    # Diagnostics retained: the method and numeric code remain for startup and flood 429 debugging.
     assert "setWebhook" in text and "400" in text
     assert records, "вызывающее место должно было оставить warning"
     for record in records:

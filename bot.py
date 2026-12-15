@@ -46,8 +46,8 @@ import sentry_sdk
 import uvicorn
 from sentry_sdk.integrations.logging import LoggingIntegration
 try:
-    # Нужно по имени в disabled_integrations ниже. Переименование класса внутри SDK
-    # уже роняло процесс на импорте (29.11.2026), поэтому импорт необязательный
+    # Needed by name in disabled_integrations below. Renaming the class inside the SDK
+    # already crashed the process on import (29.11.2026), so the import is optional
     # (review 30.11.2026).
     from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
 except ImportError:
@@ -88,8 +88,8 @@ _LOG_LISTENER: logging.handlers.QueueListener | None = None
 
 def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
                          _min_len=lumen_config._MIN_SECRET_LEN) -> tuple[str, ...]:
-    # Круг 30 (r30L1/r30L2): на финализации интерпретатора os и _SECRET_NAMES уже None,
-    # и маска молча переставала работать именно тогда, когда строка уходит в stdout.
+    # Round 30 (r30L1/r30L2): at interpreter finalization os and _SECRET_NAMES are already None,
+    # and the mask silently stopped working exactly when the line goes to stdout.
     _cfgd = getattr(sys.modules.get("lumen.config"), "__dict__", {})
     values = [value for name in _names
               for value in (globals().get(name), _cfgd.get(name), _getenv(name, ""))
@@ -107,12 +107,12 @@ class _SecretLogFormatter(logging.Formatter):
                _chat=lumen_log_context._LOG_CHAT, _user=lumen_log_context._LOG_USER,
                _update=lumen_log_context._LOG_UPDATE,
                _base=logging.Formatter.format) -> str:
-        # Связки вместо глобалов: на финализации интерпретатора дамп чата уже None.
-        # Круг 30 (r30L1/r30L2): handleError печатает Message: ... немаскированным,
-        # поэтому при любой неудаче отдаём заглушку, а не сырую строку.
-        # Круг 32 (r32K1b/K1c): suppress глушил и имя исключения, так что упавший
-        # форматтер был неотличим от испорченной строки; try/except даёт причину
-        # и тот же отказ от глобалов на финализации.
+        # Bindings instead of globals: at interpreter finalization the chat dump is already None.
+        # Round 30 (r30L1/r30L2): handleError prints Message: ... unmasked,
+        # so on any failure we return a stub, not the raw line.
+        # Round 32 (r32K1b/K1c): suppress also silenced the exception name, so a crashed
+        # formatter was indistinguishable from a corrupted line; try/except gives the reason
+        # and the same avoidance of globals at finalization.
         try:
             text = _base(self, record)
             labels = [_safe_log_label(label) for label in (_chat.get(), _user.get(), _update.get()) if label]
@@ -252,9 +252,9 @@ def _setup_logging() -> logging.Logger:
     file_handler.setFormatter(fmt)
 
     _LOG_QUEUE_HANDLER.setFormatter(_SecretLogFormatter())
-    # Круг 32: обработчик живёт один на процесс, а стоп-фильтр навешивается в
-    # _stop_logging и сам не снимается. Без очистки повторный запуск оставлял лог
-    # мёртвым молча: записи уходили в фильтр, ошибки не было.
+    # Round 32: the handler lives once per process, and the stop filter is attached in
+    # _stop_logging and is never removed itself. Without cleanup, a repeated start left the log
+    # silently dead: records went into the filter, with no error.
     del _LOG_QUEUE_HANDLER.filters[:]
 
     global _LOG_LISTENER
@@ -298,8 +298,8 @@ def _stop_logging() -> None:
             listener.stop()
     handler = globals().get("_LOG_QUEUE_HANDLER")
     if handler is not None:
-        # Круг 30 (r30L2): disabled у обработчика в 3.13 никто не проверяет, а emit()
-        # на мёртвых глобалах печатает "--- Logging error ---" на весь CI-лог.
+        # Round 30 (r30L2): no one checks disabled on the handler in 3.13, and emit()
+        # on dead globals prints "--- Logging error ---" into the entire CI log.
         handler.addFilter(lambda record: False)
 
 atexit.register(_stop_logging)
@@ -483,7 +483,7 @@ BOT_USERNAME = os.getenv("BOT_USERNAME", "LumenAI_bot").strip().lstrip("@")
 MUNITO_DAILY_LIMIT = lumen_limits._env_number("MUNITO_DAILY_LIMIT", 250, cast=int, min_value=1)
 # For voice, do not forward the original Telegram file: its size is unknown (the Whisper API limit is 25 MB) and it may fail before the Gemini STT fallback.
 VOICE_TRANSCRIBE_MAX_BYTES = lumen_limits._env_number("VOICE_TRANSCRIBE_MAX_BYTES", 10 * 1024 * 1024, cast=int, min_value=1024)
-# ── Sentry (optional) — persistent error tracking across restarts ──
+# Sentry (optional) — persistent error tracking across restarts
 # Sentry: bot.log is lost on redeploy, and Upstash does not cover logs; it catches log.error without changing call sites.
 def _redactable_secrets() -> tuple[str, ...]:
     """Reject /logs from Sentry (in debug mode, all Upstash keys and chat contents went there along with the logs)."""
@@ -506,9 +506,9 @@ def _scrub_sentry_value(value: Any, secrets: tuple[str, ...]) -> Any:
     if isinstance(value, list):
         return [_scrub_sentry_value(item, secrets) for item in value]
     if isinstance(value, dict):
-        # Ключи меняются только при полном совпадении: подстрочная замена переименовывала
-        # служебные поля события («exception» → «excep<REDACTED>ion»), и SDK молча
-        # терял все отчёты на KeyError event_id (review 30.11.2026).
+        # Keys change only on a full match: substring replacement renamed
+        # event service fields («exception» → «excep<REDACTED>ion»), and the SDK silently
+        # lost all reports on KeyError event_id (review 30.11.2026).
         return {
             ("<REDACTED>" if isinstance(key, str) and key in secrets else key):
                 _scrub_sentry_value(item, secrets)
@@ -539,9 +539,9 @@ def _quiet_attr(obj: Any, name: str) -> Any:
     except asyncio.CancelledError:
         raise
     except BaseException:
-        # SystemExit из свойства выходил наружу и обрывал путь логирования: часовой тик
-        # убивал цикл обслуживания, а чат-обработок пропускал ответ пользователю, и вебхук
-        # отдавал 500 (review 30.11.2026, круг 7).
+        # SystemExit from a property escaped and cut off the logging path: the hourly tick
+        # killed the maintenance loop, and a chat handler skipped the reply to the user, and the webhook
+        # returned 500 (review 30.11.2026, round 7).
         return None
 
 
@@ -595,7 +595,7 @@ def _exception_cause(exc: BaseException) -> BaseException | None:
 # the chain had, and the index mapping in _sentry_scrub_secrets shifted by the group width:
 # types and HTTP statuses landed on the wrong stack traces. Beyond the cap nodes are lost
 # together with their restored type, which is a cosmetic loss at worst, but the lengths must
-# stay equal (review 30.11.2026, круг 13, панель Sentry).
+# stay equal (review 30.11.2026, round 13, Sentry panel).
 _EXCEPTION_CHAIN_LIMIT = 50
 
 
@@ -606,12 +606,12 @@ def _exception_group_children(exc: BaseException) -> tuple[BaseException, ...]:
     children = _quiet_attr(exc, "exceptions")
     if children is None or isinstance(children, (str, bytes, bytearray)):
         return ()
-    # Круг 15 (панель Sentry): SDK итерует ЛЮБОЙ iterable в .exceptions и отбрасывает
-    # не-исключения по одному, а прежний фильтр «весь список только из исключений» терял
-    # подслог у генератора и у смешанного списка — обход становился короче values, и
-    # индексная сверка съезжала. Поток ограничен тем же бюджетом, что и обход: свой
-    # __iter__ может выдать миллион узлов или бросить в середине, а raise в before_send
-    # лишает события целиком.
+    # Round 15 (Sentry panel): the SDK iterates ANY iterable in .exceptions and drops
+    # non-exceptions one by one, while the previous filter «весь список только из исключений» lost
+    # a sub-entry for a generator and a mixed list — the traversal became shorter than values, and
+    # the index comparison drifted. The stream is limited by the same budget as the traversal: a custom
+    # __iter__ can yield a million nodes or raise halfway through, and a raise in before_send
+    # loses the event entirely.
     picked: list[BaseException] = []
     try:
         for child in children:
@@ -642,13 +642,13 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
         seen.add(id(current))
         flattened.append(current)
         if not _exception_node_ships(current):
-            # Круг 15 (панель Sentry, критик D2): у falsy-узла SDK не спрашивает ни причины,
-            # ни детей, поэтому его поддерево в событии отсутствует, а наш обход вез его целиком.
+            # Round 15 (Sentry panel, critic D2): for a falsy node the SDK asks neither the cause
+            # nor the children, so its subtree is absent from the event, while our traversal carried it whole.
             continue
         cause = _exception_cause(current)
-        # Круг 11 (панель Sentry): SDK сериализует КАЖДОГО члена группы независимо от
-        # truthiness (utils.py:925), поэтому фильтрация по `if child` сдвигала индексную
-        # сверку типов в _sentry_scrub_secrets и роняла статус falsy-исключения.
+        # Round 11 (Sentry panel): the SDK serializes EVERY member of the group regardless of
+        # truthiness (utils.py:925), so filtering by `if child` shifted the index
+        # type comparison in _sentry_scrub_secrets and sank the falsy exception's status.
         children = [child for child in _exception_group_children(current) if child is not None]
         # The SDK skips a falsey link (`if causing_exception:`); an object with a custom
         # __bool__ is common among wrapper errors. Keeping it shifted the index mapping of
@@ -661,10 +661,10 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
 
 
 def _exception_node_ships(node: BaseException) -> bool:
-    """Сериализует ли SDK поддерево этого узла. Тот же вопрос он задаёт через `exc_value and ...`
-    (utils.py:885, 899, 908, 923): у falsy-узла ни причины, ни детей не спрашивают, а общее
-    условие с if causing_exception отсекает ещё и falsy-звено. Хостильный __bool__ не должен
-    бросать: обход обязан оставаться тотальным (круг 15, панель Sentry, критик D2)."""
+    """Does the SDK serialize the subtree of this node. It asks the same question via `exc_value and ...`
+    (utils.py:885, 899, 908, 923): for a falsy node neither the cause nor the children are asked, while the shared
+    condition with if causing_exception also cuts off the falsy link. Hostile __bool__ must not
+    throw: traversal must remain total (round 15, Sentry panel, critic D2)."""
     try:
         return bool(node)
     except BaseException:
@@ -682,11 +682,11 @@ def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
             or depth >= _EXCEPTION_CHAIN_LIMIT
             or budget[0] >= _EXCEPTION_CHAIN_LIMIT
         ):
-            # Тот же предел, что у _exception_chain, и тратится в той же preorder-позиции
-            # (сначала пропуск дубликата, затем слот): только так обе выборки совпадают
-            # позиция в позицию при широкой группе, где глубина мала, а детей больше лимита
-            # (круг 13, панель Sentry). Строгий >= держит длины равными: строгий > давал
-            # значение лишним ещё в круге 10.
+            # The same limit as in _exception_chain, spent in the same preorder position
+            # (first duplicate skip, then slot): only this way both samples match
+            # position for position in a wide group where depth is small but children exceed the limit
+            # (round 13, Sentry panel). Strict >= keeps lengths equal: strict > gave
+            # an extra value as far back as round 10.
             return None
         budget[0] += 1
         seen.add(id(current))
@@ -696,8 +696,8 @@ def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
             message += f" HTTP {status}"
         if isinstance(current, SystemExit) and isinstance(current.code, int):
             message += f" code={current.code}"
-        # Cause before children: the serializer visits them in this order. Тот же гейт, что в
-        # _exception_chain: у falsy-узла SDK ни причины, ни детей не спрашивает (круг 15).
+        # Cause before children: the serializer visits them in this order. The same gate as in
+        # _exception_chain: for a falsy node the SDK asks neither the cause nor the children (round 15).
         ships = _exception_node_ships(current)
         cause = _exception_cause(current) if ships else None
         safe_cause = (
@@ -731,8 +731,8 @@ def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
     except BaseException:
         # Hostile properties and pathological chains must not replace the error being
         # reported or break a caller's logging path: every safe-log site relies on this
-        # function being total (review 30.11.2026). BaseException, потому что свойство
-        # провайдера может бросить и SystemExit.
+        # function being total (review 30.11.2026). BaseException, because a provider
+        # property can also raise SystemExit.
         return RuntimeError(f"{prefix}: {type(exc).__name__}")
     return built or RuntimeError(f"{prefix}: {type(exc).__name__}")
 
@@ -778,9 +778,9 @@ def _sentry_scrub_secrets(event: dict, hint: dict) -> dict | None:
     try:
         return _scrub_event_secrets(event, hint)
     except BaseException:
-        # Круг 11: _quiet_attr намеренно пробрасывает CancelledError, а SDK-обёртка
-        # capture_internal_exceptions тоже не гарантирует молчания — событие просто
-        # теряется, приватность важнее телеметрии.
+        # Round 11: _quiet_attr deliberately re-raises CancelledError, and the SDK wrapper
+        # capture_internal_exceptions does not guarantee silence either — the event is simply
+        # lost; privacy matters more than telemetry.
         # warning, not error: LoggingIntegration captures only ERROR and above, so this
         # line cannot re-enter before_send.
         log.warning("[sentry] Could not scrub an event — dropped instead of shipped.")
@@ -801,22 +801,22 @@ def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
         # previous direct chain raised and lost the event.
         values = []
     else:
-        # Круг 15 (критик D1): не-словарь сериализатор отправляет как есть, и его сырой текст
-        # уходил в Sentry. Пропускать нельзя — меняем на месте на заглушку.
+        # Round 15 (critic D1): a non-dict is sent by the serializer as is, and its raw text
+        # went to Sentry. We cannot skip it — we replace it in place with a stub.
         for position, entry in enumerate(values):
             if not isinstance(entry, dict):
                 values[position] = {"type": "Exception", "value": "Exception (details redacted)"}
         if isinstance(exception, dict):
             exception["values"] = values
-    # Круг 15 (панель Sentry): originals — наш обход, обрезанный с _EXCEPTION_CHAIN_LIMIT,
-    # а values у SDK без лимита. При событии НЕ из _safe_exception (LoggingIntegration ловит
-    # exc_info библиотек) сверка с головы смещала все метки: 61 value против 50 originals
-    # давали 61 неверный тип из 61. Соотносим с корня — последний value это поднятое
-    # исключение, оно же последний узел обхода; узлы за кэпом остаются со своим SDK-типом.
-    # Сверка хвостом допустима в двух формах: длины один-в-один, либо наш обход упёрся в кэп,
-    # а SDK дошёл до конца (тогда отсечённые узлы — префикс reversed-списка). При любом другом
-    # расхождении перезаписать тип нельзя: чужая метка хуже SDK-типа, а HTTP-статус и вовсе
-    # припишется не тому узлу (круг 15, критик D1).
+    # Round 15 (Sentry panel): originals is our traversal truncated at _EXCEPTION_CHAIN_LIMIT,
+    # while values in the SDK is unlimited. For an event NOT from _safe_exception (LoggingIntegration catches
+    # libraries' exc_info), comparing from the head shifted all labels: 61 values vs 50 originals
+    # gave 61 wrong types out of 61. We match from the root — the last value is the raised
+    # exception, which is also the last traversal node; nodes beyond the cap keep their SDK type.
+    # Tail comparison is valid in two forms: lengths one-to-one, or our traversal hit the cap
+    # while the SDK reached the end (then the cut nodes are a prefix of the reversed list). On any other
+    # mismatch the type must not be overwritten: someone else's label is worse than the SDK type, and HTTP status
+    # would be attributed to the wrong node entirely (round 15, critic D1).
     matched = len(originals) == len(values) or len(originals) == _EXCEPTION_CHAIN_LIMIT < len(values)
     for offset, value in enumerate(reversed(values)):
         original = None
@@ -838,8 +838,8 @@ def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
     _scrub_event_frames(event)
     if values:
         # The last value is the exception that was raised (Sentry order), not the cause.
-        # Интеграции кладут в values и не-словари: values[-1].get ронял scrub, а raise в
-        # before_send лишает события целиком (круг 15, панель Sentry).
+        # Integrations put non-dicts into values too: values[-1].get crashed scrub, and a raise in
+        # before_send loses the event entirely (round 15, Sentry panel).
         summary = values[-1].get("value", "Exception (details redacted)")
     else:
         summary = "Log message redacted"
@@ -966,7 +966,7 @@ TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MA
 TIKTOK_GROUP_REQUIRE_MENTION = os.getenv("TIKTOK_GROUP_REQUIRE_MENTION", "0") == "1"
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
 STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
-# ── "Live typing" pattern during streaming (see lumen/typing_pace.py) ──
+# "Live typing" pattern during streaming (see lumen/typing_pace.py)
 # Edits are drawn on a timer (the painter), not when a chunk arrives; the edit interval
 # one per chat for both the status ticker and the stream (review 11.11.2026).
 # STREAM_EDIT_MIN_INTERVAL_SEC — the shared budget in private chats: the ticker (0.3) uses it
@@ -1404,11 +1404,11 @@ dp.message.register(lumen_commands.cmd_banlist, Command("banlist", ignore_case=T
 dp.callback_query.register(lumen_commands.handle_pick_callback, F.data.startswith("pick:"))
 
 
-# ─────────────────── automatic model selection (router) ───────────────────
+# automatic model selection (router)
 # The route is rebuilt for every message; Gemini is used only for search/links/YouTube because its quota is the tightest.
 
 
-# ── Clarification buttons (pick scenarios) ──
+# Clarification buttons (pick scenarios)
 # A question with buttons instead of model guesswork for taste requests without details
 # ("recommend a movie"). Options are defined in code (PICK_TABLE in lumen/lang.py); the model
 # does not generate options — weak verbs mangle them. No emoji in buttons.
@@ -1684,9 +1684,9 @@ async def _register_bot_profile(limit: int | None = None) -> int:
             _profile_res = await lumen_transport._tg_call(getattr(lumen_app_context.APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:
-            # str(exc) здесь — единственный путь, где текст узла мог бы попасть в лог
-            # в обход _tg_log_text: _tg_call не бросает, а возвращает None/_TG_UNKNOWN,
-            # поэтому это страховка, а не правка активной утечки (круг 20).
+            # str(exc) here is the only path where the node text could get into the log
+            # bypassing _tg_log_text: _tg_call does not raise but returns None/_TG_UNKNOWN,
+            # so this is insurance, not a fix for an active leak (round 20).
             log.warning(
                 "[webhook] %s failed (%s): %s",
                 method_name, kwargs.get("language_code", lumen_lang.DEFAULT_LANG), type(exc).__name__,
@@ -1806,8 +1806,8 @@ async def _webhook_startup() -> None:
                 BOT_USERNAME = me_data["username"].strip().lstrip("@")
                 log.info("[webhook] Dynamically fetched BOT_USERNAME: @%s", BOT_USERNAME)
         except Exception as exc:
-            # Круг 22: telegram_api_call кладёт в RuntimeError description узла (а в сетевом
-            # wrapper живут байты тела), поэтому в стартап-логах — только имена классов.
+            # Round 22: telegram_api_call puts the node description into RuntimeError (and in the network
+            # wrapper the body bytes live), so startup logs contain only class names.
             log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, lumen_errors._exc_struct_label(exc))
 
         try:
@@ -2083,12 +2083,12 @@ async def main() -> None:
                     exc_info=(RuntimeError, safe_exc, safe_exc.__traceback__),
                 )
                 unhandled_startup_error = pending_startup_error
-        # Круг 11 (панель Sentry): BaseException подавлял и CancelledError — жёсткая отмена
-        # терялась, а задача flush оставалась висеть. Ограничение ожидания сохраняем.
-        # Ожидание ограничено: цикл отмены в _flush_dirty_state держит задачу до
-        # конца gather'а удалений (по 10 с на запрос), и без лимита финальный flush
-        # не успевал запуститься до SIGKILL именно при деградировавшем хранилище
-        # (review 30.11.2026, круг 10).
+        # Round 11 (Sentry panel): BaseException also suppressed CancelledError — hard cancellation
+        # was lost, and the flush task remained hanging. We keep the wait limit.
+        # The wait is limited: the cancellation loop in _flush_dirty_state holds the task until
+        # the end of the deletion gather (10 s per request), and without the limit the final flush
+        # did not manage to start before SIGKILL, specifically with degraded storage
+        # (review 30.11.2026, round 10).
         with contextlib.suppress(BaseException):
              await asyncio.wait_for(flush_task, 5.0)
         with contextlib.suppress(asyncio.CancelledError):

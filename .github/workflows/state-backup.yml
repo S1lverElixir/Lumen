@@ -1,31 +1,31 @@
 name: State backup
 
-# Ежедневный автоматический бэкап /export_state (см. README, раздел
-# "Диагностика") — раньше это был ручной curl владельца без расписания.
-# Требует секреты в настройках репозитория:
-#   SPACE_HOST         — хост HF Space (например, silverelixir-lumen.hf.space)
-#   ADMIN_PANEL_KEY    — см. curl -H "Authorization: Bearer <BOT_TOKEN>" .../admin_keys
-#   STATE_BACKUP_REPO  — приватный репозиторий для бэкапов, например S1lverElixir/Lumen-state
-#   STATE_BACKUP_TOKEN — fine-grained PAT с Contents: read+write только на STATE_BACKUP_REPO
-# Опционально (алерт о провале, аудит M11):
-#   STATE_ALERT_TOKEN    — токен бота-сканера (lumen_smoke_bot), без прав админа
-#   STATE_ALERT_CHAT     — личный chat_id владельца с этим ботом
-# Без них провал виден только в сводке Actions.
+# Daily automatic backup of /export_state (see README, section
+# "Диагностика") — previously this was a manual curl by the owner without a schedule.
+# Requires secrets in repository settings:
+#   SPACE_HOST         — HF Space host (for example, silverelixir-lumen.hf.space)
+#   ADMIN_PANEL_KEY    — see curl -H "Authorization: Bearer <BOT_TOKEN>" .../admin_keys
+#   STATE_BACKUP_REPO  — private repository for backups, for example S1lverElixir/Lumen-state
+#   STATE_BACKUP_TOKEN — fine-grained PAT with Contents: read+write only on STATE_BACKUP_REPO
+# Optional (failure alert, audit M11):
+#   STATE_ALERT_TOKEN    — scanner bot token (lumen_smoke_bot), without admin rights
+#   STATE_ALERT_CHAT     — owner's personal chat_id with this bot
+# Without them, failure is visible only in the Actions summary.
 #
-# ПРИВАТНОСТЬ (инцидент, сентябрь 2026): раньше файл заливался артефактом
-# Actions, а артефакты публичного репозитория может скачать любой. Теперь
-# бэкап пушится git-коммитом в отдельный ПРИВАТНЫЙ репозиторий — каждый день
-# отдельный коммит, история и есть глубина хранения. Ничего чувствительного
-# в артефакты больше не кладётся.
+# PRIVACY (incident, September 2026): previously the file was uploaded as an
+# Actions artifact, and anyone can download artifacts of a public repository. Now
+# the backup is pushed as a git commit to a separate PRIVATE repository — every day
+# a separate commit, and the history is the retention depth. Nothing sensitive
+# is put into artifacts anymore.
 on:
   schedule:
-    - cron: "0 3 * * *"  # 03:00 UTC ежедневно
-  workflow_dispatch:      # + ручной запуск по требованию
+    - cron: "0 3 * * *"  # 03:00 UTC daily
+  workflow_dispatch:      # + manual run on demand
 
 permissions:
   contents: read
 
-# Два одновременных запуска (шедул + ручной) толкались бы в один бранч backup-репо.
+# Two concurrent runs (schedule + manual) would push to the same branch of the backup repo.
 concurrency:
   group: state-backup
   cancel-in-progress: false
@@ -40,7 +40,7 @@ jobs:
     steps:
       - name: Fetch /export_state
         env:
-          # Секрет — через env, а не текстом run: шаг не публикует его в YAML (ревью 17.11.2026).
+          # Secret via env, not in run text: the step does not expose it in YAML (review 17.11.2026).
           ADMIN_PANEL_KEY: ${{ secrets.ADMIN_PANEL_KEY }}
           SPACE_HOST: ${{ secrets.SPACE_HOST }}
         run: |
@@ -141,7 +141,7 @@ jobs:
             ] | all)
           '
           jq -e -s "length == 1 and (.[0] | $backup_filter)" export_state.json >/dev/null
-          # Приватность: бэкап только в приватный репозиторий, иначе стоп.
+          # Privacy: backup only to a private repository, otherwise stop.
           visibility="$(GH_TOKEN="${STATE_BACKUP_TOKEN}" gh repo view "${STATE_BACKUP_REPO}" --json visibility -q .visibility)"
           if [ "${visibility}" != "PRIVATE" ]; then
             echo "Refusing backup: ${STATE_BACKUP_REPO} is not PRIVATE (got: ${visibility})" >&2
@@ -149,24 +149,24 @@ jobs:
           fi
           git config --global user.name "lumen-backup"
           git config --global user.email "lumen-backup@local"
-          # PAT не в URL клона, а в extraheader: иначе светится в remote -v и логах.
+          # PAT is in extraheader, not in the clone URL: otherwise it shows in remote -v and logs.
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "${STATE_BACKUP_TOKEN}" | base64 -w0)" \
             clone "https://github.com/${STATE_BACKUP_REPO}.git" backup-repo
           cp export_state.json backup-repo/export_state.json
           cd backup-repo
           git add export_state.json
           git diff --cached --quiet || git commit -m "Backup $(date -u +%Y-%m-%d)"
-          # extraheader только на эту команду: в конфиге клона секрета нет.
+          # extraheader for this command only: no secret in the clone config.
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "${STATE_BACKUP_TOKEN}" | base64 -w0)" \
             push origin HEAD:main
 
       - name: Alert backup failure to Telegram
-        # Бэкап — единственный резерв истории чатов, и раньше его провал жил только
-        # в логах Actions (аудит M11, 10.2026). Состояние выводится из секретов:
-        # без них шаг тихо пропускается и падение всё равно уходит в сводку ниже.
-        #   STATE_ALERT_TOKEN — токен бота-сканера (lumen_smoke_bot), без прав админа
-        #   STATE_ALERT_CHAT  — личный chat_id владельца с этим ботом
-        # Токен не печатаем и не кладём в URL: он в extraheader-подобном Bearer.
+        # Backup is the only reserve of chat history, and previously its failure lived only
+        # in Actions logs (audit M11, 10.2026). State is derived from secrets:
+        # without them the step is silently skipped and the failure still goes to the summary below.
+        #   STATE_ALERT_TOKEN — scanner bot token (lumen_smoke_bot), without admin rights
+        #   STATE_ALERT_CHAT  — owner's personal chat_id with this bot
+        # We do not print the token or put it in the URL: it is in an extraheader-like Bearer.
         if: failure()
         env:
           STATE_ALERT_TOKEN: ${{ secrets.STATE_ALERT_TOKEN }}

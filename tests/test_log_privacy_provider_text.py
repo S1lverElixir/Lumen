@@ -1,7 +1,7 @@
-"""test_log_privacy_extra.py — круг 22: логи не должны печатать текст провайдера/узла.
+"""test_log_privacy_extra.py — round 22: logs must not print provider/node text.
 
-Каждый тест гоняет реальный путь с фиктивным исключением/телом, несущим маркер,
-и проверяет, что в record попало только имя класса (или код статуса).
+Each test runs the real path with a dummy exception/body carrying a marker,
+and checks that only the class name (or status code) ended up in record.
 """
 import asyncio
 import logging
@@ -56,7 +56,7 @@ def _groq_session(body, status):
 
 
 def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
-    # Круг 22: тело ошибки Groq — текст узла; раньше в лог шёл его срез [:200].
+    # Round 22: the Groq error body is the node text; previously its slice [:200] went to the log.
     monkeypatch.setattr(lumen_transport, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -69,8 +69,8 @@ def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
 
 
 def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
-    # Круг 22: замена одного GROQ_API_KEY не спасала: str(exc) у aiohttp несёт
-    # и заголовки, и тело узла.
+    # Round 22: replacing one GROQ_API_KEY did not help: str(exc) in aiohttp carries
+    # both headers and the node body.
     async def raising_session():
         raise RuntimeError("connect failed, headers: Bearer OTHERSECRET-55 USER-AUDIO-TEXT-44")
 
@@ -86,8 +86,8 @@ def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
 
 
 def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
-    # Круг 22: str(genai APIError) содержит тело ответа модели.
-    # resp передаётся готовым: generate_content вызывается ровно один раз — это retry.
+    # Round 22: str(genai APIError) contains the model response body.
+    # resp is passed ready-made: generate_content is called exactly once — this is retry.
     async def fake_generate_content(*, model, contents, config=None):
         raise RuntimeError("genai APIError body: GENAI-BODY-9 leaked digest")
 
@@ -111,7 +111,7 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 
 
 def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
-    # Круг 22: exc целиком — текст провайдера; остаются имя класса и HTTP-код из атрибута.
+    # Round 22: exc in full is provider text; the class name and HTTP code from the attribute remain.
     async def failing_munito_text(*args, **kwargs):
         raise lumen_routes.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
 
@@ -132,7 +132,7 @@ def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
 
 
 def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
-    # Круг 22: путь обрезки истории логировал str(exc) суммаризатора.
+    # Round 22: the history trimming path logged str(exc) of the summarizer.
     async def failing_summarize(text):
         raise RuntimeError("TRIM-BODY-77 digest echo")
 
@@ -148,7 +148,7 @@ def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
 
 
 def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
-    # Круг 22: обе ветки _summarize_text (genai и Munito) печатали тело ошибки.
+    # Round 22: both branches of _summarize_text (genai and Munito) printed the error body.
     async def fake_generate_content(*, model, contents, config=None):
         raise RuntimeError("SUMMARY-GENAI-BODY-88")
 
@@ -177,7 +177,7 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
 
 
 def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
-    # Круг 22: RuntimeError от telegram_api_call содержит description узла.
+    # Round 22: RuntimeError from telegram_api_call contains the node description.
     async def failing_call(method, payload, **kwargs):
         raise RuntimeError("Telegram API answerGuestQuery failed: 400 Bad Request: GUEST-NODE-DESC-33")
 
@@ -191,7 +191,7 @@ def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
 
 
 def _patch_startup(monkeypatch, tg_impl):
-    # Копия харнесса test_bot_admin: _webhook_startup не должен трогать диск/сеть.
+    # Copy of the test_bot_admin harness: _webhook_startup must not touch disk/network.
     monkeypatch.setattr(lumen_chat_state, "load_state_from_disk", MagicMock())
     monkeypatch.setattr(lumen_router_config, "_check_unconfirmed_model_quotas", MagicMock())
     monkeypatch.setattr(lumen_transport_calls, "telegram_api_call", tg_impl)
@@ -202,7 +202,7 @@ def _patch_startup(monkeypatch, tg_impl):
 
 
 def test_startup_webhook_failure_logs_drop_error_text(monkeypatch, caplog):
-    # Круг 22: getMe/deleteWebhook/setWebhook логировали str(RuntimeError) с описанием узла.
+    # Round 22: getMe/deleteWebhook/setWebhook logged str(RuntimeError) with the node description.
     async def always_fail(method, *args, **kwargs):
         raise RuntimeError("NODE-DESC-14 leaked group title or message text")
 
@@ -223,7 +223,7 @@ def test_startup_webhook_failure_logs_drop_error_text(monkeypatch, caplog):
 
 
 def test_startup_commands_failure_log_drops_error_text(monkeypatch, caplog):
-    # Круг 22: setMyCommands log печатал str(exc) из telegram_api_call с описанием узла.
+    # Round 22: the setMyCommands log printed str(exc) from telegram_api_call with the node description.
     async def commands_fail(method, *args, **kwargs):
         if method == "getMe":
             return {"username": "testbot"}
@@ -249,9 +249,9 @@ def test_startup_commands_failure_log_drops_error_text(monkeypatch, caplog):
     assert "COMMANDS-NODE-DESC-27" not in caplog.text
 
 def test_queue_handler_formatter_redacts_registered_secret(monkeypatch):
-    # Круг 22 (критик r22Q опроверг «мёртвый форматтер»): QueueHandler.emit вызывает
-    # prepare() -> self.format(), поэтому именно форматтер на _LOG_QUEUE_HANDLER решает,
-    # что уйдёт в bot.log. Строка 254 в bot.py — единственная защита файла.
+    # Round 22 (critic r22Q disproved the "dead formatter"): QueueHandler.emit calls
+    # prepare() -> self.format(), so it is the formatter on _LOG_QUEUE_HANDLER that decides
+    # what goes into bot.log. Line 254 in bot.py is the file's only protection.
     import logging
 
     import bot as _bot

@@ -1,45 +1,45 @@
 /**
- * proxy.ts — единая точка выхода для запросов, которые сервер бота (HF Spaces)
- * не может сделать напрямую, потому что датацентровые IP HF Spaces блокируются
- * некоторыми сервисами на уровне сети (см. README проекта Lumen):
- *   - Telegram Bot API (полностью заблокирован на уровне TLS-handshake — без
- *     этого прокси бот вообще не может ходить в Telegram).
- *   - TikWM (стабильно отвечает HTTP 403 с пустым телом на исходящие запросы
- *     с IP HF Spaces — см. историю отладки, /logs с тегом [tikwm][diag]).
+ * proxy.ts — single egress point for requests the bot server (HF Spaces) cannot
+ * make directly, because datacenter IPs from HF Spaces are blocked by some
+ * services at the network level (see the Lumen project README):
+ *   - Telegram Bot API (fully blocked at the TLS handshake — without this proxy
+ *     the bot cannot talk to Telegram at all).
+ *   - TikWM (consistently returns HTTP 403 with an empty body for requests from
+ *     HF Spaces IPs — see the debugging history, /logs with the [tikwm][diag] tag).
  *
- * ЗАМЕНЯЕТ собой прежний tg-proxy (умел проксировать только Telegram Bot API
- * по формату /bot<token>/<method>) — переименован и обобщён. Лимиты Deno
- * Deploy (free-тариф: 1 млн запросов/мес, 20 ГБ исходящего трафика/мес, 15ч
- * CPU/мес) общие на ВЕСЬ АККАУНТ, а не на отдельный проект — значит держать
- * два раздельных Deno-приложения (одно под Telegram, другое под TikWM) не
- * даёт вообще никакой отдельной квоты, только лишняя сущность для поддержки.
- * Один универсальный прокси проще: один домен, один секрет, один деплой.
+ * REPLACES the former tg-proxy (which could proxy only the Telegram Bot API in
+ * the /bot<token>/<method> format) — renamed and generalized. Deno Deploy
+ * limits (free plan: 1M requests/month, 20 GB outbound traffic/month, 15h
+ * CPU/month) are shared across the WHOLE ACCOUNT, not per project — so keeping
+ * two separate Deno apps (one for Telegram, one for TikWM) gives no separate
+ * quota at all, only another entity to maintain. One universal proxy is
+ * simpler: one domain, one secret, one deploy.
  *
- * ── Формат ──
- * GET/POST/... https://<домен>/fetch/<host>/<путь...>?<query>
- *   -> https://<host>/<путь...>?<query>
- * Метод, заголовки и тело запроса передаются как есть; статус, заголовки и
- * тело ответа — тоже как есть (без буферизации целиком в память — тело
- * стримится напрямую, это важно для больших file-загрузок в Telegram, см.
- * sendVideo/sendPhoto/sendMediaGroup у бота).
+ * Format:
+ * GET/POST/... https://<domain>/fetch/<host>/<path...>?<query>
+ *   -> https://<host>/<path...>?<query>
+ * Method, request headers and body are passed through as is; status, response
+ * headers and body too (without buffering everything in memory — the body is
+ * streamed directly, which matters for large file uploads in Telegram, see
+ * sendVideo/sendPhoto/sendMediaGroup in the bot).
  *
- * ── Почему нужен allowlist хостов ──
- * Без ограничения на разрешённые хосты это был бы открытый анонимный релей на
- * ЛЮБОЙ адрес в интернете — кто угодно, узнав домен, мог бы использовать его
- * для проксирования куда захочет, тратя общую квоту трафика аккаунта (те же
- * 20 ГБ/мес) и потенциально привлекая к аккаунту внимание как к источнику
- * абьюза/скана. ALLOWED_HOSTS ниже — единственные хосты, которые реально
- * нужны боту; расширять список нужно только по факту новой подтверждённой
- * необходимости (см. тот же принцип "не добавляй заранее" в остальном проекте).
+ * Why the host allowlist is needed:
+ * Without restricting allowed hosts this would be an open anonymous relay to
+ * ANY internet address — anyone who learned the domain could use it to proxy
+ * wherever they want, spending the account's shared traffic quota (the same
+ * 20 GB/month) and potentially drawing attention to the account as an abuse/scan
+ * source. ALLOWED_HOSTS below is the only set of hosts the bot actually needs;
+ * extend the list only for a new confirmed need (see the same "do not add in
+ * advance" principle elsewhere in the project).
  *
- * ── Как настроить бота на использование этого прокси ──
- * В HF Spaces secrets/variables:
- *   TELEGRAM_API_BASE_URL = https://<домен>/fetch/api.telegram.org
- *   TIKWM_API_BASE_URL    = https://<домен>/fetch/www.tikwm.com
- *   CLOUDFLARE_AI_BASE_URL= https://<домен>/fetch/api.cloudflare.com/client/v4/accounts
- * bot.py дальше сам достраивает нужные пути (/bot<token>/<method>,
- * /file/bot<token>/<path>, /api/?url=...) поверх этой базы — никаких других
- * изменений в Python-коде для смены адреса прокси не требуется.
+ * Configuring the bot to use this proxy:
+ * In HF Spaces secrets/variables:
+ *   TELEGRAM_API_BASE_URL = https://<domain>/fetch/api.telegram.org
+ *   TIKWM_API_BASE_URL    = https://<domain>/fetch/www.tikwm.com
+ *   CLOUDFLARE_AI_BASE_URL= https://<domain>/fetch/api.cloudflare.com/client/v4/accounts
+ * bot.py then builds the needed paths itself (/bot<token>/<method>,
+ * /file/bot<token>/<path>, /api/?url=...) on top of that base — no other
+ * changes in Python code are needed to switch the proxy address.
  */
 
 export const PROXY_AUTH_HEADER = "X-Lumen-Proxy-Secret";
@@ -48,39 +48,39 @@ export const ALLOWED_HOSTS = new Set([
   "api.telegram.org",
   "www.tikwm.com",
   "tikwm.com",
-  // Workers AI: api.cloudflare.com молча дропает коннект с IP HF Spaces (прод
-  // 09.11.2026: TimeoutError на каждую попытку /draw), тот же класс, что TikWM выше.
+  // Workers AI: api.cloudflare.com silently drops connections from HF Spaces IPs (prod
+  // 09.11.2026: TimeoutError on every /draw attempt), same class as TikWM above.
   "api.cloudflare.com",
 ]);
 
-// Кап объявленного тела запроса (аудит 26.09.2026). Telegram сам режет загрузки
-// на 50 МБ, а прокси — общий трафик аккаунта, поэтому граница взята с запасом
-// под честно большие файлы, но не «без предела».
+// Cap on declared request body (audit 26.09.2026). Telegram itself caps uploads
+// at 50 MB, and the proxy shares account traffic, so the bound has headroom
+// for genuinely large files, but is not "unlimited".
 export const MAX_REQUEST_BODY_BYTES = 100 * 1024 * 1024;
 
-// Короткий секрет перебирается быстро: нижняя граница длины с обеих сторон
-// (здесь и в lumen_telegram_transport.py).
+// A short secret is brute-forced quickly: lower length bound on both sides
+// (here and in lumen_telegram_transport.py).
 export const MIN_PROXY_SECRET_LENGTH = 32;
 
 export class BodyTooLargeError extends Error {}
 
-// Кап ответа с видимым следом: без него обрыв смотрелся как успешный 200 с
-// коротким телом (JSON падал при разборе, файл — тихо битый; аудит 16.11.2026).
-// В лог уходит только хост и граница, без пути и query (в пути Telegram живёт токен).
+// Response cap with a visible trace: without it, truncation looked like a successful 200 with
+// a short body (JSON failed parsing, file silently corrupted; audit 16.11.2026).
+// Only the host and limit go to the log, no path or query (Telegram token lives in the path).
 export function warnOnTruncation(
   stream: ReadableStream<Uint8Array> | null,
   maxBytes: number,
   host: string,
-  // "error" — целостность файла важнее (Telegram-загрузки): обрыв обязан быть виден.
-  // "close" — усечённый текст страницы полезнее ошибки: читаем начало и закрываемся.
+  // "error" — file integrity matters more (Telegram uploads): truncation must be visible.
+  // "close" — truncated page text is more useful than an error: read the start and close.
   mode: "error" | "close" = "error",
 ): ReadableStream<Uint8Array> | null {
   if (!stream) return stream;
   let total = 0;
   const reader = stream.getReader();
-  // Явный reader вместо pipeThrough: на пределе апстрим ОТМЕНЯЕТСЯ, а не
-  // досчитывается до EOF — иначе перегруженная страница продолжала жрать
-  // трафик и квоту Deno после обрезки (R6-02, аудит 26.11.2026).
+  // Explicit reader instead of pipeThrough: at the limit, the upstream is CANCELLED, not
+  // drained to EOF — otherwise an oversized page kept consuming
+  // traffic and Deno quota after truncation (R6-02, audit 26.11.2026).
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -108,7 +108,7 @@ export function warnOnTruncation(
       }
     },
     cancel(reason) {
-      // Клиент ушёл раньше капа — апстрим тоже закрываем.
+      // Client left before the cap — close the upstream too.
       return reader.cancel(reason);
     },
   });
@@ -118,9 +118,9 @@ export function limitStreamBytes(
   stream: ReadableStream<Uint8Array> | null,
   maxBytes: number,
 ): ReadableStream<Uint8Array> | null {
-  // Потоковый кап без буферизации: считаем байты на лету и рвём стрим при
-  // превышении. Нужен и для тела запроса без Content-Length, и для тела ответа:
-  // иначе объявленный кап обходился chunked-потоком любого размера.
+  // Streaming cap without buffering: count bytes on the fly and break the stream on
+  // overflow. Needed for both request bodies without Content-Length and response bodies:
+  // otherwise the declared cap was bypassed by a chunked stream of any size.
   if (!stream) return stream;
   let total = 0;
   return stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -135,17 +135,17 @@ export function limitStreamBytes(
   }));
 }
 
-// Апстрим без таймаута держал бы запрос вечно, жря квоту Deno: висящий апстрим — 504.
+// An upstream without a timeout would hold the request forever, consuming Deno quota: a hanging upstream is 504.
 export const UPSTREAM_FETCH_TIMEOUT_MS = 60_000;
 
-// Заголовки, которые нельзя слепо пробрасывать дальше как есть — Host/Connection
-// в запросе относятся к соединению с ЭТИМ (Deno) сервером, а не с реальным
-// апстримом, апстрим сам выставит правильные. Content-Encoding/Content-Length в
-// ОТВЕТЕ — fetch() в Deno уже сам распаковывает gzip/br к моменту, когда тело
-// становится нам доступно, поэтому исходный Content-Encoding больше не описывает
-// реальное тело — клиент, попытавшийся распаковать уже распакованное, получил бы
-// битые данные. Content-Length по той же причине может не совпадать с реальным
-// размером — рантайм сам выставит корректный Transfer-Encoding для стрима.
+// Headers that must not be blindly forwarded as-is — Host/Connection
+// in the request refer to the connection with THIS (Deno) server, not the real
+// upstream; the upstream will set the correct ones itself. Content-Encoding/Content-Length in
+// the RESPONSE — fetch() in Deno already decompresses gzip/br by the time the body
+// becomes available to us, so the original Content-Encoding no longer describes
+// the actual body — a client trying to decompress already decompressed data would get
+// corrupted data. Content-Length for the same reason may not match the actual
+// size — the runtime will set the correct Transfer-Encoding for the stream itself.
 const HOP_BY_HOP_REQUEST_HEADERS = [
   "host",
   "connection",
@@ -168,20 +168,20 @@ const HOP_BY_HOP_RESPONSE_HEADERS = [
   "upgrade",
 ];
 
-// Разложено на чистые тестируемые функции вместо одного большого обработчика:
-// маршрутизацию и заголовки проверяют юниты без сети, сетевую часть —
-// handleRequest через подмену fetch.
+// Split into pure testable functions instead of one large handler:
+// unit tests check routing and headers without network, the network part —
+// handleRequest via a fetch stub.
 
 export type TargetResolution =
   | { ok: true; url: string }
   | { ok: false; status: 404 | 403; message: string };
 
 export function resolveTarget(pathname: string, search: string): TargetResolution {
-  // pathname всегда начинается с "/", поэтому после split("/") первый элемент —
-  // всегда пустая строка, а реальные сегменты — начиная с индекса 1.
-  // Пустые сегменты намеренно не фильтруем: filter(Boolean) съедал завершающий "/"
-  // у путей вида "/fetch/host/api/", и запрос TikWM уходил без слеша (дорогая
-  // отладка в истории проекта).
+  // pathname always starts with "/", so after split("/") the first element is
+  // always an empty string, and real segments start at index 1.
+  // Empty segments are intentionally not filtered: filter(Boolean) ate the trailing "/"
+  // on paths like "/fetch/host/api/", and the TikWM request went out without the slash (expensive
+  // debugging in the project history).
   const parts = pathname.split("/");
   if (parts.length < 3 || parts[1] !== "fetch" || parts[2] === "") {
     return { ok: false, status: 404, message: "Not found — ожидаемый формат пути: /fetch/<host>/<путь>" };
@@ -200,25 +200,25 @@ export function resolveTarget(pathname: string, search: string): TargetResolutio
   return { ok: true, url: `https://${host}${path}${search}` };
 }
 
-// Telegram Bot API без токена в пути не вызывается: без формы исчезает целый
-// класс чужеродного использования (релей произвольных путей при наличии секрета).
+// Telegram Bot API is never called without a token in the path: without this form, a whole
+// class of foreign usage disappears (relaying arbitrary paths with the secret).
 function isTelegramBotPath(path: string): boolean {
   return /^\/bot[^/]+\/.+/.test(path) || /^\/file\/bot[^/]+\/.+/.test(path);
 }
 
-// Authorization пробрасывается наверх как есть, поэтому релей в Cloudflare закрыт
-// до ветки ai: иначе у любого, кто завладел секретом прокси, появился бы весь API
-// аккаунта (DNS, Workers, R2), а не только генерация картинок.
+// Authorization is forwarded upstream as-is, so the Cloudflare relay is closed
+// before the ai branch: otherwise anyone who obtained the proxy secret would get the whole
+// account API (DNS, Workers, R2), not just image generation.
 function isCloudflareAiPath(path: string): boolean {
-  // Генерация и каталог моделей (каталог зовёт /diag); остальное поддерево — нет
-  // (ревью 17.11.2026, проход №5: /diag без каталога краснел).
+  // Generation and model catalog (catalog calls /diag); the rest of the subtree — no
+  // (review 17.11.2026, pass #5: /diag without the catalog failed).
   return /^\/client\/v4\/accounts\/[^/]+\/ai\/(run|models)\//.test(path);
 }
 
 export function buildForwardHeaders(reqHeaders: Headers): Headers {
   const headers = new Headers(reqHeaders);
   for (const name of HOP_BY_HOP_REQUEST_HEADERS) headers.delete(name);
-  // Тело заменено capped-стримом, исходный length врёт (рантайм выставит сам).
+  // Body replaced with a capped stream, the original length lies (runtime will set it itself).
   headers.delete("content-length");
   headers.delete(PROXY_AUTH_HEADER);
   return headers;
@@ -230,11 +230,11 @@ export function buildResponseHeaders(upstreamHeaders: Headers): Headers {
   return headers;
 }
 
-// ── Чтение страниц (/read) ──
-// Отдельный маршрут, а не запись в ALLOWED_HOSTS: allowlist не масштабируется на
-// «любой публичный сайт», а открытый релей отдал бы аккаунт под абьюз (аудит 16.11.2026).
-// Правила повторяют эталон Claude: только https, только публичные имена, без
-// кредов и нестандартных портов, без редиректов, только текст.
+// Page reading (/read).
+// A separate route, not an entry in ALLOWED_HOSTS: the allowlist does not scale to
+// "any public site", and an open relay would expose the account to abuse (audit 16.11.2026).
+// Rules mirror the Claude reference: https only, public names only, no
+// credentials or non-standard ports, no redirects, text only.
 export const READ_PAGE_MAX_BYTES = 2 * 1024 * 1024;
 export const READ_PAGE_TIMEOUT_MS = 15_000;
 const READ_ALLOWED_TYPES = new Set(["text/html", "text/plain", "application/xhtml+xml"]);
@@ -254,7 +254,7 @@ function isPrivateV4(a: number, b: number): boolean {
 
 function ipv6ToBigInt(ip: string): bigint | null {
   let s = ip.split("%")[0].toLowerCase();
-  // Встроенный IPv4-хвост: ::ffff:1.2.3.4 и 2002::1.2.3.4.
+  // Embedded IPv4 tail: ::ffff:1.2.3.4 and 2002::1.2.3.4.
   const v4tail = s.match(/^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4tail) {
     const a = Number(v4tail[2]), b = Number(v4tail[3]), c = Number(v4tail[4]), d = Number(v4tail[5]);
@@ -285,17 +285,17 @@ export function isPrivateAddress(ip: string): boolean {
     if (parts.some((n) => n > 255)) return true;
     return isPrivateV4(parts[0], parts[1]);
   }
-  // Числовые диапазоны, а не строковые префиксы: полная форма с ведущими
-  // нулями, IPv4-mapped в полной форме, Teredo и site-local проходили как
-  // публичные (ревью 17.11.2026).
+  // Numeric ranges, not string prefixes: full form with leading
+  // zeros, IPv4-mapped in full form, Teredo and site-local passed as
+  // public (review 17.11.2026).
   const n = ipv6ToBigInt(ip);
   // Fail closed: an unparsable resolver answer must never be treated as public.
   if (n === null) return true;
-  if (n === 0n || n === 1n) return true; // :: и ::1
+  if (n === 0n || n === 1n) return true; // :: and ::1
   const top96 = n >> 32n;
   const lowV4 = Number(n & 0xffffffffn);
   if (top96 === 0xffffn || top96 === 0n) {
-    // IPv4-mapped ::ffff:a.b.c.d и compatible ::a.b.c.d
+    // IPv4-mapped ::ffff:a.b.c.d and compatible ::a.b.c.d
     return isPrivateV4(lowV4 >>> 24, (lowV4 >>> 16) & 255);
   }
   if (top96 === 0x64ff9b0000000000000000n) return true; // 64:ff9b::/96 NAT64
@@ -304,18 +304,18 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 112n) === 0x2002n) return true; // 6to4 2002::/16
   if ((n >> 121n) === 0x7en) return true; // fc00::/7 unique local
   const site = n >> 118n;
-  if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 и fec0::/10
+  if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 and fec0::/10
   if ((n >> 120n) === 0xffn) return true; // ff00::/8 multicast
-  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: старшие 64 бита (01.12.2026, круг 33)
-  // R6-05: special-purpose внутри 2000::/3 (IANA IPv6 Address Registry) — раньше
-  // проходили как публичные и пропускали SSRF-проверку /read.
+  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits (01.12.2026, round 33)
+  // R6-05: special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
+  // they passed as public and bypassed the /read SSRF check.
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((n >> 80n) === 0x200100020000n) return true; // 2001:2::/48 benchmarking
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
-  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, ревью 26.11.2026)
+  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, review 26.11.2026)
   if (n === 0x20010001000000000000000000000001n) return true; // 2001:1::1/128 RTBH
-  if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, зарезервирован)
-  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (ревью 26.11.2026)
+  if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, reserved)
+  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (review 26.11.2026)
   return false;
 }
 
@@ -343,14 +343,14 @@ export async function resolveReadTarget(
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) {
     return { ok: false, status: 403, message: "IP literals are not allowed" };
   }
-  // Резолвим оба семейства и проверяем КАЖДЫЙ адрес: имя может указать на
-  // приватный адрес и без литерала (защита от подмены после резолва).
+  // Resolve both families and check EVERY address: a name can point to a
+  // private address without a literal (protection against rebinding after resolution).
   const addrs: string[] = [];
   for (const type of ["A", "AAAA"] as const) {
     try {
       addrs.push(...await resolveDnsImpl(host, type));
     } catch {
-      // Нет записей этого типа — не ошибка.
+      // No records of this type — not an error.
     }
   }
   if (addrs.length === 0) return { ok: false, status: 502, message: "Host did not resolve" };
@@ -366,18 +366,18 @@ export async function handleReadPage(
   readTimeoutMs: number = READ_PAGE_TIMEOUT_MS,
 ): Promise<Response> {
   if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
-  // R6-04 (аудит 26.11.2026): дедлайн считается с начала запроса — раньше
-  // AbortSignal.timeout создавался после DNS, и медленный резолв не ограничивался.
+  // R6-04 (audit 26.11.2026): the deadline is counted from request start — previously
+  // AbortSignal.timeout was created after DNS, and slow resolution was not bounded.
   const deadline = AbortSignal.timeout(readTimeoutMs);
-  // R6-01: резолв здесь и резолв внутри fetchImpl — два разных ответа; честный
-  // pin (fetch на проверенный IP с Host/SNI по имени) Deno fetch не умеет, а
-  // ручной HTTP-клиент поверх connectTls несоразмерен задаче — окно ребиндинга
-  // остаётся узким (между проверкой и коннектом) и задокументирован в отчёте.
+  // R6-01: resolution here and resolution inside fetchImpl are two different answers; an honest
+  // pin (fetch to the verified IP with Host/SNI by name) Deno fetch cannot do, and
+  // a manual HTTP client over connectTls is disproportionate to the task — the rebinding window
+  // remains narrow (between check and connect) and is documented in the report.
   if (deadline.aborted) return new Response("Read timed out", { status: 504 });
   const target = await Promise.race<ReadTarget | "timeout">([
     resolveReadTarget(url.searchParams.get("url") ?? "", resolveDnsImpl),
-    // Ревью 26.11.2026 (R6-04): проверка после резолва не спасает от
-    // зависшего Deno.resolveDns — гонка DNS и дедлайна обязательна.
+    // Review 26.11.2026 (R6-04): a check after resolution does not save from
+    // a hung Deno.resolveDns — a DNS/deadline race is mandatory.
     new Promise<"timeout">((res) => deadline.addEventListener("abort", () => res("timeout"), { once: true })),
   ]);
   if (target === "timeout") return new Response("Read timed out", { status: 504 });
@@ -386,9 +386,9 @@ export async function handleReadPage(
   try {
     upstream = await fetchImpl(target.url, {
       method: "GET",
-      // Никаких куки и авторизации: страница читается как анонимный посетитель.
+      // No cookies or authorization: the page is read as an anonymous visitor.
       headers: { "user-agent": "Lumen/1.0", "accept": "text/html,text/plain;q=0.9,*/*;q=0.1" },
-      // Редирект мог бы вывести за пределы проверенного адреса.
+      // A redirect could lead outside the checked address.
       redirect: "error",
       signal: deadline,
     });
@@ -401,8 +401,8 @@ export async function handleReadPage(
   const rawType = upstream.headers.get("content-type") ?? "";
   const type = rawType.split(";")[0].trim().toLowerCase();
   if (!READ_ALLOWED_TYPES.has(type)) {
-    // R6-03: отказ обязан закрывать апстрим — иначе непрочитанное тело висело
-    // на соединении и держало квоту Deno.
+    // R6-03: a rejection must close the upstream — otherwise the unread body hung
+    // on the connection and held Deno quota.
     await upstream.body?.cancel();
     return new Response("Unsupported content type", { status: 415 });
   }
@@ -410,7 +410,7 @@ export async function handleReadPage(
     await upstream.body?.cancel();
     return new Response("Upstream status " + upstream.status, { status: 502 });
   }
-  // charset пробрасывается: страницы в windows-1251 иначе декодировались угадыванием.
+  // charset is forwarded: windows-1251 pages otherwise were decoded by guesswork.
   return new Response(
     warnOnTruncation(upstream.body, READ_PAGE_MAX_BYTES, new URL(target.url).host, "close"),
     {
@@ -420,7 +420,7 @@ export async function handleReadPage(
   );
 }
 
-// fetchImpl — точка подмены для тестов: реальная сеть юнитам не нужна.
+// fetchImpl — the substitution point for tests: unit tests do not need the real network.
 export async function handleRequest(
   req: Request,
   fetchImpl: typeof fetch = fetch,
@@ -459,10 +459,10 @@ export async function handleRequest(
     return new Response(target.message, { status: target.status });
   }
 
-  // Кап тела запроса по объявленному content-length: без него любой, у кого есть
-  // секрет, лил в прокси поток любого размера и съедал общий лимит Deno-аккаунта
-  // (ровно то, от чего прокси и защищает — аудит 26.09.2026). Потоковое тело без
-  // заголовка тоже капаем на лету, а не пропускаем: иначе кап обходился chunked.
+  // Request body cap by declared content-length: without it, anyone with the
+  // secret poured a stream of any size into the proxy and ate the shared Deno account limit
+  // (exactly what the proxy protects against — audit 26.09.2026). A streaming body without
+  // the header is also capped on the fly, not passed: otherwise the cap was bypassed via chunked.
   const declaredLength = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {
     return new Response("Request body too large", { status: 413 });
@@ -476,17 +476,17 @@ export async function handleRequest(
     upstreamResp = await fetchImpl(target.url, {
       method: req.method,
       headers: forwardHeaders,
-      // redirect:"error" осознанно: проброс 3xx Location наружу вывел бы клиент
-      // из allowlist, а переезд хоста у TikWM даст честный 502 ниже.
+      // redirect:"error" is intentional: forwarding a 3xx Location outward would lead the client
+      // out of the allowlist, and a TikWM host move will yield an honest 502 below.
       redirect: "error",
-      // GET/HEAD не могут иметь тело запроса (fetch бросит исключение, если
-      // передать body для них) — для остальных методов пробрасываем тело
-      // напрямую как поток, не буферизуя целиком в памяти (важно для
-      // multipart file-загрузок в Telegram, см. докстринг выше).
+      // GET/HEAD cannot have a request body (fetch throws an exception if
+      // body is passed for them) — for other methods we forward the body
+      // directly as a stream, without buffering it entirely in memory (important for
+      // multipart file uploads to Telegram, see docstring above).
       body: cappedRequestBody,
       signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
-      // @ts-ignore — Deno требует duplex:"half" для потокового тела запроса
-      // (часть стандарта WHATWG fetch для body типа ReadableStream).
+      // @ts-ignore — Deno requires duplex:"half" for a streaming request body
+      // (part of the WHATWG fetch standard for a ReadableStream body).
       duplex: "half",
     });
   } catch (err) {
@@ -500,7 +500,7 @@ export async function handleRequest(
   }
 
   const respHeaders = buildResponseHeaders(upstreamResp.headers);
-  // HEAD обязан ответить без тела; кап ответа оставляет след в логе.
+  // HEAD must respond without a body; the response cap leaves a trace in the log.
   const cappedBody = req.method === "HEAD"
     ? null
     : warnOnTruncation(upstreamResp.body, maxBodyBytes, new URL(target.url).host);
@@ -510,8 +510,8 @@ export async function handleRequest(
   });
 }
 
-// Реальный сервер стартует только при прямом запуске файла (deno run/deploy),
-// не при импорте из proxy_test.ts — иначе тесты пытались бы забиндить порт.
+// The real server starts only when the file is run directly (deno run/deploy),
+// not when imported from proxy_test.ts — otherwise tests would try to bind the port.
 if (import.meta.main) {
   const proxySecret = Deno.env.get("LUMEN_PROXY_SECRET");
   Deno.serve((req) => handleRequest(req, fetch, proxySecret));

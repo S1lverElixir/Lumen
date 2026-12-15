@@ -88,8 +88,8 @@ def _looks_like_proxy_garbage(exc: Exception) -> bool:
     or been suspended entirely returns HTML/plain text that neither json.loads nor aiogram
     can parse.
     """
-    # Тотальность: у частично построенного aiohttp-исключения __str__ читает производные
-    # свойства и бросает AttributeError прямо из except-блока _tg_call (круг 10).
+    # Totality: on a partially constructed aiohttp exception, __str__ reads derived
+    # properties and raises AttributeError directly from the except block of _tg_call (round 10).
     try:
         low = str(exc).lower()
     except BaseException:
@@ -189,10 +189,10 @@ def proxy_auth_middlewares(
             if authenticated:
                 # Do not break the chain (from exc) + include the root-cause type in the text
                 # for Sentry.
-                # 30.11.2026, круг 9: aiogram оборачивает в TelegramNetworkError только свои ошибки,
-                # а этот RuntimeError уходит наружу плоским, и классификация исхода терялась: обрыв
-                # тела после заголовков считался обычным повтором (дубль медиа). Первопричину кладём
-                # в original, как это делает TelegramNetworkError.
+                # 30.11.2026, round 9: aiogram wraps only its own errors in TelegramNetworkError,
+                # while this RuntimeError propagates out flat, and the outcome classification was lost: a body
+                # truncation after headers was counted as an ordinary retry (media duplicate). We put the root cause
+                # into original, as TelegramNetworkError does.
                 relay_error = RuntimeError(f"Authenticated proxy request failed: {type(exc).__name__}")
                 relay_error.original = exc
                 raise relay_error from exc
@@ -209,8 +209,8 @@ def proxy_auth_middlewares(
         if authenticated and 300 <= response.status < 400:
             response.close()
             redirect = RuntimeError("Authenticated proxy redirects are disabled")
-            # Исход неизвестен: запрос до relay дошёл, обработал ли его Telegram — не узнать.
-            # Без метки _tg_call считал это definite None и повторял отправку (круг 11).
+            # Outcome unknown: the request reached relay, whether Telegram processed it is unknowable.
+            # Without the marker, _tg_call treated it as definite None and repeated the send (round 11).
             redirect._lumen_tg_unknown = True
             raise redirect
         return response

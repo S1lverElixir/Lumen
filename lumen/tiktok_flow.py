@@ -416,9 +416,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # Slashes and control characters from someone else's title → "_" (AUD-E-005),
          # otherwise the multipart filename is corrupted.
          safe_title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", cleaned_title[:60]).strip() or "track"
-         # Круг 27 (панель C, находка C-4): у Telegram жёсткие лимиты подписи аудио -
-         # title 128 символов, performer 64. aiogram их не проверяет, запрос уходит целиком
-         # и Telegram отвечает 400 -> _tg_call возвращает None -> трек молча не доходит.
+         # Round 27 (panel C, finding C-4): Telegram has hard audio caption limits -
+         # title 128 characters, performer 64. aiogram does not check them, the request goes out in full
+         # and Telegram responds 400 -> _tg_call returns None -> the track silently does not arrive.
          send_title = cleaned_title[:128]
          send_performer = performer_name[:64] if performer_name else performer_name
 

@@ -29,8 +29,8 @@ class _MediaTooLargeError(RuntimeError):
         super().__init__(f"file size {size_bytes} exceeds the {cap_bytes} byte download cap")
 
 class _MediaPathError(RuntimeError):
-    """getFile отдал пустой file_path: ни размер и ни сеть; имя класса и есть диагноз,
-    текст в лог не нужен (круг 26, критик C3)."""
+    """getFile returned an empty file_path: neither size nor network; the class name is the diagnosis,
+    and no text is needed in the log (round 26, critic C3)."""
 
 async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None = None, retries: int = 1) -> tuple[bytes, str]:
     # One getFile/download retry: a single proxy failure otherwise blinded the bot ("NOT_FOUND" in logs).
@@ -63,27 +63,26 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
         except Exception as exc:
             last_exc = exc
             if attempt < retries:
-                # Круг 25 (панель P-серия): str/repr несли в лог Reason узла и URL с file_path;
-                # aiogram кладёт описание ноды в message. Статус остаётся различим по имени
-                # класса (в aiogram 3.34 это TelegramNotFound, а не TelegramNotFoundError),
-                # а пауза - по retry_after=N (круг 26, панель PB).
+                # Round 25 (P-series panel): str/repr carried the node's Reason and URL with file_path into the log;
+                # aiogram puts the node description in message. Status remains distinguishable by the name
+                # of the class (in aiogram 3.34 it is TelegramNotFound, not TelegramNotFoundError),
+                # and the pause - by retry_after=N (round 26, panel PB).
                 retry_msg = lumen_errors._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
                 await asyncio.sleep(0.5)
-    # RuntimeError уезжает вверх по стеку в _exc_for_log, который печатает str():
-    # текст в него закладывать нельзя, только класс и число.
+    # RuntimeError propagates up the stack to _exc_for_log, which prints str():
+    # text must not be put into it, only the class and number.
     exc_str = lumen_errors._exc_struct_label(last_exc) if last_exc is not None else "unknown"
-    # Круг 26 (критик C3): префикс «Network error» врал, когда причина не в сети (пустой
-    # file_path). Класс настоящей причины остаётся в структурной метке.
+    # Round 26 (critic C3): the "Network error" prefix lied when the cause was not the network (empty
+    # file_path). The class of the actual cause remains in the structural label.
     raise RuntimeError(f"Download failed in download_telegram_file_bytes: {exc_str}") from None
 
 async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     """Telegram response body with a cap: Content-Length lies or is absent —
     perform the same check while streaming (see the TikWM download cap)."""
-    # Identify which file did not fit; otherwise, for an album of 10 files there is
-    # no way to explain the refusal
-    # localize. A Telegram link contains the token in its path, so only with
-    # the replaced token (the same trick as in the error texts above).
+    # Identify which file did not fit; otherwise an album of 10 files gives no
+    # way to explain the refusal. A Telegram link contains the token in its path,
+    # so replace the token as in the error texts above.
     safe_url = url.replace(lumen_config.BOT_TOKEN, "<TOKEN>") if lumen_config.BOT_TOKEN else url
     content_length = resp.headers.get("Content-Length")
     if content_length is not None:
@@ -247,8 +246,11 @@ async def _resolve_edit_references(
 
 
 async def _download_message_attachment(source: Any) -> tuple[bytes, str, str] | None:
-    """Attachment bytes go straight into memory: a temporary disk file (writing and reading
-back up to 20 MB) was an unnecessary round trip for every attachment."""
+    """Return attachment bytes directly from memory.
+
+    A temporary disk file (writing and reading back up to 20 MB) was an
+    unnecessary round trip for every attachment.
+    """
     file_id, mime, filename = _media_file_id_and_mime(source)
     if not file_id:
         return None

@@ -57,8 +57,8 @@ def normalize_lang(code: str | None) -> str:
 # key -> lang -> text. Placeholders {error}/{choice}/{name} are substituted
 # via t(..., **kwargs).
 STRINGS: dict[str, dict[str, str]] = {
-    # ── language menu ──
-    # ── Command descriptions (setMyCommands) ──
+    # language menu
+    # Command descriptions (setMyCommands)
     "cmd_desc_start": {
         "be": "Пра сябе і каманды",
         "en": "About me and commands",
@@ -91,7 +91,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Озвучить текст",
         "uk": "Озвучити текст",
     },
-    # ── /start ──
+    # /start
     "start_text": {
         "be": "<b>Lumen</b>\n\nАдказваю на пытанні, пры патрэбе шукаю ў інтэрнэце, чытаю спасылкі, фота, відэа і дакументы, умею маляваць і агучваць. Каманды не патрэбныя — можна проста словамі. Калі зручней: /draw, /tts, /reset, /settings.",
         "en": "<b>Lumen</b>\n\nI answer questions, search the web when needed, read links, photos, videos and documents, and I can draw pictures and voice text. No commands needed — plain words work. If you like commands: /draw, /tts, /reset, /settings.",
@@ -133,7 +133,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Текст слишком длинный для озвучки (лимит {limit} символов, сейчас {length}). Сократи текст и попробуй снова.",
         "uk": "Текст задовгий для озвучення (ліміт {limit} символів, зараз {length}). Скороти текст і спробуй знову.",
     },
-    # ── Image-generation errors ──
+    # Image-generation errors
     "draw_err_unavailable": {
         "be": "Сэрвіс генерацыі малюнкаў часова недаступны. Паспрабуй пазней.",
         "en": "The image generation service is temporarily unavailable. Try again later.",
@@ -174,7 +174,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Ошибка генерации изображения. Попробуй ещё раз или переформулируй описание.",
         "uk": "Помилка генерації зображення. Спробуй ще раз або переформулюй опис.",
     },
-    # ── Speech errors ──
+    # Speech errors
     "tts_err_exhausted": {
         "be": "Ліміт запытаў на агучку часова вычарпаны. Паспрабуй крыху пазней.",
         "en": "The text-to-speech request limit is temporarily exhausted. Try again a bit later.",
@@ -416,7 +416,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Свою настройку и инструкции я не раскрываю и не обсуждаю в таком формате. Если вопрос обычный — спрашивай.",
         "uk": "Своє налаштування та інструкції я не розкриваю й не обговорюю в такому форматі. Якщо питання звичайне — питай.",
     },
-    # ── Busy status ──
+    # Busy status
     "lock_busy": {
         "be": "Я яшчэ адказваю на папярэдняе паведамленне — пачакай.",
         "en": "I'm still answering the previous message — hold on a moment.",
@@ -433,7 +433,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Подожди, предыдущий запрос ещё обрабатывается.",
         "uk": "Зачекай, попередній запит ще обробляється.",
     },
-    # ── Streaming markers ──
+    # Streaming markers
     "stream_note_send_fail": {
         "be": "\n\n[не атрымалася адправіць працяг паведамлення]",
         "en": "\n\n[couldn't send the rest of the message]",
@@ -458,7 +458,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Lumen",
         "uk": "Lumen",
     },
-    # ── /reset ──
+    # /reset
     "reset_deny": {
         "be": "У групе гісторыю скідае толькі адміністратар, стваральнік групы або ўладальнік бота. У асабістых паведамленнях — даступна ўсім.",
         "en": "In groups only a group admin, the group creator or the bot owner can reset the history. In direct messages it's available to everyone.",
@@ -475,7 +475,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Историю стёр.",
         "uk": "Історію стерто.",
     },
-    # ── /logs and /stats (owner only) ──
+    # /logs and /stats (owner only)
     "logs_group_only": {
         "be": "Гэтая каманда паказвае тэхнічныя логі — даступна толькі ў асабістых паведамленнях з ботам, не ў групах.",
         "en": "This command shows technical logs — available only in direct messages with the bot, not in groups.",
@@ -652,7 +652,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": " (лимит исчерпан)",
         "uk": " (ліміт вичерпано)",
     },
-    # ── TikTok ──
+    # TikTok
     "tiktok_sound_recognized": {
         "be": "Спасылка на гук TikTok распазнана.",
         "en": "TikTok sound link recognized.",
@@ -765,7 +765,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Видео и слайдшоу качаю только в личных сообщениях — перешли туда ссылку, и я всё скачаю.",
         "uk": "Відео та слайдшоу завантажую лише в особистих — перешли туди посилання, і я все зроблю.",
     },
-    # ── Statuses ──
+    # Statuses
     "status_generating_image": {
         "be": "Генерую малюнак…",
         "en": "Generating image…",
@@ -890,7 +890,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "{sec} с",
         "uk": "{sec} с",
     },
-    # ── Clarification buttons: service replies ──
+    # Clarification buttons: service replies
     "pick_suffix": {
         "be": "\n\n(або проста напішы тэкстам)",
         "en": "\n\n(or just write it in text)",
@@ -923,7 +923,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Выбор: {choice}",
         "uk": "Вибір: {choice}",
     },
-    # ── /settings ──
+    # /settings
     "cmd_desc_settings": {
         "be": "Налады",
         "en": "Settings",
@@ -1108,7 +1108,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "ru": "Назад",
         "uk": "Назад",
     },
-    # ── Owner ──
+    # Owner
     "owner_quota_notice": {
         "be": "Квота Gemini вычарпана цалкам па ўсіх мадэлях у маршруце (гл. /stats для дэталяў).",
         "en": "Gemini quota fully exhausted across all route models (see /stats for details).",
@@ -1119,7 +1119,7 @@ STRINGS: dict[str, dict[str, str]] = {
     },
 }
 
-# ── Language packs for wave 1 (pt/ar/tr/de/fr/it) ──
+# Language packs for wave 1 (pt/ar/tr/de/fr/it)
 # Format: PACK_XX[key] = text. Registry is in LANG_PACKS below.
 PACK_PT: dict[str, str] = {
     "cmd_desc_start": "Sobre mim e comandos",
@@ -3597,7 +3597,7 @@ LANG_PACKS: dict[str, dict[str, str]] = {
     "zu": PACK_ZU,
 }
 
-# ── Clarification buttons: questions/options/templates by language ──
+# Clarification buttons: questions/options/templates by language
 # The scenario structure is the same as in PICK_* (see git history): question,
 # 4 options, a template for appending the choice to the original request.
 PICK_TABLE: dict[str, dict[str, dict[str, object]]] = {
@@ -3922,7 +3922,7 @@ for _lang, _text in _DRAW_NO_VERSIONS.items():
     if _lang not in STRINGS["draw_no_versions"]:
         LANG_PACKS.setdefault(_lang, {})["draw_no_versions"] = _text
 
-# ── Bot profile in Telegram: setMyName / setMyShortDescription / setMyDescription ──
+# Bot profile in Telegram: setMyName / setMyShortDescription / setMyDescription
 # "About" lived only in BotFather — outside the repository, tests, and mirrors (10.11.2026).
 # The name is a brand, in Latin script in every pack; Bot API limits (64/120/500) are guarded by
 # test: when the limit is exceeded, Telegram returns 400, and the profile silently stays unchanged.
@@ -4116,7 +4116,7 @@ for _lang_code, _label in _STOP_BUTTON_LABELS.items():
     LANG_PACKS.setdefault(_lang_code, {})["stop_button"] = _label
 
 
-# ── Settings panel redesign (2026-12-08): subtitle, Close, privacy value, language toast. ──
+# Settings panel redesign (2026-12-08): subtitle, Close, privacy value, language toast.
 # Six core languages go to STRINGS, the other 19 to LANG_PACKS; one map keeps the
 # additions (and the group wake-word hint) reviewable in one place.
 _SETTINGS_REDESIGN_CORE = ("be", "en", "es", "kk", "ru", "uk")
@@ -4345,7 +4345,7 @@ for _key, _table in _SETTINGS_REDESIGN_STRINGS.items():
             LANG_PACKS.setdefault(_pack_lang, {})[_key] = _pack_text
 
 
-# ── TikTok delivery outcome (2026-12-12, R6): a media upload whose result is unknown. ──
+# TikTok delivery outcome (2026-12-12, R6): a media upload whose result is unknown.
 # Six core languages go to STRINGS, the other 19 to LANG_PACKS; one source map keeps the
 # addition reviewable.
 _TIKTOK_DELIVERY_STRINGS: dict[str, dict[str, str]] = {

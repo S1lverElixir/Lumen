@@ -1,9 +1,9 @@
-"""tests/test_log_privacy_routes.py — лог как публикация (AGENTS.md).
+"""tests/test_log_privacy_routes.py — log as a publication (AGENTS.md).
 
-Строки о сбоях модели/узла не должны нести свободный текст провайдера: у google-genai
-``str(APIError)`` равен ``"{code} {status}. {details}"``, где details — сырое тело ответа,
-то есть эхо промпта и сторонние ключи (круг 20). Тесты гоняют реальные функции через
-реальный логгер ``bot``; сети нет.
+Lines about model/node failures must not carry free-form provider text: in google-genai
+``str(APIError)`` equals ``"{code} {status}. {details}"``, where details is the raw response body,
+i.e. prompt echo and third-party keys (round 20). Tests run real functions through the
+real ``bot`` logger; there is no network.
 """
 import asyncio
 import logging
@@ -24,12 +24,12 @@ LEAK_URL = "https://dl.example/f?token=sk-third-party-9"
 
 
 def _provider_error() -> genai_errors.APIError:
-    # Настоящий класс из установленного google-genai: __init__ собирает str из тела ответа.
+    # The real class from installed google-genai: __init__ builds a str from the response body.
     return genai_errors.APIError(code=429, response_json={
         "error": {
             "code": 429,
             "status": "RESOURCE_EXHAUSTED",
-            # Перенос строки проверяет, что в лог не уходит физически вторая строка.
+            # The line break checks that a physical second line does not enter the log.
             "message": f"Echo of user input: {MARKER}\nalso {LEAK_URL}",
         }
     })
@@ -56,7 +56,7 @@ def test_chat_completion_chain_does_not_log_provider_body(caplog):
     lines = [r.getMessage() for r in caplog.records]
     assert not any(MARKER in line for line in lines), lines
     assert not any(LEAK_URL in line for line in lines), lines
-    # Диагностика сохранена: провайдер-тег, модель, род сбоя и числовой HTTP-статус.
+    # Diagnostics preserved: provider tag, model, failure kind, and numeric HTTP status.
     failed = [line for line in lines if "failed" in line and "model-a" in line]
     assert failed and "rate_limit/429" in failed[0], failed
     assert len(failed) == 1, failed
@@ -78,7 +78,7 @@ def test_chat_completion_chain_logs_class_when_status_unknown(caplog):
 
 
 def test_chat_completion_chain_still_marks_rate_limit(monkeypatch, caplog):
-    # Лог починен — поведение маршрута трогать нельзя: 429 по-прежнему уходит в кулдаун.
+    # The log is fixed — route behavior must not be touched: 429 still goes to cooldown.
     marks = []
     monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda p, m: marks.append((p, m)))
 

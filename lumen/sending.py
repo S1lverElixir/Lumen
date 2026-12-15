@@ -58,9 +58,9 @@ async def _answer_guest_text(message: Message, text: str) -> None:
     payload = _truncate_html_to_fit(text, lumen_limits.TG_MAX_LEN)
     res_id = hashlib.sha1(payload.encode("utf-8", errors="ignore")).hexdigest()[:32]
     res_art = InlineQueryResultArticle(
-        # Круг 30 (панель X): язык берётся через _t_no_create - обычный _t дёргает
-        # get_state и создаёт запись чата, то есть отказ гостю возвращал ровно тот
-        # мусорный индекс, против которого и введён _t_no_create.
+        # Round 30 (panel X): language is taken via _t_no_create - the regular _t triggers
+        # get_state and creates a chat record, i.e. a denial to a guest returned exactly the
+        # garbage index that _t_no_create was introduced to prevent.
         id=res_id, title=lumen_chat_state._t_no_create(message.chat.id, "inline_answer_title"),
         input_message_content=InputTextMessageContent(message_text=payload, parse_mode="HTML",
                                                        link_preview_options=NO_LINK_PREVIEW),
@@ -71,7 +71,7 @@ async def _answer_guest_text(message: Message, text: str) -> None:
             "result": res_art.model_dump(exclude_none=True),
         }, request_timeout=10)
     except Exception as exc:
-        # Круг 22: RuntimeError от telegram_api_call включает description узла.
+        # Round 22: RuntimeError from telegram_api_call includes the node description.
         log.warning("[guest] Failed answering guest: %s", lumen_errors._exc_struct_label(exc))
 
 def _is_real_telegram_message(res: Any) -> bool:

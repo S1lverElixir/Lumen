@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Регресс круга 19: легаси-снапшоты v0/v1 с сырыми объектами провайдера."""
+"""Regression of round 19: legacy v0/v1 snapshots with raw provider objects."""
 import lumen.admin as la
 import lumen.chat_state as lcs
 import lumen.memory as lm
@@ -12,7 +12,7 @@ CID = 991919001
 
 
 def _legacy_snapshot():
-    """Форма v1 из диапазона 9a08963..b4e7bbc: content — сырой объект провайдера."""
+    """v1 shape from range 9a08963..b4e7bbc: content — raw provider object."""
     return {
         "schema_version": 1,
         "history": [
@@ -28,9 +28,9 @@ def _legacy_snapshot():
 
 
 def test_legacy_snapshot_keeps_validatable_contract():
-    # Корень находки: снятый после загрузки снапшот переставал проходить собственный
-    # контракт v2, поэтому следующая перезагрузка отправляла чат в карантин, а
-    # /export_state давал 503 на весь инстанс (круг 19).
+    # Root of the finding: a snapshot taken after loading stopped passing its own
+    # v2 contract, so the next reload put the chat into quarantine, and
+    # /export_state returned 503 for the entire instance (round 19).
     try:
         lumen_chat_state._restore_single_chat(CID, _legacy_snapshot())
         snapshot = lss._serialize_chat_state(lcs.chat_state[CID])
@@ -46,14 +46,14 @@ def test_legacy_snapshot_keeps_validatable_contract():
 
 
 def test_legacy_snapshot_restores_plain_text_history():
-    # Следствие: читатели истории предполагают str, а не словарь провайдера.
+    # Consequence: history readers expect str, not a provider dict.
     try:
         lumen_chat_state._restore_single_chat(CID, _legacy_snapshot())
         state = lcs.chat_state[CID]
         assert [e["content"] for e in state["history"]] == [
             "Текст вопроса", "Текст ответа", "фон",
         ]
-        # Перезагрузка снятого снапшота обязана проходить без карантина.
+        # Reloading a taken snapshot must succeed without quarantine.
         snapshot = lss._serialize_chat_state(state)
         lcs.chat_state.pop(CID)
         lumen_chat_state._restore_single_chat(CID, snapshot)
@@ -69,15 +69,15 @@ def test_legacy_media_non_list_is_dropped():
         lumen_chat_state._restore_single_chat(CID, snapshot)
         state = lcs.chat_state[CID]
         assert "media" not in state["history"][-1]
-        # На HEAD reversed(5) давал TypeError прямо в читателе медиа.
+        # On HEAD, reversed(5) raised TypeError right in the media reader.
         assert lm.recent_media(state, "photo", window=None, max_items=1) == []
     finally:
         lcs.chat_state.pop(CID, None)
 
 
 def test_history_readers_survive_poisoned_current_snapshot():
-    # Defense-in-depth: файлы v2 с dict-content уже записаны до фикса, поэтому
-    # читатели обязаны выдерживать их и без нормализации при загрузке (круг 19).
+    # Defense-in-depth: v2 files with dict-content were already written before the fix, so
+    # readers must tolerate them even without normalization on load (round 19).
     state = {
         "history": [
             {"role": "user", "content": {"content": "Вопрос словарём достаточно длинный"}},
@@ -94,8 +94,8 @@ def test_history_readers_survive_poisoned_current_snapshot():
 
 
 def test_legal_string_history_is_not_rewritten():
-    # Нормализация не должна менять легальные str-истории: иначе фикс сам по себе
-    # стал бы источником расхождения контекста после рестарта.
+    # Normalization must not alter legitimate str histories: otherwise the fix itself
+    # would become a source of context divergence after a restart.
     history = [
         {"role": "user", "content": "обычный вопрос", "ts": 1.0, "sender": "Petr"},
         {"role": "assistant", "content": "обычный ответ"},
