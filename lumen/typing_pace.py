@@ -12,9 +12,9 @@ import time
 DEFAULT_CHARS_PER_SEC = 90.0
 MIN_CHARS_PER_SEC = 40.0
 MAX_CHARS_PER_SEC = 260.0
-# A cap on display, not measurement: 260 chars/s is the arrival rate of chunks, while
-# on screen, Claude types noticeably slower, and at 260 characters per typing boundary
-# catches up with the buffer in one frame (prod 11.11.2026: frames=1).
+# Display cap, not measurement: chunks can arrive at 260 chars/s, but on screen
+# Claude types noticeably slower; at 260 the typing boundary catches up with the
+# buffer in one frame (prod 11.11.2026: frames=1).
 DISPLAY_MAX_CHARS_PER_SEC = 110.0
 
 # A lower alpha makes the estimate more stable but slows adaptation when the backend changes under the same slug.
@@ -26,9 +26,9 @@ _ARRIVAL_ALPHA = 0.5
 _speed_ema: dict[str, float] = {}
 
 # Do not split a small remainder into one more tick: an edit for 20 characters is the
-#     same unnecessary
-# round trip to Telegram without a "typing" effect. 120 was too large: a tail of 300+
-# characters arrived in three jumps of 100+ (prod 11.11.2026: max_step=214).
+# same unnecessary round trip to Telegram without a "typing" effect. 120 was too
+# large: a tail of 300+ characters arrived in three jumps of 100+ (prod 11.11.2026:
+# max_step=214).
 _CATCHUP_SMOOTH_MIN_CHARS = 60
 
 # shared per-chat edit budget (review 11.11.2026)
@@ -50,9 +50,12 @@ def clear_edit_gate(chat_id: int) -> None:
 
 
 def take_edit_slot(chat_id: int, *, force: bool = False) -> bool:
-    """One edit slot per chat: force marks a mandatory edit (first frame, final),
-which always takes the slot; ordinary frames are skipped while the slot is occupied.
-A chat without a factory (not a stream: typing indicator, action) has no throttling."""
+    """Take one edit slot per chat.
+
+    force marks a mandatory edit (first frame, final), which always takes the slot;
+    ordinary frames are skipped while the slot is occupied. A chat without an
+    interval (not a stream: typing indicator, action) has no throttling.
+    """
     interval = _edit_gate_interval.get(chat_id)
     if interval is None:
         return True
@@ -83,11 +86,14 @@ def record_observed_speed(key: str, elapsed_sec: float, chars_len: int) -> None:
 
 
 def catchup_tick_budget(catchup_sec: float, step_sec: float) -> int:
-    """How many tail-display pauses fit in the remaining budget. A step is a pause
-PLUS an edit; otherwise the budget counts only sleep. No time means no
-pause: the final edit shows the tail (review 11.11.2026: max(1, ...)
-slept one more tick past the deadline, while STREAM_TYPING_TICK_SEC=0 caused
-ZeroDivisionError and marked the entire answer \"Connection interrupted\")."""
+    """Return how many tail-display pauses fit in the remaining budget.
+
+    A step is a pause plus an edit; otherwise the budget would count only sleep.
+    No time means no pause: the final edit shows the tail (review 11.11.2026:
+    max(1, ...) slept one more tick past the deadline, while
+    STREAM_TYPING_TICK_SEC=0 caused ZeroDivisionError and marked the entire
+    answer "Connection interrupted").
+    """
     if step_sec <= 0 or catchup_sec <= 0:
         return 0
     return int(catchup_sec / step_sec)
@@ -107,9 +113,9 @@ def catchup_reveal_steps(remaining_len: int, chars_per_sec: float, tick_interval
             steps.append(revealed)
         return steps
     # The tail does not fit the speed budget: previously, the last step dumped
-    # hundreds of characters at once (review 11.11.2026). Smooth them out into even
-    # in steps: N = ceil(remaining/_CATCHUP_SMOOTH_MIN_CHARS), capped at max_ticks,
-    # step = remaining/N.
+    # hundreds of characters at once (review 11.11.2026). Split it evenly into
+    # N = ceil(remaining/_CATCHUP_SMOOTH_MIN_CHARS) steps, capped at max_ticks,
+    # with step = remaining/N.
     ticks = min(max(1, max_ticks), -(-remaining_len // _CATCHUP_SMOOTH_MIN_CHARS))
     step = -(-remaining_len // ticks)
     return [min(remaining_len, step * i) for i in range(1, ticks + 1)]
@@ -124,12 +130,15 @@ def blend_arrival_speed(prev_ewma: float | None, piece_len: int, dt_sec: float) 
 
 
 def display_speed_for(arrival_ewma: float | None, pace_key: str) -> float:
-    """Display speed: use the measured arrival rate while available; otherwise use the
-    model's global EMA (seeded for the first chunks). Display speed is bounded below
-    by Claude-like human typing: the measured SSE arrival rate for chunks of 200+
-    characters outpaces the buffer, the typing boundary catches up with the entire
-    text, and frames collapse into 1-3 edits (prod 11.11.2026: frames=1 max_step=2 chars=322
-    instead of smooth typing)."""
+    """Return the display speed for the current stream.
+
+    Use the measured arrival rate while available; otherwise use the model's
+    global EMA (seeded for the first chunks). Display speed is bounded below by
+    Claude-like human typing: the measured SSE arrival rate for chunks of 200+
+    characters outpaces the buffer, the typing boundary catches up with the
+    entire text, and frames collapse into 1-3 edits (prod 11.11.2026: frames=1
+    max_step=2 chars=322 instead of smooth typing).
+    """
     speed = (max(MIN_CHARS_PER_SEC, min(MAX_CHARS_PER_SEC, arrival_ewma))
              if arrival_ewma is not None else get_typing_speed(pace_key))
     return max(MIN_CHARS_PER_SEC, min(DISPLAY_MAX_CHARS_PER_SEC, speed))

@@ -3,11 +3,11 @@
 import contextvars
 import re
 
-# id, making it impossible to reconstruct a single request's path from the log (prod 27.10.2026).
+# Chat id links log lines to one chat so a single request's path is traceable (prod 27.10.2026).
 _LOG_CHAT: contextvars.ContextVar[str] = contextvars.ContextVar("log_chat", default="")
-# one person, not two sources of bad answers (audit 16.11.2026).
+# User id separates people when several users contribute to one chat (audit 16.11.2026).
 _LOG_USER: contextvars.ContextVar[str] = contextvars.ContextVar("log_user", default="")
-# one update, so two simultaneous turns in one chat are distinguishable (logging audit 08.12.2026).
+# Update id distinguishes two simultaneous turns in one chat (logging audit 08.12.2026).
 _LOG_UPDATE: contextvars.ContextVar[str] = contextvars.ContextVar("log_update", default="")
 
 # C0/C1 controls plus bidi/zero-width marks: a contextvar or query value must
@@ -18,9 +18,10 @@ _CONTROL_CHARS_RE = re.compile(
 
 
 def _safe_log_text(value: object, limit: int = 64) -> str:
-    """One bounded, single-line log field. Total: a hostile __str__ or a
-    cleared module global yields a placeholder instead of raising into the
-    caller (an audit helper must never break the audited action)."""
+    """Return one bounded, single-line log field without raising into the audited action.
+
+    A hostile __str__ or a cleared module global yields "<value>".
+    """
     try:
         text = " ".join(str(value).split())
         return _CONTROL_CHARS_RE.sub("", text)[:limit]

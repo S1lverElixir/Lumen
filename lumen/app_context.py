@@ -6,12 +6,12 @@ from typing import Any
 
 
 class AppContext:
-    """Tests set fields directly on APP."""
+    """Runtime singleton whose fields tests may set directly."""
 
     def __init__(self) -> None:
-        self.bot: Any | None = None  # aiogram Bot
-        self.client: Any | None = None  # genai Client
-        self.http_session: Any | None = None  # shared aiohttp ClientSession
+        self.bot: Any | None = None
+        self.client: Any | None = None
+        self.http_session: Any | None = None
         self.chat_locks: dict[int, Any] = {}
 
 

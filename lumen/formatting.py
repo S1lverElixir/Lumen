@@ -197,7 +197,7 @@ def _table_block_line_indexes(lines: list[str]) -> set[int]:
         i += 1
     return idx
 
-# ── Safety net against raw LaTeX ──────────────────────────────────────────
+# Safety net against raw LaTeX
 # A real case found during calibration: nemotron-3-nano-30b-a3b:free produced
 # "\[ S = \pi r^{2}, \]" and "\(x^{2}+y^{2}=r^{2}\)" instead of Unicode in an answer about
 # the area of a circle. The prompt allows LaTeX for the rich path (<tg-math>), but this is
@@ -471,7 +471,7 @@ def _restore_telegram_mentions(text: str, held: list[str]) -> str:
 
     return re.sub(r"\x00M(\d+)\x00", _back, text)
 
-# ── List markers "- text" / "* text" at the start of a line → "• text" ──────
+# List markers "- text" / "* text" at the start of a line → "• text"
 # Turn "-/* " markers at the start of a line into "• ": otherwise the literal "-" is visible in Telegram and "*" breaks italic formatting later.
 _BULLET_MARKER_RE = re.compile(r"^([ \t]*)[-*][ \t]+", re.MULTILINE)
 
@@ -719,7 +719,7 @@ def _md_to_html(text: str) -> str:
         return ""
     text = _sanitize_text(text)
 
-    # ── Phase 0: convert the model's raw HTML to markdown before escaping, or '&lt;b&gt;' remains visible.
+    # Phase 0: convert the model's raw HTML to markdown before escaping, or '&lt;b&gt;' remains visible.
     # <br> into a sentinel; leave <blockquote> untouched.
     text = re.sub(r"<br\s*/?>", "\x00BR\x00", text, flags=re.IGNORECASE)
     text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre)\s*/>", "", text, flags=re.IGNORECASE)
@@ -742,7 +742,7 @@ def _md_to_html(text: str) -> str:
     if text.count("```") % 2 and not text.rstrip().endswith("```"):
         text = text.rstrip() + "\n```"
 
-    # ── Phase 1: cut out code before processing ────────────────
+    # Phase 1: cut out code before processing
     _saved: dict[str, str] = {}
     _counter = [0]
 
@@ -776,7 +776,7 @@ def _md_to_html(text: str) -> str:
     # (regexes, Windows paths, etc.) are unaffected.
     text = _scrub_latex(text)
 
-    # ── Phase 1.4: list markers "- "/"* " → "• " (see _normalize_bullet_
+    # Phase 1.4: list markers "- "/"* " → "• " (see _normalize_bullet_
     # markers above) BEFORE tables and BEFORE Phase 3, to avoid confusion with "**bold**" and
     # so the table separator row ("|---|---|") is processed first.
     text = _normalize_bullet_markers(text)
@@ -785,18 +785,18 @@ def _md_to_html(text: str) -> str:
     # _split_inline_bullets above)—after marker normalization, before tables/escape.
     text = _split_inline_bullets(text)
 
-    # ── Phase 1.406: merged "1. A 2. B 3. C" in one paragraph → separate lines
+    # Phase 1.406: merged "1. A 2. B 3. C" in one paragraph → separate lines
     # (see _split_inline_numbered above): the code was already extracted in step 1, and numbering
     # versions/dates ("3.5", "1995.") do not match the rule (a sequence starting with 1 is required).
     text = _split_inline_numbered(text)
 
-    # ── Phase 1.41: markdown headings “#”/“##”/“###” → **bold text** (see
+    # Phase 1.41: markdown headings “#”/“##”/“###” → **bold text** (see
     # _normalize_headers above) — after lists, before HTML escaping and before Phase 3
     # (the resulting "**...**" is handled by the regular bold regex in the common
     # grounds; a separate branch is unnecessary).
     text = _normalize_headers(text)
 
-    # ── Phase 1.45: Markdown quotes "> " → blockquote sentinels (see
+    # Phase 1.45: Markdown quotes "> " → blockquote sentinels (see
     # _convert_blockquotes above)—BEFORE HTML escaping, because deciding "this
     # a quote line" is accepted by a literal "> " at the start of the line; the
     # the <blockquote> wrapper is inserted later (after Phase 3), while sentinels
@@ -814,7 +814,7 @@ def _md_to_html(text: str) -> str:
     # Phase 2: escape everything else in HTML
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    # ── Phase 3: apply markdown ────────────────────────────────────────────────────────
+    # Phase 3: apply markdown
     # Handle triple emphasis first; otherwise "***x***" produced crossed
     # <b><i>…</b></i>; Telegram rejected this HTML and the entire chunk lost its
     # markup
@@ -828,13 +828,13 @@ def _md_to_html(text: str) -> str:
     text = re.sub(r"(?<!\w)_([^_\n]+?)_(?!\w)", r"<i>\1</i>", text)
     text = re.sub(r"~~(.*?)~~", r"<s>\1</s>", text)
 
-    # ── Phase 3.5: blockquote sentinels → real <blockquote> ─────────────
+    # Phase 3.5: blockquote sentinels → real <blockquote>
     # After Phase 3, so Markdown inside a quote (for example "> **important**")
     # turned into HTML before the wrapper became a real tag.
     text = text.replace(_BLOCKQUOTE_START, "<blockquote>").replace(_BLOCKQUOTE_END, "</blockquote>")
     text = _restore_escaped_emphasis(text, _escaped_emphasis)
 
-    # ── Phase 4: restore code with escaping ────────────────────
+    # Phase 4: restore code with escaping
     # Links first: a link label may contain a code placeholder
     # ([`code` text](url) — code is removed before the link), the late code replacement
     # finds it inside the inserted <a>, and there is no CB0 leak.

@@ -88,7 +88,7 @@ def _append_note_fit(md_text: str, note: str, limit: int) -> str:
 # lives until the first letter, then text starts immediately; a zero first frame caught
 # frozen “Thinking…” for an entire painter interval (review 11.11.2026).
 FIRST_PAINT_MIN_CHARS = 36
-# ── partial-safe markup for intermediate edits (review 11.11.2026) ──
+# partial-safe markup for intermediate edits (review 11.11.2026)
 # Bare markdown showed users "**" and "```" in the bubble, while the final version changed
 # formatting again and caused double reflow. On each frame, close markup that may remain
 # unclosed and cut dangling markers or a broken link back to a safe boundary, keeping HTML
@@ -703,8 +703,8 @@ async def _run_streaming_reply(
     paint_task: asyncio.Future | None = None
     first_task = asyncio.ensure_future(piece_agen.__anext__())
     read_task: asyncio.Future | None = None
-    # Круг 30 (панель Y): ход записан синхронно внутри _remember_turn - после этого
-    # нельзя дописывать его заново в ветке отмены.
+    # Round 30 (panel Y): the turn is recorded synchronously inside _remember_turn - after that
+    # it must not be appended again in the cancellation branch.
     turn_committed = False
     try:
         sent_stop_keyboard = False
@@ -1303,10 +1303,10 @@ async def _run_streaming_reply(
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-        # Круг 32 (панель I, 3/3): если ход уже записан ранней веткой (утечка личности или
-        # невысланный пузырь продолжения), ответ целиком и в истории, и на экране. Правка
-        # ниже целилась бы в чужой уже показанный пузырь (инвариант строки 811) и помечала бы
-        # полный ответ прерванным, поэтому ветка пропускается целиком.
+        # Round 32 (panel I, 3/3): if the turn was already recorded by an earlier branch (identity leak or
+        # unsent continuation bubble), the answer is whole both in history and on screen. The edit
+        # below would target someone else's already-shown bubble (line 811 invariant) and would mark
+        # a complete answer as interrupted, so the branch is skipped entirely.
         elif not turn_committed:
             with contextlib.suppress(Exception):
                 # Set the marker on the TAIL from the frozen boundary: a full recalculation
@@ -1328,16 +1328,16 @@ async def _run_streaming_reply(
             state["stream_interrupted"] = True
             lumen_chat_state.mark_state_dirty(chat_id)
     except asyncio.CancelledError:
-        # Круг 28 (панель F + критики F1/F2): жёсткая отмена задачи на graceful
-        # shutdown (bot._drain_inflight_tasks) миновала ветку Exception, и ход
-        # пропадал из истории целиком: человек видел половину ответа на экране, а
-        # после рестарта «продолжи» его отрицал. Пишем только синхронно — await
-        # здесь прерывается повторной отменой, а снимок уходит финальным
-        # _flush_state_now уже после дренажа задач.
-        # Круг 30 (панель Y + критики): отмена, пришедшая внутрь await
-        # _remember_turn, попадала сюда уже с записанной парой реплик; повторный
-        # append дублил ход, а флаги помечали полный ответ прерванным, и «продолжи»
-        # перечитывал готовое.
+        # Round 28 (panel F + critics F1/F2): hard task cancellation on graceful
+        # shutdown (bot._drain_inflight_tasks) bypassed the Exception branch, and the turn
+        # vanished from history entirely: the user saw half the response on screen, and
+        # after restart «продолжи» denied it. We write only synchronously — await
+        # here is interrupted by re-cancellation, and the snapshot goes out via the final
+        # _flush_state_now after task draining.
+        # Round 30 (panel Y + critics): a cancellation arriving inside await
+        # _remember_turn reached here with the pair of utterances already recorded; a repeated
+        # append duplicated the turn, and flags marked the full response as interrupted, and «продолжи»
+        # re-read what was already complete.
         if not turn_committed:
             state["interrupted"] = True
             try:
@@ -1350,7 +1350,7 @@ async def _run_streaming_reply(
                     state["stream_interrupted"] = True
                     lumen_memory.append_assistant(state, _history_safe_answer(full_text.strip()),
                                                   replied_to=lumen_memory.assistant_replied_to(history_meta))
-            except Exception:  # noqa: BLE001 - отмена не должна тонуть в побочной ошибке
+            except Exception:  # noqa: BLE001 - cancellation must not drown in a side error
                 pass
         lumen_chat_state.mark_state_dirty(chat_id)
         raise
@@ -1406,10 +1406,10 @@ async def _run_streaming_reply(
     lumen_router_config._record_model_outcome(provider, model_id,
                               bad=_detect_garbled_mix(full_text.strip()) and not _is_garbled_echo(full_text.strip(), user_text))
     final_answer = _history_safe_answer(final_answer)
-    # Круг 32 (r32T1/r32T3): ветки identity-leak и send-fail записывают ход сами и только
-    # потом возвращают управление; если между записью и return возникало не-отменочное
-    # исключение, общий обработчик доходил сюда и та же пара ложилась в историю повторно.
-    # Флаг уже стоит в обеих ранних ветках, проверка та же, что в ветке отмены.
+    # Round 32 (r32T1/r32T3): the identity-leak and send-fail branches record the turn themselves and only
+    # then return control; if a non-cancellation
+    # exception occurred between the write and return, the common handler reached here and the same pair was written to history again.
+    # The flag is already set in both early branches; the check is the same as in the cancellation branch.
     if not turn_committed:
         await _remember_turn(state, history_text, user_text, final_answer, history_meta)
     lumen_quotas._record_quota_usage(provider, model_id)
@@ -1467,7 +1467,7 @@ async def _try_munito_streaming(chat_id: int, user_text: str, message: Message, 
     )
     return await _run_streaming_reply(chat_id, user_text, message, provider="munito", model_id=model_id, piece_agen=piece_agen, deadline=deadline_box, status=status, history_text=history_text, reuse_placeholder=reuse_placeholder, wait_started=wait_started, history_meta=history_meta, provenance=provenance, stream_meta=stream_meta)
 
-# ── Stream-stop flags and per-update deadline (B2.3 from bot.py).
+# Stream-stop flags and per-update deadline (B2.3 from bot.py).
 # Overall message deadline: every stage takes min(its timeout, remaining time), or
 # lock + search + route + summary together took up to two minutes (audit 27.10.2026).
 _MSG_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("msg_deadline", default=None)

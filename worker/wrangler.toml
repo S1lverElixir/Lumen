@@ -3,7 +3,7 @@ main = "worker.ts"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
-# Логи запросов видны в дашборде Cloudflare; секрет LUMEN_PROXY_SECRET ставится
-# `wrangler secret put` из workflow, в файле его нет.
+# Request logs are visible in the Cloudflare dashboard; the LUMEN_PROXY_SECRET secret is set
+# with `wrangler secret put` from the workflow, it is not in the file.
 [observability]
 enabled = true

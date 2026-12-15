@@ -2092,7 +2092,7 @@ def test_handle_tiktok_unknown_video_delivery_surfaces_the_unconfirmed_outcome(m
         lumen_chat_state.chat_state.pop(999459, None)
 
 
-# ─────────────── S9: DNS in streaming, manual redirects, caps, N/A, WebM ───────────────
+# S9: DNS in streaming, manual redirects, caps, N/A, WebM
 
 def _fake_public_dns(host, port, *args, **kwargs):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
@@ -2965,9 +2965,9 @@ def _dns_public_by_default(monkeypatch):
 
 
 def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
-    # Круг 27 (панель C, находка C-4): Telegram отвергает title длиннее 128, performer
-    # длиннее 64 и duration больше 3600 - запрос возвращает None, и пользователь не
-    # получает трек вообще (в логе только warning без причины).
+    # Round 27 (panel C, finding C-4): Telegram rejects a title longer than 128, performer
+    # longer than 64, and duration greater than 3600 - the request returns None, and the user does not
+    # get the track at all (only a warning without a reason in the log).
     incoming = _FakeIncomingMessage(999611)
     incoming.message_id = 12345
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -3000,7 +3000,7 @@ def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
     assert fake_bot.sent_audio["duration"] is None, fake_bot.sent_audio["duration"]
 
 
-# ─────────────── TikTok audit 2026-12-12: F1, F3, F4, F5/N3, F7, F9, F11, F12, N1, N2, N4, N5 ───────────────
+# TikTok audit 2026-12-12: F1, F3, F4, F5/N3, F7, F9, F11, F12, N1, N2, N4, N5
 
 
 class _RecordingMediaBot:
@@ -3720,7 +3720,7 @@ def test_system_prompt_watermark_claim_matches_readme():
     assert "photos without watermarks by link" not in system_prompt.SYSTEM_PROMPT
 
 
-# ─────────────── TikTok fix review 2026-12-12 round 2: R1, R4, R5, R6, R7, F6, F12 ───────────────
+# TikTok fix review 2026-12-12 round 2: R1, R4, R5, R6, R7, F6, F12
 
 
 def test_single_video_unknown_delivery_reports_unconfirmed_without_second_variant(monkeypatch):
@@ -4503,7 +4503,7 @@ def test_dsp_404_does_not_cache_the_sound_for_another_video(monkeypatch):
         lt._DSP_DISABLED_UNTIL = original_disabled
 
 
-# ─────────────── TikTok fix review round 3 (2026-12-12): NF1, NF2, NF3, NF4 ───────────────
+# TikTok fix review round 3 (2026-12-12): NF1, NF2, NF3, NF4
 
 
 def test_slideshow_unknown_delivery_uses_the_dedicated_text_and_never_resends(monkeypatch):
@@ -4974,7 +4974,7 @@ def test_music_tagging_failure_sends_the_original_bytes_once(monkeypatch):
     assert sends[0].data == b"original-bytes"
 
 
-# ─────────────── TikTok fix review round 4 (2026-12-12): NF2-R, NF2-D ───────────────
+# TikTok fix review round 4 (2026-12-12): NF2-R, NF2-D
 
 
 def test_music_slow_tagging_worker_keeps_the_temp_dir_and_is_observed(monkeypatch):

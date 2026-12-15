@@ -45,7 +45,7 @@ class StorageConfig:
     chats_dir: Path
 
 
-# ─────────────────── Upstash Redis REST API client ───────────────────
+# Upstash Redis REST API client.
 
 def _upstash_request(url: str, token: str, command_path: str, *, method: str = "GET", body: bytes | None = None) -> Any:
     """Synchronous request to the Upstash REST API: urllib from the standard library, no extra
@@ -89,9 +89,9 @@ def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> 
     # An external process could remove the chats/ directory; recreate it, or the
     # write fails.
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Уникальный tmp на запись: на shutdown синхронный финальный флаш мог писать
-    # в тот же .tmp, что и незавершённый to_thread периодического флаша, —
-    # перемешанный JSON валил загрузку состояния в _state_load_failed.
+    # Unique tmp per write: on shutdown, a synchronous final flush could write
+    # to the same .tmp as an unfinished to_thread periodic flush, —
+    # interleaved JSON broke state loading into _state_load_failed.
     temp_path = path.with_name(f"{path.name}.tmp{uuid.uuid4().hex[:8]}")
     try:
         with open(temp_path, "w", encoding="utf-8") as f:
@@ -136,7 +136,7 @@ def _storage_delete_text(cfg: StorageConfig, key: str, path: Path) -> None:
         path.unlink()
 
 
-# ─────────────────── per-chat keys/paths and serialization of one chat ───────────────────
+# Per-chat keys/paths and serialization of one chat.
 
 def _chat_storage_key(chat_id: int) -> str:
     return f"lumen:chat:{chat_id}"
@@ -197,8 +197,8 @@ def _serialize_chat_state(
         # Old snapshots without the field correspond to “en” — see _chat_lang in lumen/chat_state.py.
         "lang": state.get("lang", "en"),
         "memory_enabled": bool(state.get("memory_enabled", True)),
-        # Флаг оборванного хода: без него после деплоя «продолжи» отрицает ответ,
-        # который человек видел на экране оборванным (круг 33, r33A).
+        # Truncated-turn flag: without it, after deploy “continue” denies the answer
+        # that a person saw cut off on screen (round 33, r33A).
         "interrupted": bool(state.get("interrupted", False)),
         # Edit/repeat context for the last image: without it, after deployment
         # “add a star” and the “Another option” button cannot find the generation (review 10.11.2026).
@@ -398,7 +398,7 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
     return True
 
 
-# ─────────────────── date for resetting the daily quota ───────────────────
+# Date for resetting the daily quota.
 
 def _quota_day_reset_in_sec() -> float:
     """Seconds until midnight America/Los_Angeles, when daily counters reset.

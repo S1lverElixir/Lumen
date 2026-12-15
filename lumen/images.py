@@ -422,10 +422,10 @@ def _cloudflare_model_url(model: str) -> str:
     )
 
 
-# Круг 22 (панель M + критики): у поднятого исключения должен быть честный статус из
-# ответа, иначе вызывающий код читает число из текста узла и паркует провайдера на ложном
-# 503 (30.11.2026). Круг 23 (панель W-C): хелпер поднят на уровень модуля, потому что тега
-# не хватало _cloudflare_request и всем путям Pollinations.
+# Round 22 (panel M + critics): a raised exception must carry an honest status from the
+# response, otherwise the calling code reads the number from the node text and parks the provider on a false
+# 503 (30.11.2026). Round 23 (panel W-C): the helper was raised to module level because the tag
+# was missing from _cloudflare_request and all Pollinations paths.
 def _tag(e, st):
     try:
         e._lumen_http_status = st if isinstance(st, int) and not isinstance(st, bool) else None

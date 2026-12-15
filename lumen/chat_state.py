@@ -643,9 +643,9 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
         log.debug("[state] Skip chat %s shutdown save: remote snapshot was never restored.", chat_id)
         return False
     try:
-        # Круг 19 (R-F2, критик B): тот же контракт, что у записи квоты. Dumps с NaN пишет
-        # литерал, который следующий load отвергает, и чат уходит в _chat_snapshot_unloaded
-        # до перезапуска. Отклонить запись дешевле, чем испортить снимок.
+        # Round 19 (R-F2, critic B): the same contract as for the quota record. Dumps with NaN writes
+        # a literal that the next load rejects, and the chat goes into _chat_snapshot_unloaded
+        # until restart. Rejecting the write is cheaper than corrupting the snapshot.
         optout, clean_after = _chat_consent_mirror(chat_id, state)
         payload = json.dumps(
             _serialize_chat_state(state, trace_optout=optout, trace_clean_after=clean_after),
@@ -791,10 +791,10 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
             if ctx_sender:
                 entry["sender"] = ctx_sender
             history.append(entry)
-    # Круг 26 (критики C8/C9): роль "model" проходит валидатор v2
-    # (lumen/state_storage.py:280) и в сборщике payload читается как ход пользователя -
-    # провайдер получает выдуманную реплику. Нормализация идемпотентна для чистых
-    # записей, поэтому вызываем её для любой схемы, а не только для легаси v0/v1.
+    # Round 26 (critics C8/C9): the role "model" passes the v2 validator
+    # (lumen/state_storage.py:280) and in the payload builder is read as a user turn -
+    # the provider gets a fabricated message. Normalization is idempotent for clean
+    # records, so we call it for any schema, not just legacy v0/v1.
     history = _normalize_legacy_history(history)
     raw_summary = s.get("memory_summary")
     summary = raw_summary.strip()[:8000] if isinstance(raw_summary, str) else ""
@@ -823,8 +823,8 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         # previously lost (production bug: the language reset on every deploy).
         "lang": normalize_lang(s.get("lang")),
         "memory_enabled": memory_enabled,
-        # Язык переживает рестарт по той же причине; старые снапшоты без поля дают False,
-        # а полностью завершённый ход сбрасывает флаг ещё до записи снапшота (r33A).
+        # The language survives restart for the same reason; old snapshots without the field give False,
+        # and a fully completed turn resets the flag even before the snapshot is written (r33A).
         "interrupted": bool(s.get("interrupted", False)),
         # Context for image editing/regeneration (the serializer writes it; old snapshots get nothing).
         "last_drawn_message_id": _restore_int_field(s, "last_drawn_message_id"),
@@ -838,12 +838,12 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
 
 
 def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
-    """Легаси v0/v1 писал в content сырые объекты провайдера, а в media — не списки:
-    старые append-ы не приводили форму к контракту (круг 19). Такой снимок ронял
-    читателей истории на первом же сообщении, а следующая запись превращала его в
-    невалидный v2 -> карантин чата и 503 на /export_state для всего инстанса.
-    Легаси-запись копируется: тот же объект возвращается только записи с уже готовым
-    списком media, текстовым полем и ролью из контракта; тихой потери текста нет."""
+    """Legacy v0/v1 wrote raw provider objects into content and non-lists into media:
+    old appends did not normalize the shape to the contract (round 19). Such a snapshot crashed
+    history readers on the very first message, and the next write turned it into
+    invalid v2 -> chat quarantine and 503 on /export_state for the whole instance.
+    A legacy record is copied: the same object is returned only to a record with an already prepared
+    media list, a text field, and a role from the contract; there is no silent loss of text."""
     out: list[dict[str, Any]] = []
     dropped = 0
     for item in raw_history:
@@ -851,7 +851,7 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
             dropped += 1
             continue
         role = item.get("role")
-        # Формата нет в контракте снимка: в модель такой роли передавать нельзя.
+        # The format is not in the snapshot contract: such a role must not be passed to the model.
         if not isinstance(role, str) or role not in ("user", "assistant", "model"):
             dropped += 1
             continue
@@ -860,9 +860,9 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
                          for f in ("content", "text") if f in item)
         needs_media = not isinstance(media, list)
         has_text_field = "content" in item or "text" in item
-        # Круг 23 (панель W-B + критики Z1/X3): passthrough возвращал запись как есть,
-        # включая роль "model", которую строители payload читают как assistant: реплика
-        # становилась пустой и съедала слот из бюджета 200 сообщений. Такую роль нормализуем.
+        # Round 23 (panel W-B + Z1/X3 critics): passthrough returned the record as is,
+        # including role "model", which payload builders read as assistant: the reply
+        # became empty and consumed a slot from the 200-message budget. We normalize such a role.
         if not needs_text and not needs_media and has_text_field and role != "model":
             out.append(item)
             continue
@@ -871,8 +871,8 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
             entry["role"] = "assistant"
         text = entry_plain_text(entry)
         if not text and isinstance(entry.get("content"), list):
-            # Круг 23 (панель W-B F1 + критик Z1): чанки {"type": "text", "text": "..."} не
-            # читались ни entry_plain_text, ни format_entry, и реплика ложилась пустой.
+            # Round 23 (panel W-B F1 + critic Z1): chunks {"type": "text", "text": "..."} were
+            # read by neither entry_plain_text nor format_entry, and the reply landed empty.
             chunks = []
             for part in entry["content"]:
                 if isinstance(part, str):
@@ -882,18 +882,18 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
                     if isinstance(value, str):
                         chunks.append(value)
             text = "".join(chunks).strip()
-        # Круг 28 (панель B2 + критик V1): запись {"role", "text"} принимается
-        # контрактом, но строители контекста читают только content - без этого
-        # присваивания восстановленная реплика исчезала из контекста молча.
+        # Round 28 (panel B2 + critic V1): the {"role", "text"} record is accepted
+        # by the contract, but context builders read only content - without this
+        # assignment, the restored reply vanished from context silently.
         entry["content"] = text
         if "text" in entry:
             entry["text"] = text
         if needs_media:
-            # Не-список медиа читатель recent_media превращал в TypeError.
+            # The recent_media reader turned non-list media into a TypeError.
             entry.pop("media", None)
         out.append(entry)
     if dropped:
-        # Без текста пользователя: только счётчик (политика логов).
+        # No user text: counter only (logging policy).
         log.warning("[state] Legacy history: dropped %s entries outside contract", dropped)
     return out
 
@@ -2237,7 +2237,7 @@ def _load_state_from_disk() -> None:
         # The index is corrupt, but per-chat files may be intact; try the legacy blob:
         # better to keep old data than empty chats (found by an external audit).
 
-    # ── Legacy format (one blob for all chats, old key "lumen:chat_state") ──
+    # Legacy format (one blob for all chats, old key "lumen:chat_state")
     # There is no old index — first run on the new format. Restored chats
     # mark them dirty: the very first flush will rewrite them. The old key
     # do not delete — do not touch other people's data during migration.
@@ -2907,7 +2907,7 @@ def _is_owner(user_id: int | None) -> bool:
     """Owner via OWNER_ID; never show model names to anyone (see the author router)."""
     return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
 
-# ── Owner moderation lock (/ban): the same persistent file/key as quota. ──
+# Owner moderation lock (/ban): the same persistent file/key as quota.
 BANNED_KEY = "banned_users"
 # Ban annotations live beside the timestamp map so the stored shape checked by
 # load/merge/backup validation keeps its old all-numeric values: reasons never
@@ -3299,8 +3299,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     over = len(history) > MAX_TOTAL_MEMORY_MESSAGES
     if not over and not pending:
         return
-    # Круг 32 (r32N2): пассивный фон с 18.11.2026 идёт под тем же локом чата, поэтому
-    # флаг здесь страхует только от повторного trim того же состояния внутри одного прогона.
+    # Round 32 (r32N2): the passive background since 18.11.2026 runs under the same chat lock, so
+    # the flag here protects only against a repeated trim of the same state within one run.
     if state.get("memory_trimming"):
         return
     # A failed summary must not slow every subsequent response: retry on a timer.
@@ -3335,7 +3335,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
         summary = await asyncio.wait_for(_summarize_text(digest), timeout=budget)
     except Exception as exc:
         summary = ""
-        # Круг 22: в str(exc) у genai/Munito ошибок — текст модели и дайджест переписки.
+        # Round 22: str(exc) for genai/Munito errors contains model text and the conversation digest.
         log.warning("[history] Summarization over budget/failed, keeping %d message(s) pending: %s", len(old), exc.__class__.__name__)
     finally:
         state.pop("memory_trimming", None)
@@ -3395,7 +3395,7 @@ async def _summarize_text(text: str) -> str:
                 lumen_quotas._record_quota_usage("gemini", gemini_model, service=True)
                 return answer
         except Exception as exc:
-            # Круг 22: только имя класса — тело genai-ошибки может цитировать дайджест.
+            # Round 22: class name only — the genai error body may quote the digest.
             log.warning("[history] Summary via %s failed, trying Munito: %s", gemini_model, exc.__class__.__name__)
     if not _munito_active() or time.monotonic() >= deadline:
         return ""

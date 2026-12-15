@@ -14,16 +14,16 @@ _SECRET_NAMES = (
     "MUNITO_API_KEY",
     "_ADMIN_SECRET_SEED", "WEBHOOK_SECRET", "ADMIN_PANEL_KEY",
     "UPSTASH_REDIS_REST_TOKEN", "LUMEN_PROXY_SECRET", "CLOUDFLARE_API_TOKEN",
-    # Читаются из окружения и уходят в заголовки/URL, но здесь их не было — AGENTS.md
-    # требует регистрировать каждую секретную переменную (review 30.11.2026).
+    # Read from the environment and go into headers/URLs, but they were missing here — AGENTS.md
+    # requires every secret variable to be registered (review 30.11.2026).
     "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
     "DEV_TRACE_SALT",
     "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
 )
-# Порог отсекает только совсем короткие значения: токен в один символ съедал обычные
-# буквы в диагностике («token» → «t<REDACTED>en»). На 8 он распространялся и на реальные
-# ключи, и короткая секрета не маскировалась нигде — ни в /logs, ни в Sentry, при том что
-# переменная зарегистрирована в _SECRET_NAMES (review 30.11.2026, круг 10).
+# The threshold cuts off only very short values: a one-character token ate regular
+# letters in diagnostics ("token" → "t<REDACTED>en"). At 8 it extended to real
+# keys too, and a short secret was not masked anywhere — neither in /logs nor Sentry, even though
+# the variable is registered in _SECRET_NAMES (review 30.11.2026, round 10).
 _MIN_SECRET_LEN = 4
 
 def _load_env_file(path: Path) -> None:

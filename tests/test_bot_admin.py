@@ -427,18 +427,18 @@ def test_export_state_refuses_while_state_is_loading():
 def test_export_state_logs_denied_attempt(caplog):
     import logging
     from lumen import admin as lumen_admin
-    # Отказы логируются гроздьями раз в 60с: сбрасываем окно, иначе соседний
-    # тест уже израсходовал его и WARNING не выйдет.
+    # Denials are logged in bursts once per 60s: we reset the window, otherwise a neighboring
+    # test has already consumed it and WARNING will not appear.
     lumen_admin._admin_denied_count = 0
-    # Окно уводим в прошлое монотонным паттерном: 0.0 на свежем хосте
-    # (monotonic() < 60) молча глушило бы первую гроздь — флак в CI.
+    # We move the window into the past with a monotonic pattern: 0.0 on a fresh host
+    # (monotonic() < 60) would silently mute the first burst — a CI flake.
     lumen_admin._admin_denied_last_log = time.monotonic() - lumen_admin._ADMIN_DENIED_LOG_INTERVAL_SEC - 1.0
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:
         with caplog.at_level(logging.WARNING, logger="bot"):
             asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={})))
-        # Формат гроздевой записи: Denied N request(s): ... (last: GET /export_state ...)
+        # Burst record format: Denied N request(s): ... (last: GET /export_state ...)
         assert any("Denied" in r.getMessage() and "GET /export_state" in r.getMessage() for r in caplog.records)
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
@@ -1649,8 +1649,8 @@ class _RedirectProbeSession:
 
 
 def test_probe_url_does_not_follow_redirects():
-    # Круг 33 (r33D): проба ходила за редиректом и повторяла кастомные заголовки
-    # (X-Lumen-Proxy-Secret, Authorization) уже другому хосту из Location.
+    # Round 33 (r33D): the probe followed the redirect and repeated custom headers
+    # (X-Lumen-Proxy-Secret, Authorization) to a different host from Location.
     session = _RedirectProbeSession()
     res = asyncio.run(lumen_admin.probe_url(session, "http://relay.example/ping"))
     assert session.kwargs is not None

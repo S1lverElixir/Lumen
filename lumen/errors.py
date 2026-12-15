@@ -30,10 +30,10 @@ def _is_empty_like(text: Any) -> bool:
 log = logging.getLogger("bot")
 
 def _error_text(e: Exception) -> str:
-    # Круг 13 (панель message-core): str() и свойства ошибок провайдера могут бросать
-    # не-AttributeError — тот же класс totality, что уже закрыт в _tg_failure_text. Здесь срыв
-    # стоил дороже логов: функция вызывается из except-хвоста обработчика чата, и человек
-    # оставался без сервисного ответа.
+    # Round 13 (message-core panel): str() and provider error properties can throw
+    # a non-AttributeError — the same totality class already closed in _tg_failure_text. Here a failure
+    # cost more than logs: the function is called from the except tail of the chat handler, and a person
+    # was left without a service response.
     parts = []
     for read in (
         lambda: str(e),
@@ -58,8 +58,8 @@ _HTTP_STATUS_RANGE = range(100, 600)
 
 def _http_status_of(obj: object) -> int | None:
     for a in ("status_code", "status", "code", "http_status"):
-        # getattr с default глушит только AttributeError: свойство, бросающее другое исключение,
-        # улетало наружу из сборки ответа (круг 13, панель message-core).
+        # getattr with a default swallows only AttributeError: a property throwing another exception
+        # escaped outward from response assembly (Round 13, message-core panel).
         try:
             val = getattr(obj, a, None)
             if val is None:
@@ -67,10 +67,10 @@ def _http_status_of(obj: object) -> int | None:
             code = int(val)
         except BaseException:
             continue
-        # Круг 15 (панель errors): у google-genai в .status лежит close-код канала (1008),
-        # а HTTP-код — в .code. Без проверки диапазона первое попавшееся число становилось
-        # статусом: rate_limit терялся, кулдаун не ставился, пользователь видел общую фразу,
-        # и то же исключение получало разный статус в bot._exception_http_status.
+        # Round 15 (errors panel): in google-genai, .status holds the channel close code (1008),
+        # while the HTTP code is in .code. Without a range check, the first number encountered became
+        # the status: rate_limit was lost, the cooldown was not set, the user saw a generic phrase,
+        # and the same exception got a different status in bot._exception_http_status.
         if code in _HTTP_STATUS_RANGE:
             return code
     return None
@@ -105,8 +105,8 @@ def _classify_model_error(status: int | None, text: str) -> str:
         return "paid"
     if status in {401, 403} or any(tok in low for tok in ("unauthorized", "forbidden", "permission", "blocked")):
         return "forbidden"
-    # Круг 33 (r33B-2): «голый» 503 от Envoy/ALB приходит без слова unavailable,
-    # и модель не парковалась — ровно инцидент 05.10.2026 из докстринга. 500 остаётся other.
+    # Round 33 (r33B-2): a "bare" 503 from Envoy/ALB arrives without the word unavailable,
+    # and the model was not parked — exactly incident 05.10.2026 from the docstring. 500 remains other.
     if status in {400, 404, 503} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
         return "unavailable"
     return "other"
@@ -184,9 +184,9 @@ def get_system_prompt(model_id: str | None = None) -> str:
 
 # Moved out of bot.py (B1 errors family): structured exc diagnostics.
 def _exc_struct_status(exc: BaseException) -> int | None:
-    """Только целое из атрибутов: текст узла не должен управлять логом (круг 23, W-B L3)."""
-    # status раньше code: у aiohttp ClientResponseError .code — deprecated alias, и его
-    # чтение поднимает DeprecationWarning в проде (проверено на aiohttp 3.14.5).
+    """Only an integer from attributes: node text must not control the log (round 23, W-B L3)."""
+    # status before code: in aiohttp ClientResponseError, .code is a deprecated alias, and its
+    # reading raises DeprecationWarning in prod (verified on aiohttp 3.14.5).
     for attr in ("_lumen_http_status", "status_code", "status", "code"):
         try:
             value = getattr(exc, attr, None)
@@ -198,9 +198,11 @@ def _exc_struct_status(exc: BaseException) -> int | None:
 
 
 def _exc_struct_label(exc: BaseException) -> str:
-    """Имя класса + число: 400/403/409/429 различимы, текст узла в лог не уходит.
-    Строже, чем транспортный _tg_log_text: старт (круг 22) и загрузка медиа (круг 25)
-    печатают только имя класса, диагностику возвращают атрибуты."""
+    """Class name + number: 400/403/409/429 are distinguishable, and node text never reaches the log.
+
+    Stricter than transport _tg_log_text: startup (round 22) and media download (round 25)
+    print only the class name, while diagnostics come from attributes.
+    """
     name = type(exc).__name__
     try:
         code = getattr(exc, "_lumen_tg_error_code", None)
@@ -210,9 +212,9 @@ def _exc_struct_label(exc: BaseException) -> str:
     tail = f" HTTP {status}" if status else ""
     if isinstance(code, int) and not isinstance(code, bool):
         tail += f" error_code={code}"
-    # Круг 26 (панель PB, критик C2): TelegramRetryAfter несёт паузу в атрибуте, и без неё
-    # 429 в логе переставал быть полезным - не видно, сколько мы собирались ждать. Целое из
-    # атрибута, текста узла в строке не появляется.
+    # Round 26 (PB panel, critic C2): TelegramRetryAfter carries the pause in an attribute, and without it
+    # a 429 in the log stopped being useful - you cannot see how long we intended to wait. The integer from
+    # the attribute; node text does not appear in the line.
     try:
         retry_after = getattr(exc, "retry_after", None)
     except BaseException:

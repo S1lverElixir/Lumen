@@ -1,8 +1,8 @@
-// proxy_test.ts — юнит-тесты на proxy.ts. Намеренно БЕЗ внешних зависимостей
-// (никаких jsr:/npm: импортов) — только простые ручные assert-функции ниже.
-// Так `deno test` работает даже без доступа в интернет и не тянет lock-файл.
+// proxy_test.ts — unit tests for proxy.ts. Deliberately WITHOUT external dependencies
+// (no jsr:/npm: imports) — only the simple manual assert functions below.
+// This way `deno test` works even without internet access and does not pull in a lock file.
 //
-// Запуск:
+// Run:
 //   deno test proxy_test.ts
 
 import {
@@ -37,7 +37,7 @@ function assertEquals<T>(actual: T, expected: T, message?: string): void {
   }
 }
 
-// ─────────────────────────── resolveTarget ───────────────────────────
+// resolveTarget
 
 Deno.test("resolveTarget строит корректный URL для разрешённого хоста", () => {
   const result = resolveTarget("/fetch/api.telegram.org/bot123/getMe", "");
@@ -56,10 +56,10 @@ Deno.test("resolveTarget сохраняет query-строку как есть",
 });
 
 Deno.test("resolveTarget не теряет завершающий слеш в пути (регрессия)", () => {
-  // РЕГРЕССИЯ: первая версия использовала .filter(Boolean) при разборе пути,
-  // который съедал пустой хвостовой сегмент после последнего "/" — путь вида
-  // "/fetch/host/api/" превращался в "https://host/api" (без слеша). Именно
-  // такой формат URL реально нужен TikWM (см. bot.py: ".../api/?url=...").
+  // REGRESSION: the first version used .filter(Boolean) when parsing the path,
+  // which swallowed the empty trailing segment after the last "/" — a path like
+  // "/fetch/host/api/" turned into "https://host/api" (without a slash). That is
+  // exactly the URL format TikWM actually needs (see bot.py: ".../api/?url=...").
   const withSlash = resolveTarget("/fetch/www.tikwm.com/api/", "");
   assert(withSlash.ok, "ожидался ok=true");
   if (withSlash.ok) assertEquals(withSlash.url, "https://www.tikwm.com/api/");
@@ -70,7 +70,7 @@ Deno.test("resolveTarget не теряет завершающий слеш в п
 });
 
 Deno.test("resolveTarget корректно строит вложенный путь (Telegram file API)", () => {
-  // Регрессия на реальный формат вызова из bot.py (_download_telegram_file_bytes):
+  // Regression test for the actual call format from bot.py (_download_telegram_file_bytes):
   // {TELEGRAM_API_BASE_URL}/file/bot{TOKEN}/{file_path}
   const result = resolveTarget("/fetch/api.telegram.org/file/bot123/photos/file_1.jpg", "");
   assert(result.ok, "ожидался ok=true");
@@ -88,8 +88,8 @@ Deno.test("resolveTarget отклоняет неразрешённый хост 
 });
 
 Deno.test("resolveTarget пропускает Workers AI и только его", () => {
-  // Регрессия на релей Cloudflare (09.11.2026): путь генерации обязан проходить,
-  // остальной API аккаунта — нет, потому что Authorization пробрасывается.
+  // Regression test for the Cloudflare relay (09.11.2026): the generation path must pass,
+  // the rest of the account API must not, because Authorization is forwarded.
   const run = resolveTarget(
     "/fetch/api.cloudflare.com/client/v4/accounts/abc123/ai/run/@cf/black-forest-labs/flux-1-schnell",
     "",
@@ -103,7 +103,7 @@ Deno.test("resolveTarget пропускает Workers AI и только его"
   }
   assertEquals(resolveTarget("/fetch/api.cloudflare.com/client/v4/zones", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.cloudflare.com/client/v4/accounts/abc123/workers/scripts", "").ok, false);
-  // Каталог моделей нужен /diag (проход №5); голый /ai/models и остальное — нет.
+  // The models catalog is needed by /diag (pass #5); bare /ai/models and the rest are not.
   assertEquals(resolveTarget("/fetch/api.cloudflare.com/client/v4/accounts/abc123/ai/models/search", "?limit=1").ok, true);
   assertEquals(resolveTarget("/fetch/api.cloudflare.com/client/v4/accounts/abc123/ai/models", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.cloudflare.com/client/v4/accounts/abc123/ai", "").ok, false);
@@ -118,14 +118,14 @@ Deno.test("resolveTarget отклоняет некорректный форма�
 });
 
 Deno.test("resolveTarget требует форму bot-пути для api.telegram.org", () => {
-  // Без токена в пути — не релей: произвольные пути при наличии секрета закрыты.
+  // Without a token in the path, it is not a relay: arbitrary paths are blocked when the secret is present.
   assertEquals(resolveTarget("/fetch/api.telegram.org/getMe", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.telegram.org/evil", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.telegram.org/bot", "").ok, false);
-  // Легитимные формы бота проходят.
+  // Legitimate bot forms pass.
   assertEquals(resolveTarget("/fetch/api.telegram.org/bot123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11/getMe", "").ok, true);
   assertEquals(resolveTarget("/fetch/api.telegram.org/file/bot123/photos/f.jpg", "").ok, true);
-  // Чужим хостам форма не нужна.
+  // Third-party hosts do not need the form.
   assertEquals(resolveTarget("/fetch/www.tikwm.com/api/", "").ok, true);
 });
 
@@ -137,7 +137,7 @@ Deno.test("ALLOWED_HOSTS содержит ровно те хосты, что р�
   assertEquals(ALLOWED_HOSTS.size, 4);
 });
 
-// ─────────────────────────── buildForwardHeaders / buildResponseHeaders ───────────────────────────
+// buildForwardHeaders / buildResponseHeaders
 
 Deno.test("buildForwardHeaders убирает hop-by-hop заголовки запроса, остальные сохраняет", () => {
   const original = new Headers({
@@ -152,9 +152,9 @@ Deno.test("buildForwardHeaders убирает hop-by-hop заголовки за
 });
 
 Deno.test("buildResponseHeaders убирает Content-Encoding/Content-Length (см. докстринг про распаковку)", () => {
-  // РЕГРЕССИЯ: fetch() в Deno сам распаковывает gzip/br до того, как тело
-  // становится доступно — пробросить исходный Content-Encoding было бы багом
-  // (клиент попытался бы распаковать уже распакованные данные).
+  // REGRESSION: fetch() in Deno automatically decompresses gzip/br before the body
+  // becomes available — forwarding the original Content-Encoding would be a bug
+  // (the client would try to decompress already decompressed data).
   const original = new Headers({
     "Content-Encoding": "gzip",
     "Content-Length": "1234",
@@ -166,7 +166,7 @@ Deno.test("buildResponseHeaders убирает Content-Encoding/Content-Length (
   assertEquals(cleaned.get("content-type"), "application/json");
 });
 
-// ─────────────────────────── handleRequest (с подменённым fetch) ───────────────────────────
+// handleRequest (with fetch stubbed)
 
 Deno.test("handleRequest пробрасывает GET без тела и возвращает статус/тело апстрима", async () => {
   const fakeFetch: typeof fetch = (url, init) => {
@@ -564,12 +564,12 @@ Deno.test("read: оба NAT64-префикса считаются приватн
 });
 
 Deno.test("read: hex-виды и зарезервированные диапазоны считаются приватными", () => {
-  // R6-05: special-purpose из IANA registry внутри 2000::/3 раньше проходили как публичные.
+  // R6-05: special-purpose entries from the IANA registry inside 2000::/3 previously passed as public.
   for (const ip of ["::ffff:7f00:1", "::127.0.0.1", "64:ff9b::10.0.0.1", "ff02::1", "192.0.0.8", "198.51.100.4", "203.0.113.9",
     "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1"]) {
     assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
   }
-  // Ревью 26.11.2026: публичный контроль — классификатор не должен глушить всё подряд.
+  // Review 26.11.2026: public control — the classifier must not block everything indiscriminately.
   assert(!isPrivateAddress("2606:4700:4700::1111"), "публичный адрес обязан оставаться публичным");
 });
 
@@ -599,8 +599,8 @@ Deno.test("read: charset пробрасывается, слишком больш
 });
 
 Deno.test("read: кап отменяет апстрим, а не досчитывает его до EOF", async () => {
-  // R6-02 (аудит 26.11.2026): раньше остаток после капа вычитывался весь —
-  // поток тянул трафик и время, пока апстрим сам не закроется.
+  // R6-02 (audit 26.11.2026): previously the entire remainder after the cap was drained —
+  // the stream kept pulling traffic and time until the upstream closed on its own.
   let cancelled = false;
   let pulled = 0;
   const src = new ReadableStream<Uint8Array>({
@@ -619,7 +619,7 @@ Deno.test("read: кап отменяет апстрим, а не досчиты�
 });
 
 Deno.test("read: отказ по типу и по статусу отменяет непрочитанное тело", async () => {
-  // R6-03: тело отказного ответа раньше оставалось неоткрытым на соединении.
+  // R6-03: the body of the rejection response previously remained unopened on the connection.
   const mkSpy = (status: number, contentType: string) => {
     let cancelled = false;
     const stream = new ReadableStream<Uint8Array>({
@@ -644,8 +644,8 @@ Deno.test("read: отказ по типу и по статусу отменяе�
 });
 
 Deno.test("read: дедлайн тикает и во время DNS", async () => {
-  // R6-04: AbortSignal.timeout создавался после резолва — медленный DNS не
-  // ограничивался ничем. Теперь дедлайн начинается с начала запроса.
+  // R6-04: AbortSignal.timeout was created after resolution — slow DNS was not
+  // bounded by anything. Now the deadline starts at the beginning of the request.
   const u = "https://proxy.test/read?url=" + encodeURIComponent("https://example.com/");
   let fetched = false;
   const slowDns = () => new Promise<string[]>((res) => setTimeout(() => res(["93.184.216.34"]), 60));
@@ -659,8 +659,8 @@ Deno.test("read: дедлайн тикает и во время DNS", async () =
 });
 
 Deno.test("read: зависший DNS отсекается дедлайном, а не дожидается резолвера", async () => {
-  // Ревью 26.11.2026 (R6-04): проверка после resolveReadTarget не спасает от
-  // резолва, который никогда не возвращается, — обязательна гонка DNS и дедлайна.
+  // Review 26.11.2026 (R6-04): a check after resolveReadTarget does not protect against
+  // a resolution that never returns — a race between DNS and the deadline is required.
   const u = "https://proxy.test/read?url=" + encodeURIComponent("https://example.com/");
   let fetched = false;
   const hangDns = () => new Promise<string[]>(() => {});

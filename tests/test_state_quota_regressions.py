@@ -74,7 +74,7 @@ def _reset_state_flags():
     lcs._quota_dirty = False
 
 
-# ── F-031: chat memory is not lost in the non-streaming Munito loop ──
+# F-031: chat memory is not lost in the non-streaming Munito loop
 
 
 def test_chat_completion_chain_keeps_memory_in_system_message():
@@ -105,7 +105,7 @@ def test_chat_completion_chain_keeps_memory_in_system_message():
         assert len(system) > 500, "базовый промпт подменён пустотой"
 
 
-# ── F-032: reordering by speed does not break the head of the search chain ──
+# F-032: reordering by speed does not break the head of the search chain
 
 
 def test_search_chain_keeps_grounded_head_after_speed_reorder():
@@ -160,7 +160,7 @@ def test_chat_completion_chain_does_not_cool_down_on_400():
         lumen_quotas.GLOBAL_QUOTA.get(provider, {}).pop(model, None)
 
 
-# ── F-039: a flush does not delete deleted histories of frozen chats ──
+# F-039: a flush does not delete deleted histories of frozen chats
 
 
 def test_flush_skips_deletes_of_frozen_and_failed_state():
@@ -195,7 +195,7 @@ def test_flush_skips_deletes_of_frozen_and_failed_state():
         _reset_state_flags()
 
 
-# ── F-042: the fourth lock attempt does not return someone else's lock ──
+# F-042: the fourth lock attempt does not return someone else's lock
 
 
 def test_acquire_chat_lock_never_returns_unregistered_lock(monkeypatch):
@@ -216,7 +216,7 @@ def test_acquire_chat_lock_never_returns_unregistered_lock(monkeypatch):
     assert len(made) == lcs._CHAT_LOCK_MAX_RETRIES, "ровно три попытки, без четвёртой"
 
 
-# ── F-043: quota restoration in a flush does not block the event loop ──
+# F-043: quota restoration in a flush does not block the event loop
 
 
 def test_flush_quota_recovery_runs_off_event_loop():
@@ -240,7 +240,7 @@ def test_flush_quota_recovery_runs_off_event_loop():
         _reset_state_flags()
 
 
-# ── F-045: a zero retry mark does not block the first quota read ──
+# F-045: a zero retry mark does not block the first quota read
 
 
 def test_quota_recovery_first_retry_reads_immediately(monkeypatch):
@@ -261,7 +261,7 @@ def test_quota_recovery_first_retry_reads_immediately(monkeypatch):
         lq._quota_retry_last_ts = 0.0
 
 
-# ── F-075: a non-finite Retry-After must not freeze images forever ──
+# F-075: a non-finite Retry-After must not freeze images forever
 
 
 @pytest.mark.parametrize(("raw", "expected"), [
@@ -287,7 +287,7 @@ def test_image_rate_limit_cooldown_is_bounded():
         lumen_quotas.GLOBAL_QUOTA.get(lq.IMAGE_QUOTA_PROVIDER, {}).pop(provider, None)
 
 
-# ── F-086: valid non-dict JSON is a load failure, not success ──
+# F-086: valid non-dict JSON is a load failure, not success
 
 
 @pytest.mark.parametrize("raw", ["null", "[]", "\"text\""])
@@ -352,7 +352,7 @@ def test_quota_recovery_keeps_ban_across_midnight(monkeypatch):
     assert lumen_chat_state._is_banned(998333) is True
 
 
-# ── F-181: a gateway response without result is a read failure, not "no key" ──
+# F-181: a gateway response without result is a read failure, not "no key"
 
 
 def test_upstash_get_raises_when_gateway_response_has_no_result(monkeypatch):
@@ -366,7 +366,7 @@ def test_upstash_get_missing_key_still_returns_none(monkeypatch):
     assert lss._upstash_get("https://example.invalid", "token", "lumen:chat_index") is None
 
 
-# ── F-085: cancelling /tts returns the reserved slots ──
+# F-085: cancelling /tts returns the reserved slots
 
 
 def _tts_incoming(chat_id):
@@ -449,8 +449,8 @@ def test_inline_tts_cancel_during_status_refunds_slots(monkeypatch):
     assert ("res", 1, 1) in calls and ("ref", 1, 1) in calls
 
 
-# ── F-049: a photo post without downloaded slides refuses rather than sending
-# video audio ──
+# F-049: a photo post without downloaded slides refuses rather than sending
+# video audio
 
 
 def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(monkeypatch):
@@ -489,7 +489,7 @@ def test_slideshow_with_no_downloaded_slides_refuses_instead_of_sending_audio(mo
     lumen_chat_state.chat_state.pop(998351, None)
 
 
-# ── F-050: cancellation in the music-step finally block is not swallowed ──
+# F-050: cancellation in the music-step finally block is not swallowed
 
 
 def test_music_cancellation_in_finally_propagates(monkeypatch):
@@ -536,7 +536,7 @@ def test_music_cancellation_in_finally_propagates(monkeypatch):
     lumen_chat_state.chat_state.pop(998361, None)
 
 
-# ── F-034: a legitimate short answer of 'None' is not a placeholder ──
+# F-034: a legitimate short answer of 'None' is not a placeholder
 
 
 @pytest.mark.parametrize("text", ["None", "none", "N/A", "n/a"])
@@ -549,14 +549,14 @@ def test_placeholders_are_still_empty_like(text):
     assert lumen_errors._is_empty_like(text) is True
 
 
-# ── F-037: 402 takes precedence over the word 'quota' in text ──
+# F-037: 402 takes precedence over the word 'quota' in text
 
 
 def test_402_billing_quota_is_paid_not_rate_limit():
     assert lumen_errors._classify_model_error(402, "billing quota exceeded") == "paid"
 
 
-# ── F-039 (adversarial pass): the shutdown flush does not delete frozen chats ──
+# F-039 (adversarial pass): the shutdown flush does not delete frozen chats
 
 
 def test_shutdown_flush_skips_frozen_chat_deletes():
@@ -577,7 +577,7 @@ def test_shutdown_flush_skips_frozen_chat_deletes():
     assert ok_chat in deleted
 
 
-# ── F-181 (adversarial pass): a download failure itself wakes the index retry ──
+# F-181 (adversarial pass): a download failure itself wakes the index retry
 
 
 def test_flush_retries_index_after_load_failure_without_dirty_flag():
@@ -615,7 +615,7 @@ def test_flush_retries_index_after_load_failure_without_dirty_flag():
     lcs._state_load_failed = False  # arm it only here; do not carry it further (review 26.11.2026)
 
 
-# ── F-075 (adversarial pass): Infinity from an old snapshot is cleared ──
+# F-075 (adversarial pass): Infinity from an old snapshot is cleared
 
 
 def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
@@ -633,7 +633,7 @@ def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
         assert lumen_quotas.GLOBAL_QUOTA == local
 
 
-# ── F-033 (adversarial pass): 503 and invalid model still cool down ──
+# F-033 (adversarial pass): 503 and invalid model still cool down
 
 
 @pytest.mark.parametrize(("status", "text"), [
@@ -742,7 +742,7 @@ def test_size_for_reference_keeps_supported_proportions(dims, expected):
     assert lumen_images.size_for_reference(dims) == expected
 
 
-# ── F-036: a budget expired before the first attempt — RouteBudgetExceededError ──
+# F-036: a budget expired before the first attempt — RouteBudgetExceededError
 
 
 def test_run_route_budget_exhausted_before_first_attempt_raises_budget_error(monkeypatch):
@@ -761,7 +761,7 @@ def test_run_route_budget_exhausted_before_first_attempt_raises_budget_error(mon
     lumen_chat_state.chat_state.pop(998381, None)
 
 
-# ── F-039/F-181 (pass #2): a frozen chat is not evicted, and the key is not orphaned ──
+# F-039/F-181 (pass #2): a frozen chat is not evicted, and the key is not orphaned
 
 
 def test_prune_keeps_frozen_chat_and_does_not_queue_deletion(monkeypatch):
@@ -833,7 +833,7 @@ def test_quota_load_rejects_infinity_in_user_stats_and_bans(monkeypatch):
         assert lumen_quotas.GLOBAL_QUOTA == local
 
 
-# ── F-033 (pass #2): a request error on 400 does not cool down ──
+# F-033 (pass #2): a request error on 400 does not cool down
 
 
 def test_request_specific_400_does_not_cool_the_model():
@@ -876,7 +876,7 @@ def test_snippet_one_line_strips_tag_chars_and_foreign_search_marker():
     assert lumen_search.search_marker_requested(clean) is False
 
 
-# ── F-033 (pass #3): a file whose name contains "model" does not cool down ──
+# F-033 (pass #3): a file whose name contains "model" does not cool down
 
 
 @pytest.mark.parametrize("text", [
@@ -898,7 +898,7 @@ def test_file_and_output_errors_do_not_cool_the_model(text):
     assert entry.get("cooldown_until") is None
 
 
-# ── F-182 (new, pass #3): Infinity in timestamp does not crash /stats ──
+# F-182 (new, pass #3): Infinity in timestamp does not crash /stats
 
 
 def test_stats_survives_infinite_last_write_ts(monkeypatch):
@@ -918,7 +918,7 @@ def test_quota_load_drops_infinite_last_write_ts(monkeypatch):
     assert ts is None or math.isfinite(float(ts))
 
 
-# ── F-102: a service URL from RSS/keyed results reaches neither the prompt nor the bubble ──
+# F-102: a service URL from RSS/keyed results reaches neither the prompt nor the bubble
 
 
 def test_private_url_is_dropped_from_snippets_and_dedupe():
@@ -940,7 +940,7 @@ def test_stats_survives_out_of_range_finite_timestamp(monkeypatch):
     assert "записей пока не было" in text
 
 
-# ── F-072/F-073/F-178: unmatched tags and LaTeX are no longer quadratic ──
+# F-072/F-073/F-178: unmatched tags and LaTeX are no longer quadratic
 
 
 def _finishes_within(fn, *args, seconds=2.0):
@@ -974,7 +974,7 @@ def test_guest_truncation_of_adversarial_text_is_bounded():
     assert isinstance(out, str)
 
 
-# ── F-114 (part): a failed keyed request does not spend a credit ──
+# F-114 (part): a failed keyed request does not spend a credit
 
 
 def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
@@ -1002,7 +1002,7 @@ def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
     assert lumen_search._search_api_calls == before
 
 
-# ── F-074: moderation is recognized on 403/500 and beyond the detail cap ──
+# F-074: moderation is recognized on 403/500 and beyond the detail cap
 
 
 @pytest.mark.parametrize("status", [403, 500])
@@ -1021,7 +1021,7 @@ def test_generic_500_without_marker_is_provider_error():
     assert not isinstance(exc.value, lumen_images.ImageModerationError)
 
 
-# ── F-114: per-user cap for keyed search; the owner has no limit ──
+# F-114: per-user cap for keyed search; the owner has no limit
 
 
 def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
@@ -1057,7 +1057,7 @@ def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
 
 
 
-# ── F-044: the memory summary does not silently lose old facts ──
+# F-044: the memory summary does not silently lose old facts
 
 
 def test_summary_consumes_from_the_start_and_keeps_leftover(monkeypatch):
@@ -1079,7 +1079,7 @@ def test_summary_consumes_from_the_start_and_keeps_leftover(monkeypatch):
     assert state["memory_summary"] == "ok-summary"
 
 
-# ── F-111: the DDG caption belongs to its own link, not the neighboring one ──
+# F-111: the DDG caption belongs to its own link, not the neighboring one
 
 
 def test_ddg_snippet_is_paired_with_its_own_link():
@@ -1094,7 +1094,7 @@ def test_ddg_snippet_is_paired_with_its_own_link():
     assert out[1]["snippet"] == "Snippet belonging to B"
 
 
-# ── F-081: /logs preparation runs in a worker thread ──
+# F-081: /logs preparation runs in a worker thread
 
 
 def test_logs_preparation_runs_off_event_loop(monkeypatch):
@@ -1141,7 +1141,7 @@ def test_stop_command_and_callback_ignore_banned_user(monkeypatch):
     assert calls == [], "забаненный не должен управлять остановкой"
 
 
-# ── F-080: language switching under the shared 5/30s window ──
+# F-080: language switching under the shared 5/30s window
 
 
 def test_settings_language_callback_is_rate_limited(monkeypatch):
@@ -1166,7 +1166,7 @@ def test_settings_language_callback_is_rate_limited(monkeypatch):
     assert writes == [], "язык не должен меняться при отказе по окну"
 
 
-# ── F-079: /tts and /reset go through the chat lock ──
+# F-079: /tts and /reset go through the chat lock
 
 
 def test_chat_locked_runs_handler_under_the_lock(monkeypatch):
@@ -1202,7 +1202,7 @@ def test_deleted_chat_ids_are_capped(monkeypatch):
     assert len(lcs._deleted_chat_ids) <= 3
 
 
-# ── F-104: DOCTYPE/ENTITY across the entire RSS body, not just the first 2000 characters ──
+# F-104: DOCTYPE/ENTITY across the entire RSS body, not just the first 2000 characters
 
 
 def test_rss_guard_sees_doctype_after_long_prefix():
@@ -1216,7 +1216,7 @@ def test_rss_guard_sees_doctype_after_long_prefix():
     assert lumen_search.parse_rss_snippets(xml) == []
 
 
-# ── F-108/F-109: rank before the publisher cap, authority by domain boundaries ──
+# F-108/F-109: rank before the publisher cap, authority by domain boundaries
 
 
 def test_publisher_cap_is_applied_after_ranking():
@@ -1237,7 +1237,7 @@ def test_authority_uses_domain_boundaries():
     assert lumen_search._authority({"publisher": "reuters.com.evil.tld"}) == 0
 
 
-# ── F-089: a zero marker does not block the first daily reset ──
+# F-089: a zero marker does not block the first daily reset
 
 
 def test_first_quota_day_reset_is_not_throttled_on_fresh_runner(monkeypatch):
@@ -1255,7 +1255,7 @@ def test_first_quota_day_reset_is_not_throttled_on_fresh_runner(monkeypatch):
         lq._last_quota_check_monotonic = original
 
 
-# ── F-107: stale content must not pass as fresh ──
+# F-107: stale content must not pass as fresh
 
 
 def test_rank_does_not_fall_back_to_stale_items():
@@ -1265,7 +1265,7 @@ def test_rank_does_not_fall_back_to_stale_items():
     assert lumen_search._rank(stale, wants_fresh=True, wants_entity=False) == []
 
 
-# ── F-088: eviction does not remove consumed records and bonus ──
+# F-088: eviction does not remove consumed records and bonus
 
 
 def test_lru_eviction_keeps_spent_and_bonus_entries(monkeypatch):
@@ -1286,7 +1286,7 @@ def test_lru_eviction_keeps_spent_and_bonus_entries(monkeypatch):
     assert "999" in bucket
 
 
-# ── F-106: weather stays within the shared deadline ──
+# F-106: weather stays within the shared deadline
 
 
 def test_weather_sequence_respects_the_deadline(monkeypatch):
@@ -1329,7 +1329,7 @@ def test_weather_sequence_respects_the_deadline(monkeypatch):
     assert _time.monotonic() - started < 1.6, "последовательность вышла за дедлайн"
 
 
-# ── Medium batch 1: F-055, F-059, F-103, F-052 ──
+# Medium batch 1: F-055, F-059, F-103, F-052
 
 
 def test_draw_budget_treats_zero_as_exhausted():
@@ -1365,7 +1365,7 @@ def test_log_safe_url_hides_the_account():
         "https://www.tiktok.com/@private_person/video/1")
 
 
-# ── F-112: aliases at word boundaries ──
+# F-112: aliases at word boundaries
 
 
 def test_aliases_respect_word_boundaries():
@@ -1375,7 +1375,7 @@ def test_aliases_respect_word_boundaries():
     assert lumen_search._alias_present("eth", "цена eth растёт") is True
 
 
-# ── F-095: a failed read does not spend the personal cap ──
+# F-095: a failed read does not spend the personal cap
 
 
 def test_failed_read_does_not_spend_user_quota(monkeypatch):
@@ -1401,7 +1401,7 @@ def test_stream_history_answer_is_scrubbed():
     assert "Ответ" in cleaned
 
 
-# ── F-105: search-response body with a cap ──
+# F-105: search-response body with a cap
 
 
 def test_search_body_is_capped():
@@ -1452,7 +1452,7 @@ def test_waiter_cap_does_not_claim_stop_scope(monkeypatch):
     assert begun == [], "отшитый запрос не должен открывать область стопа"
 
 
-# ── F-005: the honest "based on Google research" wording is not cut ──
+# F-005: the honest "based on Google research" wording is not cut
 
 
 def test_identity_based_on_needs_first_person_in_the_same_sentence():
@@ -1465,7 +1465,7 @@ def test_identity_based_on_needs_first_person_in_the_same_sentence():
     assert sec._leak_spans(leak)
 
 
-# ── F-047: reading the index does not mutate shared sets ──
+# F-047: reading the index does not mutate shared sets
 
 
 def test_index_fetch_does_not_mutate_shared_sets():
@@ -1483,7 +1483,7 @@ def test_index_fetch_does_not_mutate_shared_sets():
     _reset_state_flags()
 
 
-# ── F-069: rotation does not close a session with live requests ──
+# F-069: rotation does not close a session with live requests
 
 
 def test_proxy_rotation_defers_old_session_close(monkeypatch):
@@ -1521,7 +1521,7 @@ def test_proxy_rotation_defers_old_session_close(monkeypatch):
         APP.bot = original_bot
 
 
-# ── F-014: a channel post is banned by sender_chat ──
+# F-014: a channel post is banned by sender_chat
 
 
 def test_channel_post_is_banned_by_sender_chat(monkeypatch):
@@ -1542,7 +1542,7 @@ def test_channel_post_is_banned_by_sender_chat(monkeypatch):
     assert called == [], "забаненный канал не должен обрабатываться"
 
 
-# ── Low batch 2: DSP cache cap, fallback Neurons, DST arithmetic ──
+# Low batch 2: DSP cache cap, fallback Neurons, DST arithmetic
 
 
 def test_dsp_cache_is_capped(monkeypatch):
@@ -1572,7 +1572,7 @@ def test_la_midnight_difference_is_absolute_across_dst():
     assert 59 <= (nxt - now).total_seconds() <= 61
 
 
-# ── Low batch 4: scrubber coverage, alias boundaries, cache copy ──
+# Low batch 4: scrubber coverage, alias boundaries, cache copy
 
 
 def test_scrub_ratio_counts_the_leading_separator():
@@ -1603,7 +1603,7 @@ def test_reference_cache_returns_a_copy():
     lumen_search._reference_cache.clear()
 
 
-# ── Low batch 5: Sentry escapes, snippet budget ──
+# Low batch 5: Sentry escapes, snippet budget
 
 
 def test_sentry_scrub_handles_json_escaped_secret(monkeypatch):
@@ -1633,7 +1633,7 @@ def test_five_snippets_fit_the_prompt_block():
     assert block.count("\n• ") >= 4
 
 
-# ── F-076: the tail of a bare URL is not part of the link ──
+# F-076: the tail of a bare URL is not part of the link
 
 
 def test_bare_url_tail_stays_outside_the_link():
@@ -1682,8 +1682,8 @@ def test_media_relay_prefers_big_and_skips_small_body_host():
 
 
 def test_group_memory_prompts_bind_facts_and_lines_to_authors():
-    # Структурный инвариант группы: фон и адресат различимы в тексте, а память чата обязана
-    # подписывать владельца факта (02.12.2026, скриншоты из группы).
+    # Group structural invariant: background and addressee are distinguishable in the text, and chat memory must
+    # label the owner of the fact (02.12.2026, screenshots from the group).
     from lumen import chat_state as lumen_chat_state
     from lumen import system_prompt as system_prompt
     summary_rules = lumen_chat_state._SUMMARY_SYSTEM
@@ -1733,8 +1733,8 @@ def test_greetings_do_not_trigger_web_search():
     for q in ("привет", "Люмен, привет", "спасибо!", "hello"):
         assert core._wants_web_search(q, previous="нет") is False, q
     assert core._wants_web_search("Кто сейчас канцлер Германии?", previous="привет") is True
-# ── Production 18.11.2026: group background stays silent in a busy chat and does
-#     not join the people queue ──
+# Production 18.11.2026: group background stays silent in a busy chat and does
+# not join the people queue
 
 
 def test_group_message_without_mention_enters_lock_as_background(monkeypatch):

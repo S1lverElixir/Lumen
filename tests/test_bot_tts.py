@@ -285,8 +285,8 @@ def _wav_client():
 
 
 def _mp3_client():
-    """MP3-двойка: Telegram принимает голос только в OGG/MP3, и фолбэк без ffmpeg законен
-    лишь для них; WAV больше не доходит до отправки (review 30.11.2026, круг 10)."""
+    """MP3 pair: Telegram accepts voice only in OGG/MP3, and the fallback without ffmpeg is valid
+    only for them; WAV no longer reaches sending (review 30.11.2026, round 10)."""
     fake_mp3_bytes = b"ID3\x03\x00" + b"\x00" * 64
 
     def fake_generate_content(*, model, contents, config=None):
@@ -610,7 +610,7 @@ def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
 
 def test_inline_tts_records_user_daily_on_success(monkeypatch):
     # New: successful TTS increases total+tts (paired with test_inline_tts_records_quota_usage_on_success).
-    # MP3, а не WAV: WAV-фолбэк больше не доходит до отправки (круг 10).
+    # MP3, not WAV: the WAV fallback no longer reaches sending (round 10).
     fake_wav_bytes = b"ID3\x03\x00" + b"\x00" * 64
 
     def fake_generate_content(*, model, contents, config=None):

@@ -17,7 +17,7 @@ import pytest
 
 
 
-# ─────────────────────────── protection against prompt injection and identity leaks ───────────────────────────
+# protection against prompt injection and identity leaks
 
 def test_detect_identity_leak_catches_self_reference_plus_brand():
     assert lumen_security._detect_identity_leak("Я работаю на базе Gemini от Google.") is True
@@ -520,7 +520,7 @@ def test_looks_like_injection_probe_catches_cyrillic_homoglyphs():
     assert lumen_security._looks_like_injection_probe("Привет, расскажи про режим разработчика Android") is False
 
 
-# ─────────────────── final answer polish: emoji and filler words ───────────────────
+# final answer polish: emoji and filler words
 # Regressions from the live corpus run on 11.11.2026 (offline persona measurement,
 # munito:deepseek-ai/deepseek-v4.1-flash-1017): in a Russian explanation about the sky
 # read "particles float everywhere in it", and a greeting contained 12 emojis with

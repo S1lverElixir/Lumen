@@ -1,7 +1,7 @@
 name: Relay secret (Deno)
 on:
   workflow_dispatch:
-# Только чтение репозитория: секрет обновляется по DENO_DEPLOY_TOKEN, не по OIDC.
+# Repository read-only: the secret is updated via DENO_DEPLOY_TOKEN, not OIDC.
 permissions:
   contents: read
 jobs:
