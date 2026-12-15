@@ -17,7 +17,7 @@ from typing import Any
 
 import aiohttp
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from lumen import images as lumen_images
 from lumen.state_storage import (
@@ -110,15 +110,6 @@ def _forbidden() -> JSONResponse:
         status_code=401,
         content={"error": "forbidden — missing or invalid Authorization: Bearer <key> header"},
     )
-
-def _redact_secret(value: str) -> str:
-    """Fingerprint: the last characters for comparison across restarts; it cannot be used."""
-    if not value:
-        return "<empty>"
-    if len(value) <= 6:
-        # Returning a short value whole is the secret itself, not a fingerprint.
-        return "<short>"
-    return "…" + value[-6:]
 
 def _check_bot_token_auth(request: Request) -> bool:
     """Like _check_admin_key, but the master secret is BOT_TOKEN; only for /admin_keys (otherwise circular)."""
@@ -338,7 +329,9 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     import bot
     from urllib.parse import quote, urlsplit
     bot_token = lumen_config.BOT_TOKEN
-    tikwm_base = bot.TIKWM_API_BASE_URL
+    # Probe the first valid candidate (primary or fallback), not the raw primary: an invalid
+    # primary keeps a valid fallback, and the direct host would then show a false FAIL.
+    tikwm_base = next((candidate for candidate in bot._tikwm_proxy_candidates() if candidate), "")
     # The direct TikWM host does not receive the secret: only the proxy needs it.
     tikwm_via_proxy = bool(tikwm_base) and urlsplit(tikwm_base).hostname not in {"www.tikwm.com", "tikwm.com"}
     targets = {
@@ -395,6 +388,10 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         from lumen import transport_calls as lumen_transport_calls
         headers = None
         if name == "configured_tg_proxy" and lumen_transport_calls.TELEGRAM_API_BASE_URL != "https://api.telegram.org":
+            headers = proxy_headers
+        elif name == "tikwm" and tikwm_via_proxy:
+            # The relay requires the same secret as real downloads; without it /diag shows
+            # a false FAIL for a working protected proxy.
             headers = proxy_headers
         elif name == "cloudflare_ai" and lumen_images.cloudflare_configured():
             # The token is only in the header and only to Cloudflare itself: it is not in the URL,
@@ -482,6 +479,14 @@ def _validate_export_snapshot(payload: Any) -> bool:
     return _validate_global_quota(payload["global_quota"])
 
 
+def _validate_and_render_export(payload: dict) -> tuple[bytes, bool]:
+    """The worker-thread half of /export_state; the payload is detached from live state."""
+    # allow_nan=False doubles as the serialization check: a non-finite counter must not become
+    # a backup that the workflow only rejects later. Same wire format as JSONResponse.
+    body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    return body, _validate_export_snapshot(payload)
+
+
 @app.get("/export_state")
 async def export_state(request: Request) -> Any:
     """Manual backup for cron: ephemeral disk and an Upstash tier without a replica; gated by ADMIN_PANEL_KEY."""
@@ -525,13 +530,19 @@ async def export_state(request: Request) -> Any:
             "chat_count": len(chats),
             "chats": chats,
             "global_quota": quota,
+            # Bans and consent may be unknown after a lost snapshot. The backup must keep
+            # running (a permanent 503 stops it forever) and the marker must survive a
+            # restore, so it is part of the payload, not a refusal.
+            "consent_unknown": bool(lumen_quotas.GLOBAL_QUOTA.get(lumen_quotas.CONSENT_UNKNOWN_KEY)),
         }
-        json.dumps(payload, allow_nan=False)
     except Exception as exc:
         log.warning("[admin] /export_state could not build a snapshot (%s)", type(exc).__name__)
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
+    # Validation and rendering walk every message of every chat: about 5 s on the event loop for
+    # 2000 full chats, with every streaming answer stalled for that time. The snapshot above is
+    # the only part that must read live state, and it takes tens of milliseconds.
     try:
-        valid_snapshot = _validate_export_snapshot(payload)
+        body, valid_snapshot = await asyncio.to_thread(_validate_and_render_export, payload)
     except Exception as exc:
         log.warning("[admin] /export_state validation failed (%s)", type(exc).__name__)
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
@@ -539,7 +550,9 @@ async def export_state(request: Request) -> Any:
         log.warning("[admin] /export_state refused: snapshot failed structural validation")
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
     _log_admin_success(request, "GET /export_state", chats=len(chats))
-    return payload
+    # Pre-rendered: returning the dict would make FastAPI walk and copy the whole payload again
+    # on the event loop before its own json.dumps.
+    return Response(content=body, media_type="application/json")
 
 
 @app.get("/devtrace")

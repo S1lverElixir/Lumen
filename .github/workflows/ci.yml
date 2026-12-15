@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 30
     steps:
       # Пины по SHA (аудит 06.10.2026): теги двигаются, SHA нет. Коммит справа —
-      # текущий Snapchat тега на дату пина.
+      # снапшот тега на дату пина.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -38,7 +38,13 @@ jobs:
       # явный список плюс glob по каталогам, чтобы ловить кросс-файловые проблемы
       - run: pyflakes bot.py lumen/*.py tests/*.py eval/*.py
 
-      - run: pytest -q
+      # Tests run under branch coverage, and the total may not fall below the floor:
+      # a change that adds code without tests fails here instead of eroding the suite.
+      - name: Tests with branch coverage
+        run: coverage run --branch --source=lumen,bot -m pytest -q
+
+      - name: Coverage floor
+        run: coverage report --sort=cover --fail-under=88
 
       # Deno-тесты прокси (proxy/proxy_test.ts — без внешних импортов, офлайн).
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
@@ -56,7 +62,7 @@ jobs:
 
       # Workers-релей: контракт тот же, тесты чистых функций офлайн. Node 24
       # выполняет TypeScript без сборки (strip-types по умолчанию).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 

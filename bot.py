@@ -1,7 +1,4 @@
-"""Lumen is a Munito-based Telegram bot with Gemini fallback, in webhook mode.
-Dialog history is 100 messages; TikTok goes through TikWM without watermarks;
-image generation uses Cloudflare Workers AI with Pollinations fallback, and speech uses Gemini TTS.
-"""
+"""Lumen: a Telegram bot on Munito AI with a Gemini reserve; this module is the composition root."""
 
 from __future__ import annotations
 
@@ -98,12 +95,6 @@ def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
               for value in (globals().get(name), _cfgd.get(name), _getenv(name, ""))
               if isinstance(value, str) and len(value) >= _min_len]
     return tuple(sorted(set(values), key=len, reverse=True))
-
-
-# Current-chat label on every processing line: aiogram prints only update
-# Source of the request contributing to model quarantine: two chats belonging
-# to one person are
-
 
 
 def _safe_log_label(value: object, limit: int = 64) -> str:
@@ -338,13 +329,110 @@ def group_wake_request(text: str) -> tuple[bool, str]:
 
 # TikWM proxy base: the HF IP is banned with an empty 403; only the proxy fixes it (incident 11–12.08.2026).
 # When empty, call both mirrors directly, as before.
-TIKWM_API_BASE_URL = os.getenv("TIKWM_API_BASE_URL", "").strip().rstrip("/")
+def _normalize_tikwm_base_url(url: str) -> str:
+    """A bare host gets https:// and a plain http origin is upgraded; a base path is kept
+    (the relay routes under it). Anything the session middleware would reject — another
+    scheme, a torn scheme, credentials, query, fragment, an invalid or zero port — becomes ""
+    here, because one bad entry used to break the shared HTTP session for every feature
+    (audit 2026-12-12, F11/R2)."""
+    from urllib.parse import urlsplit
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    # An empty query/fragment (".../?") parses as a falsy component but still breaks the
+    # f"{base}/api/?url=..." URL, so reject the delimiter, not only a parsed value.
+    if "?" in url or "#" in url:
+        return ""
+    if "://" in url:
+        if not url.lower().startswith(("http://", "https://")):
+            return ""
+        # A second scheme after a valid one ("http://https://host") is a torn paste: urlsplit
+        # would take the second scheme as the host and every request would go to host "https".
+        if "://" in url.split("://", 1)[1]:
+            return ""
+    else:
+        # A scheme-less base may carry a port ("proxy.example.com:8443"). A torn paste such as
+        # "http:/host:8443" or "https//host" must not become a valid-looking host, so the port
+        # check looks at the authority only, not at a path or the last colon of the string.
+        if "//" in url:
+            return ""
+        authority = url.split("/", 1)[0]
+        if ":" in authority and not re.match(r"^\d+$", authority.rsplit(":", 1)[1]):
+            return ""
+        url = "https://" + url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    if parts.scheme.lower() == "http":
+        url = "https://" + url[len("http://"):]
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return ""
+    try:
+        # port and hostname raise ValueError for "host:99999", "host:abc" and bad IPv6.
+        port = parts.port
+        hostname = parts.hostname
+        username = parts.username
+        password = parts.password
+    except ValueError:
+        return ""
+    if (
+        parts.scheme != "https" or not hostname or port == 0
+        or username is not None or password is not None
+        or parts.query or parts.fragment
+    ):
+        return ""
+    # A path starting with "//" (from a torn "https://https//host" paste) would be parsed as
+    # an authority-like fragment and never matches the middleware scope.
+    if (parts.path or "").startswith("//"):
+        return ""
+    # The middleware compares the raw urlsplit path, while aiohttp/yarl normalizes the actual
+    # request URL (dot segments, percent-encoding, IDN, IPv6 zone, backslashes). A base that
+    # normalizes to a different scope would never receive the proxy secret: reject it here.
+    try:
+        from yarl import URL
+        probe = URL(f"{url}/api/?url=x")
+    except (TypeError, ValueError):
+        return ""
+    scope_path = (parts.path or "").rstrip("/")
+    if (
+        probe.host != (parts.hostname or "")
+        or probe.port != (parts.port or 443)
+        or not (probe.path == scope_path or probe.path.startswith(scope_path + "/"))
+    ):
+        return ""
+    return url
+
+
+def _tikwm_base_urls_from_env(name: str) -> list[str]:
+    """Normalized comma-separated bases; invalid entries are logged and dropped at import."""
+    bases: list[str] = []
+    for raw in os.getenv(name, "").split(","):
+        if not raw.strip():
+            continue
+        value = _normalize_tikwm_base_url(raw)
+        if not value:
+            # Do not echo the value: a pasted secret is not a URL, so _safe_proxy_host would
+            # return it verbatim in the log.
+            log.warning(
+                "[setup] Ignoring an invalid TikWM proxy URL in %s: it must be https without credentials, query, fragment or an invalid port.",
+                name,
+            )
+            continue
+        if value not in bases:
+            bases.append(value)
+    return bases
+
+
+_TIKWM_PRIMARY_CONFIGURED = bool(os.getenv("TIKWM_API_BASE_URL", "").strip())
+_TIKWM_PRIMARY_BASES = _tikwm_base_urls_from_env("TIKWM_API_BASE_URL")
+TIKWM_API_BASE_URL = _TIKWM_PRIMARY_BASES[0] if _TIKWM_PRIMARY_BASES else ""
 # Fallback proxies for TikWM use the same scheme as Telegram above: the fallback
 # existed only for Telegram, although the failure point is shared. Empty by default,
 # behavior without the setting does not change.
-_TIKWM_API_BASE_URL_FALLBACKS = [
-    u.strip().rstrip("/") for u in os.getenv("TIKWM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
-]
+_TIKWM_API_BASE_URL_FALLBACKS = _tikwm_base_urls_from_env("TIKWM_API_BASE_URL_FALLBACKS")
 
 def _tikwm_proxy_candidates() -> list[str]:
     """TikWM proxy addresses in attempt order: primary + fallbacks
@@ -352,11 +440,21 @@ def _tikwm_proxy_candidates() -> list[str]:
     "no proxy, direct requests to both TikWM mirrors" — in that case the list
     is always the single element [""], because direct mode has no concept of a
     "fallback proxy" (it already tries both TikWM mirrors within the request;
-    see _fetch_tikwm_media_data)."""
-    if not TIKWM_API_BASE_URL:
-        return [""]
-    candidates = [TIKWM_API_BASE_URL] + [u for u in _TIKWM_API_BASE_URL_FALLBACKS if u != TIKWM_API_BASE_URL]
-    return candidates
+    see _fetch_tikwm_media_data). Values are normalized here as well so a runtime
+    assignment cannot break the shared session. A configured but invalid primary keeps
+    its valid fallbacks instead of silently switching to direct mode (R3)."""
+    primary = _normalize_tikwm_base_url(TIKWM_API_BASE_URL)
+    fallbacks: list[str] = []
+    for raw in _TIKWM_API_BASE_URL_FALLBACKS:
+        value = _normalize_tikwm_base_url(raw)
+        if value and value not in fallbacks:
+            fallbacks.append(value)
+    if primary:
+        return [primary] + [u for u in fallbacks if u != primary]
+    if (TIKWM_API_BASE_URL.strip() or _TIKWM_PRIMARY_CONFIGURED) and fallbacks:
+        # The primary was configured but is invalid: use the backup instead of going direct.
+        return fallbacks
+    return [""]
 
 def _cloudflare_proxy_candidates() -> list[str]:
     """The Workers AI base URL enters proxy scopes only if it is actually a proxy:
@@ -1041,6 +1139,8 @@ TIKTOK_SLIDESHOW_MAX_ITEMS = 35
 TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY = lumen_limits._env_number("TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY", 2, cast=int, min_value=1)
 _tiktok_probe_semaphore = asyncio.Semaphore(TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY)
 # Slide download limit is 8: 35 slides would otherwise occupy the entire session pool (limit=40) and stall other chats (audit 04.09.2026).
+# It only bounds waiting tasks: every slide also holds the shared media slot, so the
+# effective parallelism is min(this, MEDIA_GLOBAL_CONCURRENCY) = 2 at defaults (audit 2026-12-12, F6).
 TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY = lumen_limits._env_number("TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY", 8, cast=int, min_value=1)
 _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY)
 # Shared RAM cap per post: 35 slides at 75MB in memory (up to ~2.6GB) crashed
@@ -1118,19 +1218,15 @@ async def _trace_inbound_message(handler, event, data):
 
 
 
-# Transport chain lives in lumen/transport_calls.py (B2.2a); here only re-exports.
 from lumen import transport_calls as lumen_transport_calls
 from lumen import message_core as lumen_message_core
-# Transport belongs in lumen/transport_calls.py.
 
-
-# Markdown-to-HTML conversion, JSON utilities
-
-# Conversion of markdown/LaTeX/tables to Telegram HTML — pure functions in lumen/formatting.py.
 
 _PRUNE_SENTINEL = object()
 
 def _json_prune_defaults(val: Any) -> Any:
+    # aiogram Default sentinels mean "leave the Bot API default": they cannot be serialized,
+    # so such fields are dropped from the payload before it is sent.
     if val.__class__.__name__ == "Default":
         return _PRUNE_SENTINEL
     if isinstance(val, dict):
@@ -1143,18 +1239,6 @@ def _json_prune_defaults(val: Any) -> Any:
     if isinstance(val, (list, tuple)):
         return [v for v in (_json_prune_defaults(i) for i in val) if v is not _PRUNE_SENTINEL]
     return val
-
-# Transport calls live in lumen/transport_calls.py (P2).
-
-# Sending (rich/guests/ch-text) lives in lumen/rich.py, media downloading in
-# lumen/media_flow.py (P2): here it is only a re-export of names.
-
-# error parsing
-
-# model list
-#
-# Model configuration and routing live in lumen/router_config.py (imported where the former GEMINI_MODELS was; only names actually used).
-# The error layer lives in lumen/errors.py (P2): only name re-exports are here.
 
 # The shape of chat_state[chat_id] is the ChatState TypedDict in lumen/chat_state.py.
 
@@ -1220,10 +1304,9 @@ def _log_inflight_result(task: asyncio.Task) -> None:
             exc_info=(type(safe), safe, safe.__traceback__),
         )
 
-# HTTP layer (app, secret gates, /healthz, /admin_keys, /webhook_url, /webhook,
-# /diag, /export_state) lives in lumen/admin.py (P2): here only the names are re-exported,
-# so that `bot.X` in tests and main() do not change. Secrets are printed here below —
-# tests patch bot.WEBHOOK_SECRET/bot.ADMIN_PANEL_KEY directly.
+# The HTTP layer (app, secret gates, `/`, `/admin_keys`, `/webhook_url`, `/webhook`,
+# `/diag`, `/export_state`, `/devtrace`) lives in lumen/admin.py and reaches the bot
+# through `import bot` inside its handlers.
 
 
 # guest_message is a valid Update field from the Bot API (guest mode: changelog and
@@ -1237,15 +1320,10 @@ ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "guest_message
 
 log.info(
     '[setup] Persistent storage: %s',
-    "Upstash Redis" if lumen_config.USE_UPSTASH else f"локальный файл в {lumen_chat_state._STATE_DIR} (см. README про эфемерность на HF Spaces)"
+    "Upstash Redis" if lumen_config.USE_UPSTASH else f"local file in {lumen_chat_state._STATE_DIR} (ephemeral on HF Spaces, see README)",
 )
 
 # Storage is in lumen/state_storage.py + lumen/chat_state.py.
-
-
-# `_urllib_request` is no longer used in bot.py — the Upstash client moved to
-# lumen/state_storage.py. Kept for tests that patch `bot._urllib_request.urlopen`
-# (Like CHAT_STATE_SCHEMA_VERSION; see the explanation of __all__ in the first block at the top of the file.)
 
 # Throttling for notifying the owner that the Gemini quota is fully exhausted (see
 # _handle_message_core) — without it, the same alert would be sent for EVERY
@@ -1253,42 +1331,11 @@ log.info(
 GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 
 
-
-# image generation (Cloudflare Workers AI + Pollinations reserve)
-#
-# Image generation belongs in lumen/images.py (pure functions; the caller passes the session).
-
-
-# Pure media utilities belong in lumen/media.py; the network part remains here
-# (it needs a session, BOT_TOKEN, and bot.get_file).
-# (import lumen_lang is at the top of the file, next to system_prompt: _MODEL_ERROR_MESSAGES
-# already uses it at module level above in the file),
-# media loading
-
-
-
-
-# Model lists and route health live in lumen/router_config.py — here only
-# the code that actually calls the API.
-
-# ─────────────────── protection against provider/model leaks and prompt injection ───────────────────
-# Leak/injection detectors are pure functions in lumen/security.py (import only what
-#     is used).
-# (_INJECTION_PROBE_REPLY is no longer imported here: the response to provocations
-# is now taken from lumen/lang.py according to the chat language — see the injection_probe_reply key)
-
-
-# LLM routing lives in lumen/routes.py (P2): this is only a re-export
-# names, so `bot.X` in tests and `_handle_message_core` do not change.
-
 # downloading TikTok
 #
 # Downloader mechanics — in lumen/tiktok.py, orchestration — in lumen/tiktok_flow.py.
-# The names below are needed as `bot.X` by existing tests, so they are here too.
-
-
-# TikTok orchestration lives in lumen/tiktok_flow.py (P2); here there is only a re-export
-# names, so that `bot.X` in tests and `_handle_message_core` do not change.
+# Nothing TikTok-specific is re-exported here: callers import those modules directly
+# (audit 2026-12-12, F10 — the old comment claimed re-exports that never existed).
 
 
 from lumen import streaming as lumen_streaming
@@ -1305,20 +1352,16 @@ _typing_sleep = asyncio.sleep
 _dots_sleep = asyncio.sleep
 
 
-
-
-# Needed only by tests as `bot.X` (see the explanation of __all__ in the first block
-# at the top of the file).
-
+# Mentions depend on BOT_USERNAME, which this module owns; the general triggers
+# and reply markers live in lumen/message_parse.py.
 def clean_mention(text: str) -> str:
-    return re.sub(rf"@{re.escape(BOT_USERNAME)}", "", text, flags=re.IGNORECASE).strip()
+    # Boundaries matter: "@Lumen_helper" and "support@lumen.example" are somebody else's
+    # address, not a mention of this bot (review 14.12.2026). An empty username would make
+    # the pattern a bare "@" and eat it, so keep the text as is then.
+    if not BOT_USERNAME:
+        return text.strip()
+    return re.sub(rf"(?<!\w)@{re.escape(BOT_USERNAME)}(?!\w)", "", text, flags=re.IGNORECASE).strip()
 
-# Triggers, reply markers, media categories, and the "no file" mark live in
-# lumen/message_parse.py (imported above) — only clean_mention remains here
-# (requires BOT_USERNAME) and message_mentions_bot below.
-
-# Prompt-injection protection (input prefilter) has been moved to lumen/security.py together
-# with protection against identity leaks (see the import next to _detect_identity_leak above).
 
 def message_mentions_bot(message: Message) -> bool:
     # chat None (a raw update without a chat) — there is nowhere to look for mentions; do not crash the update.
@@ -1327,7 +1370,7 @@ def message_mentions_bot(message: Message) -> bool:
     if message.chat.type == ChatType.PRIVATE:
          return True
     t = message.text or message.caption or ""
-    if f"@{BOT_USERNAME}".lower() in t.lower():
+    if BOT_USERNAME and re.search(rf"(?<!\w)@{re.escape(BOT_USERNAME)}(?!\w)", t, re.IGNORECASE):
          return True
     if message.reply_to_message and message.reply_to_message.from_user:
          if message.reply_to_message.from_user.username and message.reply_to_message.from_user.username.lower() == BOT_USERNAME.lower():
@@ -1438,7 +1481,7 @@ async def handle_message(message: Message) -> None:
 async def _handle_message(message: Message) -> None:
     # The command is unregistered, so it would otherwise reach the model as text: a paid turn
     # in a DM and a passive background record in a group (review A, 09.12.2026).
-    if _is_removed_lang_command(getattr(message, "text", None)):
+    if _is_removed_lang_command(getattr(message, "text", None) or getattr(message, "caption", None)):
         return
     # Owner-only commands typed by anyone else are dropped before the ban
     # check, media grouping and any chat-state access: no reply, no model
@@ -1528,7 +1571,7 @@ async def _handle_message(message: Message) -> None:
     # album and guest diverged in their protections (audit 28.10.2026 + 01.11.2026).
     await lumen_message_core._run_under_chat_lock(message, lambda: lumen_message_core._handle_message_core(message))
 
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 
 # setWebhook: attempts with exponential backoff starting from a base (audit D4, 30.09.2026).
@@ -1635,9 +1678,10 @@ async def _register_bot_profile(limit: int | None = None) -> int:
     while _profile_queue and (limit is None or done < limit):
         method_name, kwargs = _profile_queue[0]
         try:
-            # retries=0: retrying on flood control only worsens the penalty.
-            # R4-03 (audit 26.11.2026): an unknown result is not success — the profile write
-            # is idempotent and will be rescheduled on the next startup; false-ok would suppress retries.
+            # retries=0: a 429 is a definite non-delivery and _tg_call gives it one bounded
+            # Retry-After retry; other failures are not retried here (profile writes are
+            # idempotent and rescheduled on the next startup). R4-03 (audit 26.11.2026): an
+            # unknown result is not success either.
             _profile_res = await lumen_transport._tg_call(getattr(lumen_app_context.APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:
@@ -1913,7 +1957,7 @@ def _require_bot_token() -> str:
     # An empty token previously died inside Bot() with TokenValidationError and caused restarts:
     # exit immediately with a clear reason.
     if not lumen_config.BOT_TOKEN:
-        log.error("[setup] BOT_TOKEN пуст — задайте BOT_TOKEN/TELEGRAM_BOT_TOKEN и перезапустите.")
+        log.error("[setup] BOT_TOKEN is empty — set BOT_TOKEN or TELEGRAM_BOT_TOKEN and restart.")
         raise SystemExit(1)
     return lumen_config.BOT_TOKEN
 
@@ -2066,6 +2110,20 @@ async def main() -> None:
                 await asyncio.wait_for(asyncio.to_thread(lumen_chat_state._flush_state_now), timeout=15.0)
             except asyncio.TimeoutError:
                 log.warning('[state] Final flush exceeded 15s; abandoning the remainder.')
+        if lumen_chat_state._quota_load_failed:
+            # Storage may have recovered while the bot ran. Without one attempt the final save
+            # refuses outright and every mutation made during the outage is lost: a new ban
+            # comes back after the restart. The throttle is bypassed because this is the last
+            # chance to merge; a failure only costs the usual warning.
+            try:
+                lumen_quotas._quota_retry_last_ts = 0.0
+                # The async recovery reads in a worker thread and applies and merges on the
+                # event loop, so the final save below cannot run against a half-merged dict.
+                await asyncio.wait_for(
+                    lumen_quotas.recover_global_quota_async(), timeout=10.0,
+                )
+            except Exception as exc:
+                log.warning("[quota] Shutdown recovery attempt failed: %s", type(exc).__name__)
         if lumen_chat_state._quota_dirty:
             try:
                 await asyncio.wait_for(asyncio.to_thread(lumen_chat_state.save_global_quota), timeout=10.0)

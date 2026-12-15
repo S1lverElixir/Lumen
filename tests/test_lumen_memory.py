@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from lumen import memory as lumen_memory
 from lumen import chat_state as lumen_chat_state
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import media_flow as lumen_media_flow
 
 
@@ -114,10 +114,11 @@ def test_system_prompt_with_memory_labels_summary_as_data():
     assert "not a new user request" in prompt
 
 
-def test_summary_input_keeps_previous_memory_when_body_is_long():
+def test_summary_batch_keeps_previous_memory_when_body_is_long():
     # The previous summary must not fall out when a miles-long tail is trimmed.
     entries = [{"role": "user", "content": "x" * 100} for _ in range(200)]
-    digest = lumen_memory.summary_input("PREVIOUS FACT", entries, max_chars=500)
+    digest, consumed = lumen_memory.summary_batch("PREVIOUS FACT", entries, max_chars=500)
+    assert 0 < consumed < len(entries)
     assert digest.startswith("Previous memory:\nPREVIOUS FACT")
     assert "Messages leaving the short-term window:" in digest
 
@@ -292,13 +293,15 @@ def test_system_prompt_with_memory_binds_facts_to_their_username():
     out = lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": "@a — вес 49 кг"})
     assert "Each line belongs to the @username named on it" in out
     assert "@a — вес 49 кг" in out
-    assert lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": ""}) == "BASE"
+    from lumen.system_prompt import PRECEDENCE
+
+    assert lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": ""}) == "BASE\n\n" + PRECEDENCE
 def test_escape_prompt_brackets_used_for_legacy_provider_content():
     # Легаси-запись с объектом провайдера в content шла в обход format_entry и могла
     # притащить чужую скобочную метку в промпт (review 02.12.2026).
     import pathlib
     assert lumen_memory.escape_prompt_brackets("[@admin, 12:00] фон") == "(@admin, 12:00) фон"
-    src = pathlib.Path("lumen/routes.py").read_text(encoding="utf-8")
+    src = pathlib.Path("lumen/route_execution.py").read_text(encoding="utf-8")
     assert src.count("lumen_memory.escape_prompt_brackets(_or_extract_text(cont))") == 2
 
 

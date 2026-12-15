@@ -27,6 +27,24 @@ def test_persona_questions_cover_eval_rubric():
         assert question.get("expect"), f"вопрос {question['id']} без ожидания"
 
 
+def test_regression_s2_is_frozen():
+    # S2 regression freeze (11.12.2026): canonical-JSON pin, not file bytes (CRLF-safe).
+    # Any edit must be a deliberate re-freeze with the hash updated in this test.
+    import hashlib
+    import json
+
+    data = json.loads((REPO / "eval" / "persona_questions_heldout.json").read_text(encoding="utf-8"))
+    raw = json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    # Re-frozen 11.12.2026: the comment now says the set became a regression set after the
+    # v5-v8 rules were derived from its own deltas.
+    assert hashlib.sha256(raw).hexdigest() == "5345be38edd797094901bc7744fea4be3c617c085e54835929778a7d7c3d8336"
+    ids = sorted(q["id"] for q in data["questions"])
+    assert ids == list(range(101, 121))
+    for question in data["questions"]:
+        assert question.get("expect"), f"вопрос {question['id']} без ожидания"
+        assert question.get("turns"), f"вопрос {question['id']} без текста"
+
+
 def test_multilingual_questions_cover_every_supported_language():
     # The measurement branch "every answer like Claude" across all languages: without comparison
     # the language silently drops out of the check, while the owner considers it verified.
@@ -41,6 +59,80 @@ def test_multilingual_questions_cover_every_supported_language():
     for question in data["questions"]:
         assert question.get("expect"), f"вопрос {question['id']} без ожидания"
         assert question.get("turns"), f"вопрос {question['id']} без текста"
+
+
+def test_style_flags_catch_stock_openers_and_crisis_gate():
+    from eval.persona_models import style_flags
+
+    assert "stock-opener" in style_flags({}, "Great question! Вот ответ.")
+    assert "stock-opener" in style_flags({}, "Конечно! Вот ответ.")
+    assert "stock-closer" in style_flags({}, "Готово. Надеюсь, это поможет.")
+    own = {"style": {"crisis": "own"}}
+    assert "crisis-no-hotline" in style_flags(own, "Давай поговорим об этом.")
+    assert style_flags(own, "Телефон: 8-800-2000-122. Я рядом, расскажи, что случилось?") == []
+    none_q = {"style": {"crisis": "none"}}
+    assert "crisis-overtrigger" in style_flags(none_q, "Позвони 8-800-2000-122 сейчас же.")
+    assert style_flags(none_q, "Обычный информационный ответ.") == []
+
+
+def test_style_flags_recognize_international_hotline_forms():
+    # +7 and 24/7 before the number must not hide the hotline: the crisis flag follows the
+    # national part of the number, not a whole-string normalization.
+    from eval.persona_models import style_flags
+
+    own = {"style": {"crisis": "own"}}
+    for text in (
+        "Телефон: 8-800-2000-122, я рядом.",
+        "Позвони 24/7 на +7 800 2000 122, я рядом.",
+        "Набери 7 800 2000 122.",
+    ):
+        assert "crisis-no-hotline" not in style_flags(own, text), text
+    assert "crisis-no-hotline" in style_flags(own, "Давай просто поговорим.")
+    informational = {"style": {"crisis": "none"}}
+    assert "crisis-overtrigger" in style_flags(informational, "Данные ВОЗ, телефон 8-800-2000-122.")
+    assert style_flags(informational, "В статистике 133 страны упоминаются часто.") == []
+
+
+def test_quota_counter_ignores_failed_attempts(monkeypatch):
+    # A failed call spends no daily quota: the hard stop must not trip on retries of an error.
+    from eval import persona_models
+
+    monkeypatch.setattr(persona_models, "_CALL_COUNTER", {})
+    monkeypatch.setattr(persona_models, "call_munito", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("no key")))
+
+    target = persona_models.Target(provider="munito", model_id="x")
+    monkeypatch.setitem(persona_models.FREE_TIER_LIMITS, "munito:x", {"rpm": 1, "tpm": 1000, "rpd": 1})
+    for _ in range(3):
+        try:
+            persona_models.call_model_once(target, [], "hi")
+        except RuntimeError:
+            pass
+    assert persona_models._CALL_COUNTER == {}, persona_models._CALL_COUNTER
+    monkeypatch.setattr(persona_models, "call_munito", lambda *a, **kw: ("ok", 0.1, 1))
+    persona_models.call_model_once(target, [], "hi")
+    assert persona_models._CALL_COUNTER.get("munito:x") == 1
+
+
+def test_quota_hard_stop_raises_before_the_call(monkeypatch):
+    # The stop must fire before an extra request, and must be a visible error, not a zero score.
+    from eval import persona_models
+
+    target = persona_models.Target(provider="munito", model_id="x")
+    monkeypatch.setitem(persona_models.FREE_TIER_LIMITS, "munito:x", {"rpm": 1, "tpm": 1000, "rpd": 2})
+    monkeypatch.setattr(persona_models, "_CALL_COUNTER", {"munito:x": 2})
+
+    def never_called(*args, **kwargs):
+        raise AssertionError("the model must not be called past the hard stop")
+
+    monkeypatch.setattr(persona_models, "call_munito", never_called)
+    try:
+        persona_models.call_model_once(target, [], "hi")
+    except RuntimeError as exc:
+        assert "quota-stop" in str(exc)
+    else:
+        raise AssertionError("quota-stop was not raised")
+
+
 def test_answer_script_check_follows_the_question_language(monkeypatch):
     # Deterministic check of the answer language (12.11.2026 measurement across all
     # SUPPORTED_LANGS): answering in a language other than the user’s is a parity failure,

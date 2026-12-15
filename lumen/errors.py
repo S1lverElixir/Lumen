@@ -113,7 +113,6 @@ def _classify_model_error(status: int | None, text: str) -> str:
 
 # A single text table instead of two copies of the classification: one was edited and the other forgotten.
 # Texts without provider/model names and without /model|/provider: for the user, there is only Lumen (see IDENTITY).
-_MODEL_ERROR_FALLBACK_MSG = _lang_t(DEFAULT_LANG, "model_err_fallback")
 
 def _model_error_text(kind: str, lang: str = DEFAULT_LANG) -> str:
     key = {

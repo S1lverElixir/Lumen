@@ -21,9 +21,9 @@ from tests.bot_test_helpers import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import media_flow as lumen_media_flow
@@ -171,7 +171,7 @@ def test_user_facing_error_texts_hide_models_and_stay_informal():
     for key in ("rate_limit", "paid", "forbidden", "unavailable"):
         msg = lumen_errors._model_error_text(key)
         assert "модел" not in msg.lower()
-    assert "модел" not in lumen_errors._MODEL_ERROR_FALLBACK_MSG.lower()
+    assert "модел" not in lumen_errors._model_error_text("unknown").lower()
     budget_msg = lumen_routes._route_error_reply_text(lumen_routes.RouteBudgetExceededError([]), "gemini-3.8-flash", youtube_url_to_analyze=None)
     assert "модел" not in budget_msg.lower()
     quota_msg = lumen_errors._gemini_error_msg(lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.8-flash"]), "gemini-3.8-flash")
@@ -232,7 +232,7 @@ def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     # a hardcoded literal for a dead model. Replace the order with our own list:
     # the test fails if the default is restored as a literal instead of a read from the head
     # _MUNITO_ORDER (Munito has text and vision in one chain).
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     chat_id = 999401
 
     calls = []
@@ -246,7 +246,7 @@ def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     if mode == "text":
         asyncio.run(lumen_routes.ask_munito_text(chat_id, "привет", model_chain=[]))
     else:
-        asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "привет", (b"fake", "image/jpeg"), "photo.jpg", model_chain=[]))
+        asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "привет", (b"fake", "image/jpeg"), model_chain=[]))
     assert calls[0] == ["probe/order-head"]
     lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -495,7 +495,7 @@ def test_chain_empty_response_falls_through_to_next_model(monkeypatch, empty_pay
     # response" — an empty response must advance the chain rather than go to the chat.
     # A provider placeholder (non-empty string) is caught by the same condition:
     # the 05.11.2026 backup sample — 7 such answers in one dialog.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     calls = []
 
     async def fake_request(payload, deadline):
@@ -543,7 +543,7 @@ def test_munito_provenance_names_model_and_truncation(monkeypatch):
 def test_chain_safety_label_only_response_moves_to_next_model(monkeypatch):
     # Prod case from the 05.11.2026 backup: the user's entire answer was 39 characters
     # "User Safety: safe" from the head model; a nonempty string passed the check.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
 
     async def fake_request(payload, deadline):
         if payload["model"] == "probe/empty-head":
@@ -564,7 +564,7 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
     # route, it would go both ways: on gemma — a guaranteed 400, on
     # head, producing an answer with no effort at all. Therefore extras are recalculated per model
     # the attempt (extra_payload_fn), and this test locks in the recalculation.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     from lumen.router_config import _munito_payload_extras
 
     monkeypatch.delenv("MUNITO_REASONING_EFFORT", raising=False)
@@ -600,7 +600,7 @@ def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
 def test_chain_empty_responses_feed_quarantine_counter(monkeypatch):
     # Three consecutive empty responses from one head trigger quarantine (a real regression: a dead head
     # would chew on every attempt until the end of the day instead of backing off after the third).
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
 
     async def fake_request(payload, deadline):
         return {"choices": []}
@@ -619,7 +619,7 @@ def test_chain_empty_responses_feed_quarantine_counter(monkeypatch):
 def test_chain_garbled_response_delivered_but_feeds_quarantine(monkeypatch):
     # Junk is delivered as before (without substitution), but counts toward the counter: three such —
     # and the head is in quarantine.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     mush = "результат: " + "dataданные fileфайл testтест " + "продолжение " + "я" * 80
     assert len(mush) >= 100
 
@@ -640,7 +640,7 @@ def test_chain_garbled_response_delivered_but_feeds_quarantine(monkeypatch):
 def test_chain_echoed_mix_does_not_feed_quarantine(monkeypatch):
     # The same mush, but the tokens were already in the request: the model repeated after
     # by a user — that is an echo; do not feed quarantine (otherwise anyone could disable models).
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     mush = "результат: " + "dataданные fileфайл testтест " + "продолжение " + "я" * 80
     user_text = "повтори за мной: dataданные fileфайл testтест и дальше своими словами"
 
@@ -1039,7 +1039,7 @@ def test_chat_completion_chain_cools_down_model_on_429():
     # A non-streaming text provider must write cooldown after 429—a mirror
     # streaming, otherwise _is_quota_exhausted does not see it and the model is hammered again.
     # Munito limits are windowed, so use cooldown rather than a daily mark.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     exc_cls = lumen_routes.MunitoAPIError
 
     async def boom_429(payload, deadline):
@@ -1068,7 +1068,7 @@ def test_chat_completion_chain_cools_down_model_on_unavailable():
     # the model on QUOTA_RATE_LIMIT_COOLDOWN_SEC must be allowed through. It fails on an old
     # code where "unavailable" left no marks. Production 05.11.2026: Munito had the same 503
     # "no free capacity" on the free tier.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     exc_cls = lumen_routes.MunitoAPIError
 
     async def boom_503(payload, deadline):
@@ -1251,7 +1251,7 @@ def test_ask_gemini_raises_when_route_budget_exceeded():
 
 @pytest.mark.parametrize(("status_code", "message"), [(429, "rate limit exceeded"), (403, "forbidden")])
 def test_chain_switches_model_on_provider_error(status_code, message):
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     # Both a windowed 429 and an apparently permanent 403 continue to the next
     # of the model: exactly one attempt per model, regardless of error classification.
     async def fake_request(payload, deadline):
@@ -1269,7 +1269,7 @@ def test_chain_switches_model_on_provider_error(status_code, message):
 
 
 def test_chain_whole_failure_raises_last_model_error():
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     # The whole chain failed—the LAST model's error propagates upward (its mapper
     # _route_error_reply_text), not the first one: the user must see the status
     # fallback, not the head. Regression: returning the first error would show 'model
@@ -1298,7 +1298,7 @@ def test_ask_munito_multimodal_sends_all_album_images_not_just_first(monkeypatch
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"one", "image/jpeg"), (b"two", "image/png"), (b"three", "image/jpeg")]
-        answer = asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "что на фото?", media, "a.jpg", model_chain=["probe/m"]))
+        answer = asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "что на фото?", media, model_chain=["probe/m"]))
         assert answer == "вижу три фото"
         user_msg = captured["messages"][-1]
         images = [p for p in user_msg["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
@@ -1320,7 +1320,7 @@ def test_ask_munito_multimodal_skips_video_slides_for_gemini(monkeypatch):
     monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda *args, **kwargs: None)
     try:
         media = [(b"vid", "video/mp4"), (b"pic", "image/jpeg")]
-        asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "что это?", media, "a.jpg", model_chain=["probe/m"]))
+        asyncio.run(lumen_routes.ask_munito_multimodal(chat_id, "что это?", media, model_chain=["probe/m"]))
         user_msg = captured["messages"][-1]
         images = [p for p in user_msg["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
         assert len(images) == 1
@@ -1340,7 +1340,7 @@ def test_ask_munito_multimodal_rejects_video_only_album(monkeypatch):
     monkeypatch.setattr(lumen_routes, "_munito_request", must_not_be_called)
     with pytest.raises(RuntimeError, match="No images"):
         asyncio.run(lumen_routes.ask_munito_multimodal(
-            chat_id, "что это?", [(b"vid", "video/mp4")], "a.mp4", model_chain=["probe/m"],
+            chat_id, "что это?", [(b"vid", "video/mp4")], model_chain=["probe/m"],
         ))
     assert calls == []
     lumen_chat_state.chat_state.pop(chat_id, None)
@@ -1414,6 +1414,17 @@ def test_system_prompt_en_keeps_key_guards():
 
 def test_get_system_prompt_header_english():
     assert "CURRENT TIME INFORMATION" in lumen_errors.get_system_prompt()
+
+
+def test_static_prompt_fingerprint_pins_prompt_version():
+    import hashlib
+
+    from lumen import system_prompt
+
+    assert system_prompt.PROMPT_VERSION == "2026-12-11.8"
+    assert system_prompt.STATIC_PROMPT_FINGERPRINT == "1eb522441e2cfc30aba818949697de07e113455c17273f4da744610afabfa43c"
+    recomputed = hashlib.sha256((system_prompt.SYSTEM_PROMPT + system_prompt.PRECEDENCE).encode("utf-8")).hexdigest()
+    assert recomputed == system_prompt.STATIC_PROMPT_FINGERPRINT
 
 
 def test_ask_munito_text_success_records_munito_quota(monkeypatch):
@@ -1848,7 +1859,7 @@ def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
 def test_transcribe_audio_capped_by_own_limit(monkeypatch):
     # A2-12 audit: transcription waited for the remainder of the entire budget and starved the model —
     # now a separate smaller limit on top of the remainder.
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
     captured = {}
 
     class _FakeResp:
@@ -2038,7 +2049,7 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
             asyncio.run(lumen_routes.ask_munito_text(chat_id, prompt, model_chain=["probe/m1"]))
         else:
             asyncio.run(lumen_routes.ask_munito_multimodal(
-                chat_id, prompt, (b"pic", "image/jpeg"), "a.jpg", model_chain=["probe/m1"]))
+                chat_id, prompt, (b"pic", "image/jpeg"), model_chain=["probe/m1"]))
         assert lumen_chat_state.chat_state[chat_id]["history"][-2] == {"role": "user", "content": "что на фото?"}
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -2777,3 +2788,17 @@ def test_gemini_max_tokens_reaches_provenance_out_param():
     assert out["finish_reason"] == "length"
 
 
+
+def test_gemini_selftest_probe_is_bare():
+    # /selftest must not spend the scarce Gemini quota on the persona: the probe is a liveness
+    # ping, and the comment always claimed it was bare while the config added the system prompt.
+    from lumen import route_execution as lumen_routes
+
+    contents: list = []
+    call_contents, config = lumen_routes._build_gemini_call_config(
+        "gemini-2.5-flash-lite", contents, bare=True,
+    )
+    assert call_contents == contents
+    assert config is None
+    _, normal = lumen_routes._build_gemini_call_config("gemini-2.5-flash-lite", contents)
+    assert normal is not None
