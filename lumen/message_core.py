@@ -2026,7 +2026,7 @@ async def _handle_message_core(
             status_start_kwargs = {"timed": status_timed}
             # Media and YouTube never stream: their status bubble must not show a Stop control.
             if not media_mime and not needs_youtube:
-                stop_keyboard = lumen_streaming._private_stop_keyboard(message)
+                stop_keyboard = lumen_streaming._stop_keyboard(message)
                 if stop_keyboard is not None:
                     status_start_kwargs["initial_reply_markup"] = stop_keyboard
             status_task = asyncio.create_task(
@@ -2305,10 +2305,13 @@ async def _handle_message_core(
             # nothing, although the second pass is still ahead (review 12.11.2026).
             with contextlib.suppress(Exception):
                 if status is None and stream_bubble is not None:
-                    status = StatusMessage.from_message(stream_bubble, lumen_chat_state._chat_lang(message.chat.id), "progress_searching")
+                    status = StatusMessage.from_message(
+                        stream_bubble, lumen_chat_state._chat_lang(message.chat.id), "progress_searching",
+                        has_stop_keyboard=lumen_streaming._stop_controls_enabled(),
+                    )
                 elif status is None and not is_guest:
                     search_status_kwargs = {}
-                    stop_keyboard = lumen_streaming._private_stop_keyboard(message)
+                    stop_keyboard = lumen_streaming._stop_keyboard(message)
                     if stop_keyboard is not None:
                         search_status_kwargs["initial_reply_markup"] = stop_keyboard
                     status = await StatusMessage.start(
@@ -2641,7 +2644,7 @@ async def _handle_message_core(
             # no — none of this may cost the person a service reply,
             # which is written immediately afterward (review 12.11.2026).
             if getattr(status, "has_stop_keyboard", False):
-                await lumen_streaming._clear_private_stop_keyboard(message)
+                await lumen_streaming._clear_stop_keyboard(message)
                 status.has_stop_keyboard = False
             with contextlib.suppress(Exception):
                 await status.delete()
@@ -2666,7 +2669,7 @@ async def _handle_message_core(
         if status is None and status_task is not None:
             await discard_status_start(status_task, message)
         if status is not None and getattr(status, "has_stop_keyboard", False):
-            await lumen_streaming._clear_private_stop_keyboard(message)
+            await lumen_streaming._clear_stop_keyboard(message)
             status.has_stop_keyboard = False
         if status is not None:
             # The "typing" indicator is removed in finally: an exception from here
