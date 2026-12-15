@@ -121,7 +121,7 @@ Streaming is covered only by mocked clients; no automated test exercises a real 
 16. A fresh question where the model asks for search after sources were already attached: no false "no search available" note in the retry or the final answer; a failed retry keeps the honest prefix on the first answer.
 17. A guest-message answer (inline): exactly one text result, no stream or status bubble, no file promises.
 18. A TikTok link whose source lacks a clean candidate: a watermarked fallback is acceptable and expected; a music-only page gets the honest refusal. "Draw a table" must not trigger image generation.
-19. Stop: in a forum group send a long prompt, tap the inline Stop control; in a DM use `/stop`. The partial answer stays, «продолжи» resumes it, and another user's stop is ignored and logged.
+19. Stop: send a long prompt in a group, press the inline `■` under the status/answer bubble; in a DM press the reply-keyboard `■` (or type `/stop`). The partial answer stays on that bubble, «продолжи» resumes it, the control disappears, and another user's stop is ignored.
 20. Page reading: ask a fresh question whose snippets are thin; the phase reads one top page and the text reaches the prompt. A model-invented URL is refused, and a relay `401` pauses reading for 30 minutes with a snippet-only answer.
 
 Routing changes additionally need two owner-side checks: `/selftest` (Munito probe line, plus Gemini with the `gemini` argument) and `/stats`, whose Munito section must appear only while the provider is active. `/diag`'s `munito_api` row is the quick egress check.

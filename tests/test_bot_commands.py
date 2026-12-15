@@ -6940,7 +6940,11 @@ def test_stop_gate_uses_presented_sender_not_the_forward_origin(monkeypatch):
     )
     innocent = _make_ban_message(999874, 889981, "/stop")
     innocent.forward_origin = SimpleNamespace(type="user", sender_user=SimpleNamespace(id=889980))
-    asyncio.run(lumen_commands.cmd_stop(innocent))
+    lumen_streaming._begin_stream_stop_scope(999874, 889981)
+    try:
+        asyncio.run(lumen_commands.cmd_stop(innocent))
+    finally:
+        lumen_streaming._end_stream_stop_scope(999874)
     assert calls == [(999874, 889981)]
     calls.clear()
     banned = _make_ban_message(999874, 889980, "/stop")
@@ -6954,7 +6958,11 @@ def test_stop_gate_uses_presented_sender_not_the_forward_origin(monkeypatch):
     assert calls == []
     relay_ok = _make_ban_message(999874, 880003, "/stop")
     relay_ok.guest_bot_caller_user = SimpleNamespace(id=889981)
-    asyncio.run(lumen_commands.cmd_stop(relay_ok))
+    lumen_streaming._begin_stream_stop_scope(999874, 880003)
+    try:
+        asyncio.run(lumen_commands.cmd_stop(relay_ok))
+    finally:
+        lumen_streaming._end_stream_stop_scope(999874)
     assert calls == [(999874, 880003)]
 
 
