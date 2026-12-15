@@ -25,7 +25,7 @@ Contracts that reviews found the hard way. Each one must not regress; tests pin 
 - A non-HTTP answer from a relay is recognized by `HttpProcessingError` in `__cause__`, not by a status number in the text, so an honest `502` stays retryable for failover.
 - Stop-control and keyboard cleanup normalize the unknown sentinel instead of calling message methods on it.
 - A closed status stage never reuses the live phrase; past-tense keys exist for every phase in all 25 language packs.
-- The Stop control stays enabled in production and outside the chat lock; a non-streamed fallback leaves no control because that path cannot honor the flag.
+- The Stop control stays enabled in production and outside the chat lock; a non-streamed fallback leaves no control because that path cannot honor the flag. In private chats the reply-keyboard square rides the live status/placeholder bubble (no separate control bubble); retries and the search pass keep the keyboard active across the reused bubble, the hidden `ReplyKeyboardRemove` cleanup runs last, and the click message is deleted. In groups an ephemeral control must fall back to the hidden-text inline bubble when Telegram does not return an ephemeral id.
 
 ## TTS and media
 

@@ -853,6 +853,40 @@ def test_run_route_reuses_stream_placeholder_when_fallback_succeeds():
         lumen_routes.ask_munito_text = original_munito_text
 
 
+def test_run_route_non_stream_fallback_clears_private_stop_keyboard(monkeypatch):
+    from aiogram.types import ReplyKeyboardRemove
+
+    chat_id = 999323
+    placeholder = _FakeSentMessage()
+    placeholder.reply_markup = lumen_streaming._stop_reply_keyboard(chat_id)
+    incoming = _FakeIncomingMessage(chat_id)
+    lumen_streaming._mark_stop_keyboard_active(chat_id)
+
+    async def fake_stream_fail(cid, prompt, message, model_id, deadline=None, status=None, **kwargs):
+        return None, placeholder
+
+    async def fake_text(cid, prompt, model_chain, deadline=None, **kwargs):
+        return "Ответ после стрима"
+
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream_fail)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_text)
+    route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
+    try:
+        ans, sent = asyncio.run(lumen_routes._run_route(
+            999323, "привет", route, message=incoming, allow_stream=True,
+        ))
+        assert ans == "Ответ после стрима" and sent is True
+        assert placeholder.markup_edits == []
+        assert placeholder.reply_markup is None
+        remover = incoming.sent[0]
+        assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
+        assert remover.deleted is True
+        assert lumen_streaming._stop_keyboard_active(chat_id) is False
+    finally:
+        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
 def test_run_route_reuse_has_no_thought_block_in_private_chat(monkeypatch):
     # A plain response after an early stream failure also remains without a synthetic
     # lines like "Thinking Ns"; the activity block is needed only for real stages.

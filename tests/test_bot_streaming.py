@@ -2224,12 +2224,13 @@ def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
     assert kb is not None
     btn = kb.inline_keyboard[0][0]
     assert btn.callback_data == "stop:424242"
-    assert btn.text == lumen_chat_state._t(424242, "stop_button")
+    assert btn.text == lumen_streaming.STOP_KEYBOARD_ICON
 
 
 def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
-    # Production 24.11.2026: an inline button under a growing answer moved off-screen.
-    # In private chats, Stop lives in the reply keyboard above the composer.
+    # Claude web puts Stop near the composer and keeps the chat free of service bubbles.
+    # In private chats the square rides the placeholder bubble itself; only the hidden
+    # keyboard-removal service message is sent afterwards and deleted.
     from types import SimpleNamespace
     from aiogram.types import ReplyKeyboardRemove
 
@@ -2239,32 +2240,24 @@ def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
 
-    class _Placeholder:
-        def __init__(self):
-            self.chat = incoming.chat
-            self.message_id = 1
-            self.text_edits = []
-
-        async def edit_text(self, text, **kwargs):
-            self.text_edits.append(kwargs)
-            return self
-
     async def pieces():
         yield "Привет"
 
-    placeholder = _Placeholder()
     try:
         answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-button",
-            piece_agen=pieces(), reuse_placeholder=placeholder,
+            piece_agen=pieces(),
         ))
         assert answer == "Привет"
         assert len(incoming.sent) == 2
-        control, remover = incoming.sent
-        assert control.send_kwargs["reply_markup"].keyboard[0][0].text == "/stop"
+        placeholder, remover = incoming.sent
+        assert placeholder.send_kwargs["reply_markup"].keyboard[0][0].text == (
+            lumen_streaming.STOP_KEYBOARD_ICON
+        )
         assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
-        assert all("reply_markup" not in kw for kw in placeholder.text_edits)
-        assert control.deleted is True and remover.deleted is True
+        assert all("reply_markup" not in kw for kw in placeholder.edit_kwargs)
+        assert placeholder.deleted is False and remover.deleted is True
+        assert lumen_streaming._stop_keyboard_active(chat_id) is False
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
 
@@ -2303,6 +2296,7 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
     monkeypatch.setattr(type(lumen_transport_calls._TG_UNKNOWN), "delete", property(delete_property), raising=False)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     incoming = _FakeIncomingMessage(chat_id)
+    incoming.chat.type = bot.ChatType.GROUP
     incoming.from_user = SimpleNamespace(id=77)
 
     async def pieces():
@@ -2370,14 +2364,15 @@ def test_hard_cancel_keeps_the_partial_stream_turn():
 
 
 def test_stop_control_moves_below_each_continuation(monkeypatch):
-    # A long answer creates continuation bubbles. Stop must remain the last
-    # message, otherwise the new bubble pushes the button off-screen again.
+    # A long answer creates continuation bubbles. In groups Stop must remain the last
+    # message, otherwise the new bubble pushes the inline button off-screen again.
     from types import SimpleNamespace
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     chat_id = 999407
     incoming = _FakeIncomingMessage(chat_id)
+    incoming.chat.type = bot.ChatType.GROUP
     incoming.from_user = SimpleNamespace(id=77)
     events = []
 
@@ -2391,7 +2386,7 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
 
     async def reply(text, **kwargs):
         msg = _FakeSentMessage()
-        msg.send_kwargs = kwargs
+        msg.send_kwargs = {**kwargs, "text": text}
         events.append(("control", msg))
         return msg
 
@@ -2414,41 +2409,37 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
         controls = [msg for kind, msg in events if kind == "control"]
         answers = [msg for kind, msg in events if kind == "answer"]
         assert len(answers) >= 1
-        # In DMs, the reply keyboard is not recreated for continuation; a second
-        # control — a service message with ReplyKeyboardRemove.
+        # A group continuation replaces the previous inline control so the
+        # square button stays visible below the latest bubble.
         assert len(controls) == 2
         assert all(msg.deleted for msg in controls)
+        assert all(msg.send_kwargs["text"] == "\u200b" for msg in controls)
+        assert all(
+            msg.send_kwargs["reply_markup"].inline_keyboard[0][0].text
+            == lumen_streaming.STOP_KEYBOARD_ICON
+            for msg in controls
+        )
     finally:
         APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
-    # On an explicit stop, the ticker stops before the separate
-    # control bubble; there are no later edits that could restore the button.
+    # On an explicit stop, the ticker stops before the reply keyboard is removed;
+    # there are no later edits that could restore the button.
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     chat_id = 999405
     incoming = _FakeIncomingMessage(chat_id)
     incoming.from_user = SimpleNamespace(id=77)
     events = []
-
-    class _Control(_FakeSentMessage):
-        async def delete(self):
-            events.append("control_delete")
-            await super().delete()
-
-    control = _Control()
     remover = _FakeSentMessage()
 
     async def reply(text, **kwargs):
-        if kwargs["reply_markup"].__class__.__name__ == "ReplyKeyboardRemove":
-            events.append("keyboard_remove")
-            remover.send_kwargs = kwargs
-            return remover
-        events.append("control_sent")
-        control.send_kwargs = kwargs
-        return control
+        assert kwargs["reply_markup"].__class__.__name__ == "ReplyKeyboardRemove"
+        events.append("keyboard_remove")
+        remover.send_kwargs = kwargs
+        return remover
 
     incoming.reply = reply
 
@@ -2477,21 +2468,23 @@ def test_stop_button_cleanup_waits_for_status_ticker(monkeypatch):
 
     placeholder = _Placeholder()
     status = _Status(placeholder)
+    lumen_streaming._mark_stop_keyboard_active(chat_id)
     try:
         answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-cleanup",
             piece_agen=stop_before_first_piece(), reuse_placeholder=placeholder, status=status,
         ))
         assert answer == ""
-        assert events == ["control_sent", "status_stop", "keyboard_remove", "control_delete"]
-        assert control.deleted is True and remover.deleted is True
+        assert events == ["status_stop", "keyboard_remove"]
+        assert remover.deleted is True
+        assert lumen_streaming._stop_keyboard_active(chat_id) is False
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
-    # An early timeout returns the bubble to the next attempt, but the separate Stop control
-    # is removed: the next attempt will create its own and leave no two Controls in the chat.
+def test_stop_keyboard_stays_when_placeholder_is_reused(monkeypatch):
+    # An early timeout hands the bubble to the next attempt. The Stop square must stay
+    # active there instead of flickering off and forcing a second service bubble.
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
     monkeypatch.setattr(lumen_streaming, "_model_first_chunk_limit", lambda key, floor: 0.01)
@@ -2520,30 +2513,152 @@ def test_stop_control_is_removed_when_placeholder_is_reused(monkeypatch):
 
     placeholder = _Placeholder()
     status = _Status(placeholder)
+    lumen_streaming._mark_stop_keyboard_active(chat_id)
     try:
         answer, reused = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-reuse",
             piece_agen=hanging(), reuse_placeholder=placeholder, status=status,
         ))
         assert answer is None and reused is placeholder
-        assert len(incoming.sent) == 2
-        assert incoming.sent[0].send_kwargs["reply_markup"].keyboard
-        assert incoming.sent[1].send_kwargs["reply_markup"].__class__.__name__ == "ReplyKeyboardRemove"
-        assert all(msg.deleted for msg in incoming.sent)
+        assert incoming.sent == []
+        assert lumen_streaming._stop_keyboard_active(chat_id) is True
         assert status.stopped is False
         assert placeholder.reply_markup is None
+    finally:
+        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_private_stop_keyboard_clears_after_reused_placeholder_finishes(monkeypatch):
+    # The next stream attempt reuses the bubble without sending another keyboard;
+    # the final cleanup still sends one hidden ReplyKeyboardRemove service message.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
+    chat_id = 999409
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=77)
+
+    class _Placeholder:
+        def __init__(self):
+            self.chat = incoming.chat
+            self.message_id = 1
+            self.edit_kwargs = []
+            self.deleted = False
+
+        async def edit_text(self, text, **kwargs):
+            self.edit_kwargs.append(kwargs)
+            return self
+
+    async def pieces():
+        yield "Готово"
+
+    placeholder = _Placeholder()
+    lumen_streaming._mark_stop_keyboard_active(chat_id)
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-reuse-ok",
+            piece_agen=pieces(), reuse_placeholder=placeholder,
+        ))
+        assert answer == "Готово"
+        assert len(incoming.sent) == 1
+        remover = incoming.sent[0]
+        assert remover.send_kwargs["reply_markup"].__class__.__name__ == "ReplyKeyboardRemove"
+        assert remover.deleted is True
+        assert all("reply_markup" not in kw for kw in placeholder.edit_kwargs)
+        assert lumen_streaming._stop_keyboard_active(chat_id) is False
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-def test_private_stop_keyboard_uses_prelock_stop_command(monkeypatch):
-    # /stop is handled by the command handler before the chat lock, so the button
-    # actually interrupts the current stream rather than waiting for it to finish.
-    from lumen import streaming as lumen_streaming
+def test_private_stop_keyboard_uses_stop_icon():
+    # The square is caught before the chat lock, like /stop, so it interrupts
+    # the current stream rather than waiting for it to finish. Only the chat
+    # whose reply keyboard is active accepts the icon, and never a group.
+    from types import SimpleNamespace
 
-    monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     keyboard = lumen_streaming._stop_reply_keyboard(999408)
-    assert keyboard.keyboard[0][0].text == "/stop"
+    assert keyboard.keyboard[0][0].text == lumen_streaming.STOP_KEYBOARD_ICON
+
+    lumen_streaming._begin_stream_stop_scope(77, 5)
+    lumen_streaming._begin_stream_stop_scope(78, 5)
+    deleted = []
+
+    async def delete_message():
+        deleted.append(True)
+
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=77, type=bot.ChatType.PRIVATE),
+        from_user=SimpleNamespace(id=5),
+        text=lumen_streaming.STOP_KEYBOARD_ICON,
+        delete=delete_message,
+    )
+    group_message = SimpleNamespace(
+        chat=SimpleNamespace(id=78, type=bot.ChatType.GROUP),
+        from_user=SimpleNamespace(id=5),
+        text=lumen_streaming.STOP_KEYBOARD_ICON,
+        delete=delete_message,
+    )
+    lumen_streaming._mark_stop_keyboard_active(77)
+    lumen_streaming._mark_stop_keyboard_active(78)
+    try:
+        asyncio.run(lumen_commands.cmd_stop_icon(message))
+        assert lumen_streaming._stream_stop_requested(77) is True
+        assert deleted == [True]
+        asyncio.run(lumen_commands.cmd_stop_icon(group_message))
+        assert lumen_streaming._stream_stop_requested(78) is False
+        assert deleted == [True]
+    finally:
+        lumen_streaming._end_stream_stop_scope(77)
+        lumen_streaming._end_stream_stop_scope(78)
+        lumen_streaming._STOP_KEYBOARD_CHATS.discard(77)
+        lumen_streaming._STOP_KEYBOARD_CHATS.discard(78)
+
+
+def test_group_ephemeral_stop_control_targets_author_and_deletes(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from aiogram import Bot
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from lumen.app_context import APP
+
+    real_bot = Bot(token="123456:" + "x" * 35)
+    real_bot.send_message = AsyncMock(return_value=SimpleNamespace(ephemeral_message_id=42))
+    real_bot.delete_ephemeral_message = AsyncMock(return_value=True)
+
+    async def call(method, *args, **kwargs):
+        kwargs.pop("call_timeout", None)
+        kwargs.pop("retries", None)
+        return await method(*args, **kwargs)
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", call)
+    original_bot = APP.bot
+    APP.bot = real_bot
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=lumen_streaming.STOP_KEYBOARD_ICON, callback_data="stop:-1001"),
+    ]])
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=-1001, type=bot.ChatType.GROUP),
+        from_user=SimpleNamespace(id=77),
+    )
+    try:
+        control = asyncio.run(lumen_streaming._send_ephemeral_stop_control(message, -1001, markup))
+        assert isinstance(control, lumen_streaming._EphemeralStopControl)
+        sent_kwargs = real_bot.send_message.await_args.kwargs
+        assert sent_kwargs["chat_id"] == -1001
+        assert sent_kwargs["text"] == "\u200b"
+        assert sent_kwargs["reply_markup"] is markup
+        assert sent_kwargs["ephemeral_message_parameters"].receiver_user_id == 77
+        asyncio.run(control.delete())
+        deleted_kwargs = real_bot.delete_ephemeral_message.await_args.kwargs
+        assert deleted_kwargs["chat_id"] == -1001
+        assert deleted_kwargs["receiver_user_id"] == 77
+        assert deleted_kwargs["ephemeral_message_id"] == 42
+        real_bot.send_message.return_value = SimpleNamespace(message_id=9)
+        assert asyncio.run(lumen_streaming._send_ephemeral_stop_control(message, -1001, markup)) is None
+    finally:
+        APP.bot = original_bot
+        asyncio.run(real_bot.session.close())
 
 
 def test_stop_token_rotates_for_next_queued_stream():
@@ -2598,6 +2713,13 @@ def test_stop_callback_rejects_stale_button_token(monkeypatch):
             message=SimpleNamespace(chat=SimpleNamespace(id=77)), answer=answer,
         )
         asyncio.run(lumen_commands.handle_stop_callback(fresh))
+        assert lumen_streaming._stream_stop_requested(77) is True
+        lumen_streaming._consume_stream_stop(77)
+        ephemeral = SimpleNamespace(
+            data=f"stop:77:{token}", from_user=SimpleNamespace(id=5),
+            message=None, answer=answer,
+        )
+        asyncio.run(lumen_commands.handle_stop_callback(ephemeral))
         assert lumen_streaming._stream_stop_requested(77) is True
     finally:
         lumen_streaming._end_stream_stop_scope(77)

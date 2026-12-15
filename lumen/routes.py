@@ -14,7 +14,7 @@ from typing import Any
 
 import aiohttp
 from aiogram.enums import ParseMode
-from aiogram.types import InlineKeyboardMarkup, Message
+from aiogram.types import InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 from google.genai import types
 
 from lumen.errors import _is_empty_like
@@ -1163,21 +1163,26 @@ async def _run_route(
                         _count_user_answer(provider)
                         _note_answered(provider, stream_model)
                     return streamed, True
+        from lumen import streaming as lumen_streaming
+        await lumen_streaming._remove_stop_keyboard(message, chat_id)
         if reusable_placeholder is not None and getattr(reusable_placeholder, "reply_markup", None):
             # The non-streaming fallback cannot respond to Stop: remove the button,
             # so it does not look active during a normal request (review
             # 24.11.2026).
-            clear = getattr(status, "clear_reply_markup", None) if status is not None else None
-            if clear is not None and getattr(status, "reply_markup", None) is not None:
-                await clear()
+            if isinstance(reusable_placeholder.reply_markup, ReplyKeyboardMarkup):
+                reusable_placeholder.reply_markup = None
             else:
-                edit = getattr(reusable_placeholder, "edit_reply_markup", None)
-                if edit is not None:
-                    await lumen_transport._tg_call(
-                        edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-                        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
-                    )
-            reusable_placeholder.reply_markup = None
+                clear = getattr(status, "clear_reply_markup", None) if status is not None else None
+                if clear is not None and getattr(status, "reply_markup", None) is not None:
+                    await clear()
+                else:
+                    edit = getattr(reusable_placeholder, "edit_reply_markup", None)
+                    if edit is not None:
+                        await lumen_transport._tg_call(
+                            edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+                            call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                        )
+                reusable_placeholder.reply_markup = None
         try:
             if provider == "gemini":
                 ans = await ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)

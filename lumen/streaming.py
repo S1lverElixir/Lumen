@@ -386,26 +386,115 @@ class _StoppedByUser(Exception):
     """Explicit stop via /stop: not a model failure, and not an error for history or quota."""
 
 
+# Claude web keeps the stop control near the composer and the chat free of service bubbles.
+# A reply keyboard sends its label as a normal message, so the icon is caught before the lock.
+STOP_KEYBOARD_ICON = "■"
+_STOP_KEYBOARD_CHATS: set[int] = set()
+
+
+def _stop_controls_enabled() -> bool:
+    import bot
+    return bool(getattr(bot, "STOP_BUTTON_ENABLED", False))
+
+
 def _stop_button_markup(chat_id: int):
     """Inline variant for groups: the personal button above has no bubble binding."""
-    from lumen import chat_state as lumen_chat_state
-    import bot
-    if not getattr(bot, "STOP_BUTTON_ENABLED", False):
+    if not _stop_controls_enabled():
         return None
     token = _stream_stop_token(chat_id)
     callback = f"stop:{chat_id}:{token}" if token else f"stop:{chat_id}"
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=lumen_chat_state._t(chat_id, "stop_button"), callback_data=callback),
+        InlineKeyboardButton(text=STOP_KEYBOARD_ICON, callback_data=callback),
     ]])
 
 
 def _stop_reply_keyboard(chat_id: int):
-    """In DMs, the button lives above the composer and does not leave with the answer."""
+    """In DMs, the square stop control lives in the persistent keyboard above the composer."""
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text="/stop")]],
+        keyboard=[[KeyboardButton(text=STOP_KEYBOARD_ICON)]],
         resize_keyboard=True,
         is_persistent=True,
     )
+
+
+def _private_stop_keyboard(message: Message):
+    """Reply keyboard to attach to the first answer bubble in a private chat, or None."""
+    from aiogram.enums import ChatType
+    if not _stop_controls_enabled():
+        return None
+    chat = getattr(message, "chat", None)
+    if getattr(chat, "type", None) != ChatType.PRIVATE:
+        return None
+    return _stop_reply_keyboard(getattr(chat, "id", 0))
+
+
+def _mark_stop_keyboard_active(chat_id: int) -> None:
+    _STOP_KEYBOARD_CHATS.add(chat_id)
+
+
+def _stop_keyboard_active(chat_id: int) -> bool:
+    return chat_id in _STOP_KEYBOARD_CHATS
+
+
+class _EphemeralStopControl:
+    """Hidden-to-others group stop button; deleted through the ephemeral-message API."""
+
+    def __init__(self, chat_id: int, receiver_user_id: int, ephemeral_message_id: int):
+        self.chat_id = chat_id
+        self.receiver_user_id = receiver_user_id
+        self.ephemeral_message_id = ephemeral_message_id
+
+    async def delete(self) -> None:
+        from lumen.app_context import APP
+        with contextlib.suppress(Exception):
+            await lumen_transport._tg_call(
+                APP.bot.delete_ephemeral_message,
+                chat_id=self.chat_id,
+                receiver_user_id=self.receiver_user_id,
+                ephemeral_message_id=self.ephemeral_message_id,
+                call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            )
+
+
+async def _send_ephemeral_stop_control(message: Message, chat_id: int, markup):
+    """Try a group stop button visible only to the question author; None means use fallback."""
+    from aiogram import Bot
+    from aiogram.types import EphemeralMessageParameters
+    from lumen.app_context import APP
+    if not isinstance(APP.bot, Bot):
+        return None
+    receiver_id = getattr(getattr(message, "from_user", None), "id", None)
+    if receiver_id is None:
+        return None
+    sent = await lumen_transport._tg_call(
+        APP.bot.send_message,
+        chat_id=chat_id, text="\u200b", parse_mode=None,
+        reply_markup=markup,
+        ephemeral_message_parameters=EphemeralMessageParameters(receiver_user_id=receiver_id),
+        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+        retries=0, link_preview_options=NO_LINK_PREVIEW,
+    )
+    if sent is None or lumen_transport._tg_outcome_unknown(sent):
+        return None
+    ephemeral_id = getattr(sent, "ephemeral_message_id", None)
+    if not isinstance(ephemeral_id, int):
+        return None
+    return _EphemeralStopControl(chat_id, receiver_id, ephemeral_id)
+
+
+async def _remove_stop_keyboard(reply_to: Message, chat_id: int) -> None:
+    """Remove the DM reply keyboard and delete the hidden service message carrying it."""
+    if chat_id not in _STOP_KEYBOARD_CHATS:
+        return
+    _STOP_KEYBOARD_CHATS.discard(chat_id)
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        remove = await lumen_transport._tg_call(
+            lumen_rich._answer_sender(reply_to), "\u200b", parse_mode=None,
+            reply_markup=ReplyKeyboardRemove(), call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            retries=1,
+        )
+        if remove is not None and not lumen_transport._tg_outcome_unknown(remove):
+            await lumen_transport._tg_call(remove.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
 
 
 async def _run_streaming_reply(
@@ -564,6 +653,7 @@ async def _run_streaming_reply(
     # нельзя дописывать его заново в ветке отмены.
     turn_committed = False
     try:
+        sent_stop_keyboard = False
         if reuse_placeholder is not None:
             # Fallback model after an early stream failure: the same bubble,
             # a second “Thinking…” in the chat is unnecessary (audit 28.10.2026).
@@ -572,9 +662,20 @@ async def _run_streaming_reply(
             # The status bubble is already in the chat: reuse it, do not send a second one.
             placeholder = status.message
         else:
+            private_keyboard = _private_stop_keyboard(message)
+            send_kwargs = {
+                "parse_mode": None, "call_timeout": lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            }
+            if private_keyboard is not None:
+                send_kwargs["reply_markup"] = private_keyboard
             placeholder = await lumen_transport._tg_call(
                 lumen_rich._answer_sender(message), _spinner_glyph(0) + " " + lumen_chat_state._t(message.chat.id, "progress_thinking", sec=0),
-                parse_mode=None, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                **send_kwargs,
+            )
+            sent_stop_keyboard = (
+                private_keyboard is not None
+                and placeholder is not None
+                and not lumen_transport._tg_outcome_unknown(placeholder)
             )
         if lumen_transport._tg_outcome_unknown(placeholder):
             # Review I21 (26.11.2026): the bubble continues to live as a Message; it is edited
@@ -584,6 +685,8 @@ async def _run_streaming_reply(
             placeholder = None
         if placeholder is None:
             return None, None
+        if sent_stop_keyboard:
+            _mark_stop_keyboard_active(chat_id)
         sent_messages.append(placeholder)
         if reuse_placeholder is not None and status is not None:
             resume = getattr(status, "resume", None)
@@ -593,25 +696,27 @@ async def _run_streaming_reply(
         # an empty result is counted only for an early cutoff before display — a partial response was shown.
         lumen_quotas._record_stats_event("model_attempts")
 
-        # Keep Stop as a separate small bubble above the input field. An inline button
-        # under the growing answer moves off-screen, even when reply_markup is preserved.
-        _stop_markup = _stop_button_markup(chat_id)
+        # Groups keep a separate small inline control above the input field: an inline
+        # button under the growing answer moves off-screen. In DMs the stop square rides
+        # the live status/answer bubble itself, as near the composer as Telegram allows.
+        is_private_chat = getattr(message.chat, "type", None) == ChatType.PRIVATE
+        _stop_markup = None if is_private_chat else _stop_button_markup(chat_id)
 
         async def _send_stop_control():
-            from lumen import chat_state as lumen_chat_state
             if _stop_markup is None or message is None:
                 return None
-            private = getattr(message.chat, "type", None) == ChatType.PRIVATE
-            markup = _stop_reply_keyboard(message.chat.id) if private else _stop_markup
+            ephemeral = await _send_ephemeral_stop_control(message, chat_id, _stop_markup)
+            if ephemeral is not None:
+                return ephemeral
             return await lumen_transport._tg_call(
-                lumen_rich._answer_sender(message), lumen_chat_state._t(message.chat.id, "stop_button"), parse_mode=None,
-                reply_markup=markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                lumen_rich._answer_sender(message), "\u200b", parse_mode=None,
+                reply_markup=_stop_markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 retries=0, link_preview_options=NO_LINK_PREVIEW,
             )
 
         async def _move_stop_control() -> None:
             nonlocal _stop_control
-            if getattr(message.chat, "type", None) == ChatType.PRIVATE:
+            if is_private_chat:
                 return
             send_task = asyncio.create_task(_send_stop_control())
             try:
@@ -1219,18 +1324,13 @@ async def _run_streaming_reply(
                 await status.stop()
             if getattr(status, "reply_markup", None) is not None:
                 await status.clear_reply_markup()
-        # In a private chat, remove the reply keyboard with a separate service message:
-        # editMessageReplyMarkup accepts only inline keyboards.
-        if (message is not None and getattr(message.chat, "type", None) == ChatType.PRIVATE
-                and bot.STOP_BUTTON_ENABLED):
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                remove = await lumen_transport._tg_call(
-                    lumen_rich._answer_sender(message), "\u200b", parse_mode=None,
-                    reply_markup=ReplyKeyboardRemove(), call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
-                    retries=1,
-                )
-                if remove is not None and not lumen_transport._tg_outcome_unknown(remove):
-                    await lumen_transport._tg_call(remove.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+        # In a private chat the Stop square rides the status/answer bubble. Keep it while
+        # that bubble is handed to the next stream attempt or search pass; remove it only
+        # when the turn leaves streaming. editMessageReplyMarkup accepts only inline keyboards,
+        # so removal is a hidden service message carrying ReplyKeyboardRemove.
+        if (not keep_placeholder_live and message is not None
+                and getattr(message.chat, "type", None) == ChatType.PRIVATE):
+            await _remove_stop_keyboard(message, chat_id)
         # The Control bubble is not reused: remove it on both success and early
         # fallback so the button does not remain next to the future answer.
         if _stop_control is not None:

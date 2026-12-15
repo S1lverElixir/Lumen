@@ -6,7 +6,7 @@ import contextlib
 import html
 import time
 
-from aiogram.types import InlineKeyboardMarkup, Message
+from aiogram.types import InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 
 from lumen.formatting import _is_table_separator, _md_to_html, _tg_len
 from lumen.lang import t as _lang_t
@@ -50,12 +50,19 @@ sec < 1: a quick answer without reasoning gets no activity line
     return "<i>✻ " + html.escape(_lang_t(lang, "progress_thought_for", sec=sec)) + "</i>"
 
 
-async def _send_status_message(reply_to: Message, text: str) -> Message | None:
+async def _send_status_message(
+    reply_to: Message, text: str, *, initial_reply_markup: object | None = None,
+) -> Message | None:
     """Send status so cancellation does not lose a message already accepted by Telegram."""
+    send_kwargs = {
+        "parse_mode": None,
+        "link_preview_options": NO_LINK_PREVIEW,
+        "call_timeout": lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+    }
+    if initial_reply_markup is not None:
+        send_kwargs["reply_markup"] = initial_reply_markup
     send_task = asyncio.create_task(lumen_transport._tg_call(
-        lumen_rich._answer_sender(reply_to), text, parse_mode=None,
-        link_preview_options=NO_LINK_PREVIEW,
-        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+        lumen_rich._answer_sender(reply_to), text, **send_kwargs,
     ))
     try:
         return await asyncio.shield(send_task)
@@ -71,7 +78,7 @@ async def _send_status_message(reply_to: Message, text: str) -> Message | None:
         raise
 
 
-async def discard_status_start(task: asyncio.Task | None) -> None:
+async def discard_status_start(task: asyncio.Task | None, reply_to: Message | None = None) -> None:
     """Finish an unpinned startup status and remove its bubble.
 
     The task is created in parallel with search. If prompt assembly fails before the
@@ -86,6 +93,13 @@ async def discard_status_start(task: asyncio.Task | None) -> None:
     with contextlib.suppress(asyncio.CancelledError, Exception):
         status = await task
     if status is not None:
+        chat = getattr(getattr(status, "message", None), "chat", None)
+        chat_id = getattr(chat, "id", None)
+        if chat_id is None:
+            chat_id = getattr(getattr(reply_to, "chat", None), "id", None)
+        from lumen import streaming as lumen_streaming
+        if chat_id is not None and lumen_streaming._stop_keyboard_active(chat_id):
+            await lumen_streaming._remove_stop_keyboard(reply_to or status.message, chat_id)
         await status.delete()
 
 
@@ -123,17 +137,25 @@ class StatusMessage:
 
     @classmethod
     async def start(cls, reply_to: Message, lang: str, key: str, *, timed: bool = False,
+                    initial_reply_markup: object | None = None,
                     **kwargs: object) -> "StatusMessage | None":
         """Sends the first status line; None means Telegram did not accept the message."""
         status = cls(message=reply_to, lang=lang)
         status._set_phrase(key, timed=timed, **kwargs)
-        sent = await _send_status_message(reply_to, status._render(0))
+        sent = await _send_status_message(
+            reply_to, status._render(0), initial_reply_markup=initial_reply_markup,
+        )
         if sent is None or lumen_transport._tg_outcome_unknown(sent):
             # Review I21 round 2 (26.11.2026): the same invariant as in start_action —
             # status.message must be a real Message; a sentinel would break the ticker,
             # and the stream would take it as a placeholder and get lost entirely.
             return None
         status.message = sent
+        if isinstance(initial_reply_markup, ReplyKeyboardMarkup):
+            chat = getattr(getattr(reply_to, "chat", None), "id", None)
+            if chat is not None:
+                from lumen import streaming as lumen_streaming
+                lumen_streaming._mark_stop_keyboard_active(chat)
         status._task = asyncio.create_task(status._tick())
         return status
 
@@ -204,7 +226,8 @@ class StatusMessage:
         """Status over a bubble that is ALREADY in the chat (the stream placeholder):
         no new message is sent, or two \"Thinking...\" bubbles would appear side by side (measurement 11.11.2026)."""
         status = cls(message=message, lang=lang)
-        status.reply_markup = getattr(message, "reply_markup", None)
+        markup = getattr(message, "reply_markup", None)
+        status.reply_markup = None if isinstance(markup, ReplyKeyboardMarkup) else markup
         status._set_phrase(key, timed=False, **kwargs)
         status._task = asyncio.create_task(status._tick())
         return status

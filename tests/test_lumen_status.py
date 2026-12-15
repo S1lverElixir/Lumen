@@ -452,6 +452,92 @@ def test_status_from_message_keeps_existing_stop_button():
     asyncio.run(scenario())
 
 
+def test_status_from_message_ignores_reply_keyboard():
+    from types import SimpleNamespace
+    from lumen import streaming as lumen_streaming
+
+    keyboard = lumen_streaming._stop_reply_keyboard(999907)
+    message = SimpleNamespace(reply_markup=keyboard, chat=SimpleNamespace(id=999907))
+
+    async def scenario():
+        status = StatusMessage.from_message(message, "en", "progress_searching")
+        assert status.reply_markup is None
+        await status.stop()
+
+    asyncio.run(scenario())
+
+
+def test_status_start_sends_stop_keyboard_only_on_initial_message(monkeypatch):
+    from aiogram.types import ReplyKeyboardRemove
+    from lumen import streaming as lumen_streaming
+
+    async def call(method, *args, **kwargs):
+        kwargs.pop("call_timeout", None)
+        kwargs.pop("retries", None)
+        return await method(*args, **kwargs)
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", call)
+    incoming = _FakeIncomingMessage(999909)
+    chat_id = 999909
+    keyboard = lumen_streaming._stop_reply_keyboard(chat_id)
+
+    async def scenario():
+        status = await StatusMessage.start(
+            incoming, "en", "progress_searching", initial_reply_markup=keyboard,
+        )
+        assert status is not None
+        await status.stop()
+        await lumen_streaming._remove_stop_keyboard(incoming, chat_id)
+        return status
+
+    try:
+        status = asyncio.run(scenario())
+        initial = incoming.sent[0]
+        assert initial.send_kwargs["reply_markup"] is keyboard
+        assert all("reply_markup" not in kw for kw in initial.edit_kwargs)
+        remover = incoming.sent[-1]
+        assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
+        assert remover.deleted is True
+        assert status is not None and lumen_streaming._stop_keyboard_active(chat_id) is False
+    finally:
+        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_discard_status_start_clears_stop_keyboard(monkeypatch):
+    from aiogram.types import ReplyKeyboardRemove
+    from lumen import streaming as lumen_streaming
+
+    async def call(method, *args, **kwargs):
+        kwargs.pop("call_timeout", None)
+        kwargs.pop("retries", None)
+        return await method(*args, **kwargs)
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", call)
+    incoming = _FakeIncomingMessage(999910)
+    chat_id = 999910
+    keyboard = lumen_streaming._stop_reply_keyboard(chat_id)
+
+    async def scenario():
+        task = asyncio.create_task(StatusMessage.start(
+            incoming, "en", "progress_searching", initial_reply_markup=keyboard,
+        ))
+        await asyncio.sleep(0)
+        await discard_status_start(task, incoming)
+        return task
+
+    try:
+        asyncio.run(scenario())
+        initial, remover = incoming.sent
+        assert initial.deleted is True
+        assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
+        assert remover.deleted is True
+        assert lumen_streaming._stop_keyboard_active(chat_id) is False
+    finally:
+        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
 def test_status_resume_restarts_stopped_ticker():
     status = StatusMessage(message=object(), lang="en")
     status._stopped = True
