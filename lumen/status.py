@@ -10,11 +10,11 @@ from aiogram.types import InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 
 from lumen.formatting import _is_table_separator, _md_to_html, _tg_len
 from lumen.lang import t as _lang_t
-from lumen.rich import NO_LINK_PREVIEW
+from lumen.sending import NO_LINK_PREVIEW
 from lumen.typing_pace import take_edit_slot
 from lumen import limits as lumen_limits
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 
 # Claude indicator: three dots in a triangle, rotating around the center.
 # Single glyphs instead of ASCII art do not spread apart on a proportional
@@ -374,7 +374,9 @@ class StatusMessage:
         if self._deleted:
             return
         self._stopped = False
-        if self._task is None:
+        # A ticker that hit _STATUS_MAX_LIFETIME_SEC returned normally and left a finished
+        # task behind; checking only for None kept the status frozen for the rest of the turn.
+        if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._tick())
 
     async def clear_reply_markup(self) -> None:

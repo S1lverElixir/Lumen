@@ -1,4 +1,4 @@
-"""lumen/routes.py handles LLM routing: Munito with fallback to Gemini, history,
+"""lumen/route_execution.py handles LLM routing: Munito with fallback to Gemini, history,
 configs, and _run_route. Replaceable names are called through `bot.` in tests
 so monkeypatch sees them as before.
 """
@@ -35,13 +35,13 @@ from lumen.router_config import (
 )
 from lumen.search import _SearchRequested, search_marker_requested, strip_search_marker
 from lumen.security import _polish_answer, _detect_garbled_mix, _is_garbled_echo
-from lumen.rich import NO_LINK_PREVIEW
+from lumen.sending import NO_LINK_PREVIEW
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
 from lumen import router_config as lumen_router_config
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 
@@ -414,7 +414,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
     return answer
 
 async def ask_munito_multimodal(
-    chat_id: int, user_text: str, media_tuple: tuple[bytes, str] | list[tuple[bytes, str]], media_filename: str,
+    chat_id: int, user_text: str, media_tuple: tuple[bytes, str] | list[tuple[bytes, str]],
     model_chain: list[str], *, deadline: float | None = None, history_text: str | None = None,
     provenance: dict | None = None, history_meta: dict[str, Any] | None = None,
     effort: str | None = None,
@@ -509,7 +509,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             model = GEMINI_DEFAULT_CHAIN[0]
             deadline = start + lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
             contents = [types.Content(role="user", parts=[types.Part.from_text(text=_SELFTEST_PING_TEXT)])]
-            call_contents, gconfig = _build_gemini_call_config(model, contents)
+            call_contents, gconfig = _build_gemini_call_config(model, contents, bare=True)
             resp = await asyncio.wait_for(
                 APP.client.aio.models.generate_content(model=model, contents=call_contents, config=gconfig),
                 timeout=max(1.0, deadline - time.monotonic()),
@@ -606,9 +606,14 @@ async def _gemini_history_contents(history: list[dict]) -> list[types.Content]:
 
 def _build_gemini_call_config(
     model_id: str, contents: list[types.Content], *, memory_summary: str = "",
-    effort: str | None = None,
+    effort: str | None = None, bare: bool = False,
 ) -> tuple[list[types.Content], "types.GenerateContentConfig | None"]:
-    """Builds (call_contents, gconfig) for ONE Gemini call: system_instruction and dashboard grounding. One function serves ask_gemini and streaming so they cannot diverge."""
+    """Builds (call_contents, gconfig) for ONE Gemini call: system_instruction and dashboard grounding. One function serves ask_gemini and streaming so they cannot diverge.
+
+    ``bare=True`` is the /selftest liveness probe of the scarcest quota: no persona, no memory
+    and no tools, so it costs a handful of tokens instead of a few thousand."""
+    if bare:
+        return contents, None
     conf = GEMINI_MODELS.get(model_id, {})
     kwargs: dict[str, Any] = {}
     kwargs["system_instruction"] = lumen_memory.system_prompt_with_memory(
@@ -1050,7 +1055,7 @@ def _reorder_route_by_speed(
 
 async def _run_route(
     chat_id: int, ai_prompt: str, route: list[tuple[str, str]], message: Message, *,
-    media: list[tuple[bytes, str]] | None = None, media_filename: str = "",
+    media: list[tuple[bytes, str]] | None = None,
     youtube_url: str | None = None, allow_stream: bool = False,
     deadline: float | None = None, provenance: dict | None = None,
     status: Any | None = None, history_text: str | None = None,
@@ -1125,7 +1130,7 @@ async def _run_route(
             deadline=deadline, status=status, history_text=history_text,
             history_meta=history_meta,
             reuse_placeholder=reusable_placeholder, wait_started=stream_wait_started,
-            effort=effort,
+            effort=effort, provenance=provenance,
         )
         if provider_name == "gemini":
             return await lumen_streaming._try_gemini_streaming(chat_id, ai_prompt, message, model_id, **kwargs)
@@ -1187,7 +1192,7 @@ async def _run_route(
             if provider == "gemini":
                 ans = await ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)
             elif provider == "munito" and media:
-                ans = await ask_munito_multimodal(chat_id, ai_prompt, media, media_filename, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
+                ans = await ask_munito_multimodal(chat_id, ai_prompt, media, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             elif provider == "munito":
                 ans = await ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             else:

@@ -1,4 +1,4 @@
-"""Круг 23/24: регрессии пакета A — приватность логов, клампы, частица «-ка», легаси-история."""
+"""Log privacy and clamping regressions: exception labels, node text, the "-ка" particle, legacy history."""
 import asyncio
 import json
 import logging
@@ -11,7 +11,7 @@ from lumen import images as lumen_images
 from lumen import message_core as lumen_message_core
 from lumen import message_parse as lumen_message_parse
 from lumen import quotas as lumen_quotas
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 import lumen.transport_calls as ltc
 import pytest
 from tests.test_lumen_images import _FakeResp, _FakeSession

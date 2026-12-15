@@ -8,7 +8,7 @@ from lumen import agent as lumen_agent
 from lumen import router_config as lumen_router_config
 from tests.bot_test_helpers import _FakeStatus
 from lumen import quotas as lumen_quotas
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport_calls
 from lumen import config as lumen_config
 from lumen import streaming as lumen_streaming
@@ -124,6 +124,62 @@ def test_search_turn_stops_when_model_declines_to_search(monkeypatch):
     assert queries == []
     assert calls and len(calls) == 1
     assert result.searched is False and result.failed is False
+    assert result.snippets == []
+
+
+def test_search_turn_marker_only_text_fetches_once_with_clean_prompt(monkeypatch):
+    # Planner answered with the bare [[SEARCH]] marker instead of a tool call:
+    # exactly one fetch by the clean prompt, no re-plan (audit 11.12.2026, T1b).
+    calls, queries = _install(monkeypatch, [_text_message("[[SEARCH]]")])
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="кто сейчас главный тренер сборной?",
+            clean_prompt="кто сейчас главный тренер сборной?", model_id="m-1",
+            effort="medium", max_searches=2, previous="а он точно не в клубе?",
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == ["кто сейчас главный тренер сборной?"]
+    assert len(calls) == 1, "marker fetch must not re-plan"
+    assert result.marker_fetch_done is True
+    assert result.searched is True
+    assert result.snippets
+
+
+def test_search_turn_substantive_text_with_marker_does_not_fetch(monkeypatch):
+    # "Не знаю. [[SEARCH]]" is not a marker-only request: no fetch, no loop.
+    calls, queries = _install(monkeypatch, [_text_message("Не знаю. [[SEARCH]]")])
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="новости", clean_prompt="новости", model_id="m-1",
+            effort="medium", max_searches=2,
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == []
+    assert len(calls) == 1
+    assert result.snippets == []
+
+
+def test_search_turn_marker_fetch_empty_never_loops(monkeypatch):
+    # Marker fetch returned nothing: still exactly one planning call and one fetch.
+    calls, queries = _install(
+        monkeypatch, [_text_message("[[SEARCH]]"), _text_message("[[SEARCH]]")],
+        snippets_by_query={"новости": []},
+    )
+
+    async def scenario():
+        return await lumen_agent.run_search_turn(
+            chat_id=1, user_prompt="новости", clean_prompt="новости", model_id="m-1",
+            effort="medium", max_searches=2,
+        )
+
+    result = asyncio.run(scenario())
+    assert queries == ["новости"]
+    assert len(calls) == 1
+    assert result.marker_fetch_done is True
     assert result.snippets == []
 
 
@@ -552,7 +608,7 @@ def test_planning_calls_are_counted_in_stats_and_usage(monkeypatch):
          "usage": {"prompt_tokens": 6409, "completion_tokens": 12, "total_tokens": 6421}},
     ])
 
-    from lumen import routes as lumen_routes
+    from lumen import route_execution as lumen_routes
 
     monkeypatch.setattr(lumen_quotas, "_record_stats_event", lambda name: events.append(name))
     monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kw: usage.append(kw))

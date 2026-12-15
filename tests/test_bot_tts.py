@@ -15,7 +15,7 @@ from tests.bot_test_helpers import (
     _FakeVoiceBot,
     _fake_tts_response,
 )
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands

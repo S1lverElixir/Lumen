@@ -23,9 +23,9 @@ from tests.bot_test_helpers import (
 )
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
-from lumen import routes as lumen_routes
+from lumen import route_execution as lumen_routes
 from lumen import transport_calls as lumen_transport
-from lumen import rich as lumen_rich
+from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 from lumen import commands as lumen_commands
@@ -612,7 +612,7 @@ def test_sse_pieces_hanging_post_entry_times_out(deadline_mode, monkeypatch):
 def test_try_munito_streaming_happy_path_accumulates_and_finalizes(monkeypatch):
     chat_id = 999105
 
-    async def fake_stream_pieces(model_id, messages, *, deadline=None, effort=None):
+    async def fake_stream_pieces(model_id, messages, *, deadline=None, effort=None, stream_meta=None):
         for piece in ["Привет", ", как ", "дела?"]:
             yield piece
 
@@ -1180,7 +1180,7 @@ def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kin
 def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeypatch):
     # Review I26 round 3: the markdown/HTML candidate fits, but the rich table with a header does not.
     from lumen.formatting import _tg_len
-    from lumen.rich import _rich_html_with_limit
+    from lumen.sending import _rich_html_with_limit
     from lumen.status import StatusMessage
 
     chat_id = 777
@@ -1274,7 +1274,7 @@ def test_streaming_reveal_follows_arrival_pace_not_full_dump():
 def test_try_munito_streaming_returns_none_on_early_failure(monkeypatch):
     chat_id = 999106
 
-    async def fake_stream_pieces_raises(model_id, messages, *, deadline=None, effort=None):
+    async def fake_stream_pieces_raises(model_id, messages, *, deadline=None, effort=None, stream_meta=None):
         raise RuntimeError("boom before any content")
         yield ""  # makes the function an async generator (unreachable)
 
@@ -2866,4 +2866,170 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
     finally:
         lumen_quotas._record_quota_usage = original_quota
         APP.bot = original_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+def test_stream_extension_reaches_the_chunk_generator_deadline():
+    # Production 11.11.2026: a live stream extends its deadline past the route budget, but the
+    # chunk generator was created earlier with the original float and awaited every chunk with
+    # the 0.1 s floor once that budget expired, so an ordinary pause between tokens ended the
+    # answer. The wrapper and the generator now share one deadline box.
+    chat_id = 9991091
+    incoming = _FakeIncomingMessage(chat_id)
+    initial = time.monotonic() + 0.05
+    box = [initial]
+    observed = {}
+
+    async def pieces():
+        yield "a"
+        started = time.monotonic()
+        while box[0] <= initial + 0.01:
+            if time.monotonic() - started > 2.0:
+                raise AssertionError("the stream loop did not extend the deadline box")
+            await asyncio.sleep(0.01)
+        observed["extended"] = box[0]
+        yield "b"
+
+    try:
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "hi", incoming, provider="munito", model_id="probe-deadline-box",
+            piece_agen=pieces(), deadline=box,
+        ))
+        assert answer == "ab"
+        assert placeholder is None
+        assert observed["extended"] > initial
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+def test_sse_pieces_tolerates_valid_json_of_the_wrong_shape():
+    # A gateway may send "data: null", a list, a null choice or an array delta. Valid JSON of
+    # the wrong shape used to raise after text was already shown, and the answer was closed as
+    # interrupted even though the stream itself was healthy.
+    lines = [
+        b'data: {"choices": [{"delta": {"content": "a"}}]}\n',
+        b"data: null\n",
+        b'data: {"choices": [null]}\n',
+        b'data: {"choices": "nope"}\n',
+        b'data: {"choices": [{"delta": {"content": ["x"]}}]}\n',
+        b"data: [1, 2]\n",
+        b'data: {"choices": [{"delta": {"content": "b"}}]}\n',
+        b"data: [DONE]\n",
+    ]
+    session = _FakeSessionForSSE(_FakeSSEResponse(lines))
+
+    async def collect():
+        return [piece async for piece in lumen_streaming._sse_pieces(
+            session, "http://example.test/chat", {}, {},
+            err_cls=lumen_routes.MunitoAPIError, provider_label="Munito",
+        )]
+
+    assert asyncio.run(collect()) == ["a", "b"]
+
+def test_send_text_keeps_the_forum_topic_and_business_connection_for_later_chunks(monkeypatch):
+    # A raw Bot.send_message does not inherit message_thread_id (Message.reply does), so chunk 2+
+    # of a long answer used to land in the forum's General topic while chunk 1 stayed in the
+    # topic. The same call also dropped the business connection.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
+    calls: list[dict] = []
+
+    class _Bot:
+        async def send_message(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(id=1)
+
+    async def no_sleep(seconds):
+        return None
+
+    # Direct writes, restored below: patching the bot module object is what the hub ratchet counts.
+    previous_sleep = bot._typing_sleep
+    bot._typing_sleep = no_sleep
+    monkeypatch.setattr(APP, "bot", _Bot())
+    incoming = _FakeIncomingMessage(999118)
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
+    try:
+        asyncio.run(lumen_rich._send_text(incoming, "слово " * 800))
+        assert calls, "the answer was not split into a second message"
+        for kwargs in calls:
+            assert kwargs["message_thread_id"] == 777
+            assert kwargs["business_connection_id"] == "bc-1"
+    finally:
+        bot._typing_sleep = previous_sleep
+        lumen_chat_state.chat_state.pop(999118, None)
+
+def test_sse_pieces_reports_the_finish_reason():
+    lines = [
+        b'data: {"choices": [{"delta": {"content": "a"}}]}\n',
+        b'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n',
+        b"data: [DONE]\n",
+    ]
+    session = _FakeSessionForSSE(_FakeSSEResponse(lines))
+    meta = {}
+
+    async def collect():
+        return [piece async for piece in lumen_streaming._sse_pieces(
+            session, "http://example.test/chat", {}, {},
+            err_cls=lumen_routes.MunitoAPIError, provider_label="Munito", stream_meta=meta,
+        )]
+
+    assert asyncio.run(collect()) == ["a"]
+    assert meta["finish_reason"] == "length"
+
+
+def test_gemini_finish_reason_is_mapped_to_the_openai_vocabulary():
+    # Gemini says MAX_TOKENS; the message layer compares against "length" everywhere.
+    class _Chunk:
+        text = ""
+        candidates = [SimpleNamespace(finish_reason="FinishReason.MAX_TOKENS")]
+
+    meta: dict = {}
+    lumen_streaming._note_stream_finish(meta, _Chunk.candidates[0].finish_reason)
+    assert meta["finish_reason"] == "length"
+    lumen_streaming._note_stream_finish(meta, "STOP")
+    assert meta["finish_reason"] == "STOP"
+
+
+def test_stream_finish_reason_reaches_provenance():
+    # The output cap used to be invisible on the streaming path: the answer was shown as
+    # complete, the trace marked it complete, and no continuation was offered.
+    chat_id = 9991092
+    incoming = _FakeIncomingMessage(chat_id)
+    provenance: dict = {}
+    stream_meta = {"finish_reason": "length"}
+
+    async def pieces():
+        yield "half an answer"
+
+    try:
+        answer, placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "hi", incoming, provider="munito", model_id="probe-cap",
+            piece_agen=pieces(), provenance=provenance, stream_meta=stream_meta,
+        ))
+        assert answer == "half an answer"
+        assert placeholder is None
+        assert provenance["finish_reason"] == "length"
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+def test_try_munito_streaming_hands_the_generator_a_deadline_box(monkeypatch):
+    # The wrapper must share one box between the generator and the stream loop; capturing a
+    # float again would silently restore the cut-at-route-budget bug.
+    chat_id = 9991093
+    incoming = _FakeIncomingMessage(chat_id)
+    seen: dict = {}
+
+    async def fake_stream_pieces(model_id, messages, *, deadline=None, effort=None, stream_meta=None):
+        seen["deadline"] = deadline
+        yield "ok"
+
+    monkeypatch.setattr(lumen_streaming, "_munito_stream_pieces", fake_stream_pieces)
+    try:
+        asyncio.run(lumen_streaming._try_munito_streaming(
+            chat_id, "hi", incoming, "probe/m", deadline=time.monotonic() + 5,
+        ))
+        assert isinstance(seen["deadline"], list)
+        assert isinstance(seen["deadline"][0], float)
+    finally:
         lumen_chat_state.chat_state.pop(chat_id, None)

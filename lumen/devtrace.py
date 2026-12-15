@@ -244,10 +244,6 @@ def _current_secrets() -> tuple[str, ...]:
     return result
 
 
-def _replace_mn_insensitive(text: str, needle: str) -> str:
-    return _replace_mn_multi(text, [needle])
-
-
 def _replace_mn_multi(text: str, needles: list[str]) -> str:
     # Match on an Mn/Me-stripped shadow and map spans back: a secret split
     # by combining marks (which the invisible set does not strip, and which
@@ -679,7 +675,8 @@ def record_answer(
 def record_failure(
     chat_id: int, *, user_text: str, route: list | None = None, error: str = "",
     latency_ms: int = 0, user_id: int | None = None, message_id: int | None = None,
-    is_group: bool | None = None,
+    is_group: bool | None = None, static_fingerprint: str = "", search_mode: str = "",
+    prompt_version: str = "",
 ) -> bool:
     return _append("failure", {
         **_identity_fields(chat_id, user_id, message_id=message_id, is_group=is_group),
@@ -687,6 +684,9 @@ def record_failure(
         "route": _route_names(route),
         "error": _clip(_scrub(error or ""), _ERROR_CLIP),
         "latency_ms": int(latency_ms),
+        "static_fingerprint": static_fingerprint,
+        "search_mode": search_mode,
+        "prompt_version": prompt_version,
     })
 
 

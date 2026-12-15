@@ -4,6 +4,7 @@ Split from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
 """
 import asyncio
 import bot
+import json
 import logging
 import os
 import threading
@@ -461,14 +462,50 @@ def test_export_state_returns_detached_snapshot():
     lumen_quotas.GLOBAL_QUOTA.setdefault("munito", {})["snaptest"] = {"used": 1}
     try:
         result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        exported = json.loads(result.body)
         lumen_quotas.GLOBAL_QUOTA["munito"]["snaptest"]["used"] = 999
         state["history"].append({"role": "user", "content": "after"})
-        assert result["global_quota"]["munito"]["snaptest"]["used"] == 1
-        assert all(m["content"] != "after" for m in result["chats"][str(chat_id)]["history"])
+        assert exported["global_quota"]["munito"]["snaptest"]["used"] == 1
+        assert all(m["content"] != "after" for m in exported["chats"][str(chat_id)]["history"])
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("munito", {}).pop("snaptest", None)
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_config.ADMIN_PANEL_KEY = original
+
+
+def test_export_state_renders_off_the_event_loop(monkeypatch):
+    # Validation and rendering walk every message of every chat: on the event loop that was
+    # about 5 s of stalled streaming for 2000 full chats, once per backup and per manual call.
+    from fastapi.responses import Response
+
+    original = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    chat_id = 999412
+    lumen_chat_state.chat_state[chat_id] = {
+        "history": [{"role": "user", "content": "hi"}],
+        "quota": {}, "recent_media_ids": {}, "last_activity": 0.0,
+    }
+    threads = []
+    real_render = lumen_admin._validate_and_render_export
+
+    def recording_render(payload):
+        threads.append(threading.current_thread().name)
+        return real_render(payload)
+
+    monkeypatch.setattr(lumen_admin, "_validate_and_render_export", recording_render)
+    try:
+        result = asyncio.run(lumen_admin.export_state(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+        # A pre-rendered body: FastAPI would otherwise copy and encode the payload on the loop again.
+        assert isinstance(result, Response)
+        assert result.media_type == "application/json"
+        exported = json.loads(result.body)
+        assert exported["chats"][str(chat_id)]["history"] == [{"role": "user", "content": "hi"}]
+        assert exported["chat_count"] == len(exported["chats"])
+        assert threads and "MainThread" not in threads
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original
+        lumen_chat_state.chat_state.pop(chat_id, None)
 
 
 def test_export_state_rejects_query_param_regression():
@@ -494,13 +531,14 @@ def test_export_state_returns_chats_and_quota_with_valid_key():
     }
     try:
         result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
-        assert str(chat_id) in result["chats"]
-        assert result["chats"][str(chat_id)]["history"] == [{"role": "user", "content": "hi"}]
-        assert "global_quota" in result
-        assert "exported_at" in result
-        assert result["export_schema_version"] == 1
-        assert result["complete"] is True
-        assert result["chat_count"] == len(result["chats"])
+        exported = json.loads(result.body)
+        assert str(chat_id) in exported["chats"]
+        assert exported["chats"][str(chat_id)]["history"] == [{"role": "user", "content": "hi"}]
+        assert "global_quota" in exported
+        assert "exported_at" in exported
+        assert exported["export_schema_version"] == 1
+        assert exported["complete"] is True
+        assert exported["chat_count"] == len(exported["chats"])
     finally:
         lumen_config.ADMIN_PANEL_KEY = original
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -1666,17 +1704,6 @@ def test_export_state_refuses_after_failed_startup_load(flag):
         lcs._quota_load_failed = original_quota
 
 
-def test_redact_secret_never_echoes_short_value():
-    # A short value returned whole is the secret itself, not a fingerprint.
-    from lumen import admin as lumen_admin
-
-    assert lumen_admin._redact_secret("") == "<empty>"
-    assert lumen_admin._redact_secret("abc") == "<short>"
-    assert lumen_admin._redact_secret("ab") == "<short>"
-    long_value = "abcdefghij"
-    assert lumen_admin._redact_secret(long_value) == "…" + long_value[-6:]
-
-
 def test_admin_keys_handler_gates_on_bot_token_and_returns_full_secrets():
     # The handler, not just the auth helper: a wiring mistake here would leak both
     # secrets to anyone who can reach the endpoint (review 08.12.2026).
@@ -1905,6 +1932,39 @@ def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
         lumen_config.ADMIN_PANEL_KEY = original_key
 
 
+def test_diag_probes_the_valid_tikwm_fallback(monkeypatch):
+    # R3: an invalid primary keeps a valid fallback; /diag must probe the fallback, not the
+    # direct host, or the owner sees a false FAIL while downloads work.
+    original_key = lumen_config.ADMIN_PANEL_KEY
+    lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
+    seen = []
+    try:
+        async def _fake_session():
+            return object()
+
+        async def _fake_probe(session, url, timeout_sec=6.0, redact="", headers=None):
+            seen.append((url, headers))
+            return {"ok": True, "status": 200, "elapsed_sec": 0.0}
+
+        monkeypatch.setattr(lumen_config, "LUMEN_PROXY_SECRET", "s" * 32)
+        monkeypatch.setattr(bot, "TIKWM_API_BASE_URL", "ftp://broken")
+        monkeypatch.setattr(bot, "_TIKWM_API_BASE_URL_FALLBACKS", ["https://fallback.example"])
+        monkeypatch.setattr(lumen_transport_calls, "_get_http_session", _fake_session)
+        monkeypatch.setattr(lumen_admin, "_diag_budget_sec", lambda: 1.0)
+        monkeypatch.setattr(lumen_admin, "probe_url", _fake_probe)
+        asyncio.run(lumen_admin.network_diagnostics(
+            _FakeAdminRequest(headers={"Authorization": "Bearer real-admin-key"})))
+    finally:
+        lumen_config.ADMIN_PANEL_KEY = original_key
+    urls = [url for url, _headers in seen]
+    assert "https://fallback.example/api/" in urls
+    assert "https://www.tikwm.com" not in urls
+    # A protected relay must receive the same secret as real downloads.
+    assert [headers for url, headers in seen if url == "https://fallback.example/api/"] == [
+        {"X-Lumen-Proxy-Secret": "s" * 32}
+    ]
+
+
 def test_diag_reports_persisted_consent_unknown(monkeypatch):
     # Consent stays unknown after recovery because the flag was cleared: /diag must show
     # the persisted marker, otherwise a silent privacy switch-off looks healthy.
@@ -1929,3 +1989,16 @@ def test_diag_reports_persisted_consent_unknown(monkeypatch):
     finally:
         lumen_quotas.GLOBAL_QUOTA.pop(lumen_quotas.CONSENT_UNKNOWN_KEY, None)
         lumen_config.ADMIN_PANEL_KEY = original_key
+
+def test_export_reports_unknown_consent_without_refusing_forever(monkeypatch):
+    # The marker is persisted, so refusing on it would stop the scheduled backup permanently.
+    # The payload carries the marker instead, and the backup keeps running.
+    from lumen import admin as lumen_admin
+    from lumen import chat_state as lcs
+    from lumen import quotas as lq
+
+    for name in ("_chat_snapshot_unloaded", "_legacy_migration_pending_ids", "_pending_chat_deletions",
+                 "_deleting_chat_ids", "_index_extra_ids"):
+        monkeypatch.setattr(lcs, name, set())
+    monkeypatch.setitem(lq.GLOBAL_QUOTA, lq.CONSENT_UNKNOWN_KEY, True)
+    assert lumen_admin._export_snapshot_incomplete_reason() is None

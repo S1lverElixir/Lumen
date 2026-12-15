@@ -9,7 +9,7 @@ Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelin
 1. Telegram POSTs an update to `/webhook`, authenticated by `X-Telegram-Bot-Api-Secret-Token`. The body is capped at 512 KB, in-flight updates at 100, and duplicate `update_id` deliveries are ignored so a retry cannot trigger a second answer, download or quota charge.
 2. `_handle_message_core` (`lumen/message_core.py`) classifies the update: TikTok link, draw or speech trigger, reply to earlier media, plain text, or an attachment.
 3. `_build_route` (`lumen/router_config.py`) turns that classification into an ordered list of `(provider, model_id)` candidates.
-4. `_run_route` (`lumen/routes.py`) tries the candidates in order. If a whole provider chain fails, the next provider in the route is tried, except where only one provider can do the job (links, video and audio are Gemini-only).
+4. `_run_route` (`lumen/route_execution.py`) tries the candidates in order. If a whole provider chain fails, the next provider in the route is tried, except where only one provider can do the job (links, video and audio are Gemini-only).
 5. The answer streams into the chat when the request qualifies, or is sent as one message otherwise. A per-chat lock (`_run_under_chat_lock`) serializes chat turns; passive group background runs with `background=True` and `/stop` stays outside the lock so it can interrupt work.
 
 ## Module map
@@ -24,28 +24,50 @@ Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelin
 | `lumen/message_core.py` | Message-handling core: classification dispatch, quotas, lock, continuation. |
 | `lumen/message_parse.py` | Links, draw and speech triggers, media references, reply markers. |
 | `lumen/router_config.py` | Route building, freshness classifier, reasoning-effort selection, cooldowns. |
-| `lumen/routes.py` | Provider calls with fallback (`_run_route`), answer post-processing. |
+| `lumen/route_execution.py` | Provider calls with fallback (`_run_route`), answer post-processing. |
 | `lumen/streaming.py` | Provider-agnostic SSE streaming, painter integration, stop control. |
 | `lumen/typing_pace.py` | Self-calibrating display pace per provider:model pair. |
 | `lumen/status.py` | Live status bubble: phases, spinner, timers. |
 | `lumen/search.py` | External search: query planning, fact/news/web layers, ranking. |
 | `lumen/search_terms.py` | Freshness trigger words across the 25 bot languages. |
 | `lumen/agent.py` | Model-driven `web_search` loop on the primary provider. |
-| `lumen/agent_gemini.py` | The same loop on the Gemini reserve; off by default. |
+| `lumen/agent_gemini.py` | The same `web_search` loop on the Gemini reserve (no `read_page` or auto-read); off by default. |
 | `lumen/read_page.py` | Full-page reading through the guarded relay route. |
 | `lumen/images.py` | Image generation and edits, provider fallback, moderation handling. |
 | `lumen/tts.py` | Text-to-speech synthesis, container sniffing, cooldowns. |
 | `lumen/media.py`, `lumen/media_flow.py` | Mime types, file-id parsing, attachment downloads. |
 | `lumen/tiktok.py`, `lumen/tiktok_flow.py` | TikTok metadata and download logic; Telegram send orchestration. |
 | `lumen/commands.py` | Commands, `/draw`, `/tts`, pick buttons, owner diagnostics. |
-| `lumen/rich.py`, `lumen/formatting.py` | Sending, Rich Messages, chunking; markdown to Telegram HTML. |
+| `lumen/sending.py`, `lumen/formatting.py` | Sending, Rich Messages, chunking; markdown to Telegram HTML. |
 | `lumen/chat_state.py`, `lumen/state_storage.py` | Chat snapshots, index, locks, storage backends. |
 | `lumen/memory.py`, `lumen/quotas.py`, `lumen/limits.py` | History and summary, quota counters, rate windows, pick queue. |
 | `lumen/security.py`, `lumen/system_prompt.py` | Injection and leak defenses; the persona prompt. |
-| `lumen/devtrace.py` | Always-on JSONL diagnostic trace (requests, answers, passive background). |
+| `lumen/devtrace.py` | JSONL diagnostic trace, on by default; per-chat consent, and unknown consent fails closed (see SECURITY_MODEL). |
 | `lumen/errors.py`, `lumen/model_speed.py` | Error classification; measured latency used for route ordering. |
 | `lumen/telegram_transport.py`, `lumen/transport_calls.py` | Sessions, proxy rotation and health, tri-state Telegram calls. |
 | `lumen/lang.py` | System messages, command texts and bot profile strings in 25 languages. |
+
+### Naming
+
+Module names follow the subsystem they own; two were actively misleading and were renamed:
+`lumen/routes.py` read like HTTP endpoints in a FastAPI app and is now `lumen/route_execution.py`,
+and `lumen/rich.py` is the one outbound text sender (chunking, guest answers, HTML fallbacks), not
+only Rich Messages, so it is now `lumen/sending.py`. The re-exports and aliases (`lumen_routes`,
+`lumen_rich`) keep tests and call sites stable.
+
+Three historical catch-alls keep their names on purpose; a split is a separate multi-module
+refactor with real merge risk, not a rename:
+- `lumen/commands.py` (about 2.5k statements) holds commands, the draw pipeline, the TTS pipeline,
+  the ban-target grammar and the settings panel. Tests patch `lumen_commands.<name>` directly.
+- `lumen/chat_state.py` (about 2.2k statements) owns snapshots, the index, the replacement journal,
+  the deletion queue, consent and bans; those states share locks and flags that a split would have
+  to expose.
+- `lumen/search.py` (about 1.6k statements) is one pipeline: query planning, sources, ranking and
+  the prompt block.
+
+Names that describe the contract but not the whole module are kept for the same reason: `devtrace`
+matches the `DEV_TRACE_*` variables, `state_storage` owns the backend plus snapshot serialization,
+and `limits` holds the environment parsers, rate windows and the pick queue.
 
 ## Startup: bot profile and command menu
 
@@ -81,7 +103,7 @@ Chat memory is one chronological log per chat (`<chat_id>.json`, or `lumen:chat:
 
 ## Error tracking
 
-If `SENTRY_DSN` is set, the SDK receives sanitized error events. Local variables, source lines around a frame, request headers and bodies, cookies, query strings, and breadcrumbs are not collected: stack locals and request data can contain prompts and chat history, and Sentry 3 collects them by default. Free-form exception and log messages are replaced with the exception type and a numeric HTTP status; known secrets (`BOT_TOKEN`, API keys, `WEBHOOK_SECRET`, `ADMIN_PANEL_KEY`, the Upstash token) are scrubbed before an event leaves the process. Performance tracing, trace propagation, session telemetry and the GenAI auto-capture integration are off. Exception labels come from a bounded walk of our own exception tree, capped at 50 nodes, with non-dict entries replaced by a redacted placeholder. Privacy details are in [SECURITY_MODEL.md](SECURITY_MODEL.md#logging-and-error-tracking).
+If `SENTRY_DSN` is set, the SDK receives sanitized error events only; initialization is in `bot.py`. Locals, source context, headers, bodies, cookies, query strings and breadcrumbs are not collected, free-form text becomes the exception type plus a numeric HTTP status, known secrets are scrubbed, and tracing/session telemetry/GenAI auto-capture are off. The full rule set is in [SECURITY_MODEL.md](SECURITY_MODEL.md#logging-and-error-tracking).
 
 ## Deploy topology
 

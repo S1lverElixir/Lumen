@@ -129,9 +129,11 @@ def _build_telegram_connector(limit: int) -> aiohttp.TCPConnector:
     full TCP+TLS handshake, which is excessive. A short keepalive_timeout is
     enough to avoid staying stuck on a bad node for long without requiring a new
     handshake on every call."""
+    # enable_cleanup_closed is deliberately absent: aiohttp ignores it on Python 3.13+
+    # and warns on every connector, so the six warnings it produced in the test run were noise.
     return aiohttp.TCPConnector(
         family=socket.AF_INET, limit=limit, ttl_dns_cache=10,
-        keepalive_timeout=15.0, enable_cleanup_closed=True,
+        keepalive_timeout=15.0,
     )
 
 
