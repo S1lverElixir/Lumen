@@ -2211,8 +2211,8 @@ def test_stop_flag_is_consumed_and_does_not_kill_the_next_queued_question():
 
 
 def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
-    # The square reply keyboard is disabled with the feature switch; in groups it is
-    # selective so only the author of the replied-to message sees it.
+    # DMs get the reply-keyboard square; groups get an inline square on the live bubble
+    # (a plain text press would not reach a privacy-mode bot), never a reply keyboard.
     from types import SimpleNamespace
     from lumen import streaming as lumen_streaming
 
@@ -2220,13 +2220,17 @@ def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
     group_message = SimpleNamespace(chat=SimpleNamespace(id=-424242, type=bot.ChatType.GROUP))
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", False)
     assert lumen_streaming._stop_keyboard(private_message) is None
+    assert lumen_streaming._stop_button_markup(-424242) is None
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     kb = lumen_streaming._stop_keyboard(private_message)
     assert kb is not None
     assert kb.keyboard[0][0].text == lumen_streaming.STOP_KEYBOARD_ICON
-    assert not kb.selective
-    group_kb = lumen_streaming._stop_keyboard(group_message)
-    assert group_kb is not None and group_kb.selective is True
+    assert lumen_streaming._stop_keyboard(group_message) is None
+    inline = lumen_streaming._stop_button_markup(-424242)
+    assert inline is not None
+    btn = inline.inline_keyboard[0][0]
+    assert btn.text == lumen_streaming.STOP_KEYBOARD_ICON
+    assert btn.callback_data.startswith("stop:-424242")
 
 
 def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
@@ -2288,22 +2292,16 @@ def test_clear_stop_keyboard_unknown_outcome_is_not_deleted(monkeypatch):
     assert delete_accesses == []
 
 
-def test_clear_stop_keyboard_retries_visible_text_after_empty_rejection(monkeypatch):
-    # If Telegram rejects zero-width-only text as empty, removal falls back to a visible
-    # dot, deletes that service message, and still clears the keyboard.
+def test_clear_stop_keyboard_does_not_retry_on_failure(monkeypatch):
+    # A definite failure is not retried with different text: one hidden send only,
+    # so cleanup never doubles API calls or leaves a visible fallback bubble.
     from types import SimpleNamespace
 
     monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
-    sent_messages = []
-    removed = _FakeSentMessage()
+    sends = []
 
     async def fake_tg_call(method, *args, **kwargs):
-        sent_messages.append((args, kwargs))
-        if len(sent_messages) == 1:
-            return None
-        if len(sent_messages) == 2:
-            return removed
-        await method(*args)
+        sends.append((args, kwargs))
         return None
 
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
@@ -2311,9 +2309,8 @@ def test_clear_stop_keyboard_retries_visible_text_after_empty_rejection(monkeypa
         chat=SimpleNamespace(id=999326, type=bot.ChatType.PRIVATE), reply=lambda *a, **k: None,
     )
     asyncio.run(lumen_streaming._clear_stop_keyboard(message))
-    assert sent_messages[0][0] == ("\u200b",)
-    assert sent_messages[1][0] == (".",)
-    assert removed.deleted is True
+    assert len(sends) == 1
+    assert sends[0][0] == ("\u200b",)
 
 
 def test_hard_cancel_keeps_the_partial_stream_turn():
@@ -2354,11 +2351,10 @@ def test_hard_cancel_keeps_the_partial_stream_turn():
         lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
-def test_group_stop_keyboard_is_selective_without_control_bubbles(monkeypatch):
-    # In groups the square is a selective reply keyboard on the initial reply, so only
-    # the author sees it; continuations and cleanup add no separate control bubbles.
+def test_group_stop_inline_square_on_bubble_without_control_bubbles(monkeypatch):
+    # In groups the square is an inline button on the live bubble itself: no separate
+    # control bubbles, and the markup moves to each continuation and is cleared at the end.
     from types import SimpleNamespace
-    from aiogram.types import ReplyKeyboardRemove
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
@@ -2398,18 +2394,104 @@ def test_group_stop_keyboard_is_selective_without_control_bubbles(monkeypatch):
         replies = [msg for kind, msg in events if kind == "reply"]
         answers = [msg for kind, msg in events if kind == "answer"]
         assert len(answers) >= 1
-        assert len(replies) == 2
-        placeholder, remover = replies
-        assert placeholder.send_kwargs["reply_markup"].keyboard[0][0].text == (
-            lumen_streaming.STOP_KEYBOARD_ICON
+        assert len(replies) == 1
+        placeholder = replies[0]
+        btn = placeholder.send_kwargs["reply_markup"].inline_keyboard[0][0]
+        assert btn.text == lumen_streaming.STOP_KEYBOARD_ICON
+        assert btn.callback_data.startswith(f"stop:{chat_id}:")
+        assert placeholder.deleted is False
+        cleared = [msg for _kind, msg in events if getattr(msg, "markup_edits", None)]
+        assert cleared
+        assert all(
+            not msg.markup_edits[-1]["reply_markup"].inline_keyboard for msg in cleared
         )
-        assert placeholder.send_kwargs["reply_markup"].selective is True
-        assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
-        assert remover.send_kwargs["reply_markup"].selective is True
-        assert remover.send_kwargs["text"] == "\u200b"
-        assert remover.deleted is True and placeholder.deleted is False
     finally:
         APP.bot = original_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_group_waiting_dots_keep_inline_square_before_first_chunk(monkeypatch):
+    # Regression: the production caller must pass the inline markup into the waiting
+    # ticker, otherwise an edit before the first chunk strips the group ■.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
+
+    async def fast_sleep(_seconds):
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(bot, "_dots_sleep", fast_sleep)
+    chat_id = 999410
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.chat.type = bot.ChatType.GROUP
+    incoming.from_user = SimpleNamespace(id=77)
+
+    async def pieces():
+        await asyncio.sleep(0.25)
+        yield "hi"
+
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "привет", incoming, provider="munito", model_id="probe-stop-waiting",
+            piece_agen=pieces(),
+        ))
+        assert answer == "hi"
+        placeholder = incoming.sent[0]
+        btn = placeholder.send_kwargs["reply_markup"].inline_keyboard[0][0]
+        assert btn.text == lumen_streaming.STOP_KEYBOARD_ICON
+        assert placeholder.edit_kwargs
+        assert all(
+            "reply_markup" in kw and kw["reply_markup"] is not None
+            for kw in placeholder.edit_kwargs
+        )
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_group_status_markup_refreshed_after_token_rotation(monkeypatch):
+    # Real StatusMessage: the bubble button is minted under the outer-scope token,
+    # entering streaming rotates it, and replace_reply_markup must install the new
+    # token on the bubble before the first-chunk wait (not just in a fake list).
+    from types import SimpleNamespace
+    from lumen.status import StatusMessage
+
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
+    chat_id = 999411
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.chat.type = bot.ChatType.GROUP
+    incoming.from_user = SimpleNamespace(id=77)
+    placeholder = _FakeSentMessage()
+    placeholder.chat = incoming.chat
+
+    async def pieces():
+        yield "hi"
+
+    lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+    lumen_streaming._begin_stream_stop_scope(chat_id, 77)
+    outer_token = lumen_streaming._stream_stop_token(chat_id)
+    status = StatusMessage(message=placeholder, lang="en")
+    status.reply_markup = lumen_streaming._stop_button_markup(chat_id)
+    assert status.reply_markup.inline_keyboard[0][0].callback_data == f"stop:{chat_id}:{outer_token}"
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "привет", incoming, provider="munito", model_id="probe-stop-token",
+            piece_agen=pieces(), status=status,
+        ))
+        assert answer == "hi"
+        refreshed = [
+            kw["reply_markup"] for kw in placeholder.markup_edits
+            if kw.get("reply_markup") is not None
+            and getattr(kw["reply_markup"], "inline_keyboard", None)
+        ]
+        assert refreshed, placeholder.markup_edits
+        fresh_token = refreshed[0].inline_keyboard[0][0].callback_data.rsplit(":", 1)[-1]
+        assert fresh_token != outer_token
+        assert lumen_streaming._request_stream_stop(chat_id, 77, token=fresh_token) is True
+    finally:
+        lumen_streaming._end_stream_stop_scope(chat_id)
+        lumen_streaming._end_stream_stop_scope(chat_id)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -2555,32 +2637,27 @@ def test_private_stop_keyboard_clears_after_reused_placeholder_finishes(monkeypa
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-def test_stop_icon_stops_and_clears_keyboard_in_dm_and_group(monkeypatch):
-    # The square is caught before the chat lock, like /stop, interrupts the stream
-    # in DMs and groups without in-memory flags, removes the keyboard first and
-    # then deletes the user's click message.
+def test_stop_icon_stops_and_deletes_click_only_when_accepted(monkeypatch):
+    # The DM square is caught before the chat lock, like /stop. Only an accepted stop
+    # (real author/owner) deletes the click message; a typed square in a group and a
+    # non-author press do nothing. Keyboard cleanup runs in the stream finally.
     from types import SimpleNamespace
 
     monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
-    events = []
-
-    async def clear_keyboard(message):
-        events.append(("keyboard", message.chat.id))
-
-    monkeypatch.setattr(lumen_streaming, "_clear_stop_keyboard", clear_keyboard)
     keyboard = lumen_streaming._stop_reply_keyboard(999408)
     assert keyboard.keyboard[0][0].text == lumen_streaming.STOP_KEYBOARD_ICON
 
     lumen_streaming._begin_stream_stop_scope(77, 5)
     lumen_streaming._begin_stream_stop_scope(78, 5)
+    deleted = []
 
-    def make_message(chat_id, chat_type, text):
+    def make_message(chat_id, chat_type, text, user_id=5):
         async def delete_message():
-            events.append(("delete", chat_id))
+            deleted.append(chat_id)
 
         return SimpleNamespace(
             chat=SimpleNamespace(id=chat_id, type=chat_type),
-            from_user=SimpleNamespace(id=5),
+            from_user=SimpleNamespace(id=user_id),
             text=text,
             delete=delete_message,
         )
@@ -2589,18 +2666,27 @@ def test_stop_icon_stops_and_clears_keyboard_in_dm_and_group(monkeypatch):
     variation_message = make_message(
         77, bot.ChatType.PRIVATE, lumen_streaming.STOP_KEYBOARD_ICON + "\ufe0f",
     )
+    stranger_message = make_message(
+        77, bot.ChatType.PRIVATE, lumen_streaming.STOP_KEYBOARD_ICON, user_id=9,
+    )
     group_message = make_message(78, bot.ChatType.GROUP, lumen_streaming.STOP_KEYBOARD_ICON)
     try:
         asyncio.run(lumen_commands.cmd_stop_icon(message))
         assert lumen_streaming._stream_stop_requested(77) is True
-        assert events == [("keyboard", 77), ("delete", 77)]
+        assert deleted == [77]
         lumen_streaming._consume_stream_stop(77)
+        lumen_streaming._begin_stream_stop_scope(77, 5)
         asyncio.run(lumen_commands.cmd_stop_icon(variation_message))
         assert lumen_streaming._stream_stop_requested(77) is True
-        assert events == [("keyboard", 77), ("delete", 77), ("keyboard", 77), ("delete", 77)]
+        assert deleted == [77, 77]
+        lumen_streaming._consume_stream_stop(77)
+        lumen_streaming._begin_stream_stop_scope(77, 5)
+        asyncio.run(lumen_commands.cmd_stop_icon(stranger_message))
+        assert lumen_streaming._stream_stop_requested(77) is False
+        assert deleted == [77, 77]
         asyncio.run(lumen_commands.cmd_stop_icon(group_message))
-        assert lumen_streaming._stream_stop_requested(78) is True
-        assert events[-2:] == [("keyboard", 78), ("delete", 78)]
+        assert lumen_streaming._stream_stop_requested(78) is False
+        assert deleted == [77, 77]
     finally:
         lumen_streaming._end_stream_stop_scope(77)
         lumen_streaming._end_stream_stop_scope(78)
@@ -2660,6 +2746,7 @@ def test_stop_callback_rejects_stale_button_token(monkeypatch):
         asyncio.run(lumen_commands.handle_stop_callback(fresh))
         assert lumen_streaming._stream_stop_requested(77) is True
         lumen_streaming._consume_stream_stop(77)
+        lumen_streaming._begin_stream_stop_scope(77, 5)
         ephemeral = SimpleNamespace(
             data=f"stop:77:{token}", from_user=SimpleNamespace(id=5),
             message=None, answer=answer,
@@ -2695,6 +2782,33 @@ def test_stop_callback_stops_only_for_the_author(monkeypatch):
     finally:
         lumen_streaming._end_stream_stop_scope(77)
         lumen_streaming._STREAM_STOPS.clear()
+
+
+def test_stop_callback_rejects_unknown_or_fake_owner(monkeypatch):
+    # Fail closed: an anonymous/fake stored owner must not let any real user stop
+    # the answer through the group inline button.
+    from types import SimpleNamespace
+    from lumen import commands as lumen_commands
+
+    monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
+
+    async def answer(*args, **kwargs):
+        pass
+
+    for owner in (None, lumen_streaming._FAKE_ANON_USER_ID):
+        lumen_streaming._STREAM_STOPS.clear()
+        lumen_streaming._begin_stream_stop_scope(88, owner)
+        token = lumen_streaming._stream_stop_token(88)
+        q = SimpleNamespace(
+            data=f"stop:88:{token}", from_user=SimpleNamespace(id=5),
+            message=SimpleNamespace(chat=SimpleNamespace(id=88)), answer=answer,
+        )
+        try:
+            asyncio.run(lumen_commands.handle_stop_callback(q))
+            assert lumen_streaming._stream_stop_requested(88) is False
+        finally:
+            lumen_streaming._end_stream_stop_scope(88)
+            lumen_streaming._STREAM_STOPS.clear()
 
 
 def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
