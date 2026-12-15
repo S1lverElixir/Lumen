@@ -1978,8 +1978,14 @@ async def _handle_message_core(
         early_status = search_will_run or bool(media_mime) or needs_website or needs_youtube
         if not is_guest and early_status:
             status_key, status_timed = _initial_status(needs_youtube, needs_website, media_mime, search_will_run)
+            status_start_kwargs = {"timed": status_timed}
+            # Media and YouTube never stream: their status bubble must not show a Stop control.
+            if not media_mime and not needs_youtube:
+                stop_keyboard = lumen_streaming._private_stop_keyboard(message)
+                if stop_keyboard is not None:
+                    status_start_kwargs["initial_reply_markup"] = stop_keyboard
             status_task = asyncio.create_task(
-                StatusMessage.start(message, lumen_chat_state._chat_lang(message.chat.id), status_key, timed=status_timed)
+                StatusMessage.start(message, lumen_chat_state._chat_lang(message.chat.id), status_key, **status_start_kwargs)
             )
 
         # Author and reply in the prompt: the model knows who is asking and what is being answered.
@@ -2248,7 +2254,14 @@ async def _handle_message_core(
                 if status is None and stream_bubble is not None:
                     status = StatusMessage.from_message(stream_bubble, lumen_chat_state._chat_lang(message.chat.id), "progress_searching")
                 elif status is None and not is_guest:
-                    status = await StatusMessage.start(message, lumen_chat_state._chat_lang(message.chat.id), "progress_searching")
+                    search_status_kwargs = {}
+                    stop_keyboard = lumen_streaming._private_stop_keyboard(message)
+                    if stop_keyboard is not None:
+                        search_status_kwargs["initial_reply_markup"] = stop_keyboard
+                    status = await StatusMessage.start(
+                        message, lumen_chat_state._chat_lang(message.chat.id), "progress_searching",
+                        **search_status_kwargs,
+                    )
                 elif status is not None and not snippets_injected:
                     await status.set_phase("progress_searching")
             mark_snippets: list = []
@@ -2573,7 +2586,7 @@ async def _handle_message_core(
         if answer_count_token is not None:
             lumen_streaming._ANSWER_COUNTED.reset(answer_count_token)
         if status is None and status_task is not None:
-            await discard_status_start(status_task)
+            await discard_status_start(status_task, message)
         if status is not None:
             # The "typing" indicator is removed in finally: an exception from here
             # would escape the handler after the response had already been sent
@@ -2585,6 +2598,8 @@ async def _handle_message_core(
                     await status.stop()
                     if getattr(status, "reply_markup", None) is not None:
                         await status.clear_reply_markup()
+        if message is not None and getattr(getattr(message, "chat", None), "id", None) is not None:
+            await lumen_streaming._remove_stop_keyboard(message, message.chat.id)
 
 
 # Лог — публикация (AGENTS.md): str(ValidationError) печатает input_value, то есть

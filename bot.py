@@ -1344,6 +1344,11 @@ dp.callback_query.register(lumen_commands.handle_draw_more_callback, F.data == "
 dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_tts), Command("tts"))
 dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_reset), Command("reset"))
 dp.message.register(lumen_commands.cmd_stop, Command("stop"))
+dp.message.register(
+    lumen_commands.cmd_stop_icon,
+    F.text == lumen_streaming.STOP_KEYBOARD_ICON,
+    F.chat.type == ChatType.PRIVATE,
+)
 dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
 dp.callback_query.register(lumen_commands.handle_lang_moved_callback, F.data.startswith("lang:"))
 dp.message.register(lumen_commands.cmd_settings, Command("settings"))

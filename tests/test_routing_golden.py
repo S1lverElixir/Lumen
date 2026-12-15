@@ -15,6 +15,7 @@ GOLDEN = [
     ("msg", "chat_locked.<locals>._run"),
     ("msg", "chat_locked.<locals>._run"),
     ("msg", "cmd_stop"),
+    ("msg", "cmd_stop_icon"),
     ("msg", "cmd_settings"),
     ("msg", "cmd_logs"),
     ("msg", "cmd_stats"),
@@ -64,6 +65,30 @@ def test_command_resolution_is_first_match():
             break
     asyncio.run(real.session.close())
     assert resolved is lumen_commands.cmd_start
+
+
+def test_stop_icon_resolves_to_its_handler_in_dm():
+    import asyncio
+    import datetime
+    from aiogram import Bot
+    from aiogram.types import Chat as TgChat
+    from aiogram.types import Message as TgMessage
+    from lumen import streaming as lumen_streaming
+    import bot
+    real = Bot(token="123456:" + "x" * 35)
+    message = TgMessage(
+        message_id=1, date=datetime.datetime.now(),
+        chat=TgChat(id=999814, type="private"), text=lumen_streaming.STOP_KEYBOARD_ICON,
+    )
+    resolved = None
+    try:
+        for handler in bot.dp.message.handlers:
+            if asyncio.run(handler.check(message, bot=real))[0]:
+                resolved = handler.callback
+                break
+    finally:
+        asyncio.run(real.session.close())
+    assert resolved is lumen_commands.cmd_stop_icon
 
 
 def test_settings_command_resolves_to_its_own_handler():

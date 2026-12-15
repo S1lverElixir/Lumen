@@ -2344,6 +2344,11 @@ async def handle_stop_callback(query: CallbackQuery) -> None:
     chat_id = query.message.chat.id if getattr(query, "message", None) is not None and query.message.chat else 0
     sender = query.from_user.id if getattr(query, "from_user", None) is not None else None
     parts = str(getattr(query, "data", "")).split(":")
+    if not chat_id and len(parts) > 1:
+        try:
+            chat_id = int(parts[1])
+        except ValueError:
+            chat_id = 0
     token = parts[2] if len(parts) > 2 else None
     if chat_id:
         # An old button without a token must not stop a new stream in the same chat.
@@ -2352,14 +2357,12 @@ async def handle_stop_callback(query: CallbackQuery) -> None:
         lumen_streaming._request_stream_stop(chat_id, sender, token=token)
 
 
-async def cmd_stop(message: Message) -> None:
-    """Stops the current answer. The command is absent from the menu, like /help: it is an emergency
-control, not a showcase. It silently ignores another person in a group and
-calls made when no stream is running; no extra chat message is sent (audit 16.11.2026)."""
+async def _stop_from_message(message: Message, *, from_button: bool = False) -> None:
+    """Shared authorization and flag for the /stop command and the DM stop square."""
     from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
-    # /stop acts on the sender's own stream, and the stop authorization reads
+    # Stop acts on the sender's own stream, and the stop authorization reads
     # the presented sender: gating on the forward origin too would take the
     # emergency stop away from an innocent forwarder of a banned author's text.
     presented_id = lumen_chat_state._presented_sender_id(message)
@@ -2373,10 +2376,35 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
     ):
         if caller_id is not None and lumen_chat_state._is_banned(caller_id):
             return
-    if not bot.STOP_COMMAND_ENABLED:
+    if from_button:
+        if not lumen_streaming._stop_keyboard_active(getattr(message.chat, "id", 0)):
+            return
+    elif not bot.STOP_COMMAND_ENABLED:
         return
     sender = message.from_user.id if getattr(message, "from_user", None) is not None else None
     lumen_streaming._request_stream_stop(message.chat.id, sender)
+
+
+async def cmd_stop(message: Message) -> None:
+    """Stops the current answer. The command is absent from the menu, like /help: it is an emergency
+control, not a showcase. It silently ignores another person in a group and
+calls made when no stream is running; no extra chat message is sent (audit 16.11.2026)."""
+    await _stop_from_message(message)
+
+
+async def cmd_stop_icon(message: Message) -> None:
+    """The reply-keyboard stop square arrives as ordinary text; catch it before the chat lock."""
+    from lumen import streaming as lumen_streaming
+    chat = getattr(message, "chat", None)
+    if getattr(chat, "type", None) != ChatType.PRIVATE:
+        return
+    if getattr(message, "text", None) != lumen_streaming.STOP_KEYBOARD_ICON:
+        return
+    if not lumen_streaming._stop_keyboard_active(getattr(chat, "id", 0)):
+        return
+    # The square click is a user message; remove it so the DM keeps only question and answer.
+    await lumen_rich._delete_message_quietly(message)
+    await _stop_from_message(message, from_button=True)
 
 
 async def cmd_reset(message: Message) -> None:
