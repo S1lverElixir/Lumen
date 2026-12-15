@@ -451,12 +451,13 @@ def _stop_controls_enabled() -> bool:
 
 def _stop_button_markup(chat_id: int):
     """Inline variant for groups: the personal button above has no bubble binding."""
+    from lumen import chat_state as lumen_chat_state
     if not _stop_controls_enabled():
         return None
     token = _stream_stop_token(chat_id)
     callback = f"stop:{chat_id}:{token}" if token else f"stop:{chat_id}"
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=STOP_KEYBOARD_ICON, callback_data=callback),
+        InlineKeyboardButton(text=lumen_chat_state._t(chat_id, "stop_button"), callback_data=callback),
     ]])
 
 
@@ -704,7 +705,7 @@ async def _run_streaming_reply(
             if _stop_markup is None or message is None:
                 return None
             return await lumen_transport._tg_call(
-                lumen_rich._answer_sender(message), "\u200b", parse_mode=None,
+                lumen_rich._answer_sender(message), STOP_KEYBOARD_ICON, parse_mode=None,
                 reply_markup=_stop_markup, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                 retries=0, link_preview_options=NO_LINK_PREVIEW,
             )
