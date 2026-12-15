@@ -2407,14 +2407,15 @@ async def cmd_stop_icon(message: Message) -> None:
     """The reply-keyboard stop square arrives as ordinary text; catch it before the chat lock."""
     from lumen import streaming as lumen_streaming
     chat = getattr(message, "chat", None)
-    if getattr(chat, "type", None) != ChatType.PRIVATE:
+    if getattr(chat, "type", None) not in (ChatType.PRIVATE, ChatType.GROUP, ChatType.SUPERGROUP):
         return
     if not lumen_streaming._is_stop_icon_text(getattr(message, "text", None)):
         return
     if not lumen_streaming._stop_controls_enabled():
         return
     await _stop_from_message(message, from_button=True)
-    # The square click is a user message; remove it so the DM keeps only question and answer.
+    # Remove the keyboard at once, then the user's click message, so only the answer stays.
+    await lumen_streaming._clear_stop_keyboard(message)
     await lumen_rich._delete_message_quietly(message)
 
 

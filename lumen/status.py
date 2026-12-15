@@ -95,7 +95,7 @@ async def discard_status_start(task: asyncio.Task | None, reply_to: Message | No
     if status is not None:
         if getattr(status, "has_stop_keyboard", False):
             from lumen import streaming as lumen_streaming
-            await lumen_streaming._clear_private_stop_keyboard(reply_to or status.message)
+            await lumen_streaming._clear_stop_keyboard(reply_to or status.message)
             status.has_stop_keyboard = False
         await status.delete()
 
@@ -216,12 +216,14 @@ class StatusMessage:
         await self.set_action(_lang_t(self.lang, key), timed=self._literal_timed)
 
     @classmethod
-    def from_message(cls, message: Message, lang: str, key: str, **kwargs: object) -> "StatusMessage":
+    def from_message(cls, message: Message, lang: str, key: str, *,
+                     has_stop_keyboard: bool = False, **kwargs: object) -> "StatusMessage":
         """Status over a bubble that is ALREADY in the chat (the stream placeholder):
         no new message is sent, or two \"Thinking...\" bubbles would appear side by side (measurement 11.11.2026)."""
         status = cls(message=message, lang=lang)
         markup = getattr(message, "reply_markup", None)
         status.reply_markup = None if isinstance(markup, ReplyKeyboardMarkup) else markup
+        status.has_stop_keyboard = bool(has_stop_keyboard)
         status._set_phrase(key, timed=False, **kwargs)
         status._task = asyncio.create_task(status._tick())
         return status

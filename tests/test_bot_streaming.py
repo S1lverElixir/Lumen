@@ -829,9 +829,8 @@ def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
             raise asyncio.CancelledError
 
     monkeypatch.setattr(bot, "_dots_sleep", fake_sleep)
-    monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     from lumen import streaming as lumen_streaming
-    markup = lumen_streaming._stop_button_markup(999300)
+    markup = object()
     placeholder = _FakeSentMessage()
 
     async def run():
@@ -2212,19 +2211,22 @@ def test_stop_flag_is_consumed_and_does_not_kill_the_next_queued_question():
 
 
 def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
-    # Audit 16.11.2026: the button adds two edits per response, so by default
-    # is disabled until a live smoke test; when enabled, it carries a localized caption and callback
-    # to a specific chat.
+    # The square reply keyboard is disabled with the feature switch; in groups it is
+    # selective so only the author of the replied-to message sees it.
+    from types import SimpleNamespace
     from lumen import streaming as lumen_streaming
 
+    private_message = SimpleNamespace(chat=SimpleNamespace(id=424242, type=bot.ChatType.PRIVATE))
+    group_message = SimpleNamespace(chat=SimpleNamespace(id=-424242, type=bot.ChatType.GROUP))
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", False)
-    assert lumen_streaming._stop_button_markup(1) is None
+    assert lumen_streaming._stop_keyboard(private_message) is None
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    kb = lumen_streaming._stop_button_markup(424242)
+    kb = lumen_streaming._stop_keyboard(private_message)
     assert kb is not None
-    btn = kb.inline_keyboard[0][0]
-    assert btn.callback_data == "stop:424242"
-    assert btn.text == lumen_chat_state._t(424242, "stop_button")
+    assert kb.keyboard[0][0].text == lumen_streaming.STOP_KEYBOARD_ICON
+    assert not kb.selective
+    group_kb = lumen_streaming._stop_keyboard(group_message)
+    assert group_kb is not None and group_kb.selective is True
 
 
 def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
@@ -2261,31 +2263,14 @@ def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
-    # Review 27.11.2026: cancellation while the control send is in flight can still
-    # return _TG_UNKNOWN; cleanup must not treat that sentinel as a Message.
+def test_clear_stop_keyboard_unknown_outcome_is_not_deleted(monkeypatch):
+    # An unknown outcome for the keyboard-removal send must not call delete on the sentinel.
     from types import SimpleNamespace
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
-    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
-    chat_id = 999325
-    entered = asyncio.Event()
-    release = asyncio.Event()
     delete_accesses = []
 
-    class _Sent:
-        async def delete(self):
-            raise AssertionError("placeholder cleanup is outside this test")
-
-    calls = 0
-
     async def fake_tg_call(method, *args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return _Sent()
-        entered.set()
-        await release.wait()
         return lumen_transport_calls._TG_UNKNOWN
 
     def delete_property(obj):
@@ -2294,34 +2279,41 @@ def test_cancelled_unknown_stop_control_is_not_deleted(monkeypatch):
 
     monkeypatch.setattr(type(lumen_transport_calls._TG_UNKNOWN), "delete", property(delete_property), raising=False)
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
-    incoming = _FakeIncomingMessage(chat_id)
-    incoming.chat.type = bot.ChatType.GROUP
-    incoming.from_user = SimpleNamespace(id=77)
 
-    async def pieces():
-        await asyncio.Event().wait()
-        yield "unused"
+    async def reply(*args, **kwargs):
+        return None
 
-    async def scenario():
-        task = asyncio.create_task(lumen_streaming._run_streaming_reply(
-            chat_id, "вопрос", incoming, provider="munito", model_id="probe-stop",
-            piece_agen=pieces(),
-        ))
-        await asyncio.wait_for(entered.wait(), 5)
-        task.cancel()
-        release.set()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-        else:
-            raise AssertionError("stream cancellation did not propagate")
+    message = SimpleNamespace(chat=SimpleNamespace(id=999325, type=bot.ChatType.PRIVATE), reply=reply)
+    asyncio.run(lumen_streaming._clear_stop_keyboard(message))
+    assert delete_accesses == []
 
-    try:
-        asyncio.run(scenario())
-        assert delete_accesses == []
-    finally:
-        lumen_chat_state.chat_state.pop(chat_id, None)
+
+def test_clear_stop_keyboard_retries_visible_text_after_empty_rejection(monkeypatch):
+    # If Telegram rejects zero-width-only text as empty, removal falls back to a visible
+    # dot, deletes that service message, and still clears the keyboard.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    sent_messages = []
+    removed = _FakeSentMessage()
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent_messages.append((args, kwargs))
+        if len(sent_messages) == 1:
+            return None
+        if len(sent_messages) == 2:
+            return removed
+        await method(*args)
+        return None
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=999326, type=bot.ChatType.PRIVATE), reply=lambda *a, **k: None,
+    )
+    asyncio.run(lumen_streaming._clear_stop_keyboard(message))
+    assert sent_messages[0][0] == ("\u200b",)
+    assert sent_messages[1][0] == (".",)
+    assert removed.deleted is True
 
 
 def test_hard_cancel_keeps_the_partial_stream_turn():
@@ -2362,10 +2354,11 @@ def test_hard_cancel_keeps_the_partial_stream_turn():
         lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
-def test_stop_control_moves_below_each_continuation(monkeypatch):
-    # A long answer creates continuation bubbles. In groups Stop must remain the last
-    # message, otherwise the new bubble pushes the inline button off-screen again.
+def test_group_stop_keyboard_is_selective_without_control_bubbles(monkeypatch):
+    # In groups the square is a selective reply keyboard on the initial reply, so only
+    # the author sees it; continuations and cleanup add no separate control bubbles.
     from types import SimpleNamespace
+    from aiogram.types import ReplyKeyboardRemove
 
     monkeypatch.setattr(bot, "STOP_BUTTON_ENABLED", True)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
@@ -2386,15 +2379,12 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
     async def reply(text, **kwargs):
         msg = _FakeSentMessage()
         msg.send_kwargs = {**kwargs, "text": text}
-        events.append(("control", msg))
+        events.append(("reply", msg))
         return msg
 
     original_bot = APP.bot
     APP.bot = _Bot()
     incoming.reply = reply
-    placeholder = _FakeSentMessage()
-    placeholder.chat = incoming.chat
-    placeholder.message_id = 1
 
     async def pieces():
         yield "a" * 5000
@@ -2402,22 +2392,22 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
     try:
         answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный ответ", incoming, provider="munito", model_id="probe-stop-continuation",
-            piece_agen=pieces(), reuse_placeholder=placeholder,
+            piece_agen=pieces(),
         ))
         assert answer == "a" * 5000
-        controls = [msg for kind, msg in events if kind == "control"]
+        replies = [msg for kind, msg in events if kind == "reply"]
         answers = [msg for kind, msg in events if kind == "answer"]
         assert len(answers) >= 1
-        # A group continuation replaces the previous inline control so the
-        # square button stays visible below the latest bubble.
-        assert len(controls) == 2
-        assert all(msg.deleted for msg in controls)
-        assert all(msg.send_kwargs["text"] == lumen_streaming.STOP_KEYBOARD_ICON for msg in controls)
-        assert all(
-            msg.send_kwargs["reply_markup"].inline_keyboard[0][0].text
-            == lumen_chat_state._t(chat_id, "stop_button")
-            for msg in controls
+        assert len(replies) == 2
+        placeholder, remover = replies
+        assert placeholder.send_kwargs["reply_markup"].keyboard[0][0].text == (
+            lumen_streaming.STOP_KEYBOARD_ICON
         )
+        assert placeholder.send_kwargs["reply_markup"].selective is True
+        assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
+        assert remover.send_kwargs["reply_markup"].selective is True
+        assert remover.send_kwargs["text"] == "\u200b"
+        assert remover.deleted is True and placeholder.deleted is False
     finally:
         APP.bot = original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
@@ -2565,52 +2555,52 @@ def test_private_stop_keyboard_clears_after_reused_placeholder_finishes(monkeypa
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-def test_private_stop_keyboard_uses_stop_icon(monkeypatch):
-    # The square is caught before the chat lock, like /stop, so it interrupts
-    # the current stream rather than waiting for it to finish. It must work
-    # without relying on in-memory keyboard flags and never fires in a group.
+def test_stop_icon_stops_and_clears_keyboard_in_dm_and_group(monkeypatch):
+    # The square is caught before the chat lock, like /stop, interrupts the stream
+    # in DMs and groups without in-memory flags, removes the keyboard first and
+    # then deletes the user's click message.
     from types import SimpleNamespace
 
     monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    events = []
+
+    async def clear_keyboard(message):
+        events.append(("keyboard", message.chat.id))
+
+    monkeypatch.setattr(lumen_streaming, "_clear_stop_keyboard", clear_keyboard)
     keyboard = lumen_streaming._stop_reply_keyboard(999408)
     assert keyboard.keyboard[0][0].text == lumen_streaming.STOP_KEYBOARD_ICON
 
     lumen_streaming._begin_stream_stop_scope(77, 5)
     lumen_streaming._begin_stream_stop_scope(78, 5)
-    deleted = []
 
-    async def delete_message():
-        deleted.append(True)
+    def make_message(chat_id, chat_type, text):
+        async def delete_message():
+            events.append(("delete", chat_id))
 
-    message = SimpleNamespace(
-        chat=SimpleNamespace(id=77, type=bot.ChatType.PRIVATE),
-        from_user=SimpleNamespace(id=5),
-        text=lumen_streaming.STOP_KEYBOARD_ICON,
-        delete=delete_message,
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id, type=chat_type),
+            from_user=SimpleNamespace(id=5),
+            text=text,
+            delete=delete_message,
+        )
+
+    message = make_message(77, bot.ChatType.PRIVATE, lumen_streaming.STOP_KEYBOARD_ICON)
+    variation_message = make_message(
+        77, bot.ChatType.PRIVATE, lumen_streaming.STOP_KEYBOARD_ICON + "\ufe0f",
     )
-    variation_message = SimpleNamespace(
-        chat=SimpleNamespace(id=77, type=bot.ChatType.PRIVATE),
-        from_user=SimpleNamespace(id=5),
-        text=lumen_streaming.STOP_KEYBOARD_ICON + "\ufe0f",
-        delete=delete_message,
-    )
-    group_message = SimpleNamespace(
-        chat=SimpleNamespace(id=78, type=bot.ChatType.GROUP),
-        from_user=SimpleNamespace(id=5),
-        text=lumen_streaming.STOP_KEYBOARD_ICON,
-        delete=delete_message,
-    )
+    group_message = make_message(78, bot.ChatType.GROUP, lumen_streaming.STOP_KEYBOARD_ICON)
     try:
         asyncio.run(lumen_commands.cmd_stop_icon(message))
         assert lumen_streaming._stream_stop_requested(77) is True
-        assert deleted == [True]
+        assert events == [("keyboard", 77), ("delete", 77)]
         lumen_streaming._consume_stream_stop(77)
         asyncio.run(lumen_commands.cmd_stop_icon(variation_message))
         assert lumen_streaming._stream_stop_requested(77) is True
-        assert deleted == [True, True]
+        assert events == [("keyboard", 77), ("delete", 77), ("keyboard", 77), ("delete", 77)]
         asyncio.run(lumen_commands.cmd_stop_icon(group_message))
-        assert lumen_streaming._stream_stop_requested(78) is False
-        assert deleted == [True, True]
+        assert lumen_streaming._stream_stop_requested(78) is True
+        assert events[-2:] == [("keyboard", 78), ("delete", 78)]
     finally:
         lumen_streaming._end_stream_stop_scope(77)
         lumen_streaming._end_stream_stop_scope(78)
