@@ -33,8 +33,11 @@ def gemini_agent_enabled() -> bool:
 
 
 def _search_declaration() -> types.FunctionDeclaration:
-    """The same tool schema as Munito: name, description, and fields match,
-so the prompt and model behavior do not depend on the provider."""
+    """Build the same tool schema as Munito.
+
+    Name, description, and fields match so the prompt and model behavior do not
+    depend on the provider.
+    """
     fn = WEB_SEARCH_TOOL["function"]
     return types.FunctionDeclaration(
         name=fn["name"],

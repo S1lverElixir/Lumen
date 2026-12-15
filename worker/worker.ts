@@ -1,8 +1,8 @@
 /**
- * Cloudflare Workers-версия релея Lumen: тот же контракт, что proxy/proxy.ts.
- * Перенос с Deno Deploy (закрывается в апреле 2027, а классический deployctl
- * больше не принимает токены новой консоли). XMLHttp-пути, секрет, капы и /read
- * совпадают с Deno-версией: Python-код менять не нужно, только базовый URL.
+ * Cloudflare Workers version of the Lumen relay: same contract as proxy/proxy.ts.
+ * Migrated from Deno Deploy (closing in April 2027, and the classic deployctl
+ * no longer accepts tokens from the new console). XMLHttp paths, secret, caps and /read
+ * match the Deno version: no Python code changes are needed, only the base URL.
  */
 
 export const PROXY_AUTH_HEADER = "X-Lumen-Proxy-Secret";
@@ -42,8 +42,8 @@ export function warnOnTruncation(
   if (!stream) return stream;
   let total = 0;
   const reader = stream.getReader();
-  // Зеркало proxy/proxy.ts (R6-02, аудит 26.11.2026): на пределе апстрим
-  // отменяется, а не досчитывается до EOF.
+  // Mirror of proxy/proxy.ts (R6-02, audit 26.11.2026): at the limit, the upstream
+  // is canceled rather than read to EOF.
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -113,7 +113,7 @@ function isTelegramBotPath(path: string): boolean {
 }
 
 function isCloudflareAiPath(path: string): boolean {
-  // Генерация и каталог моделей (каталог зовёт /diag); остальное поддерево — нет.
+  // Model generation and catalog (the catalog calls /diag); the rest of the subtree does not.
   return /^\/client\/v4\/accounts\/[^/]+\/ai\/(run|models)\//.test(path);
 }
 
@@ -146,7 +146,7 @@ function isPrivateV4(a: number, b: number): boolean {
 
 function ipv6ToBigInt(ip: string): bigint | null {
   let s = ip.split("%")[0].toLowerCase();
-  // Встроенный IPv4-хвост: ::ffff:1.2.3.4 и 2002::1.2.3.4.
+  // Embedded IPv4 tail: ::ffff:1.2.3.4 and 2002::1.2.3.4.
   const v4tail = s.match(/^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4tail) {
     const a = Number(v4tail[2]), b = Number(v4tail[3]), c = Number(v4tail[4]), d = Number(v4tail[5]);
@@ -177,17 +177,17 @@ export function isPrivateAddress(ip: string): boolean {
     if (parts.some((n) => n > 255)) return true;
     return isPrivateV4(parts[0], parts[1]);
   }
-  // Числовые диапазоны, а не строковые префиксы: полная форма с ведущими
-  // нулями, IPv4-mapped в полной форме, Teredo и site-local проходили как
-  // публичные (ревью 17.11.2026).
+  // Numeric ranges, not string prefixes: full form with leading
+  // zeros, IPv4-mapped in full form, Teredo, and site-local passed as
+  // public (review 17.11.2026).
   const n = ipv6ToBigInt(ip);
   // Fail closed: an unparsable resolver answer must never be treated as public.
   if (n === null) return true;
-  if (n === 0n || n === 1n) return true; // :: и ::1
+  if (n === 0n || n === 1n) return true; // :: and ::1
   const top96 = n >> 32n;
   const lowV4 = Number(n & 0xffffffffn);
   if (top96 === 0xffffn || top96 === 0n) {
-    // IPv4-mapped ::ffff:a.b.c.d и compatible ::a.b.c.d
+    // IPv4-mapped ::ffff:a.b.c.d and compatible ::a.b.c.d
     return isPrivateV4(lowV4 >>> 24, (lowV4 >>> 16) & 255);
   }
   if (top96 === 0x64ff9b0000000000000000n) return true; // 64:ff9b::/96 NAT64
@@ -196,18 +196,18 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 112n) === 0x2002n) return true; // 6to4 2002::/16
   if ((n >> 121n) === 0x7en) return true; // fc00::/7 unique local
   const site = n >> 118n;
-  if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 и fec0::/10
+  if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 and fec0::/10
   if ((n >> 120n) === 0xffn) return true; // ff00::/8 multicast
-  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: старшие 64 бита (01.12.2026, круг 33)
-  // R6-05: special-purpose внутри 2000::/3 (IANA IPv6 Address Registry) — раньше
-  // проходили как публичные и пропускали SSRF-проверку /read.
+  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits (01.12.2026, round 33)
+  // R6-05: special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
+  // passed as public and bypassed the /read SSRF check.
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((n >> 80n) === 0x200100020000n) return true; // 2001:2::/48 benchmarking
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
-  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, ревью 26.11.2026)
+  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, review 26.11.2026)
   if (n === 0x20010001000000000000000000000001n) return true; // 2001:1::1/128 RTBH
-  if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, зарезервирован)
-  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (ревью 26.11.2026)
+  if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, reserved)
+  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (review 26.11.2026)
   return false;
 }
 
@@ -215,17 +215,17 @@ export type ReadTarget =
   | { ok: true; url: string }
   | { ok: false; status: 400 | 403 | 502; message: string };
 
-// Workers не умеет Deno.resolveDns, зато умеет DNS-over-HTTPS. Оба семейства
-// проверяем до fetch: имя может указывать на приватный адрес без литерала.
+// Workers cannot use Deno.resolveDns, but can use DNS-over-HTTPS. Both families
+// are checked before fetch: a name can point to a private address without a literal.
 export async function resolveViaDoh(host: string, type: "A" | "AAAA"): Promise<string[]> {
   const resp = await fetch(
     `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,
     { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(3_000) },
   );
   if (!resp.ok) {
-    // Тело здесь не читают, но воркер держал бы сокет до конца вызова (круг 30).
-    // cancel() на уже сброшенном теле бросает - вызывающий resolveReadTarget глотает
-    // исключение резолвера, итог для клиента тот же 502.
+    // The body is not read here, but the worker would hold the socket until the end of the call (round 30).
+    // cancel() on an already canceled body throws — the caller resolveReadTarget swallows
+    // the resolver exception; the outcome for the client is the same 502.
     await resp.body?.cancel();
     return [];
   }
@@ -259,7 +259,7 @@ export async function resolveReadTarget(
     try {
       addrs.push(...await resolveDnsImpl(host, type));
     } catch {
-      // Нет записей этого типа — не ошибка.
+      // No records of this type — not an error.
     }
   }
   if (addrs.length === 0) return { ok: false, status: 502, message: "Host did not resolve" };
@@ -275,15 +275,15 @@ export async function handleReadPage(
   readTimeoutMs: number = READ_PAGE_TIMEOUT_MS,
 ): Promise<Response> {
   if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
-  // R6-04 (аудит 26.11.2026): дедлайн считается с начала запроса, включая DNS.
+  // R6-04 (audit 26.11.2026): the deadline is counted from the start of the request, including DNS.
   const deadline = AbortSignal.timeout(readTimeoutMs);
-  // R6-01: DNS-ответ здесь и резолв внутри fetch не скреплены — workers не
-  // умеют pin; окно ребиндинга остаётся и задокументировано в отчёте аудита.
+  // R6-01: the DNS answer here and the resolve inside fetch are not coupled — workers cannot
+  // pin; the rebinding window remains and is documented in the audit report.
   if (deadline.aborted) return new Response("Read timed out", { status: 504 });
   const target = await Promise.race<ReadTarget | "timeout">([
     resolveReadTarget(url.searchParams.get("url") ?? "", resolveDnsImpl),
-    // Ревью 26.11.2026 (R6-04): проверка после резолва не спасала бы от
-    // зависшего DoH — гонка DNS и дедлайна обязательна.
+    // Review 26.11.2026 (R6-04): a post-resolve check would not protect against
+    // a hung DoH — a DNS/deadline race is mandatory.
     new Promise<"timeout">((res) => deadline.addEventListener("abort", () => res("timeout"), { once: true })),
   ]);
   if (target === "timeout") return new Response("Read timed out", { status: 504 });
@@ -293,8 +293,8 @@ export async function handleReadPage(
     upstream = await fetchImpl(target.url, {
       method: "GET",
       headers: { "user-agent": "Lumen/1.0", "accept": "text/html,text/plain;q=0.9,*/*;q=0.1" },
-      // Workers не принимает redirect:"error" (только follow/manual): manual и
-      // явный отказ на 3xx даёт ту же семантику — за проверенный адрес не уходим.
+      // Workers does not accept redirect:"error" (only follow/manual): manual plus
+      // an explicit rejection on 3xx gives the same semantics — we do not go past the checked address.
       redirect: "manual",
       signal: deadline,
     });
@@ -304,7 +304,7 @@ export async function handleReadPage(
     }
     return new Response("Read failed", { status: 502 });
   }
-  // R6-03: любой отказ закрывает непрочитанное тело апстрима.
+  // R6-03: any failure closes the unread upstream body.
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel();
     return new Response("Redirect not followed", { status: 502 });
@@ -378,17 +378,17 @@ export async function handleRequest(
   }
 
   if (upstreamResp.status >= 300 && upstreamResp.status < 400) {
-    // Тело апстрима читают только при status <= 299: отказ по редиректу обязан
-    // отменить поток явно, иначе воркер держит сокет до сборщика мусора.
-    // (круг 30, панель P3; R6-03 зафиксирован за /read, здесь тот же порядок)
+    // The upstream body is read only when status <= 299: a redirect rejection must
+    // cancel the stream explicitly, otherwise the worker holds the socket until garbage collection.
+    // (round 30, panel P3; R6-03 is recorded for /read, the same order applies here)
     await upstreamResp.body?.cancel();
     return new Response("Upstream redirect not followed", { status: 502 });
   }
   const respHeaders = buildResponseHeaders(upstreamResp.headers);
   const cappedBody = req.method === "HEAD"
     ? null
-    // error — как у Deno-релея (proxy.ts:497, ревью 26.11.2026): ответ /fetch
-    // сверх капа рвётся ошибкой; обрезка close осталась только у /read.
+    // error — as in the Deno relay (proxy.ts:497, review 26.11.2026): the /fetch response
+    // over the cap fails with an error; close truncation remains only for /read.
     : warnOnTruncation(upstreamResp.body, maxBodyBytes, new URL(target.url).host);
   return new Response(cappedBody, { status: upstreamResp.status, headers: respHeaders });
 }

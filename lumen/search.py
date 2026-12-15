@@ -29,7 +29,7 @@ from lumen import transport_calls as lumen_transport
 
 log = logging.getLogger("bot")
 
-# ── Headers: one browser UA for all keyless sources ──
+# Headers: one browser UA for all keyless sources
 _SEARCH_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/126.0 Safari/537.36",
@@ -443,7 +443,7 @@ without search answered — check the model that answered, not the plan)."""
     return bool(GEMINI_MODELS.get(provenance.get("model") or "", {}).get("search_grounding"))
 
 
-# ─────────────────── marker for "the model requests a search itself" ───────────────────
+# marker for "the model requests a search itself"
 # The wording regex catches only familiar questions: for "when was
 # Fable 5.2" (measurement 11.11.2026) it stayed silent, and the model answered from memory.
 # The model decides whether to search — as Claude does.
@@ -551,7 +551,7 @@ def strip_search_marker(text: str) -> str:
     return re.sub(r" +([,.;:!?])", r"\1", cleaned).strip()
 
 
-# ──────────────────────── query preparation ────────────────────────
+# query preparation
 # Previously, the entire message went to the search engine: "Hi! Could you tell me,
 # please, who currently heads the central bank…" found Wiktionary by the word
 # "hello" (measurement 11.11.2026). Politeness and forms of address are noise to the engine.
@@ -756,7 +756,7 @@ articles six months old (verified 28.10.2026)."""
     return query + (" when:1d" if _TODAY_QUERY_RE.search(query) else " when:7d")
 
 
-# ───────────────────────── intent detection ─────────────────────────
+# intent detection
 _CRYPTO_ALIASES = {
     "bitcoin": ("bitcoin", "биткоин", "btc"),
     "ethereum": ("ethereum", "эфир", "eth"),
@@ -1093,7 +1093,7 @@ def detect_intents(text: str) -> dict[str, bool]:
     }
 
 
-# ───────────────────────── search-result parsers ─────────────────────────
+# search-result parsers
 _DDG_ANCHOR_RE = re.compile(
     r'<a\s[^>]*rel="nofollow"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
     re.IGNORECASE | re.DOTALL,
@@ -1315,7 +1315,7 @@ def parse_rss_snippets(xml_page: str, max_results: int = _DEFAULT_MAX_RESULTS,
     return out
 
 
-# ───────────────────────── exact fact sources ─────────────────────────
+# exact fact sources
 def _clean_link(url: str) -> str:
     """Bing News/RSS redirects through apiclick.aspx?...&url=<target>: fetch the target article,
     otherwise the prompt gets a 200-character redirect instead of a link."""
@@ -1542,7 +1542,7 @@ def reset_reference_cache_for_tests() -> None:
     """The cache survives calls between cases; tests clear it explicitly."""
     _reference_cache.clear()
 
-# ───────────────────────── leaders from Wikidata ─────────────────────────
+# leaders from Wikidata
 # Wikidata returns a position as a dated statement (P488 "chairperson", P6 "head of government",
 # P169 "CEO"), which search scraping and model memory do not reliably provide. Probe miss
 # 11.11.2026: "who heads the central bank" returned no chairperson name.
@@ -2013,7 +2013,7 @@ async def _weather_snippets(session: aiohttp.ClientSession, text: str, deadline:
     return out[:_DEFAULT_MAX_RESULTS]
 
 
-# ───────────────────────── agent provider (key-based) ─────────────────────────
+# agent provider (key-based)
 def search_api_provider() -> str:
     """Active agent provider based on key presence: SEARCH_API_PROVIDER or auto."""
     forced = (os.getenv("SEARCH_API_PROVIDER", "") or "").strip().lower()
@@ -2209,7 +2209,7 @@ async def _bing_web_snippets(session: aiohttp.ClientSession, query: str, timeout
         return parse_rss_snippets(await _read_search_text(resp), limit, kind="web")
 
 
-# ───────────────────────── domain sources ─────────────────────────
+# domain sources
 # Free, keyless-or-free-key sources for the classes the general index handles
 # badly: video, games and programming errors.
 

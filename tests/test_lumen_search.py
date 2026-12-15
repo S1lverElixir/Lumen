@@ -330,7 +330,7 @@ def test_answered_with_live_search_checks_actual_model_not_route():
     assert lumen_search.answered_with_live_search(None) is False
 
 
-# ── New search layer (measurement 11.11.2026): query forms, source layers, quotes ──
+# New search layer (measurement 11.11.2026): query forms, source layers, quotes
 
 # A real DDG lite anomaly page: 14 KB of shell, not a single results link.
 _DDG_ANOMALY_FIXTURE = """<!DOCTYPE html><html lang="en"><head><title>DuckDuckGo</title>
@@ -870,7 +870,7 @@ def test_weather_snippets_add_moon_only_for_a_moon_question(monkeypatch):
     # An empty sunset (null) does not get converted to a string; the person never sees "None".
     assert "закат луны 17:38" in line[0] and "None" not in line[0]
 
-# ─────────────────── the "I need search" marker: not a single character in the chat ───────────────────
+# the "I need search" marker: not a single character in the chat
 
 
 @pytest.mark.parametrize("text, expected", [

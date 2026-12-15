@@ -2317,8 +2317,8 @@ def test_clear_stop_keyboard_retries_visible_text_after_empty_rejection(monkeypa
 
 
 def test_hard_cancel_keeps_the_partial_stream_turn():
-    # Круг 28 (панель F + критики F1/F2): отмена задачи при рестарте миновала
-    # ветку Exception, и ход исчезал из истории целиком.
+    # Round 28 (panel F + critics F1/F2): task cancellation on restart bypassed
+    # the Exception branch, and the turn disappeared from history entirely.
     chat_id = 999327
     incoming = _FakeIncomingMessage(chat_id)
     first_chunk = asyncio.Event()
@@ -2698,9 +2698,9 @@ def test_stop_callback_stops_only_for_the_author(monkeypatch):
 
 
 def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
-    # Круг 30 (панель Y + критики): отмена, пришедшая внутрь await _remember_turn,
-    # попадала в ветку CancelledError уже с записанной парой реплик и дописывала
-    # её второй раз, помечая полный ответ прерванным.
+    # Round 30 (panel Y + critics): cancellation arriving inside await _remember_turn
+    # hit the CancelledError branch with the reply pair already written and appended
+    # it a second time, marking the complete answer as interrupted.
     chat_id = 999328
     fake_stream = _fake_gemini_stream(["Привет! ", "На самом деле я работаю ", "на базе Gemini от Google."])
     fake_client = MagicMock()
@@ -2730,8 +2730,8 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
 
 
 def test_stream_leak_commit_is_not_written_to_history_twice():
-    # Круг 32 (панель r32T): сбой после ранней записи хода уводил исполнение в хвост
-    # потоковой функции, и тот же вопрос с тем же ответом попадал в историю второй раз.
+    # Round 32 (panel r32T): a failure after early turn recording sent execution to the tail
+    # of the streaming function, and the same question with the same answer entered history a second time.
     chat_id = 999801
     incoming = _FakeIncomingMessage(chat_id)
     fake_client = MagicMock()
@@ -2755,7 +2755,7 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
         roles = [entry["role"] for entry in lumen_chat_state.chat_state[chat_id]["history"]]
         assert roles.count("user") == 1, roles
         assert roles.count("assistant") == 1, roles
-        # Списание квоты не должно потеряться из-за того, что ход уже записан.
+        # The quota charge must not be lost just because the turn is already recorded.
         assert len(quota_calls) == 2, quota_calls
     finally:
         lumen_quotas._record_quota_usage = original_quota
@@ -2764,9 +2764,9 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
 
 
 def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch):
-    # Круг 32 (панель I, 3/3): сбой сразу после ранней записи хода (невысланный пузырь
-    # продолжения) уводил исполнение в общий обработчик, и тот второй правкой сносил метку
-    # «не удалось отправить» и ставил «обрыв» на полном ответе: «продолжи» перечитывал готовое.
+    # Round 32 (panel I, 3/3): a failure right after early turn recording (an unsent continuation
+    # bubble) sent execution to the common handler, which with a second edit removed the label
+    # «не удалось отправить» and set «обрыв» on a complete answer: «продолжи» re-read ready text.
     chat_id = 999802
     incoming = _FakeIncomingMessage(chat_id)
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
@@ -2804,7 +2804,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         assert texts, incoming.sent
         assert not any(note_cut in str(text) for text in texts), str(texts[-1])[:160]
         assert any(note_fail in str(text) for text in texts), str(texts[-1])[:160]
-        # Списания квоты терять нельзя: первый вызов упал, второй обязан пройти.
+        # Quota charges must not be lost: the first call failed, the second must succeed.
         assert len(quota_calls) == 2, quota_calls
         roles = [entry["role"] for entry in state["history"]]
         assert roles.count("user") == 1 and roles.count("assistant") == 1, roles

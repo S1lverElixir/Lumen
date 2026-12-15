@@ -45,8 +45,8 @@ def _turn(snippets=None, queries=None, failed=False, pages=None):
     result.snippets = list(snippets or [])
     result.queries = list(queries or [])
     result.by_url = {(s.get("url") or f"k{i}"): s for i, s in enumerate(result.snippets)}
-    # Прочитанные страницы - отдельный канал доказательств; без них фейк не умеет
-    # воспроизвести ход "цикл только читал, search вернул пусто" (круг 29, панель S).
+    # Read pages are a separate evidence channel; without them the fake cannot
+    # reproduce the flow "цикл только читал, search вернул пусто" (round 29, panel S).
     result.pages = list(pages or [])
     result.reads = len(result.pages)
     result.searched = bool(result.snippets or result.pages)
@@ -330,8 +330,8 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
 
 
 def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup, monkeypatch):
-    # Круг 29 (панель S + критики 4:0): сниппетов нет, но цикл прочитал страницу.
-    # Модель получает её текст и ссылается на адрес, а пузырёк клялся "ничего не нашёл".
+    # Round 29 (panel S + critics 4:0): there are no snippets, but the loop read a page.
+    # The model gets its text and cites the address, while the bubble swore "ничего не нашёл".
     from types import SimpleNamespace
 
     message = rate_guard_setup()
@@ -363,10 +363,10 @@ def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup
 
 
 def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monkeypatch):
-    # Круг 31 (решающий критик, случай c): цикл не запускал ни одного поиска
-    # (queries=0, searches=0), только прочитал страницу по адресу из ответа бота.
-    # "Поиск в интернете · нашёл N" лжёт о действии; этап закрывается как
-    # "Ссылка прочитана", источники при этом остаются в пузыре.
+    # Round 31 (deciding critic, case c): the loop ran no search at all
+    # (queries=0, searches=0), only read a page at the address from the bot's response.
+    # "Поиск в интернете · нашёл N" lies about the action; the stage closes as
+    # "Ссылка прочитана", while the sources stay in the bubble.
     from types import SimpleNamespace
 
     message = rate_guard_setup()
@@ -396,9 +396,9 @@ def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monk
 
 
 def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup, monkeypatch):
-    # Круг 31 (решающий критик, случай a): 1 сниппет + 2 прочитанные страницы.
-    # Модель получила три доказательства, старая формула "или" писала "нашёл 1"
-    # напротив трёх строк доменов.
+    # Round 31 (deciding critic, case a): 1 snippet + 2 read pages.
+    # The model received three pieces of evidence; the old "или" formula wrote "нашёл 1"
+    # against three domain rows.
     from types import SimpleNamespace
 
     message = rate_guard_setup()
@@ -429,10 +429,10 @@ def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup
 
 
 def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypatch):
-    # Круг 31 (решающий критик, случай b): "нашёл 6" - это результаты поиска,
-    # а строки ниже - уникальные домены с потолком 5 (lumen_status.set_sources).
-    # Фейк теперь делегирует реальному дедупу, поэтому потолок виден в тесте;
-    # сверять count с числом строк нельзя: 9 сниппетов с трёх доменов стали бы "нашёл 3".
+    # Round 31 (deciding critic, case b): "нашёл 6" are search results,
+    # while the lines below are unique domains capped at 5 (lumen_status.set_sources).
+    # The fake now delegates to real dedup, so the cap is visible in the test;
+    # count cannot be compared with the number of lines: 9 snippets from three domains would become "нашёл 3".
     from types import SimpleNamespace
 
     message = rate_guard_setup()

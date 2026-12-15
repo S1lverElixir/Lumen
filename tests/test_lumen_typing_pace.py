@@ -10,14 +10,14 @@ Run:
 from lumen import typing_pace as lumen_typing_pace
 
 
-# ─────────────────────────── speed_key ───────────────────────────
+# speed_key
 
 def test_speed_key_combines_provider_and_model():
     assert lumen_typing_pace.speed_key("gemini", "gemini-3.6-flash") == "gemini:gemini-3.6-flash"
     assert lumen_typing_pace.speed_key("openrouter", "nvidia/nemotron-nano-9b-v2:free") == "openrouter:nvidia/nemotron-nano-9b-v2:free"
 
 
-# ─────────────────────────── get_typing_speed / record_observed_speed ───────────────────────────
+# get_typing_speed / record_observed_speed
 
 def test_get_typing_speed_returns_default_when_no_samples_yet():
     key = lumen_typing_pace.speed_key("gemini", "__test_never_seen_model__")
@@ -71,7 +71,7 @@ def test_get_typing_speed_different_models_are_independent():
     assert lumen_typing_pace.get_typing_speed(key_fast) > lumen_typing_pace.get_typing_speed(key_slow)
 
 
-# ─────────────────────────── catchup_reveal_steps ───────────────────────────
+# catchup_reveal_steps
 
 def test_catchup_reveal_steps_empty_when_nothing_remaining():
     assert lumen_typing_pace.catchup_reveal_steps(0, 100.0, 0.5, 6) == []
@@ -108,7 +108,7 @@ def test_catchup_reveal_steps_single_tick_when_fast_enough():
     assert steps == [20]
 
 
-# ─────────────────────────── blend_arrival_speed / display_speed_for ───────────────────────────
+# blend_arrival_speed / display_speed_for
 
 def test_blend_arrival_speed_first_sample_sets_estimate():
     # First chunk: there is no estimate yet — the instantaneous rate becomes it (within bounds).
@@ -158,7 +158,7 @@ def test_catchup_splits_long_tail_into_small_even_steps():
     assert len(steps) >= 5
 
 
-# ─────────────────────────── edit gate ───────────────────────────
+# edit gate
 
 def test_edit_gate_unarmed_chat_is_not_throttled():
     chat_id = 990000001

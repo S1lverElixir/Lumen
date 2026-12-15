@@ -1,10 +1,10 @@
 name: Persona eval
 
-# Ручной замер качества персоны по моделям (eval/persona_models.py).
-# Триггер только workflow_dispatch: никаких автозапусков на пушах и никакого
-# pull_request — иначе секреты из форков были бы доступны (аудит 22.10.2026).
-# Раннеры GitHub — из США: с этой локации Google AI Studio отвечает отказом
-# ("User location is not supported"), Groq — 403. С HF Space всё наоборот.
+# Manual persona quality measurement across models (eval/persona_models.py).
+# Trigger only workflow_dispatch: no auto-runs on pushes and no
+# pull_request — otherwise secrets from forks would be available (audit 22.10.2026).
+# GitHub runners are in the US: from this location Google AI Studio responds with a refusal
+# ("User location is not supported"), Groq — 403. On HF Space it is the opposite.
 on:
   workflow_dispatch:
     inputs:
@@ -30,8 +30,8 @@ concurrency:
 
 jobs:
   eval:
-    # Секреты провайдеров не должны достаться ветке с чужим eval-скриптом:
-    # ручной запуск разрешён только с main (аудит 28.10.2026).
+    # Provider secrets must not be given to a branch with someone else's eval script:
+    # manual run is allowed only from main (audit 28.10.2026).
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -42,20 +42,20 @@ jobs:
         with:
           python-version: "3.13"
 
-      # Тот же набор зависимостей, что в проде и CI: отдельный пин google-genai
-      # разъезжался с requirements.txt (аудит 08.12.2026).
+      # Same set of dependencies as in prod and CI: a separate google-genai pin
+      # diverged from requirements.txt (audit 08.12.2026).
       - run: pip install -r requirements.txt
 
       - name: Persona eval
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          # R9-02 (аудит 26.11.2026): в дефолтном списке есть munito-модели, а
-          # ключ не передавался — eval падал на первом таргете. Секрет обязан
-          # существовать в репозитории (имена смотрят gh secret list).
+          # R9-02 (audit 26.11.2026): the default list has munito models, but
+          # the key was not passed — eval failed on the first target. The secret must
+          # exist in the repository (names can be checked with gh secret list).
           MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY }}
-          # Входы workflow_dispatch идут в окружение, а не в текст скрипта:
-          # подстановка ${{ inputs.* }} в run позволяла инъекцию команд рядом
-          # с ключами провайдеров (аудит 26.10.2026).
+          # workflow_dispatch inputs go into the environment, not into the script text:
+          # interpolation of ${{ inputs.* }} in run allowed command injection next to
+          # provider keys (audit 26.10.2026).
           EVAL_MODELS: ${{ inputs.models }}
           EVAL_JUDGE: ${{ inputs.judge }}
           EVAL_ONLY: ${{ inputs.only }}

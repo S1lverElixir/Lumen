@@ -1,9 +1,9 @@
 name: Sync to HF Space
 
-# ГЕЙТ НА CI (аудит техдолга, 26 августа 2026): раньше триггерился на push: [main]
-# НЕЗАВИСИМО от ci.yml — оба воркфлоу стартовали параллельно на один и тот же пуш,
-# и красный pytest/pyflakes/pip-audit никак не мешал задеплоить код на прод HF Space.
-# Теперь ждём завершения воркфлоу "CI" и деплоим, только если он реально прошёл.
+# CI GATE (tech debt audit, August 26, 2026): previously triggered on push: [main]
+# INDEPENDENTLY of ci.yml — both workflows started in parallel on the same push,
+# and red pytest/pyflakes/pip-audit did not prevent deploying code to prod HF Space.
+# Now we wait for workflow "CI" to finish and deploy only if it actually passed.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -13,18 +13,18 @@ on:
 permissions:
   contents: read
 
-# Два завершившихся подряд CI-прогона деплоились бы наперегонки: старый коммит
-# перезаписывал новый. Сериализуем очередь, уже идущий деплой не отменяем.
+# Two CI runs finishing in a row would deploy racing each other: the old commit
+# overwrote the new one. Serialize the queue, do not cancel an in-progress deploy.
 concurrency:
   group: hf-space-sync
   cancel-in-progress: false
 
 jobs:
   sync:
-    # Только пуши в ЭТОТ репозиторий. Без второй проверки пул-реквест из форка с
-    # веткой `main` (дефолтная ветка форка) проходил фильтр branches: [main] выше,
-    # и его merge-коммит уезжал в прод Space с HF_TOKEN и всеми секретами Space
-    # (аудит 26.09.2026).
+    # Only pushes to THIS repository. Without the second check, a pull request from a fork with
+    # branch `main` (the fork's default branch) passed the branches: [main] filter above,
+    # and its merge commit went to prod Space with HF_TOKEN and all Space secrets
+    # (audit 26.09.2026).
     if: >-
       github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'push'
@@ -34,9 +34,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Явно берём тот коммит, что проверялся CI (workflow_run сам по себе
-          # не чекаутит его) — иначе можно было бы задеплоить более поздний,
-          # ещё не проверенный коммит с той же ветки.
+          # Explicitly take the commit that CI checked (workflow_run itself
+          # does not check it out) — otherwise we could deploy a later,
+          # as-yet-unverified commit from the same branch.
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
@@ -46,29 +46,29 @@ jobs:
           HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO }}
         run: |
           set -euo pipefail
-          # Токен не в URL и не в .git/config: HF принимает его только как пароль
-          # basic-auth на push (extraheader проходил fetch, но push просил логин,
-          # прод 17.11.2026), поэтому отдаём через credential helper. Раннер эфемерный.
+          # The token is not in the URL or .git/config: HF accepts it only as a basic-auth
+          # password on push (extraheader worked for fetch, but push asked for a login,
+          # prod 17.11.2026), so we pass it via a credential helper. The runner is ephemeral.
           HF_CRED='!f() { echo "username=user"; echo "password=${HF_TOKEN}"; }; f'
           git remote add hf "https://huggingface.co/spaces/${HF_SPACE_REPO}"
-          # Сетевой/авторизационный сбой чтения прод-ветки нельзя глотать `|| true`:
-          # тогда уходила ветка else и коммит пушился БЕЗ lease, молча затирая
-          # хотфикс на Space — ровно тот случай, от которого проверка ниже (аудит 16.11.2026).
+          # A network/auth failure reading the prod branch must not be swallowed with `|| true`:
+          # then the else branch was taken and the commit was pushed WITHOUT a lease, silently overwriting
+          # a hotfix on Space — exactly the case the check below guards against (audit 16.11.2026).
           if ! git -c credential.helper="$HF_CRED" fetch hf main; then
             set +e
             git -c credential.helper="$HF_CRED" ls-remote --exit-code --heads hf main >/dev/null 2>&1
             rc=$?
             set -e
-            # rc=2 — ветки main на Space ещё нет (первый деплой), только тогда пуш без lease.
+            # rc=2 — there is no main branch on Space yet (first deploy); only then push without a lease.
             if [ "$rc" -ne 2 ]; then
               echo "Cannot read HF Space main — refusing to push without lease." >&2
               exit 1
             fi
             echo "HF Space has no main branch yet — first deploy."
           fi
-          # Хотфикс, залитый напрямую на Space, нельзя молча перезаписать:
-          # сначала проверяем, что удалённая ветка — предок деплоимого коммита,
-          # и только потом пушим с lease на конкретный SHA (аудит 28.10.2026).
+          # A hotfix pushed directly to Space must not be silently overwritten:
+          # first check that the remote branch is an ancestor of the commit being deployed,
+          # and only then push with a lease on the specific SHA (audit 28.10.2026).
           if git rev-parse --verify -q hf/main >/dev/null; then
             if ! git merge-base --is-ancestor hf/main HEAD; then
               echo "HF Space has commits not in this deploy branch (hotfix?) — refusing to overwrite." >&2

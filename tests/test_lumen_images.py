@@ -81,7 +81,7 @@ def _image_resp():
     return _FakeResp(status=200, headers={"Content-Type": "image/jpeg"}, chunks=(JPEG,))
 
 
-# ─────────────────────────── provider selection ───────────────────────────
+# provider selection
 
 
 def test_cloudflare_is_primary_only_when_configured(monkeypatch):
@@ -94,7 +94,7 @@ def test_cloudflare_is_primary_only_when_configured(monkeypatch):
     assert lumen_images.image_provider_names() == ("cloudflare", "pollinations")
 
 
-# ─────────────────────────── Pollinations contract ───────────────────────────
+# Pollinations contract
 
 
 @pytest.mark.parametrize("prompt, expected", [
@@ -269,7 +269,7 @@ def test_pollinations_429_and_500_are_classified_apart():
     assert not isinstance(exc.value, lumen_images.ImageRateLimitedError)
 
 
-# ─────────────────────────── response body ───────────────────────────
+# response body
 
 
 def test_accepts_jpeg_by_magic_bytes_when_content_type_lies():
@@ -309,7 +309,7 @@ def test_image_filename_follows_magic_bytes():
     assert lumen_images.image_filename(GIF) is None
 
 
-# ─────────────────────────── Cloudflare ───────────────────────────
+# Cloudflare
 
 
 class _FakeForm:

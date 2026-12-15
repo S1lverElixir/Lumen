@@ -105,10 +105,10 @@ async def _read_capped_body(resp: Any, cap: int) -> bytes:
 
 
 def _munito_error_message(payload: Any) -> str:
-    # Круг 33 (r33B-1): OpenAI-совместимые шлюзы кладут в "error" и объект, и голую
-    # строку ("Too Many Requests"), и null, а страница балансировщика вообще не JSON.
-    # .get(...) на строке бросал AttributeError, он уходил в сетевой except ниже, и статус
-    # терялся: 429 без status_code не даёт ни остывания, ни карантина.
+    # Round 33 (r33B-1): OpenAI-compatible gateways put an object, a bare
+    # string ("Too Many Requests"), or null in "error", and the load balancer page is not JSON at all.
+    # .get(...) on a string raised AttributeError, which went to the network except below, and the status
+    # was lost: 429 without status_code gives neither cooldown nor quarantine.
     if isinstance(payload, dict):
         err = payload.get("error")
         if isinstance(err, dict):
@@ -165,7 +165,7 @@ async def _munito_request(path: str, method: str = "GET", *, json_body: dict | N
     except Exception as exc:
         exc_str = str(exc) or repr(exc) or exc.__class__.__name__
         if lumen_config.MUNITO_API_KEY:
-            # Без капа по длине: ключ короче 9 символов раньше не красился вовсе.
+            # Without a length cap: a key shorter than 9 characters was not redacted at all before.
             exc_str = exc_str.replace(lumen_config.MUNITO_API_KEY, "<KEY>")
         raise MunitoAPIError(f"Munito network error: {exc_str}") from exc
 
@@ -371,10 +371,10 @@ async def _chat_completion_chain(
                     lumen_quotas._mark_rate_limited(provider, model_trial)
             except Exception:
                 pass
-            # Логи — публикация (AGENTS.md): str() у google-genai APIError равен
-            # "429 RESOURCE_EXHAUSTED. {тело ответа провайдера}", и в публичный stdout
-            # Space попадали эхо промпта и чужие ключи (круг 20). В строке остаются только
-            # класс, HTTP-статус и род сбоя — тот же набор, что в gemini-ветке ниже.
+            # Logs are publication (AGENTS.md): str() on google-genai APIError equals
+            # "429 RESOURCE_EXHAUSTED. {тело ответа провайдера}", and into the public stdout
+            # of Space went the prompt echo and other people's keys (round 20). Only
+            # the class, HTTP status, and failure kind remain in the line — the same set as in the gemini branch below.
             reason = f"{kind}/{status}" if status else f"{kind}/{exc_class}"
             log.warning("[%s] Model %s failed (%s). Switching to next candidate...", label, model_trial, reason)
 
@@ -569,15 +569,15 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
                 except _ProviderResponseTooLarge:
                     log.warning("[groq] Whisper HTTP %s: response body exceeds the cap", resp.status)
                     return None
-                # Круг 22: тело ответа — текст узла (оно уже уходило в логи с фрагментами
-                # переписки); в лог идут только код и размер.
+                # Round 22: the response body is the node's text (it was already going to logs with fragments
+                # of the conversation); only the code and size go to the log.
                 log.warning("[groq] Whisper HTTP %s: %d byte(s) of provider body", resp.status, len(body))
                 return None
             body = await _read_capped_body(resp, _TRANSCRIBE_RESPONSE_MAX_BYTES)
             data = json.loads(body.decode("utf-8", "replace"))
     except Exception as exc:
-        # Круг 22: str(exc) у aiohttp включает байты тела узла (тексты, куски заголовков),
-        # и замена одного GROQ_API_KEY это не закрывает — остаётся только имя класса.
+        # Round 22: str(exc) on aiohttp includes the node's body bytes (texts, header chunks),
+        # and replacing one GROQ_API_KEY does not cover this — only the class name remains.
         log.warning("[groq] Whisper request failed: %s", exc.__class__.__name__)
         return None
     text = (data.get("text") or "").strip() if isinstance(data, dict) else ""
@@ -673,8 +673,8 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
         for cand in (getattr(resp, "candidates", []) or []):
             reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
             reasons.append(reason)
-            # Круг 33 (r33B-3): без записи в provenance обрезка по потолку вывода была
-            # неотличима от полного ответа — нет ни «обрезано», ни автопродолжения.
+            # Round 33 (r33B-3): without a provenance record, truncation at the output ceiling was
+            # indistinguishable from a full response — there is neither «обрезано» nor auto-continuation.
             if out is not None and "finish_reason" not in out:
                 out["finish_reason"] = "length" if reason == "MAX_TOKENS" else reason
             content = getattr(cand, "content", None)
@@ -732,7 +732,7 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                         # ask_gemini will move to the next model.
                         log.warning("[gemini] Retry after MALFORMED_FUNCTION_CALL skipped: route budget is exhausted, trying the next model.")
                 except Exception as retry_exc:
-                    # Круг 22: str(genai APIError) содержит тело ответа модели.
+                    # Round 22: str(genai APIError) contains the model response body.
                     log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc.__class__.__name__)
                     # The retry failed — return empty: the route will move to the next model,
                     # rather than stopping at the first broken one.
@@ -901,7 +901,7 @@ async def ask_gemini(
     await lumen_chat_state._trim_history(state["history"], state)
     lumen_quotas._record_quota_usage("gemini", curr_model_id)
     if provenance is not None:
-        # Тот же контракт, что у Munito: строка "length" для обрезки по потолку вывода.
+        # Same contract as Munito: a "length" string for truncation at the output ceiling.
         provenance.update(provider="gemini", model=curr_model_id, finish_reason=str(gem_out.get("finish_reason") or ""))
     return ans
 
@@ -1278,16 +1278,16 @@ async def _run_route(
                 if not ai_prompt.endswith(lumen_message_parse._NO_MEDIA_NOTE):
                     ai_prompt += lumen_message_parse._NO_MEDIA_NOTE
                 media_note_added = True
-            # Круг 22: exc — текст провайдера (у genai APIError в str живёт тело ответа);
-            # в лог идут имя класса и HTTP-статус, только если он уже есть в атрибутах.
-            # Круг 23 (панель W-B, критики Y1/Y2): у genai code может быть строкой из тела
-            # ответа (errors.py отдаёт тело, когда статус falsy), а getattr бросает на
-            # частично собранных объектах. Канонический приоритет уже живёт в
-            # bot._exception_http_status. Круг 25 (панель P1): утверждение про
-            # _safe_http_status было неверно — при пустых атрибутах _exception_http_status
-            # добирается до числа, вырванного регуляркой из str(exc), то есть из текста,
-            # который написал провайдер, и такое число уезжало в лог как факт. Здесь только
-            # структурные поля, и getattr не должен уронить обработку фолбэка.
+            # Round 22: exc is provider text (for genai APIError, str carries the response body);
+            # the class name and HTTP status go to the log only if already present in the attributes.
+            # Round 23 (panel W-B, critics Y1/Y2): in genai, code may be a string from the response
+            # body (errors.py returns the body when status is falsy), and getattr throws on
+            # partially constructed objects. The canonical priority already lives in
+            # bot._exception_http_status. Round 25 (panel P1): the claim about
+            # _safe_http_status was wrong — with empty attributes, _exception_http_status
+            # reaches a number pulled by regex from str(exc), that is, from text
+            # written by the provider, and such a number went into the log as fact. Here only
+            # structural fields, and getattr must not break the fallback handling.
             try:
                 _exc_status = lumen_errors._exc_struct_status(exc)
             except BaseException:

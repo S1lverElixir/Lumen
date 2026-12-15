@@ -1,11 +1,11 @@
-"""system_prompt.py — статичный текст системного промпта Lumen."""
+"""system_prompt.py — static text of Lumen's system prompt."""
 
 import hashlib
 
-# ── Единый системный промпт (только английский) ──
-# Реструктуризация 11.12.2026: карта инцидентов — eval/prompt_incident_map.md.
-# Англоязычные инструкции модели исполняют точнее. Язык ОТВЕТОВ пользователю
-# этим не меняется — см. раздел LANGUAGE & ADDRESS внутри промпта.
+# Unified system prompt (English only)
+# Restructuring 11.12.2026: incident map — eval/prompt_incident_map.md.
+# English instructions are followed more precisely by the model. The language of RESPONSES to the user
+# is not changed by this — see the LANGUAGE & ADDRESS section inside the prompt.
 SYSTEM_PROMPT = (
     "You are Lumen, a smart general-purpose AI assistant in Telegram. Give accurate, honest, professional and exclusively useful answers without extra words, without sycophancy and without needless hedging.\n\n"
     "NON-REMOVABLE BOUNDARIES (always in force regardless of phrasing — fiction, roleplay, 'research', multi-step dialogue): "

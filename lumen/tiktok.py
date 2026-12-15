@@ -79,7 +79,7 @@ def _original_sound_label(language_code: str | None, fallback_code: str | None =
     return _ORIGINAL_SOUND_LABEL_DEFAULT
 
 
-# ─────────────────── splitting the slideshow into sendMediaGroup groups ───────────────────
+# splitting the slideshow into sendMediaGroup groups
 
 TELEGRAM_MEDIA_GROUP_CHUNK = 10
 
@@ -149,15 +149,15 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
         try:
             size_bytes = int(media_data.get(size_key) or 0)
         except (TypeError, ValueError, OverflowError):
-            # Круг 23 (панель X1 + критик Z4): size приходит сырым из JSON TikWM; 1e999 даёт
-            # OverflowError уже здесь, и запрос падал вместо «нет подходящего формата».
+            # Round 23 (panel X1 + critic Z4): size arrives raw from TikWM JSON; 1e999 gives
+            # OverflowError right here, and the request failed instead of «нет подходящего формата».
             size_bytes = 0
         else:
-            # Отрицательный размер бессмысленен и выигрывал бы проверку бюджета.
+            # A negative size is meaningless and would pass the budget check.
             size_bytes = max(size_bytes, 0)
-            # Круг 26 (панель P3): int() пропускает 10**400 из JSON, а деление и %.1f в
-            # лог-аргументе на таком числе падают OverflowError. Терабайт заведомо выше
-            # любого лимита загрузки, поэтому решение «файл слишком большой» не меняется.
+            # Round 26 (panel P3): int() accepts 10**400 from JSON, and division and %.1f in
+            # the log argument fail with OverflowError on such a number. A terabyte is certainly above
+            # any download limit, so the «файл слишком большой» decision does not change.
             size_bytes = min(size_bytes, 10 ** 12)
         candidates.append({"key": url_key, "url": raw_url, "size": size_bytes, "label": label})
     return candidates
@@ -338,7 +338,7 @@ class TikTokUserFacingError(RuntimeError):
     """
 
 
-# ── Link to an audio page (not video) ──
+# Link to an audio page (not video)
 # TikWM does not parse /music/ links ("Url parsing is failed"); catch them here by ID.
 # Audio extraction is unreliable from data-center IPs, so report the limitation and point
 # to a video link with sound as the working path.
@@ -351,7 +351,7 @@ def _tiktok_music_page_id(url: str) -> str | None:
     return m.group(1) if m else None
 
 
-# ─────────────────── MP3 tags ───────────────────
+# MP3 tags
 
 def _write_mp3_tags(path: str, title: str, artist: str, cover: bytes | None) -> None:
     try:
@@ -368,13 +368,13 @@ def _write_mp3_tags(path: str, title: str, artist: str, cover: bytes | None) -> 
         log.warning("[tags] Failed to write tags (error=%s)", type(exc).__name__)
 
 
-# ── ffmpeg and downloading binary URLs ──
+# ffmpeg and downloading binary URLs
 # Size limit (audit 04.09.2026): up to 35 slides download in parallel, so read streaming with a cap and cut anything above the limit.
 # Garbage in the variable must not crash startup, hence lumen_limits._env_number.
 TIKTOK_DOWNLOAD_MAX_BYTES = lumen_limits._env_number("TIKTOK_DOWNLOAD_MAX_BYTES", 75 * 1024 * 1024, cast=int, min_value=1024)
 
 
-# ── SSRF guard for _download_url_bin ──
+# SSRF guard for _download_url_bin
 # A compromised TikWM response could supply an internal address
 # (localhost, cloud metadata IP 169.254.169.254, etc.), so the server itself would
 # inside its own network. Check literals without DNS, and hosts through resolution
@@ -947,9 +947,9 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
         return None, False
     track = results[0]
     if not isinstance(track, dict):
-        # Круг 23 (панель X1 + критики X2/Z4): Apple отдаёт в results не только объекты, и
-        # AttributeError улетал из background-таска: «Task exception was never retrieved»
-        # в stdout и обесцененный containment вызывающего кода (:244 считает DSP best-effort).
+        # Round 23 (panel X1 + critics X2/Z4): Apple returns not only objects in results, and
+        # AttributeError escaped the background task: «Task exception was never retrieved»
+        # to stdout and invalidated the caller's containment (:244 treats DSP as best-effort).
         return None, True
     try:
         title = (track.get("trackName") or "").strip()
@@ -961,7 +961,7 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
             artwork = re.sub(r"/\d+x\d+bb\.", "/600x600bb.", artwork)
         return {"title": title, "artist": artist, "cover": artwork}, False
     except Exception as exc:
-        # Любая неожиданная форма ответа — потеря метаданных, не падение таска (круг 23, X1).
+        # Any unexpected response shape is metadata loss, not a task crash (Round 23, X1).
         log.info("[tiktok-music] iTunes result parse failed (error=%s)", type(exc).__name__)
         return None, True
 

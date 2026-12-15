@@ -1034,9 +1034,9 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
     voice_method = AsyncMock(return_value=SimpleNamespace())
 
     async def failing_tg_call(method, *args, **kwargs):
-        # Глобальные подмены _tg_call ломают и служебный статус, поэтому фильтр по методу.
-        # По repr() фильтр нерабочий: repr(AsyncMock) не содержит имени атрибута, и
-        # send_voice проходил как служебный вызов (review 30.11.2026, V2).
+        # Global patches to _tg_call also break the service status, so filter by method.
+        # A repr() filter does not work: repr(AsyncMock) does not contain the attribute name, and
+        # send_voice passed as a service call (review 30.11.2026, V2).
         if method is voice_method:
             raise RuntimeError("telegram bug")
         return SimpleNamespace()
@@ -1048,15 +1048,15 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
     monkeypatch.setattr(APP, "bot", SimpleNamespace(send_voice=voice_method))
     with pytest.raises(RuntimeError):
         asyncio.run(real_inline_tts(message, "привет"))
-    # Первый чанк был в полёте, когда сеть оборвалась: он остаётся заряженным,
-    # в чат не вернулся ни один, и второй возвращается в резерв.
+    # The first chunk was in flight when the network dropped: it stays charged,
+    # none returned to the chat, and the second is returned to the reserve.
     assert any(kwargs.get("tts") == 1 for kwargs in refunds), refunds
     lumen_chat_state.chat_state.pop(123, None)
 
 
 def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, monkeypatch):
-    # Отказ Telegram приходит из _tg_call как None: наружу не должно лететь исключение,
-    # а резерв возвращается целиком, потому что в чат не попал ни один голос
+    # A Telegram failure comes from _tg_call as None: no exception must escape,
+    # and the reserve is returned in full because no voice reached the chat
     # (review 30.11.2026, V2).
     real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
@@ -1069,7 +1069,7 @@ def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, 
     voice_method = AsyncMock(return_value=SimpleNamespace())
 
     async def refused_tg_call(method, *args, **kwargs):
-        # Метод по идентичности: repr(AsyncMock) не содержит имени атрибута.
+        # Match method by identity: repr(AsyncMock) does not contain the attribute name.
         if method is voice_method:
             return None
         return SimpleNamespace()
@@ -3815,7 +3815,7 @@ def test_lang_table_covers_all_keys_in_all_languages():
             assert q and len(opts) == 4 and "{original}" in tpl and "{choice}" in tpl
 
 
-# ── Claude-style fixed lines (audit 11.11.2026) ──
+# Claude-style fixed lines (audit 11.11.2026)
 # Keys sent only to the owner: they are allowed to name internals.
 _OWNER_ONLY_KEYS = ("owner_quota_notice", "selftest_", "stats_", "logs_")
 # Stop words were checked in all 25 packs: there are no false matches.
@@ -9237,7 +9237,7 @@ def test_cmd_draw_runs_under_chat_lock(monkeypatch):
     assert calls == [], "занятый чат не должен запускать генерацию в обход лока"
 
 
-# ── ChatGPT parity: the provider receives not the verbatim request, but a frame description
+# ChatGPT parity: the provider receives not the verbatim request, but a frame description
 # (10.11.2026). Without these tests, the preparation step could silently fall out of the path:
 # it is added to the main inline_draw branch and to the variants series.
 def _prep_teardown(chat_id):

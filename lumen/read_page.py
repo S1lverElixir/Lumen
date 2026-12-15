@@ -32,10 +32,10 @@ _BREAK_TAGS = frozenset((
 ))
 # Evidence-frame markers are cut from the page text; otherwise, someone else's page
 # closes the "[/Fetched page]" block and now speaks on behalf of the prompt (audit 16.11.2026).
-# Круг 23 (панель r23RP + критик Z2): квантификаторы пробела вокруг "/?" перебирали
-# длину на длинном пробеле: 6000 символов U+3000 стоили 125 мс, 60000 — 16.7 с, и
-# event loop стоял (чат-хендлеры живут в одном цикле). Атомарные группы
-# (Python 3.11+, ci.yml:33) дают тот же язык без возврата.
+# Round 23 (panel r23RP + critic Z2): whitespace quantifiers around "/?" iterated
+# over length on long whitespace: 6000 U+3000 characters cost 125 ms, 60000 — 16.7 s, and
+# event loop stalled (chat handlers live in one loop). Atomic groups
+# (Python 3.11+, ci.yml:33) give the same language without backtracking.
 _FRAME_MARK_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 # Strip format and zero-width characters BEFORE the template: otherwise "[﻿fetched page]" and
 # "fetched<ZWSP>page" passed as data and closed the frame (audit 16.11.2026).
@@ -186,13 +186,13 @@ def _note_relay_stale(*, status: int = 404, origin: str = "") -> None:
     _RELAY_STALE_AT = time.monotonic()
     if not first:
         return
-    # Круг 30 (r30W2 + r30L5): релеи проверяют секрет ДО маршрутизации, поэтому 401 =
-    # этот хост не принимает наш секрет (в том числе секрет не выставлен на старой
-    # ревизии), а 404 = маршрута /read нет. Одна строка на оба случая отправляла
-    # оператора искать маршрут там, где не соврал только ротированный секрет.
-    # Хост называется, потому что TELEGRAM_API_BASE_URL ротируется, а таймер паузы один.
-    # Круг 32: хост берётся из origin этого же запроса, иначе между ответом и записью в
-    # лог релей успевает повернуться, и оператору назовут узел, который не отвечал.
+    # Round 30 (r30W2 + r30L5): relays check the secret BEFORE routing, so 401 =
+    # this host does not accept our secret (including the secret not set on an old
+    # revision), and 404 = no /read route. A single line for both cases sent
+    # the operator to look for the route where only the rotated secret didn't lie.
+    # The host is named because TELEGRAM_API_BASE_URL rotates, and the pause timer is single.
+    # Round 32: the host is taken from the origin of this same request; otherwise, between the response and the log
+    # write the relay has time to rotate, and the operator is told the node that did not respond.
     cause = "does not accept our proxy secret" if status == 401 else "has no /read route"
     host = (urlparse(origin or proxy_origin()).hostname or "")[:64]
     log.warning("[read-page] relay %s %s (HTTP %d); page reading is paused for %d min",
@@ -289,8 +289,11 @@ def _strip_tags_linear(raw: str) -> str:
 
 
 def extract_text(raw: str, limit: int) -> str:
-    """Page text without markup: scripts removed linearly, block tags turned into
-line breaks, entities expanded, whitespace collapsed, length truncated."""
+    """Return page text without markup.
+
+    Scripts are removed linearly, block tags become line breaks, entities are
+    expanded, whitespace is collapsed, and the result is truncated to limit.
+    """
     text = _strip_block_elements((raw or "")[:_RAW_MAX_CHARS])
     text = _strip_tags_linear(text)
     text = _html.unescape(text)
@@ -416,9 +419,9 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
                 return None
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in _ALLOWED_TYPES:
-                # Круг 23 (критик Z2, defense-in-depth): заголовок третьей стороны мог нести управляющие
-                # байты (ESC) и подделывать следующую строку лога; %r печатает их escape-последовательностью,
-                # капа 64 хватает для диагностики.
+                # Round 23 (critic Z2, defense-in-depth): a third-party header could carry control
+                # bytes (ESC) and forge the next log line; %r prints them as an escape sequence,
+                # and a cap of 64 is enough for diagnostics.
                 log.info("[read-page] unsupported content type %.64r", ctype or "-")
                 return None
             # Body with a cap: the relay already cuts it at 2 MB, so Python must not trust

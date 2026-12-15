@@ -12,14 +12,13 @@ from lumen.typing_pace import speed_key
 # The same stability/adaptation tradeoff as in typing_pace.
 _EMA_ALPHA = 0.3
 
-# Priority is neutral: a newcomer without measurements neither jumps to the head nor
-#     falls to the tail.
+# Neutral prior: a newcomer without measurements neither jumps to the head nor
+# falls to the tail.
 _DEFAULT_TTF_SEC = 10.0
 _DEFAULT_TOTAL_SEC = 25.0
 
-# Clamp bounds BEFORE averaging (the same technique as clamp in
-# record_observed_speed):
-# a single outlier must not drag the EMA skyward or to the floor.
+# Clamp bounds before averaging (same as record_observed_speed): one outlier
+# must not drag the EMA to the ceiling or the floor.
 _MIN_TTF_SEC = 1.0
 _MAX_TTF_SEC = 90.0
 _MIN_TOTAL_SEC = 3.0
@@ -44,7 +43,12 @@ def expected_total_sec(key: str) -> float:
 
 
 def record_response(key: str, *, total_sec: float, ttf_sec: float | None = None) -> None:
-    """Account for one SUCCESSFUL response. Without ttf_sec (a non-streaming response never saw a first chunk), leave ttf-EMA unchanged: substituting total inflated first_chunk_limit and kept a stuck head alive longer. Non-positive measurements are ignored."""
+    """Account for one successful response.
+
+    Without ttf_sec (a non-streaming response never saw a first chunk), leave
+    ttf-EMA unchanged: substituting total inflated first_chunk_limit and kept a
+    stuck head alive longer. Non-positive measurements are ignored.
+    """
     if total_sec <= 0:
         return
     prev = _latency_ema.get(key)
@@ -63,7 +67,7 @@ def record_response(key: str, *, total_sec: float, ttf_sec: float | None = None)
 
 
 def first_chunk_limit_sec(key: str, floor_sec: float) -> float:
-    """min — a floor for cold start, max — EMA_ttf × a multiplier for a one-off hang."""
+    """Deadline for the first chunk: at least floor_sec, scaled by the EMA to tolerate a one-off hang."""
     return max(floor_sec, expected_ttf_sec(key) * _TTF_ABANDON_MULT)
 
 

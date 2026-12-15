@@ -217,7 +217,7 @@ def parse_targets(raw: str) -> list[Target]:
     return targets
 
 
-# ── prompt, as in the bot ──
+# prompt, as in the bot
 
 
 
@@ -238,7 +238,7 @@ def gemini_config(model_id: str, last_user_text: str, *, thinking: bool = True):
     return types.GenerateContentConfig(**kwargs)
 
 
-# ── provider calls ──
+# provider calls
 
 def call_gemini(target: Target, history: list[dict], user_text: str, *, system_text: str | None = None) -> tuple[str, float, int]:
     from google import genai
@@ -419,7 +419,7 @@ def call_with_retry(target: Target, history: list[dict], user_text: str, *, syst
     raise RuntimeError(f"{target.label}: {last_error}")
 
 
-# ── measurement ──
+# measurement
 
 def call_gap(target: Target, tokens_per_call: int = TOKENS_PER_CALL) -> float:
     """Gap between calls under a free tier: no higher than RPM or TPM.
