@@ -477,6 +477,7 @@ def test_status_start_sends_stop_keyboard_only_on_initial_message(monkeypatch):
         return await method(*args, **kwargs)
 
     monkeypatch.setattr(lumen_transport, "_tg_call", call)
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
     incoming = _FakeIncomingMessage(999909)
     chat_id = 999909
     keyboard = lumen_streaming._stop_reply_keyboard(chat_id)
@@ -487,7 +488,7 @@ def test_status_start_sends_stop_keyboard_only_on_initial_message(monkeypatch):
         )
         assert status is not None
         await status.stop()
-        await lumen_streaming._remove_stop_keyboard(incoming, chat_id)
+        await lumen_streaming._clear_private_stop_keyboard(incoming)
         return status
 
     try:
@@ -498,9 +499,8 @@ def test_status_start_sends_stop_keyboard_only_on_initial_message(monkeypatch):
         remover = incoming.sent[-1]
         assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
         assert remover.deleted is True
-        assert status is not None and lumen_streaming._stop_keyboard_active(chat_id) is False
+        assert status is not None and status.has_stop_keyboard is True
     finally:
-        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
@@ -514,6 +514,7 @@ def test_discard_status_start_clears_stop_keyboard(monkeypatch):
         return await method(*args, **kwargs)
 
     monkeypatch.setattr(lumen_transport, "_tg_call", call)
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
     incoming = _FakeIncomingMessage(999910)
     chat_id = 999910
     keyboard = lumen_streaming._stop_reply_keyboard(chat_id)
@@ -524,17 +525,16 @@ def test_discard_status_start_clears_stop_keyboard(monkeypatch):
         ))
         await asyncio.sleep(0)
         await discard_status_start(task, incoming)
-        return task
+        return await task
 
     try:
-        asyncio.run(scenario())
+        status = asyncio.run(scenario())
         initial, remover = incoming.sent
         assert initial.deleted is True
         assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
         assert remover.deleted is True
-        assert lumen_streaming._stop_keyboard_active(chat_id) is False
+        assert status is not None and status.has_stop_keyboard is False
     finally:
-        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 

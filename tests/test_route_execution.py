@@ -860,7 +860,7 @@ def test_run_route_non_stream_fallback_clears_private_stop_keyboard(monkeypatch)
     placeholder = _FakeSentMessage()
     placeholder.reply_markup = lumen_streaming._stop_reply_keyboard(chat_id)
     incoming = _FakeIncomingMessage(chat_id)
-    lumen_streaming._mark_stop_keyboard_active(chat_id)
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
 
     async def fake_stream_fail(cid, prompt, message, model_id, deadline=None, status=None, **kwargs):
         return None, placeholder
@@ -881,9 +881,7 @@ def test_run_route_non_stream_fallback_clears_private_stop_keyboard(monkeypatch)
         remover = incoming.sent[0]
         assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
         assert remover.deleted is True
-        assert lumen_streaming._stop_keyboard_active(chat_id) is False
     finally:
-        lumen_streaming._STOP_KEYBOARD_CHATS.discard(chat_id)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 

@@ -1115,6 +1115,7 @@ async def _run_route(
     # One wait start covers the entire route: the "Thinking... N s" timer must not
     # restart when moving to the next model (review 28.10.2026).
     stream_wait_started: float | None = None
+    stop_keyboard_cleared = False
     if allow_stream and (media or youtube_url):
         # Streaming wrappers build context without attachments: media uses only the ordinary path.
         allow_stream = False
@@ -1168,8 +1169,15 @@ async def _run_route(
                         _count_user_answer(provider)
                         _note_answered(provider, stream_model)
                     return streamed, True
-        from lumen import streaming as lumen_streaming
-        await lumen_streaming._remove_stop_keyboard(message, chat_id)
+        status_keyboard = bool(
+            status is not None and getattr(status, "has_stop_keyboard", False)
+        )
+        if not stop_keyboard_cleared and (allow_stream or status_keyboard):
+            from lumen import streaming as lumen_streaming
+            await lumen_streaming._clear_private_stop_keyboard(message)
+            if status is not None:
+                status.has_stop_keyboard = False
+            stop_keyboard_cleared = True
         if reusable_placeholder is not None and getattr(reusable_placeholder, "reply_markup", None):
             # The non-streaming fallback cannot respond to Stop: remove the button,
             # so it does not look active during a normal request (review

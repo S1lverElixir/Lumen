@@ -93,13 +93,10 @@ async def discard_status_start(task: asyncio.Task | None, reply_to: Message | No
     with contextlib.suppress(asyncio.CancelledError, Exception):
         status = await task
     if status is not None:
-        chat = getattr(getattr(status, "message", None), "chat", None)
-        chat_id = getattr(chat, "id", None)
-        if chat_id is None:
-            chat_id = getattr(getattr(reply_to, "chat", None), "id", None)
-        from lumen import streaming as lumen_streaming
-        if chat_id is not None and lumen_streaming._stop_keyboard_active(chat_id):
-            await lumen_streaming._remove_stop_keyboard(reply_to or status.message, chat_id)
+        if getattr(status, "has_stop_keyboard", False):
+            from lumen import streaming as lumen_streaming
+            await lumen_streaming._clear_private_stop_keyboard(reply_to or status.message)
+            status.has_stop_keyboard = False
         await status.delete()
 
 
@@ -111,6 +108,7 @@ class StatusMessage:
         self.message = message
         self.lang = lang
         self.reply_markup = None
+        self.has_stop_keyboard = False
         self._done: list[str] = []
         self._sources: list[str] = []
         self._phrase_key = ""
@@ -151,11 +149,7 @@ class StatusMessage:
             # and the stream would take it as a placeholder and get lost entirely.
             return None
         status.message = sent
-        if isinstance(initial_reply_markup, ReplyKeyboardMarkup):
-            chat = getattr(getattr(reply_to, "chat", None), "id", None)
-            if chat is not None:
-                from lumen import streaming as lumen_streaming
-                lumen_streaming._mark_stop_keyboard_active(chat)
+        status.has_stop_keyboard = isinstance(initial_reply_markup, ReplyKeyboardMarkup)
         status._task = asyncio.create_task(status._tick())
         return status
 
