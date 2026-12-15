@@ -2224,7 +2224,7 @@ def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
     assert kb is not None
     btn = kb.inline_keyboard[0][0]
     assert btn.callback_data == "stop:424242"
-    assert btn.text == lumen_streaming.STOP_KEYBOARD_ICON
+    assert btn.text == lumen_chat_state._t(424242, "stop_button")
 
 
 def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
@@ -2412,10 +2412,10 @@ def test_stop_control_moves_below_each_continuation(monkeypatch):
         # square button stays visible below the latest bubble.
         assert len(controls) == 2
         assert all(msg.deleted for msg in controls)
-        assert all(msg.send_kwargs["text"] == "\u200b" for msg in controls)
+        assert all(msg.send_kwargs["text"] == lumen_streaming.STOP_KEYBOARD_ICON for msg in controls)
         assert all(
             msg.send_kwargs["reply_markup"].inline_keyboard[0][0].text
-            == lumen_streaming.STOP_KEYBOARD_ICON
+            == lumen_chat_state._t(chat_id, "stop_button")
             for msg in controls
         )
     finally:
