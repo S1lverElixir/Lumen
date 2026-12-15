@@ -1,8 +1,8 @@
 version: 2
 updates:
-  # CI-гейт автодеплоит в прод ("зелёный CI = прод"), а экшены закреплены
-  # по SHA — Dependabot открывает PR на новый SHA конкретного релиза,
-  # чтобы дрейф версий был видимым решением, а не тихим (AUD-M-001).
+  # The CI gate auto-deploys to prod ("green CI = prod"), and actions are pinned
+  # by SHA — Dependabot opens a PR for the new SHA of a specific release,
+  # so version drift is a visible decision, not a silent one (AUD-M-001).
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -12,8 +12,8 @@ updates:
       actions:
         patterns:
           - "*"
-  # pip смотрит все requirements*.txt в каталоге: requirements.txt и
-  # requirements-dev.txt оба покрыты, отдельных записей не нужно.
+  # pip sees all requirements*.txt in the directory: requirements.txt and
+  # requirements-dev.txt are both covered, no separate entries needed.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

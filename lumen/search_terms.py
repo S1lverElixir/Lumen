@@ -1,16 +1,16 @@
-"""Слова-триггеры внешнего поиска на 25 языках бота.
+"""Trigger words for external search in the bot's 25 languages.
 
-Замер 12.11.2026: «во сколько завтра рассвет» на родном языке запускал
-слой open-meteo только в двух языках из 25 (русский и английский), курс
-валюты — в трёх, новости — в двух. Слои при этом бесплатные и молчат
-без своего слова, поэтому промах дешевле ложного срабатывания.
+Measurement 12.11.2026: «во сколько завтра рассвет» in the native language triggered
+the open-meteo layer in only two of 25 languages (Russian and English), the currency
+rate — in three, news — in two. The layers are free and stay silent
+without their word, so a miss is cheaper than a false trigger.
 """
 
 import re
 
-# ASCII-слова ищутся целиком: «wind» не должен ловиться внутри «Windows»,
-# «euro» — внутри «neuro». У тайского, арабского и деванагари пробелов
-# между словами нет, там остаётся обычное вхождение.
+# ASCII words are matched whole: «wind» must not match inside «Windows»,
+# «euro» — inside «neuro». Thai, Arabic, and Devanagari have no spaces
+# between words; ordinary substring matching remains there.
 _ASCII_EDGE = r"(?<!\w){0}(?!\w)"
 
 INTENT_TERMS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -1146,7 +1146,7 @@ def _compile(group: str) -> re.Pattern[str]:
 
 
 def matches(group: str, text: str) -> bool:
-    """Есть ли в запросе слово темы group на любом из языков бота."""
+    """Whether the request contains a word of the group topic in any of the bot's languages."""
     if not text:
         return False
     pattern = _COMPILED.get(group)

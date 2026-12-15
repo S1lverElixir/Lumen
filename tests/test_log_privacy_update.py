@@ -1,5 +1,5 @@
-"""tests/test_log_privacy_update.py — лог есть публикация (AGENTS.md): текст из апдейта
-не должен попадать ни в bot.log, ни в публичный stdout Spaces."""
+"""tests/test_log_privacy_update.py — log is a publication (AGENTS.md): text from the update
+must not get into either bot.log or public Spaces stdout."""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +12,7 @@ MARKER = "МАРКЕР-ТЕКСТ Рабочий чат"
 
 
 class _RecordingHandler(logging.Handler):
-    """Форматирует запись так же, как это делают оба боевых обработчика."""
+    """Formats the record the same way both production handlers do."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -21,7 +21,7 @@ class _RecordingHandler(logging.Handler):
         self.lines: list[str] = []
 
     def emit(self, record: logging.LogRecord) -> None:
-        # QueueHandler.prepare() в бою прогоняет запись через _SecretLogFormatter.
+        # In production, QueueHandler.prepare() runs the record through _SecretLogFormatter.
         prepared = bot._LOG_QUEUE_HANDLER.prepare(record)
         self.lines.append(self.public.format(prepared))
         self.lines.append(self.secret.format(prepared))
@@ -52,13 +52,13 @@ def _message(**overrides) -> dict:
 
 def test_update_validation_error_never_logs_payload_text():
     payloads = [
-        # int_parsing: input_value = короткое значение поля, то есть весь текст.
+        # int_parsing: input_value = a short field value, i.e. the entire text.
         {"update_id": 1, "message": _message(message_id=MARKER)},
-        # model_type: message вместо объекта — строка.
+        # model_type: message instead of an object — a string.
         {"update_id": 1, "message": MARKER},
         # datetime_from_date_parsing.
         {"update_id": 1, "message": _message(date=MARKER)},
-        # missing: input_value = весь словарь сообщения.
+        # missing: input_value = the whole message dict.
         {"message": _message()},
     ]
     for payload in payloads:
@@ -97,9 +97,9 @@ def test_validation_summary_keeps_field_path_and_error_type():
 
 
 def test_non_validation_exception_text_is_preserved():
-    # Диагностику сетевых и рантаймных ошибок фикс не должен обесцвечивать.
-    # Круг 23 (критики Y1/Y2): сводка идёт через транспортный _tg_log_text и добавляет имя
-    # класса — текст сохранён, формат согласован с "[telegram] call failed".
+    # The fix must not strip color from network and runtime error diagnostics.
+    # Round 23 (critics Y1/Y2): the summary goes through the transport _tg_log_text and adds the
+    # class name — the text is preserved, the format matches "[telegram] call failed".
     assert lumen_message_core._exc_for_log(RuntimeError("proxy 502")) == "RuntimeError: proxy 502"
 
 
@@ -116,8 +116,8 @@ def test_exc_for_log_strips_ansi_and_c0():
 
 
 def test_log_formatters_survive_cleared_globals(monkeypatch):
-    # Круг 30 (r30L1/r30L2): на финализации интерпретатора словарь модуля обнулён,
-    # и форматтер падал сам - handleError печатает Message: ... без маски секретов.
+    # Round 30 (r30L1/r30L2): during interpreter finalization the module dict is cleared,
+    # and the formatter failed itself - handleError prints Message: ... without masking secrets.
     import logging
 
     import bot as _bot
@@ -125,24 +125,24 @@ def test_log_formatters_survive_cleared_globals(monkeypatch):
 
     rec = logging.LogRecord("bot", logging.WARNING, __file__, 1,
                             "token=abcd1234 chat 123456789", None, ())
-    # Живые глобалы: маска и полные id работают как раньше.
+    # Live globals: masking and full ids work as before.
     monkeypatch.setattr(_bot, "LUMEN_PROXY_SECRET", "abcd1234", raising=False)
     line = _SecretLogFormatter().format(rec)
     assert "abcd1234" not in line and "<REDACTED>" in line
-    assert "123456789" in line  # приватный лог сохраняет полные id
+    assert "123456789" in line  # private log preserves full ids
 
     for name in ("contextlib", "hashlib"):
         monkeypatch.setattr(_bot, name, None, raising=False)
     monkeypatch.setattr(_bot, "_current_log_secrets", None, raising=False)
     line = _SecretLogFormatter().format(rec)
-    assert line and "abcd1234" not in line  # не бросает и не отдаёт голый секрет
+    assert line and "abcd1234" not in line  # does not raise and does not return the raw secret
     pub = _PublicLogFormatter().format(rec)
     assert "123456789" not in pub and "#" in pub
 
 
 def test_logging_revives_after_stop_and_setup():
-    # Круг 32: _setup_logging переиспользует тот же обработчик очереди; если
-    # стоп-фильтр остался после _stop_logging, второй запуск глушит лог без ошибки.
+    # Round 32: _setup_logging reuses the same queue handler; if
+    # the stop filter remained after _stop_logging, a second run silences the log without error.
     handler = bot._LOG_QUEUE_HANDLER
     bot._stop_logging()
     assert handler.filters
@@ -152,8 +152,8 @@ def test_logging_revives_after_stop_and_setup():
 
 
 def test_log_formatter_keeps_the_reason_of_failure():
-    # Круг 32 (r32K1b/K1c): заглушка без имени исключения прятала сломанный
-    # форматтер; на корректной паре (msg, args) её быть не должно.
+    # Round 32 (r32K1b/K1c): the stub without an exception name hid a broken
+    # formatter; on a valid (msg, args) pair it must not be there.
     rec = logging.LogRecord("bot", logging.WARNING, __file__, 1,
                             "token=abcd1234 chat 123456789", (), None)
     fmt = bot._SecretLogFormatter("%(message)s")

@@ -1,40 +1,40 @@
 name: Deploy proxy
 
-# Деплой Deno-прокси только после зелёного CI и только если менялся proxy/
-# (аудит, 30.09.2026): раньше прокси выкатывался вручную из дашборда, код и
-# деплой рассинхронизировались. Ждём воркфлоу "CI", как sync-to-hf.yml.
-# Нужны секреты репозитория (только имена проектов; токен не нужен — deployctl
-# ходит через GitHub OIDC, нужно право id-token: write ниже):
-#   DENO_PROXY_PROJECT          — имя основного проекта прокси в Deno Deploy
-#   DENO_PROXY_PROJECT_FALLBACK — имя резервного проекта прокси в Deno Deploy
-# Плюс ручной шаг в дашборде Deno (один раз на проект): Settings → Git →
-# подключить репозиторий, режим деплоя "GitHub Actions".
+# Deploy the Deno proxy only after green CI and only if proxy/ changed
+# (audit, 30.09.2026): previously the proxy was deployed manually from the dashboard, code and
+# deploy got out of sync. Wait for workflow "CI", like sync-to-hf.yml.
+# Repository secrets required (project names only; no token needed — deployctl
+# goes through GitHub OIDC, need id-token: write permission below):
+#   DENO_PROXY_PROJECT          — name of the main proxy project in Deno Deploy
+#   DENO_PROXY_PROJECT_FALLBACK — name of the fallback proxy project in Deno Deploy
+# Plus a manual step in the Deno dashboard (once per project): Settings → Git →
+# connect the repository, deploy mode "GitHub Actions".
 on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
-  # Ручной запуск из вкладки Actions — например, чтобы выложить текущий код
-  # после добавления секретов, без правок в proxy/.
+  # Manual run from the Actions tab — for example, to deploy the current code
+  # after adding secrets, without changes in proxy/.
   workflow_dispatch:
 
 permissions:
   contents: read
-  # deployctl ходит в Deno через GitHub OIDC, токен не нужен (см. denoland/deployctl).
+  # deployctl goes to Deno via GitHub OIDC, no token needed (see denoland/deployctl).
   id-token: write
-  # Ручной запуск проверяет, что CI для этого SHA зелёный (ревью 17.11.2026).
+  # Manual run verifies that CI for this SHA is green (review 17.11.2026).
   actions: read
 
-# Два CI подряд — деплоим по очереди, идущий деплой не отменяем.
+# Two CIs in a row — deploy sequentially, do not cancel an in-progress deploy.
 concurrency:
   group: deno-proxy-deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
-    # Авто: только пуши в ЭТОТ репозиторий с зелёным CI (та же защита от форков, что в sync-to-hf.yml).
-    # Вручную: только main — иначе ветка с изменённым proxy.ts получала бы
-    # production OIDC и могла читать токен бота (аудит 28.10.2026).
+    # Auto: only pushes to THIS repository with green CI (same fork protection as in sync-to-hf.yml).
+    # Manual: only main — otherwise a branch with a modified proxy.ts would get
+    # production OIDC and could read the bot token (audit 28.10.2026).
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success'
@@ -49,8 +49,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Ручной запуск деплоил текущий main без доказательства зелёного CI
-          # под id-token: write (ревью 17.11.2026).
+          # Manual run deployed the current main without proof of green CI
+          # with id-token: write (review 17.11.2026).
           runs="$(gh run list --workflow CI --commit "${GITHUB_SHA}" --status success --limit 1 --json databaseId --jq 'length')"
           if [ "${runs}" -eq 0 ]; then
             echo "Refusing manual deploy: no successful CI run for ${GITHUB_SHA}" >&2
@@ -58,8 +58,8 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Тот коммит, что проверялся CI (см. sync-to-hf.yml); при ручном
-          # запуске — текущий main.
+          # The commit checked by CI (see sync-to-hf.yml); on manual
+          # run — the current main.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
@@ -67,10 +67,10 @@ jobs:
         id: proxy_changed_ci
         if: github.event_name != 'workflow_dispatch'
         run: |
-          # Дифф печатается для лога и истории, но деплой от него больше не зависит:
-          # база HEAD~1 пропускала правку proxy/ в линейном мультикоммитном пуше,
-          # и прогон выглядел зелёным со skipped-шагами (инцидент 09.11.2026,
-          # аудит 16.11.2026). Деплой идемпотентен, поэтому выполняется всегда.
+          # The diff is printed for the log and history, but deploy no longer depends on it:
+          # base HEAD~1 missed a proxy/ change in a linear multi-commit push,
+          # and the run looked green with skipped steps (incident 09.11.2026,
+          # audit 16.11.2026). Deploy is idempotent, so it always runs.
           if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
             base="$(git merge-base HEAD^1 HEAD^2)"
           else
@@ -85,11 +85,11 @@ jobs:
           fi
 
       - name: Deploy to primary proxy
-        # Deno Deploy закрывается в апреле 2027, а новые токены консоли не
-        # проходят старый deployctl: API отвечает страницей входа (16.11.2026,
-        # с новым токеном то же). Пока релей не мигрирован, шаги выключены и
-        # job остаётся зелёным; включаются репозиторной переменной
-        # DENO_PROXY_DEPLOY=1, когда появится рабочий путь выкатки.
+        # Deno Deploy shuts down in April 2027, and new console tokens do not
+        # work with the old deployctl: the API responds with a login page (16.11.2026,
+        # same with a new token). While the relay is not migrated, the steps are disabled and
+        # the job stays green; they are enabled by repository variable
+        # DENO_PROXY_DEPLOY=1 when a working deployment path appears.
         if: vars.DENO_PROXY_DEPLOY == '1'
         env:
           DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}

@@ -11,7 +11,7 @@ import time
 
 
 
-# ─────────────────────────── _truncate_html_to_fit ───────────────────────────
+# _truncate_html_to_fit
 
 def test_truncate_html_to_fit_keeps_short_text_and_cuts_at_source_boundary():
     # Regression AUD-J-002: cutting ready HTML broke tags ("can't parse entities").
@@ -42,7 +42,7 @@ def test_strip_provider_artifacts_removes_service_markers(source, expected):
     assert lumen_formatting._strip_provider_artifacts(source) == expected
 
 
-# ─────────────────────────── _md_to_html ───────────────────────────
+# _md_to_html
 
 @pytest.mark.parametrize(("source", "expected"), [
     ("", ""),
@@ -232,7 +232,7 @@ def test_md_to_html_no_false_positive_on_plain_text_with_dashes():
     assert "купить хлеб" in result
 
 
-# ─────────────────── LaTeX scrubber (safety net for raw LaTeX) ───────────────────
+# LaTeX scrubber (safety net for raw LaTeX)
 # Fallback is disabled on this task: nemotron-3-nano-30b-a3b:free
 # returned "\[ S = \pi r^{2}, \]" and "\(x^{2}+y^{2}=r^{2}\)" instead of Unicode, despite
 # an explicit LaTeX prohibition in system_prompt.py.
@@ -379,7 +379,7 @@ def test_scrub_latex_protected_inside_code_blocks_via_full_pipeline():
     assert "π r²" in result
 
 
-# ─────────────────── normalize list markers "- "/"* " → "• " ───────────────────
+# normalize list markers "- "/"* " → "• "
 # Regression for a real space found: _md_to_html converts **bold**/*italic*/
 # `code`/tables, but previously did NOT touch ordinary markdown lists — they were sent to
 # Telegram literally with "-"/"*" at the start of a line.
@@ -416,7 +416,7 @@ def test_split_inline_bullets_splits_long_run_into_lines():
     assert lines[1:] == ["• " + item for item in items[1:]]
 
 
-# ─────────────────── I25: HTML/Rich parity and data loss ───────────────────
+# I25: HTML/Rich parity and data loss
 
 def test_escaped_pipe_stays_inside_table_cell_in_html_and_rich():
     # R5-03 (26.11.2026 audit): an escaped pipe is cell content,
@@ -781,7 +781,7 @@ def test_md_to_html_full_pipeline_converts_bullet_list_with_bold():
     assert "*" not in result.replace("</b>", "").replace("<b>", "")
 
 
-# ──────────────── markdown headings "#"/"##"/"###" → **bold text** ────────────────
+# markdown headings "#"/"##"/"###" → **bold text**
 # REGRESSION found in real Telegram screenshots (August 18, 2026):
 # system_prompt.py forbids markdown headings, but models (especially free
 # OpenRouter models) regularly write them anyway — previously "###" was sent to
@@ -834,7 +834,7 @@ def test_md_to_html_header_hash_inside_code_block_untouched():
     assert "<b>" not in result
 
 
-# ─────────────────── spoiler tag: safety net (same principle as <u>) ───────────────────
+# spoiler tag: safety net (same principle as <u>)
 
 @pytest.mark.parametrize(("source", "expected"), [
     ("<tg-spoiler>секрет</tg-spoiler>", "секрет"),
@@ -844,7 +844,7 @@ def test_md_to_html_strips_literal_spoiler_tags(source, expected):
     assert lumen_formatting._md_to_html(source) == expected
 
 
-# ─────────────────── syntax highlighting: the language from ```fence is preserved ───────────────────
+# syntax highlighting: the language from ```fence is preserved
 # (the language-specific case is covered by test_md_to_html_code_block above)
 
 def test_md_to_html_code_block_without_language_unchanged():
@@ -876,7 +876,7 @@ def test_md_to_html_no_false_positive_on_greater_than_sign():
     assert lumen_formatting._md_to_html("сравнение: 5 > 3") == "сравнение: 5 &gt; 3"
 
 
-# ─────────────────── markdown links [text](url) → <a href="url">text</a> ───────────────────
+# markdown links [text](url) → <a href="url">text</a>
 
 def test_md_to_html_converts_markdown_link():
     result = lumen_formatting._md_to_html("[почитать здесь](https://example.com/page)")
@@ -931,7 +931,7 @@ def test_md_to_html_link_url_with_quote_is_escaped():
     assert '"injected' not in result
 
 
-# ─────────────────── _md_to_rich_html (Bot API 10.1+, sendRichMessage) ───────────────────
+# _md_to_rich_html (Bot API 10.1+, sendRichMessage)
 # The same pipeline as _md_to_html, but tables/headings/LaTeX use real
 # rich tags — Telegram's server renders them itself. The tests pin the contract,
 # on which rich sending in bot.py depends.
@@ -1232,15 +1232,15 @@ def test_underscores_inside_bold_and_pipe_after_url():
     table = "| a | b |" + chr(10) + "|---|---|" + chr(10) + "| https://x.com/a|z |"
     assert _md_to_rich_html(table).count("<td>") == 2
 def test_scrub_latex_keeps_telegram_usernames_intact():
-    # Правило subscript съедало подчёркивание ника: "@The_6JluH4ik" доходил до чата как
-    # "The₆JluH4ik", и человек не понимал, о ком речь (группа, 02.12.2026).
+    # The subscript rule ate the nickname underscore: "@The_6JluH4ik" reached chat as
+    # "The₆JluH4ik", and the person did not understand who was meant (group, 02.12.2026).
     out = lumen_formatting._scrub_latex("там ~$30 в месяц, спроси @The_6JluH4ik")
     assert "@The_6JluH4ik" in out
     assert "The₆" not in out
 
 
 def test_scrub_latex_still_renders_real_subscripts():
-    # Маска ника не должна отменить настоящую формулу.
+    # The nickname mask must not cancel a real formula.
     assert lumen_formatting._scrub_latex("\\int_0^1 x") == "∫₀¹ x"
     assert "x₂" in lumen_formatting._scrub_latex("$E=mc^2$ и x_2")
 
@@ -1249,8 +1249,8 @@ def test_scrub_latex_leaves_emails_and_urls_untouched():
     src = "почта user@gmail.com и ссылка https://site/@The_6JluH4ik, цена $5"
     assert lumen_formatting._scrub_latex(src) == src
 def test_scrub_latex_fixes_decimal_braces_without_any_math_markers():
-    # Живой вывод 02.12.2026: «10 × 60 + 6{,}25 × 170» пришло в чат с фигурными скобками,
-    # потому что в тексте не было ни $, ни \ и _scrub_latex выходил по раннему return.
+    # Live output 02.12.2026: «10 × 60 + 6{,}25 × 170» arrived in chat with curly braces,
+    # because the text had neither $ nor \ and _scrub_latex exited via an early return.
     out = lumen_formatting._scrub_latex("Базальный обмен: 10 × 60 + 6{,}25 × 170 ≈ 1590 ккал")
     assert "6,25" in out
     assert "{,}" not in out
@@ -1261,12 +1261,12 @@ def test_scrub_latex_fixes_thin_space_decimal():
 
 
 def test_scrub_latex_leaves_decimal_braces_in_code_untouched():
-    # Кодовый спан — не формула: конструктор tuple с {,} должен остаться как написан.
+    # A code span is not a formula: the tuple constructor with {,} must stay as written.
     out = lumen_formatting._md_to_html("код `a{,}b` и текст 6{,}25")
     assert "a{,}b" in out
     assert "6,25" in out
 def test_rich_path_keeps_decimal_braces_inside_tg_math():
-    # Rich Messages: LaTeX внутри <tg-math> отдаётся клиенту как есть, чиним только снаружи.
+    # Rich Messages: LaTeX inside <tg-math> is sent to the client as is; we fix only the outside.
     out = lumen_formatting._md_to_rich_html("Считаем $6{,}25$ и коэффициент 1{,}4")
     assert "<tg-math>6{,}25</tg-math>" in out
     assert "1,4" in out and "1{,}4" not in out

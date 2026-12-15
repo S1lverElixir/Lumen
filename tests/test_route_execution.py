@@ -1815,8 +1815,8 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
     assert len(lines) == 1
     assert "fake-groq-key-123" not in lines[0]
-    # Круг 22: замена ключа не закрывала утечку (str(exc) включает тело узла),
-    # поэтому в строке остаётся только имя класса.
+    # Round 22: key replacement did not close the leak (str(exc) includes the node body),
+    # so only the class name remains in the string.
     assert "RuntimeError" in lines[0]
     assert "connection failed" not in lines[0]
 
@@ -2755,8 +2755,8 @@ class _MunitoErrorSession:
     [({"error": "Too Many Requests"}, False), ({"error": None}, False), ("<html>bad gateway</html>", True)],
 )
 def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json):
-    # Круг 33 (r33B-1): без статуса 429 не даёт остывания, и каждый следующий ход
-    # снова бьёт в тот же отказ провайдера.
+    # Round 33 (r33B-1): without a 429 status there is no cooldown, and each next turn
+    # hits the same provider failure again.
     resp = _MunitoErrorResp(429, payload, broken_json)
 
     async def fake_session():
@@ -2770,8 +2770,8 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
     assert lumen_errors._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
 
 def test_gemini_max_tokens_reaches_provenance_out_param():
-    # Круг 33 (r33B-3): раньше собранные finish_reason выбрасывались, и downstream
-    # сравнение с "length" никогда не срабатывало для Gemini.
+    # Round 33 (r33B-3): previously collected finish_reason values were dropped, and the downstream
+    # comparison with "length" never triggered for Gemini.
     from types import SimpleNamespace
 
     resp = SimpleNamespace(

@@ -92,8 +92,8 @@ DRAW_INTENTS = [
     "визитка для кофейни", "превью для ютуба", "карикатуру на отца", "набросок замка",
     "emblem for a gaming clan", "poster for a gig", "thumbnail for the video",
     "сделай картинку с логотипом кота", "обложку книги про Марса",
-    # Круг 18 (панели T/W1/W2): голый императив «рисуй» — самая частая форма, и он был только
-    # в списке на «нарисуй», поэтому «рисуй кота» уходило в текст.
+    # Round 18 (panels T/W1/W2): the bare imperative «рисуй» is the most frequent form, and it was only
+    # in the list for «нарисуй», so «рисуй кота» went to text.
     "рисуй кота", "рисуйте закат", "порисуй кота", "ну рисуй уже", "кот в шляпе, рисуй",
 ]
 
@@ -132,7 +132,7 @@ NOT_DRAW_INTENTS = [
     "картинка не загружается в браузере", "image not loading", "обложка альбома была лучшей",
     "картинка в галерее не видна", "this poster is ugly", "стикер был классный",
     "логотип не работает на тёмном фоне", "the sticker doesn't work",
-    # Приставки «до-/пере-/при-» остаются правкой существующей картинки, а «нарисуйка» — словом.
+    # The prefixes «до-/пере-/при-» remain an edit of an existing picture, while «нарисуйка» is a word.
     "дорисуй хвост", "перерисуй кота", "пририсуй усы", "нарисуйка", "дорисуй картинку",
 ]
 
@@ -221,10 +221,10 @@ def test_intent_does_not_eat_first_letter_of_verb():
     ("нужен логотип кофейни", "нужен логотип кофейни"),
     # A verb from the middle of the phrase is cut: the model receives the plot.
     ("кот в шляпе, нарисуй", "кот в шляпе"),
-    # Круг 18 (панели T/W1/W2): «рисуй» без приставки — самая частая форма запроса.
+    # Round 18 (panels T/W1/W2): «рисуй» without a prefix is the most frequent request form.
     ("рисуй кота", "кота"),
-    # Круг 19 (панель H): дефисная форма не должна оставлять «ка» в промпте, а «порисуйте»
-    # не было ни в списках, ни в регулярке — запрос уходил в текстовую модель.
+    # Round 19 (panel H): the hyphenated form must not leave «ка» in the prompt, and «порисуйте»
+    # was in neither the lists nor the regex — the request went to the text model.
     ("рисуй-ка кота", "кота"),
     ("порисуйте закат", "закат"),
     ("кот в шляпе, рисуй-ка", "кот в шляпе"),
@@ -258,7 +258,7 @@ def test_core_keeps_service_request_as_text(rate_guard_setup):
     lumen_commands.inline_draw.assert_not_awaited()
 
 
-# ── Parsing a request without an artifact name and with a pronoun ("draw this").
+# Parsing a request without an artifact name and with a pronoun ("draw this").
 # Without these tests, the model-addressing step could fall out of the path, while “draw this”
 # was sent to the provider as the word "this" again and drew garbage (parity 10.11.2026).
 _RESOLVED = "A ginger cat sitting on the moon above a blue sea, soft light, wide shot."
@@ -432,7 +432,7 @@ def test_edit_branch_ban_during_too_large_resolve_silences_reply(rate_guard_setu
         lumen_chat_state._unban_user(456)
 
 
-# ── Routes from blind-review findings (10.11.2026): wrapper, pronoun,
+# Routes from blind-review findings (10.11.2026): wrapper, pronoun,
 # artifact order on top of an edit; take the variant count from the person's phrase.
 def test_core_polite_prefix_keeps_the_subject(rate_guard_setup, monkeypatch):
     # "please draw a cat in a cat" lost "please draw" twice: before reaching the model

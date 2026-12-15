@@ -19,9 +19,9 @@ from lumen import sending as lumen_rich
 # Claude indicator: three dots in a triangle, rotating around the center.
 # Single glyphs instead of ASCII art do not spread apart on a proportional
 # Telegram font. Full cycle: up → superscript → horizontal row along
-# center → tilt → down → tilt → centered row → tilt. Symmetric
-# the loop without a jump at the seam; intermediate tilts matter — without them, rotation
-# looks like flickering up/down (checked against Claude video 29.10.2026).
+# center → tilt → down → tilt → centered row → tilt. The sequence is
+# symmetric around the loop seam; intermediate tilts matter — without them,
+# rotation looks like flickering up/down (checked against Claude video 29.10.2026).
 _TRIO_FRAMES = ("∴", "⋰", "⋯", "⋱", "∵", "⋱", "⋯", "⋰")
 
 
@@ -31,8 +31,8 @@ def _spinner_glyph(frame_idx: int) -> str:
 # route: beyond this, the status stops itself.
 _STATUS_MAX_LIFETIME_SEC = 300.0
 # In Claude, a completed stage uses the past tense, while a live phase uses the
-# for real: media and link stages have separate keys; otherwise, in the trace
-# "✓ Viewing image" remained visible (review 11.11.2026).
+# present tense. Media and link stages have separate done keys; otherwise the
+# trace kept "✓ Viewing image" visible (review 11.11.2026).
 _DONE_KEY_BY_PHASE = {
     "progress_viewing_image": "progress_image_done",
     "progress_watching_video": "progress_video_done",
@@ -42,9 +42,12 @@ _DONE_KEY_BY_PHASE = {
 
 
 def thought_line_html(lang: str, sec: int) -> str:
-    """One italic line, '✻ Thought for Ns', as in Claude. An empty line when
-sec < 1: a quick answer without reasoning gets no activity line
-(review 11.11.2026). Shared by the final answer and the first stream edit's header."""
+    """Return one italic line, '✻ Thought for Ns', as in Claude.
+
+    An empty line is returned when sec < 1: a quick answer without reasoning
+    gets no activity line (review 11.11.2026). Shared by the final answer and
+    the first stream edit's header.
+    """
     if sec < 1:
         return ""
     return "<i>✻ " + html.escape(_lang_t(lang, "progress_thought_for", sec=sec)) + "</i>"
@@ -67,8 +70,8 @@ async def _send_status_message(
     try:
         return await asyncio.shield(send_task)
     except asyncio.CancelledError:
-        # Cancellation must not cancel an already sent request: wait for it to
-        # the bounded _tg_call, and delete the returned message_id.
+        # Cancellation must not cancel an already sent request: wait for the
+        # bounded _tg_call to finish, and still delete the returned message_id.
         sent = None
         with contextlib.suppress(asyncio.CancelledError, Exception):
             sent = await send_task

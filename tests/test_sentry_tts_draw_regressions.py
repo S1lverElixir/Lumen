@@ -295,10 +295,10 @@ def test_provider_and_safe_status_priority_is_identical():
         (_Structured(code=1006), "no code here"),
         (_Structured(status=999), "429 Too Many Requests"),
     ]
-    # Равенство двух функций ничего не проверяет: _provider_error_status делегирует в
-    # bot._exception_http_status (review 30.11.2026, круг 8). Пиним конкретный приоритет:
-    # структурированный http_status/status_code важнее code, текст даёт код только в явной
-    # форме, значение вне 100..599 игнорируется.
+    # Equality of two functions checks nothing: _provider_error_status delegates to
+    # bot._exception_http_status (review 30.11.2026, round 8). We pin a specific priority:
+    # structured http_status/status_code beats code, text yields a code only in explicit
+    # form, values outside 100..599 are ignored.
     for exc, txt, expected in [
         (cases[0][0], cases[0][1], 429),
         (cases[1][0], cases[1][1], None),
@@ -334,8 +334,8 @@ def _run_sentry_probe(script: str, tmp_path) -> str:
     env["SENTRY_DSN"] = ""
     env["BOT_LOG_PATH"] = str(tmp_path / "probe.log")
     env["STATE_DIR"] = str(tmp_path / "state")
-    # Дочерний процесс не видит in-process guard pytest: любой уход наружу обязан упираться
-    # в мёртвый порт (круг 10, критик F5).
+    # The child process does not see pytest's in-process guard: any outbound attempt must hit
+    # a dead port (round 10, critic F5).
     env["HTTP_PROXY"] = env["HTTPS_PROXY"] = "http://127.0.0.1:9"
     env["NO_PROXY"] = ""
     probe = tmp_path / "sentry_probe.py"
@@ -495,7 +495,7 @@ print("FRAMES=leaky")
     assert "FRAMES=leaky" in _run_sentry_probe(script, tmp_path)
 
 
-# ── Круг 5: арифметика возвратов озвучки/картинки, автомат прокси, квотные дни ──
+# Round 5: voice/image refund arithmetic, proxy state machine, quota days
 
 _WAV_STUB = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 64
 
@@ -600,9 +600,9 @@ def test_inline_tts_cancel_during_error_reply_keeps_delivered_chunks(monkeypatch
 
 
 def test_inline_tts_over_limit_text_is_refused_before_any_spend(monkeypatch):
-    # Круг 10, критик F4: предыдущий тест повторял соседний и ничего не закреплял. Здесь —
-    # контракт TTS_MAX_PARTS: девять чанков отказывают ДО генерации, и пользователь не платит
-    # за текст, который бот даже не начал озвучивать.
+    # Round 10, critic F4: the previous test repeated its neighbor and pinned nothing. Here —
+    # the TTS_MAX_PARTS contract: nine chunks are rejected BEFORE generation, and the user does not pay
+    # for text the bot never even started voicing.
     from lumen import commands as lumen_commands
     uid, chat_id = 777503, 999903
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12362)
@@ -895,8 +895,8 @@ def test_quota_day_change_breaks_the_check_throttle(monkeypatch):
         lq._user_daily_peek(uid)
         assert lq.GLOBAL_QUOTA["quota_day"] == "2026-11-30"
         assert (lumen_quotas._user_daily_peek(uid) or {}).get("total", 0) == 0
-        # Перезарядка — на реальную полночь, а не на интервал троттла: иначе первый пик
-        # после полуночи в пределах минуты снова отдаёт вчерашние счётчики.
+        # Recharge happens at real midnight, not on the throttle interval: otherwise the first peek
+        # after midnight within a minute serves yesterday's counters again.
         assert lq._quota_rollover_due_mono >= _time.monotonic() + 43200.0 - 5.0, lq._quota_rollover_due_mono
         # And while the rollover is still ahead, the throttle keeps working.
         lq.GLOBAL_QUOTA["quota_day"] = "2026-11-29"
@@ -944,12 +944,12 @@ def test_clean_draw_answer_strips_preamble_but_keeps_the_subject():
     kept = lumen_commands._clean_draw_answer(
         "Sure, a ginger cat holding a sign that reads: HELP THE BIRDS"
     )
-    # Подводка снимается до сильного разделителя, предмет после неё остаётся целиком:
+    # The lead-in is stripped up to a strong separator; the subject after it remains intact:
     # older rule cut at the first colon and left only "HELP THE BIRDS" (review 30.11.2026,
-    # V1 + панель круга 9).
+    # V1 + round 9 panel).
     assert kept == "a ginger cat holding a sign that reads: HELP THE BIRDS", kept
     for source, expected in (
-        # Ярлык начинается с маркера, а внутри лежит весь subject — снимать нельзя.
+        # The label starts with a marker and contains the whole subject inside — it must not be stripped.
         ("Prompt engineer at a workstation holding a sign: 'draw me' in neon letters",
          "Prompt engineer at a workstation holding a sign: 'draw me' in neon letters"),
         ("Description of a Victorian street: gas lamps, wet cobblestones, a lone figure",
@@ -965,7 +965,7 @@ def test_clean_draw_answer_strips_preamble_but_keeps_the_subject():
 
 
 def _r6_breaker(monkeypatch, mode: str) -> tuple[object, list]:
-    """Свежий автомат + прокси-сеи, которые падают по заказу (review 30.11.2026)."""
+    """Fresh state machine + proxy rotation stub that fails on demand (review 30.11.2026)."""
     breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=1)
     monkeypatch.setattr(lumen_transport_calls, "_tg_proxy_breaker", breaker)
     monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", [])
@@ -989,8 +989,8 @@ def _r6_breaker(monkeypatch, mode: str) -> tuple[object, list]:
 
 
 def test_proxy_failure_handler_stays_total(monkeypatch):
-    # Исключение из ротации или уведомления не имеет права вылетать из _tg_call
-    # (callers теряют три-стейт None/_TG_UNKNOWN) и отменять паузу пробойника.
+    # An exception from rotation or notification must not escape _tg_call
+    # (callers lose the None/_TG_UNKNOWN tri-state) and cancel the breaker pause.
     for mode in ("none", "rotation", "notify"):
         breaker, notified = _r6_breaker(monkeypatch, mode)
 
@@ -1004,7 +1004,7 @@ def test_proxy_failure_handler_stays_total(monkeypatch):
 
 
 def test_proxy_failure_handler_keeps_cancellation(monkeypatch):
-    # Отмену не глотаем, но пауза обязана быть выставлена до выхода из обработчика.
+    # We do not swallow cancellation, but the pause must be set before leaving the handler.
     breaker, _notified = _r6_breaker(monkeypatch, "rotation_cancel")
 
     async def garbage_send(**_kwargs):
@@ -1016,8 +1016,8 @@ def test_proxy_failure_handler_keeps_cancellation(monkeypatch):
 
 
 def test_clean_draw_answer_protects_the_subject_and_strips_labels():
-    # Подводка снимается только как ярлык: раньше окно до двоеточия съедало объект в
-    # "Sure — the cat image: golden light" и не снимало "Sure, here is the prompt: NONE"
+    # The lead-in is stripped only as a label: previously the window up to the colon ate the object in
+    # "Sure — the cat image: golden light" and did not strip "Sure, here is the prompt: NONE"
     # (review 30.11.2026, V1).
     import lumen.commands as lc
 
@@ -1032,7 +1032,7 @@ def test_clean_draw_answer_protects_the_subject_and_strips_labels():
     ) == "a ginger cat holding a sign that reads: HELP THE BIRDS"
     kept = lc._clean_draw_answer("Sure-footed mountain goat at dawn: golden light, 16:9")
     assert kept == "Sure-footed mountain goat at dawn: golden light, 16:9"
-    # Снимается только междометие с тире: «рыжий кот» остаётся предметом (круг 9).
+    # Only an interjection with a dash is stripped: «рыжий кот» remains the subject (round 9).
     assert lc._clean_draw_answer("Конечно \u2014 рыжий кот: спит") == "рыжий кот: спит"
     assert lc._draw_none_sentinel("Sure, whatever the case: NONE") is True
     assert lc._draw_none_sentinel("a cat sleeping with none of the dogs") is False
@@ -1042,8 +1042,8 @@ def test_clean_draw_answer_protects_the_subject_and_strips_labels():
     "Sure, here is the prompt: NONE", "Sure.", "Ok!", "Конечно!",
 ])
 def test_draw_description_rejects_sentinel_behind_a_preamble_and_bare_acks(monkeypatch, answer):
-    # NONE после длинной подводки и ответ из одного междометия: раньше оба уходили в
-    # провайдера как описание (review 30.11.2026, V1).
+    # NONE after a long lead-in and a one-interjection reply: previously both went to
+    # the provider as a description (review 30.11.2026, V1).
     from lumen import commands as lumen_commands
     from lumen import router_config as lumen_router_config
 
@@ -1067,8 +1067,8 @@ def test_draw_description_rejects_sentinel_behind_a_preamble_and_bare_acks(monke
 
 
 def test_strip_draw_markup_keeps_a_minus_before_a_digit():
-    # Тире/точка перед числом — знак, а не маркер списка: "-4 degrees morning light" теряла
-    # минус (review 30.11.2026, V1).
+    # A dash/period before a number is a sign, not a list marker: "-4 degrees morning light" lost
+    # its minus (review 30.11.2026, V1).
     import lumen.commands as lc
 
     assert lc._clean_draw_answer("-4 degrees morning light") == "-4 degrees morning light"
@@ -1076,9 +1076,9 @@ def test_strip_draw_markup_keeps_a_minus_before_a_digit():
 
 
 def test_rate_limit_outcome_survives_a_bare_chained_cause():
-    # `raise exc from primary_error` даёт внешний HTTP 429 и внутренний TypeError без
-    # статуса: раньше последний узел стирал найденный лимит, и минутный кулдаун TTS не
-    # ставился (review 30.11.2026, V4).
+    # `raise exc from primary_error` yields an outer HTTP 429 and an inner TypeError with no
+    # status: previously the last node erased the found limit, and the minute TTS cooldown was not
+    # set (review 30.11.2026, V4).
     import lumen.commands as lc
 
     exc = RuntimeError("HTTP 429 Too Many Requests")
@@ -1104,8 +1104,8 @@ def _r6b_quota_restore(lq, saved):
 
 
 def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch, caplog):
-    # Декремент токена до проверки снимка: резерв считался погашенным, счётчик - списанным
-    # навсегда (review 30.11.2026, V2).
+    # Token decrement before snapshot check: the reserve was considered repaid, the counter — written off
+    # forever (review 30.11.2026, V2).
     import copy
     import lumen.quotas as lq
 
@@ -1125,9 +1125,9 @@ def test_refund_user_daily_keeps_the_token_when_the_snapshot_is_gone(monkeypatch
 
 
 def test_record_user_daily_settles_the_day_before_the_reservation_branch():
-    # Окно между полночью и ближайшим сбросом (троттл 60 с): резерв вчерашнего дня
-    # совпадал с GLOBAL_QUOTA, gemini/tts писались в новый день, а total не списывался
-    # вообще (review 30.11.2026, V3).
+    # Window between midnight and the nearest reset (60 s throttle): yesterday's reserve
+    # matched GLOBAL_QUOTA, gemini/tts were written to the new day, and total was not charged
+    # at all (review 30.11.2026, V3).
     import copy
     import lumen.quotas as lq
 
@@ -1163,8 +1163,8 @@ class _R6BAudio:
 
 
 def test_gemini_tts_empty_audio_is_not_recorded_as_success():
-    # on_model_success стоял до извлечения звука: кривой 200 сбрасывал выставленный
-    # 429-кулдаун модели и тратил дневной лимит (review 30.11.2026, V4).
+    # on_model_success was before audio extraction: a malformed 200 reset the model's set
+    # 429 cooldown and spent the daily limit (review 30.11.2026, V4).
     from lumen.tts import _gemini_tts_bytes as synth
 
     success = []
@@ -1185,8 +1185,8 @@ def test_gemini_tts_empty_audio_is_not_recorded_as_success():
 
 
 def test_gemini_tts_padding_only_payload_does_not_become_silent_voice():
-    # base64 "==" декодируется в ноль байт, а pcm_to_wav делает из них валидный
-    # 44-байтовый RIFF: в чат уходило беззвучное голосовое (review 30.11.2026, V4).
+    # base64 "==" decodes to zero bytes, and pcm_to_wav makes a valid
+    # 44-byte RIFF out of them: a silent voice message went to chat (review 30.11.2026, V4).
     from lumen.tts import _gemini_tts_bytes as synth
 
     success = []
@@ -1207,8 +1207,8 @@ def test_gemini_tts_padding_only_payload_does_not_become_silent_voice():
 
 
 def test_gemini_tts_attribute_error_still_uses_the_fallback():
-    # Сузили except до TypeError: AttributeError изнутри Interactions не давал фолбэку
-    # generate_content шанса (review 30.11.2026, V4).
+    # Narrowed except to TypeError: an AttributeError from inside Interactions gave the
+    # generate_content fallback no chance (review 30.11.2026, V4).
     from lumen.tts import _gemini_tts_bytes as synth
 
     wav = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 64
@@ -1233,9 +1233,9 @@ def test_gemini_tts_attribute_error_still_uses_the_fallback():
 
 
 def test_stats_event_survives_between_two_lazy_day_checks(monkeypatch):
-    # Пин, а не регрессия: событие, записанное между двумя ленивыми обращениями к
-    # _stats_entry в течение одного дня, обязано выжить. Троттл здесь не участвует (день тот
-    # же); окно смены дня закрыто отдельным тестом ниже (review 30.11.2026, V2, круг 8).
+    # A pin, not a regression: an event recorded between two lazy accesses to
+    # _stats_entry within one day must survive. The throttle is not involved here (same day);
+    # the day-change window is covered by a separate test below (review 30.11.2026, V2, round 8).
     from lumen import quotas as lumen_quotas
     snapshot = {k: lumen_quotas.GLOBAL_QUOTA.get(k) for k in ("quota_day", "stats", "user_daily")}
     throttle = (lumen_quotas._last_quota_check_monotonic, lumen_quotas._quota_rollover_due_mono)
@@ -1247,7 +1247,7 @@ def test_stats_event_survives_between_two_lazy_day_checks(monkeypatch):
         lumen_quotas._last_quota_check_monotonic = now
         lumen_quotas._quota_rollover_due_mono = now + 86400.0
         lumen_quotas._record_stats_event("fallbacks")
-        # Разблокировка троттла происходит сама собой при следующем доступе того же дня.
+        # Throttle unblocking happens by itself on the next access of the same day.
         lumen_quotas._last_quota_check_monotonic = 0.0
         lumen_quotas._quota_rollover_due_mono = 0.0
         entry = lumen_chat_state._stats_entry()
@@ -1263,9 +1263,9 @@ def test_stats_event_survives_between_two_lazy_day_checks(monkeypatch):
 
 
 def test_gemini_tts_log_failure_does_not_stop_failover(monkeypatch, caplog):
-    # Исключение из пути логирования обрывало блок до flag/is_rate_limit_error/continue:
-    # остальные модели не пробовались, кулдаун не ставился, а вызывающий код писал
-    # второе событие (review 30.11.2026, V4).
+    # An exception from the logging path aborted the block before flag/is_rate_limit_error/continue:
+    # remaining models were not tried, cooldown was not set, and the caller wrote
+    # a second event (review 30.11.2026, V4).
     import logging
     from lumen.tts import _gemini_tts_bytes as synth
 
@@ -1293,13 +1293,13 @@ def test_gemini_tts_log_failure_does_not_stop_failover(monkeypatch, caplog):
     unexpected = [r for r in caplog.records if "Unexpected provider error" in r.getMessage()]
     assert len(unexpected) == 2, [r.getMessage() for r in unexpected]
     assert [r.levelno for r in unexpected] == [logging.ERROR, logging.ERROR]
-    # Штамп ставится до лога, иначе вызывающий код дублировал Sentry-событие.
+    # The stamp is set before logging; otherwise the caller duplicated the Sentry event.
     assert len(raised) == 2
     assert all(getattr(exc, "_lumen_unexpected_logged", False) for exc in raised)
 
 
 def test_every_secret_env_var_is_registered_for_redaction():
-    """AGENTS.md требует регистрировать новую секретную переменную в lumen_config._SECRET_NAMES."""
+    """AGENTS.md requires registering a new secret variable in lumen_config._SECRET_NAMES."""
     import re
 
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -1313,10 +1313,10 @@ def test_every_secret_env_var_is_registered_for_redaction():
 
 
 def test_secret_masking_threshold_is_the_registered_boundary(monkeypatch):
-    # Порог отсекает совсем короткие значения (однобуквенный токен съедал буквы в
-    # диагностике), но на 8 он распространялся и на реальные ключи: короткая секрета
-    # не маскировалась ни в /logs, ни в Sentry, оставаясь зарегистрированной в
-    # _SECRET_NAMES (review 30.11.2026, круг 10).
+    # The threshold cuts off very short values (a one-letter token ate letters in
+    # diagnostics), but at 8 it also applied to real keys: a short secret
+    # was masked neither in /logs nor in Sentry, remaining registered in
+    # _SECRET_NAMES (review 30.11.2026, round 10).
     assert lumen_config._MIN_SECRET_LEN == 4
     monkeypatch.delenv("LUMEN_PROXY_SECRET", raising=False)
     short = "s" * (lumen_config._MIN_SECRET_LEN - 1)
@@ -1328,9 +1328,9 @@ def test_secret_masking_threshold_is_the_registered_boundary(monkeypatch):
 
 
 def test_safe_exception_is_total_against_hostile_properties():
-    # SystemExit из свойства провайдера обрывал путь логирования: часовой тик убивал цикл
-    # обслуживания, а чат-обработок не доходил до ответа пользователю и вебхук отдавал 500
-    # (review 30.11.2026, круг 7).
+    # SystemExit from a provider property aborted the logging path: an hourly tick killed the
+    # maintenance loop, a chat handler did not reach a reply to the user, and the webhook returned 500
+    # (review 30.11.2026, round 7).
     class _ExitProp(Exception):
         @property
         def status_code(self):
@@ -1347,7 +1347,7 @@ def test_safe_exception_is_total_against_hostile_properties():
 
     assert isinstance(bot._safe_exception(_RaiseProp(), "Tick"), RuntimeError)
 
-    # Отмену глотать нельзя: иначе перестанут работать Stop и shutdown.
+    # Cancellation must not be swallowed: otherwise Stop and shutdown stop working.
     class _CancelProp(Exception):
         @property
         def response(self):
@@ -1357,20 +1357,20 @@ def test_safe_exception_is_total_against_hostile_properties():
         bot._safe_exception(_CancelProp(), "Tick")
 
 
-# --- Круг 8: панель 1 (draw), панель 2 (revert), панель 3 (TTS), панель 4 (transport), квоты ---
+# Round 8: panel 1 (draw), panel 2 (revert), panel 3 (TTS), panel 4 (transport), quotas
 
 
 def test_draw_none_sentinel_sees_a_line_break_and_a_long_preamble():
     import lumen.commands as lc
 
-    # Отказ за переводом строки и за длинной подводкой раньше доходил до провайдера как
-    # промпт: окно ярлыка не пересекало "\n" и было ограничено 80 символами
-    # (review 30.11.2026, панель 1).
+    # A rejection due to a newline and a long lead-in previously reached the provider as
+    # a prompt: the label window did not cross "\n" and was limited to 80 characters
+    # (review 30.11.2026, panel 1).
     assert lc._draw_none_sentinel("Sure!\nNONE") is True
     assert lc._draw_none_sentinel(
         "Sure! I will generate that picture for you right now, no problem at all: NONE") is True
     assert lc._draw_none_sentinel("**Sure!**\nNONE") is True
-    # Многострочное описание без междометия в первой строке остаётся описанием.
+    # A multiline description without an interjection in the first line remains a description.
     assert lc._draw_none_sentinel("Minimalist composition\nNONE of the elements overlap") is False
     assert lc._draw_none_sentinel("A poster with the headline:\nNONE SHALL PASS") is False
 
@@ -1384,7 +1384,7 @@ def test_draw_prompt_gate_rejects_filler_and_keeps_short_edit_instructions(monke
 
         monkeypatch.setattr(lc, "_draw_llm_description", fake)
 
-    # Гейт длины calibrated for a scene description, so a 20-character chatter string passed it
+    # Length gate calibrated for a scene description, so a 20-character chatter string passed it
     # and the picture was drawn from the model's own words instead of the user's subject.
     _patch("Sure, I can do that!")
     assert asyncio.run(lc._prepare_draw_prompt("рыжий кот спит", 0.0)) == "рыжий кот спит"
@@ -1392,7 +1392,7 @@ def test_draw_prompt_gate_rejects_filler_and_keeps_short_edit_instructions(monke
     assert asyncio.run(lc._prepare_draw_prompt("make it night", 0.0, edit=True)) == "make it night"
     _patch("OK then")
     assert asyncio.run(lc._prepare_draw_prompt("add a star", 0.0, edit=True)) == "add a star"
-    # Короткая ASCII-инструкция правки по-прежнему принимается (комментарий 572-574).
+    # A short ASCII edit instruction is still accepted (comment 572-574).
     _patch("Make it night")
     assert asyncio.run(lc._prepare_draw_prompt("сделай ночным", 0.0, edit=True)) == "Make it night"
 
@@ -1407,8 +1407,8 @@ def test_clean_draw_answer_keeps_the_number_sign_and_balanced_quotes():
 
 
 class _R8CallLog(list):
-    """Список kwargs плюс параллельно записываемый метод Telegram: имя ключа само по себе
-    не доказывает, каким методом ушло вложение (круг 10, критик F3)."""
+    """List of kwargs plus the concurrently recorded Telegram method: the key name alone
+    does not prove which method the attachment went through (round 10, critic F3)."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -1454,9 +1454,9 @@ def test_revert_refuses_another_users_version_in_a_mixed_thread(monkeypatch):
         "last_drawn_user": 111, "last_drawn_message_id": 99,
     }
 
-    # Поток принадлежит A (гейт по last_drawn_user пройден), но предыдущая версия в нём —
-    # кадр B: без проверки автора самой версии возврат показывал чужую картинку
-    # (review 30.11.2026, панель 2).
+    # The flow belongs to A (the last_drawn_user gate passed), but the previous version in it is
+    # frame B: without checking the version's own author, the return showed someone else's image
+    # (review 30.11.2026, panel 2).
     assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert replies == [lumen_chat_state._t(999520, "pick_not_yours")]
     assert [kw for kw in calls if "photo" in kw or "document" in kw] == []
@@ -1468,8 +1468,8 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     message, calls, replies = _r8_revert_env(monkeypatch)
 
     def fresh_state():
-        # Успешный возврат снимает версию со стека: каждый этап обязан получить свой снимок,
-        # иначе второй вызов уходит в draw_no_versions и не проверяет нужную ветку.
+        # A successful return pops the version from the stack: every stage must get its own snapshot,
+        # otherwise the second call goes to draw_no_versions and does not check the right branch.
         return {
             "draw_versions": [
                 {"file_id": "fidDoc", "mime": "image/jpeg", "prompt": "кот", "user": 111,
@@ -1482,16 +1482,16 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
 
     state = fresh_state()
 
-    # file_id привязан к типу вложения: документ в send_photo Telegram отвергает (400), и
-    # возврат версии молчал (review 30.11.2026, панель 2).
+    # file_id is tied to the attachment type: Telegram rejects a document in send_photo (400), and
+    # the version return was silent (review 30.11.2026, panel 2).
     assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is True
     media = [kw for kw in calls if "photo" in kw or "document" in kw]
     assert media and "document" in media[0] and media[0]["document"] == "fidDoc"
-    # Тот же исход через send_photo дал бы 400: проверяем именно метод, а не только ключ.
+    # The same outcome via send_photo would give 400: we check the method itself, not just the key.
     assert APP.bot.send_document in calls.methods
     assert APP.bot.send_photo not in calls.methods
 
-    # Определённый отказ обязан ответить: без этого человек повторял команду в тишину.
+    # A definite failure must respond: without this, the person repeated the command into silence.
     async def failing_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
         return None
@@ -1502,7 +1502,7 @@ def test_revert_uses_send_document_and_answers_a_definite_failure(monkeypatch):
     assert asyncio.run(lumen_commands.revert_draw_version(message, state)) is False
     assert replies == [lumen_chat_state._t(999520, "draw_err_generic")]
 
-    # Неизвестный исход молчит, иначе возврат дублирует кадр.
+    # An unknown outcome stays silent, otherwise the return duplicates the frame.
     async def unknown_tg_call(method, *args, **kwargs):
         calls.append(kwargs)
         return lumen_transport_calls._TG_UNKNOWN
@@ -1550,12 +1550,12 @@ def test_tg_call_connect_timeout_is_a_definite_failure(monkeypatch):
     async def method(**kwargs):
         attempts.append(kwargs)
         exc = TelegramNetworkError(method=MagicMock(), message="Request timeout error")
-        # aiogram сохраняет исходную ошибку aiohttp в .original (session/aiohttp.py:242).
+        # aiogram stores the original aiohttp error in .original (session/aiohttp.py:242).
         exc.original = aiohttp.ConnectionTimeoutError()
         raise exc
 
-    # Сокет не открылся: запрос не ушёл, значит доставка не "возможна", а точно отсутствует.
-    # unknown запрещал повтор и возврат квоты за неотправленный файл (review 30.11.2026, панель 4).
+    # The socket did not open: the request did not go out, so delivery is not "возможна" but definitely absent.
+    # unknown disallowed retry and quota return for the unsent file (review 30.11.2026, panel 4).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 1
     assert reasons == ["вызове (таймаут соединения)"]
@@ -1586,7 +1586,7 @@ def test_tg_call_torn_response_body_is_not_retried(monkeypatch):
         attempts.append(kwargs)
         raise aiohttp.ClientPayloadError("Response payload is not completed: <TransferEncodingError: 400>")
 
-    # Обрыв тела после отправки: повтор создал бы дубль медиа, а None вернул бы оплаченный слот.
+    # Body break after sending: a retry would create duplicate media, and None would return the paid slot.
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
@@ -1606,8 +1606,8 @@ def test_tg_call_status_inside_network_error_text_does_not_reset_the_breaker(mon
             message="Error: 400, message: Response payload is not completed",
         )
 
-    # Статус из repr сетевого слоя считался клиентской ошибкой: счётчик прокси сбрасывался,
-    # и узел, портящий тела, никогда не переключался (review 30.11.2026, панель 4).
+    # A status from the network layer repr was treated as a client error: the proxy counter was reset,
+    # and a node corrupting bodies was never switched (review 30.11.2026, panel 4).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert breaker.success == 0
     assert len(attempts) == 1
@@ -1625,8 +1625,8 @@ def test_tg_call_counts_one_failure_per_disconnect(monkeypatch):
             message="Cannot connect to host api.telegram.org: [Connection reset by peer]",
         )
 
-    # Ветка разрыва и финальный fallback звали обработчик на один вызов: порог 3 срабатывал
-    # на двух сбоях, а /stats удваивал счётчик (review 30.11.2026, панель 4).
+    # The disconnect branch and the final fallback called the handler for one call: threshold 3 fired
+    # on two failures, and /stats doubled the counter (review 30.11.2026, panel 4).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=0)) is lumen_transport_calls._TG_UNKNOWN
     assert reasons == ["вызове (разрыв после отправки)"]
 
@@ -1643,8 +1643,8 @@ def test_tg_call_cancelled_inside_proxy_failure_keeps_the_unknown_marks(monkeypa
 
     with pytest.raises(asyncio.CancelledError) as info:
         asyncio.run(lumen_transport._tg_call(timing_out, chat_id=1, retries=0))
-    # Отмена внутри обработчика выходила немаркированной, и озвучка возвращала слот за кадр,
-    # который мог уже уйти в чат (review 30.11.2026, панель 4).
+    # Cancellation inside the handler came out unmarked, and voiceover returned the slot for a frame
+    # that could already have gone to chat (review 30.11.2026, panel 4).
     assert getattr(info.value, "_lumen_tg_unknown", False) is True
     assert info.value._lumen_tg_method is timing_out
 
@@ -1660,8 +1660,8 @@ def test_gemini_tts_bad_padding_falls_through_to_the_next_model():
             tried.append(kwargs["model"])
             if kwargs["model"] == "m1":
                 return SimpleNamespace(output_audio=_R6BAudio("AB"), candidates=[])
-            # Реальный types.Blob оставляет mime_type=None: default у getattr не спасает,
-            # и вызывающий код падал на mime_type.startswith (review 30.11.2026, панель 3).
+            # The real types.Blob leaves mime_type=None: the default in getattr does not help,
+            # and the calling code crashed on mime_type.startswith (review 30.11.2026, panel 3).
             return SimpleNamespace(output_audio=_R6BAudio(b"\x01\x02" * 400, mime=None), candidates=[])
 
     client = SimpleNamespace(aio=SimpleNamespace(interactions=_Interactions()))
@@ -1698,8 +1698,8 @@ def test_gemini_tts_header_only_wav_is_not_a_success():
             return SimpleNamespace(output_audio=_R6BAudio(empty_wav), candidates=[])
 
     client = SimpleNamespace(aio=SimpleNamespace(interactions=_Interactions()))
-    # RIFF без кадров проходит pcm_to_wav как валидный WAV: в чат уходило беззвучное голосовое
-    # (review 30.11.2026, панель 3).
+    # RIFF without frames passes pcm_to_wav as a valid WAV: a silent voice message went to chat
+    # (review 30.11.2026, panel 3).
     with pytest.raises(RuntimeError):
         asyncio.run(synth(
             client, "текст", tts_models=["m1"],
@@ -1714,8 +1714,8 @@ def test_gemini_tts_rate_limit_callbacks_must_be_a_pair():
     from lumen.tts import _gemini_tts_bytes as synth
 
     client = SimpleNamespace(aio=SimpleNamespace(interactions=None))
-    # 429 без пары «предикат дневной квоты + колбэк кулдауна» уходил в on_model_exhausted и
-    # снимал модель до полуночи вместо минутной паузы (review 30.11.2026, панель 3).
+    # 429 without the pair «предикат дневной квоты + колбэк кулдауна» went to on_model_exhausted and
+    # removed the model until midnight instead of a minute pause (review 30.11.2026, panel 3).
     with pytest.raises(ValueError):
         asyncio.run(synth(
             client, "текст", tts_models=["m1"],
@@ -1727,8 +1727,8 @@ def test_gemini_tts_rate_limit_callbacks_must_be_a_pair():
 
 
 def test_gemini_tts_sync_create_double_falls_back_to_generate_content():
-    # Негативная ветка inspect.iscoroutinefunction(create) не была покрыта ни одним тестом
-    # (review 30.11.2026, круг 8).
+    # The negative branch of inspect.iscoroutinefunction(create) was not covered by any test
+    # (review 30.11.2026, round 8).
     import base64
     from lumen.tts import _gemini_tts_bytes as synth
 
@@ -1795,7 +1795,7 @@ def test_refused_reservation_does_not_create_a_daily_entry(monkeypatch):
         lq.GLOBAL_QUOTA["quota_day"] = lumen_state_storage._current_quota_day()
         lq.GLOBAL_QUOTA["user_daily"] = {}
         assert lq._reserve_user_daily(uid, total=2) is None
-        # Отказ не создаёт запись и не надувает day_users (инвариант _user_daily_peek).
+        # Failure creates no record and does not inflate day_users (the _user_daily_peek invariant).
         assert str(uid) not in lq.GLOBAL_QUOTA["user_daily"]
         assert lq._user_daily_total_exhausted(uid) is False
     finally:
@@ -1818,8 +1818,8 @@ def test_reserved_tts_unit_is_charged_once(monkeypatch):
         lq._user_daily_reservation.set(token)
         lq._record_user_daily(uid, tts=True)
         entry = lq.GLOBAL_QUOTA["user_daily"][str(uid)]
-        # Резерв tts уже лежит в счётчике: второй инкремент списывал два юнита за один ответ
-        # (review 30.11.2026, круг 8).
+        # The tts reservation is already in the counter: a second increment charged two units for one response
+        # (review 30.11.2026, round 8).
         assert entry["total"] == 1, entry
         assert entry["tts"] == 1, entry
         lq._release_user_daily_reservation(uid, token)
@@ -1836,8 +1836,8 @@ def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatc
     snapshot = {k: lumen_quotas.GLOBAL_QUOTA.get(k) for k in ("quota_day", "stats", "user_daily")}
     throttle = (lumen_quotas._last_quota_check_monotonic, lumen_quotas._quota_rollover_due_mono)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
-    # Круг 10, критик F6: сравнение двух живых вызовов — самопроверка, которая дрогает ровно
-    # в полночь. День фиксируем, ожидаемое значение — литерал.
+    # Round 10, critic F6: comparing two live calls is a self-check that drifts exactly
+    # at midnight. We fix the day; the expected value is a literal.
     monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-11-30")
     try:
         lumen_quotas.GLOBAL_QUOTA["quota_day"] = "2000-01-01"
@@ -1846,14 +1846,14 @@ def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatc
         lumen_quotas._last_quota_check_monotonic = now
         lumen_quotas._quota_rollover_due_mono = now + 86400.0
         lumen_quotas._record_stats_event("fallbacks")
-        # Ленивый сеттл записывал событие вчерашний день в окно троттла, и следующий сброс
-        # обнулял его, тогда как списание уходило в новый день (review 30.11.2026, круг 8).
+        # The lazy settle wrote the event into yesterday's day in the throttle window, and the next reset
+        # zeroed it, while the charge went to the new day (review 30.11.2026, round 8).
         assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == "2026-11-30"
         entry = lumen_chat_state._stats_entry()
         assert entry["fallbacks"] == 1, entry
         assert entry["messages_received"] == 0, entry
-        # Дискриминатор (круг 9): в новом дне обязано лежать ровно одно событие, иначе
-        # счётчик живёт в двух днях сразу и /stats удваивает fallbacks.
+        # Discriminator (round 9): the new day must contain exactly one event, otherwise
+        # the counter lives in two days at once and /stats doubles fallbacks.
         assert sum(v for v in entry.values() if isinstance(v, int)) == 1, entry
     finally:
         for key, value in snapshot.items():
@@ -1865,9 +1865,9 @@ def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatc
 
 
 def test_unsettled_day_still_charges_stats_and_daily_counters(monkeypatch):
-    # Критик F (круг 8): запись при quota_day=None обязана урегулировать день сама, иначе
-    # событие и списание уходили в запись без даты и первый же ролловер обнулял их, а
-    # /stats показывал нули при реально отправленных ответах.
+    # Critic F (round 8): a record with quota_day=None must settle the day itself, otherwise
+    # the event and charge went into a dateless record and the first rollover zeroed them, while
+    # /stats showed zeros for responses that were actually sent.
     import time
     import lumen.quotas as lq
 
@@ -1890,7 +1890,7 @@ def test_unsettled_day_still_charges_stats_and_daily_counters(monkeypatch):
         assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == "2026-11-30"
         assert lumen_chat_state._stats_entry()["fallbacks"] == 1
         assert lumen_quotas.GLOBAL_QUOTA["user_daily"][str(uid)]["tts"] == 1
-        # Просроченная проверка в том же дне не имеет права ничего стереть.
+        # An overdue check on the same day must not erase anything.
         lq._quota_rollover_due_mono = now - 1.0
         lumen_quotas._reset_quota_if_new_day()
         assert lumen_chat_state._stats_entry()["fallbacks"] == 1
@@ -1910,9 +1910,9 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
 
     import lumen.commands as lc
 
-    # Круг 9 (критик draw F1): без границы токена «nothing» читалось и как no+thing, и как одно
-    # слово; перебор всех разбиений на 177 символах занимал больше 12 секунд в общем
-    # webhook-процессе, то есть один ответ модели вешал все чаты.
+    # Round 9 (draw critic F1): without a token boundary «nothing» was read both as no+thing and as one
+    # word; enumerating all splits on 177 characters took over 12 seconds in the shared
+    # webhook process, meaning one model response hung all chats.
     soup = "nothing " * 22 + "x"
     assert len(soup) >= 170
     started = time.perf_counter()
@@ -1925,7 +1925,7 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
 
         monkeypatch.setattr(lc, "_draw_llm_description", fake)
 
-    # Панель круга 9: модель отвечает и этими фразами, а гейт длины пропускал их как описание.
+    # Round 9 panel: the model replies with these phrases too, and the length gate let them through as a description.
     for answer in (
         "Sure, anything else?",
         "No problem, coming up!",
@@ -1936,13 +1936,13 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
         _patch(answer)
         assert asyncio.run(lc._prepare_draw_prompt("рыжий кот спит", 0.0)) == "рыжий кот спит", answer
 
-    # В edit-режиме междометие проходило и короткой ASCII-веткой, и становилось самим указанием.
+    # In edit mode, an interjection passed through the short ASCII branch and became the instruction itself.
     for answer in ("Right away!", "All set!", u"Готово!", "There's your image!"):
         _patch(answer)
         assert asyncio.run(lc._prepare_draw_prompt(u"сделай ночь", 0.0, edit=True)) == u"сделай ночь", answer
 
-    # Граница токена обязана сохранить настоящие описания: без неё «Nina is an AI in an inn» и
-    # «in a can» разлагались на служебные буквы и отвергались.
+    # The token boundary must preserve real descriptions: without it «Nina is an AI in an inn» and
+    # «in a can» decomposed into function letters and were rejected.
     for answer in ("Nina is an AI in an inn", "A cat in a can of tuna", "Set of ceramic mugs, right-facing"):
         _patch(answer)
         assert asyncio.run(lc._prepare_draw_prompt(u"кот", 0.0)) == answer, answer
@@ -1966,8 +1966,8 @@ def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypat
 
         monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
 
-    # Круг 9 (критик draw F2/F3 + две панели): отказ с английским ярлыком или междометием в
-    # начале не считался отказом, и платный слот рисовал фразу модели вместо предмета.
+    # Round 9 (draw critic F2/F3 + two panels): a refusal with an English label or an interjection at
+    # the start was not counted as a refusal, and the paid slot drew the model's phrase instead of the subject.
     for answer in (
         "Result: NONE",
         "Answer: NONE",
@@ -1983,11 +1983,11 @@ def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypat
         assert asyncio.run(lc._prepare_draw_prompt("рыжий кот спит", deadline)) == "рыжий кот спит", answer
         assert asyncio.run(lc._prepare_draw_prompt("сделай ночь", deadline, edit=True)) == "сделай ночь", answer
 
-    # Тот же отказ обязан определяться и напрямую, без обходного пути.
+    # The same refusal must also be detected directly, without a workaround.
     assert lc._meta_refusal("Sure! I can't draw this real person.")
     assert lc._draw_none_sentinel("Result: NONE")
 
-    # Легитимные описания с теми же словами внутри не считаются отказом.
+    # Legitimate descriptions containing the same words inside are not considered a refusal.
     for answer in (
         "A shop sign that reads 'no parking, not allowed after 8pm'",
         "Refuse collection route map, retro poster",
@@ -2014,14 +2014,14 @@ def test_gemini_tts_reports_the_last_model_failure_not_a_stale_one():
             model = kwargs["model"]
             tried.append(model)
             if model == "m1":
-                # 200 без звука — не исключение, а неудача этой модели.
+                # 200 without sound is not an exception but a failure of this model.
                 return SimpleNamespace(output_audio=None, candidates=[])
             raise _R9RateLimit("429 too many requests")
 
     client = SimpleNamespace(aio=SimpleNamespace(interactions=_Interactions()))
-    # Раньше resp/audio первой модели переживали вторую: наружу шёл «нет звуковых данных»,
-    # вызывающий код давал tts_err_generic и лишнее Sentry-ERROR вместо tts_err_exhausted
-    # (review 30.11.2026, круг 9, панель TTS).
+    # Previously, the first model's resp/audio survived the second: «нет звуковых данных» went out,
+    # and the caller gave tts_err_generic and an extra Sentry-ERROR instead of tts_err_exhausted
+    # (review 30.11.2026, round 9, TTS panel).
     with pytest.raises(_R9RateLimit):
         asyncio.run(synth(
             client, "текст", tts_models=["m1", "m2"],
@@ -2032,8 +2032,8 @@ def test_gemini_tts_reports_the_last_model_failure_not_a_stale_one():
     assert tried == ["m1", "m2"]
     assert events == [("exhausted", "m2")]
 
-    # Обратный порядок честен так же: пустой 200 не перекрывает настоящую ошибку другой
-    # модели, иначе вызывающий код теряет 429 и дневный кулдаун (круг 10, панель TTS).
+    # The reverse order is equally honest: an empty 200 does not override another model's real error,
+    # otherwise the caller loses the 429 and the daily cooldown (round 10, TTS panel).
     tried.clear()
     events.clear()
 
@@ -2059,12 +2059,12 @@ def test_gemini_tts_reports_the_last_model_failure_not_a_stale_one():
 
 
 
-# --- круг 9: плоская RuntimeError relay, release без резерва, изоляция флагов загрузки ---
+# round 9: flat RuntimeError relay, release without reservation, loading flag isolation
 
 
 def _r9_relay_flattened(source):
-    """Прогоняет сетевую ошибку через настоящий relay-middleware и возвращает то,
-    что увидит _tg_call (aiogram её не оборачивает: это не его тип)."""
+    """Runs a network error through the real relay-middleware and returns what
+    _tg_call will see (aiogram does not wrap it: it is not its type)."""
     import yarl
     from multidict import CIMultiDict
 
@@ -2098,14 +2098,14 @@ def test_relay_flattened_torn_response_is_still_an_unknown_outcome(monkeypatch):
     attempts = []
     payload = aiohttp.ClientPayloadError("Response payload is not completed: <TransferEncodingError: 400>")
     flat = _r9_relay_flattened(payload)
-    # Aiogram-совместимое поле: без него исход обрыва тела после заголовков теряется.
+    # Aiogram-compatible field: without it, the outcome of a body break after headers is lost.
     assert flat.original is payload
 
     async def method(**kwargs):
         attempts.append(kwargs)
         raise flat
 
-    # Повтор создал бы дубль медиа, а None вернул бы оплаченный слот (круг 9).
+    # A retry would create duplicate media, and None would return the paid slot (round 9).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (не-JSON ответ прокси)"]
@@ -2116,7 +2116,7 @@ def test_relay_flattened_disconnect_timeout_and_connect_keep_their_kinds(monkeyp
     import aiohttp
 
     reasons = _r8_transport_env(monkeypatch, [])
-    # Плоские ошибки строим до запуска цикла: сам middleware — асинхронный.
+    # We build flat errors before starting the loop: the middleware itself is asynchronous.
     flat_disc = _r9_relay_flattened(aiohttp.ServerDisconnectedError("Server disconnected"))
     flat_conn = _r9_relay_flattened(aiohttp.ConnectionTimeoutError())
     flat_cannot = _r9_relay_flattened(
@@ -2141,8 +2141,8 @@ def test_relay_flattened_disconnect_timeout_and_connect_keep_their_kinds(monkeyp
         calls.append(1)
         raise flat_cannot
 
-    # Сокет не открылся: запрос не ушёл, повтор разрешён и исход точно отсутствует.
-    # У этого двойка __str__ падает: классификация не имеет права бросать из except-блока.
+    # The socket did not open: the request did not go out, retry is allowed, and the outcome is definitely absent.
+    # This double's __str__ raises: classification must not throw from an except block.
     assert asyncio.run(lumen_transport._tg_call(raise_cannot, chat_id=1, retries=1)) is None
     assert len(calls) == 2
 
@@ -2160,8 +2160,8 @@ def test_release_without_a_reservation_does_not_raise_and_refunds_nothing(monkey
         lq.GLOBAL_QUOTA["user_daily"] = {
             str(uid): {"total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}}
         lq._user_daily_reservation.set(None)
-        # done-колбэк привязки зовёт release с None, когда резерв не выдан: падение внутри
-        # колбэка глушило возврат слота при настоящей отмене (круг 9).
+        # The binding done callback calls release with None when no reservation was issued: a crash inside
+        # the callback swallowed the slot return on a real cancellation (round 9).
         lq._release_user_daily_reservation(uid, None)
         assert lq.GLOBAL_QUOTA["user_daily"][str(uid)]["total"] == 1
         assert lq._user_daily_reservation.get() is None
@@ -2171,7 +2171,7 @@ def test_release_without_a_reservation_does_not_raise_and_refunds_nothing(monkey
 
 
 def test_a_test_can_leave_the_load_failure_flags_set():
-    # Парный тест ниже падает, если guard в conftest перестанет снимать флаги (круг 9).
+    # The paired test below fails if the guard in conftest stops clearing the flags (round 9).
     import lumen.chat_state as lcs
 
     lcs._state_load_failed = True
@@ -2187,11 +2187,11 @@ def test_load_failure_flags_do_not_leak_between_tests():
     assert 424242 not in lcs._chat_snapshot_unloaded
 
 
-# --- круг 10: исходы TTS, классификация плоского relay, короткая секрета, предел цепи ---
+# round 10: TTS outcomes, flat relay classification, short secret, chain limit
 
 
 def _r10_wav(data_len: int, body: bytes) -> bytes:
-    """WAV с управляемой длиной тела в заголовке: wave верит заголовку, а не буферу."""
+    """WAV with a controllable body length in the header: wave trusts the header, not the buffer."""
     import struct
     return (
         b"RIFF" + struct.pack("<I", 36 + data_len) + b"WAVE"
@@ -2214,9 +2214,9 @@ def test_tts_rejects_a_wav_header_larger_than_its_payload():
 
     honest = _r10_wav(8, b"\x00" * 8)
     assert _tts_audio_from_response(_r10_inline_resp(honest)) == (honest, "audio/wav")
-    # Заголовок обещает 2000 байт при 8 фактических: getnframes() считает из заголовка,
-    # проверка «не ноль» пропускала такой ответ, и вместо речи уходил щелчок
-    # (review 30.11.2026, круг 10, панель TTS).
+    # The header promises 2000 bytes with 8 actual: getnframes() counts from the header,
+    # the «не ноль» check let such a response through, and a click went out instead of speech
+    # (review 30.11.2026, round 10, TTS panel).
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(2000, b"\x00" * 8))) is None
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(0, b""))) is None
 
@@ -2238,8 +2238,8 @@ def test_gemini_tts_no_audio_outcome_is_expected_not_an_error_log():
             on_model_success=lambda m: None,
         ))
     txt = lumen_errors._error_text(info.value).strip() or info.value.__class__.__name__
-    # Провайдер отдал 200 без звука — исчерпаемый исход: warning с именем модели уже есть,
-    # а Sentry-ERROR плодит отдельное событие на каждую озвучку (круг 10).
+    # The provider returned 200 without sound — an exhausted outcome: a warning with the model name already exists,
+    # and Sentry-ERROR spawns a separate event for every voiceover (round 10).
     assert lc._expected_provider_outcome(info.value, txt) is True
     plain = RuntimeError(str(info.value))
     assert lc._expected_provider_outcome(plain, lumen_errors._error_text(plain).strip()) is False
@@ -2258,8 +2258,8 @@ def test_tts_does_not_fall_back_to_an_unsendable_container(monkeypatch):
         return _r10_wav(8, b"\x00" * 8), "audio/wav", "m1"
 
     monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_wav)
-    # sendVoice принимает только OGG/MP3: WAV-фолбэк означал заведомо отвергнутую отправку
-    # после платного синтеза (круг 10).
+    # sendVoice accepts only OGG/MP3: the WAV fallback meant a guaranteed rejected send
+    # after paid synthesis (round 10).
     with pytest.raises(TtsContainerUnusableError):
         asyncio.run(lc._synthesize_tts_voice("текст"))
 
@@ -2280,8 +2280,8 @@ def test_relay_flattened_reset_by_peer_stays_an_unknown_outcome(monkeypatch):
     breaker = lumen_transport_calls._tg_proxy_breaker
     payload = aiohttp.ClientOSError(104, "Connection reset by peer")
     flat = _r9_relay_flattened(payload)
-    # Классификация читала только wrapper, а в нём лишь имя класса: обрыв после заголовков
-    # считался обычным повтором, и вызов уходил второй раз — дубль медиа (круг 10).
+    # Classification read only the wrapper, and it contains only the class name: a break after headers
+    # was treated as a normal retry, and the call went out a second time — duplicate media (round 10).
     assert "reset" not in str(flat).lower()
     attempts = []
 
@@ -2312,8 +2312,8 @@ def test_relay_flattened_proxy_connect_failure_is_counted_and_definite(monkeypat
         attempts.append(kwargs)
         raise flat
 
-    # Сокет с прокси не открылся: запрос не ушёл — точно None с повтором, а не unknown,
-    # и сбой узла засчитан один раз (круг 10).
+    # The socket with the proxy did not open: the request did not go out — definitely None with retry, not unknown,
+    # and the node failure was counted once (round 10).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 2
     assert reasons == ["вызове (не-JSON ответ прокси)"]
@@ -2332,15 +2332,15 @@ def test_short_secret_is_still_masked_in_logs_and_sentry(monkeypatch):
 
 
 def test_sentry_chain_caps_agree_for_a_long_cause_chain():
-    # Индексная сверка типов в _sentry_scrub_secrets идёт по позиции: SDK сериализует всю
-    # безопасную цепь, а _exception_chain обрезает на пределе, поэтому лишнее звено сдвигает
-    # типы и HTTP-статусы на узел вперёд (review 30.11.2026, круг 10).
+    # Index-based type matching in _sentry_scrub_secrets goes by position: the SDK serializes the whole
+    # safe chain, while _exception_chain truncates at the limit, so an extra link shifts
+    # the types and HTTP statuses one node forward (review 30.11.2026, round 10).
     def _deep(depth):
         if depth == 0:
             raise ValueError("bottom")
         try:
             _deep(depth - 1)
-        except BaseException as inner:  # каждый уровень держит предыдущий целиком
+        except BaseException as inner:  # each level holds the previous one in full
             raise RuntimeError(f"level-{depth}") from inner
 
     exc = None
@@ -2357,11 +2357,11 @@ def test_sentry_chain_caps_agree_for_a_long_cause_chain():
     assert depth <= bot._EXCEPTION_CHAIN_LIMIT, depth
 
 def test_conftest_neutralizes_every_import_time_env_read():
-    """bot.py и lumen/*.py не читают окружение на импорте мимо tests/conftest.py.
+    """bot.py and lumen/*.py do not read the environment at import time outside tests/conftest.py.
 
-    Круг 10 (критик F1): тест обязаны давать одинаковый результат в оболочке владельца и в CI.
-    Переменные верхнего уровня (пути состояния, транспорт, лимиты) попадают в код до первой
-    фикстуры, поэтому единственный способ их обезвредить — снять в conftest до импорта bot."""
+    Round 10 (critic F1): tests must produce the same result in the owner's shell and in CI.
+    Top-level variables (state paths, transport, limits) enter the code before the first
+    fixture, so the only way to neutralize them is to unset them in conftest before importing bot."""
     import ast
     root = pathlib.Path(bot.__file__).parent
     conftest_src = (root / "tests" / "conftest.py").read_text(encoding="utf-8")
@@ -2384,7 +2384,7 @@ def test_conftest_neutralizes_every_import_time_env_read():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for stmt in tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue  # читаемые внутри функций переменные обезвреживаются точечно самим тестом
+                continue  # variables read inside functions are neutralized selectively by the test itself
             for sub in ast.walk(stmt):
                 if isinstance(sub, ast.Call):
                     func = sub.func
@@ -2405,9 +2405,9 @@ def test_conftest_neutralizes_every_import_time_env_read():
 
 
 def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
-    # Круг 11 (сам найдено исполнением): str(exc) у частично собранного aiohttp-исключения
-    # бросает AttributeError прямо из __str__, и _tg_call выходил наружу исключением вместо
-    # контракта «результат / None / _TG_UNKNOWN».
+    # Round 11 (found by execution itself): str(exc) on a partially constructed aiohttp exception
+    # raises AttributeError directly from __str__, and _tg_call escaped as an exception instead of
+    # the «результат / None / _TG_UNKNOWN» contract.
     import lumen.transport_calls as tx
     class _Hostile(Exception):
         def __str__(self):
@@ -2419,14 +2419,14 @@ def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
     monkeypatch.setattr(lumen_transport_calls._tg_proxy_breaker, "down_until", 0.0)
     result = asyncio.run(tx._tg_call(hostile, retries=0))
     assert result is None
-    # Тот же классификатор retry_after обязан молча вернуть None, а не бросить.
+    # The same retry_after classifier must silently return None, not raise.
     assert tx._tg_retry_after_sec(_Hostile()) is None
     assert tx._tg_failure_text(_Hostile()).strip() != ""
 
 def test_tts_rejects_a_wav_header_lying_by_exactly_its_header_size():
     from lumen.tts import _tts_audio_from_response
-    # Круг 11 (панель TTS): 44-байтовый RIFF, объявляющий 44 аудио-байта при пустом теле,
-    # проходил проверку «declared > len(file)» (44 > 44 ложно) и уходил в чат беззвучным 0:00.
+    # Round 11 (TTS panel): a 44-byte RIFF declaring 44 audio bytes with an empty body,
+    # passed the «declared > len(file)» check (44 > 44 is false) and went to chat as silent 0:00.
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(44, b""))) is None
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(8, b"\x00" * 8))) is not None
 
@@ -2438,7 +2438,7 @@ def test_tts_container_comes_from_magic_bytes_not_the_defaulted_mime(monkeypatch
     seen = {}
 
     async def failing_ffmpeg(*args, **kwargs):
-        # args = ("ffmpeg", "-y", "-i", src_path, ...) до того, как процесс упадёт.
+        # args = ("ffmpeg", "-y", "-i", src_path, ...) before the process crashes.
         with open(args[3], "rb") as fh:
             seen["src"] = fh.read()
         raise FileNotFoundError("ffmpeg")
@@ -2446,8 +2446,8 @@ def test_tts_container_comes_from_magic_bytes_not_the_defaulted_mime(monkeypatch
     monkeypatch.setattr(asyncio, "create_subprocess_exec", failing_ffmpeg)
 
     async def fake_pcm(text):
-        # Сырой PCM без mime: _tts_audio_from_response оставляет default «audio/mp3»,
-        # и раньше этот байт-поток уходил в чат как speech.mp3 (круг 11).
+        # Raw PCM without mime: _tts_audio_from_response leaves the default «audio/mp3»,
+        # and previously this byte stream went to chat as speech.mp3 (round 11).
         return b"\x00\x10" * 4800, "audio/mp3", "m1"
 
     monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_pcm)
@@ -2475,11 +2475,11 @@ def test_upload_aborted_body_is_a_definite_non_delivery(monkeypatch):
         attempts.append(kwargs)
         raise err
 
-    # Тело не ушло целиком: Telegram не мог принять мутацию, а «unknown» запрещал и повтор,
-    # и возврат слота — платный рисунок пропадал без единой попытки (круг 11, панель transport).
+    # The body did not go out completely: Telegram could not accept the mutation, and «unknown» forbade both retry
+    # and slot return — a paid drawing vanished without a single attempt (round 11, transport panel).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
-    # Круг 12 (панель C): сбой узла засчитывается (иначе всегда-абортящий relay никогда не
-    # ротируется), а повтор бесполезен — тело не ушло, ответ не пришёл бы быстрее.
+    # Round 12 (panel C): a node failure counts (otherwise an always-aborting relay would never
+    # rotate), and retry is useless — the body did not go out, the response would not come faster.
     assert len(attempts) == 1
     assert reasons == ["вызове (тело запроса не отправлено)"]
     ltc = _r8_transport_calls_ltc()
@@ -2493,9 +2493,9 @@ def test_upload_aborted_body_is_a_definite_non_delivery(monkeypatch):
 
 
 def test_real_aborted_upload_shape_is_a_counted_definite_failure(monkeypatch):
-    # aiohttp пересобирает аборт записи тела в ClientOSError("Can not write request body for …")
-    # (client_reqrep.py:1603); UploadAbortedError в response.upload_complete aiogram не читает,
-    # поэтому прошлая проверка (круг 11) не срабатывала ни разу (круг 12, панель C).
+    # aiohttp re-wraps a body-write abort as ClientOSError("Can not write request body for …")
+    # (client_reqrep.py:1603); aiogram does not read UploadAbortedError in response.upload_complete,
+    # so the previous check (round 11) never triggered even once (round 12, panel C).
     import aiohttp
     from aiogram.exceptions import TelegramNetworkError
 
@@ -2513,7 +2513,7 @@ def test_real_aborted_upload_shape_is_a_counted_definite_failure(monkeypatch):
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 1
     assert reasons == ["вызове (тело запроса не отправлено)"]
-    # Разрыв ПОСЛЕ записи тела остаётся unknown: дубль медиа дороже потерянного слота.
+    # A break AFTER the body write remains unknown: duplicate media costs more than a lost slot.
     late = TelegramNetworkError("sendPhoto", "bot network error")
     late.original = aiohttp.ClientOSError(104, "Connection reset by peer")
     assert _r8_transport_calls_ltc()._tg_is_body_not_sent(late) is False
@@ -2542,7 +2542,7 @@ def test_relay_redirect_is_an_unknown_outcome_and_never_retried(monkeypatch):
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert len(attempts) == 1
     assert reasons == ["вызове (помеченный неизвестный исход)"]
-    # Контракт между слоями: middleware обязан ставить ту же метку, иначе классификатор слеп.
+    # Contract between layers: middleware must set the same tag, otherwise the classifier is blind.
     src = inspect.getsource(ltt.proxy_auth_middlewares)
     assert "redirects are disabled" in src and "_lumen_tg_unknown = True" in src
 
@@ -2552,7 +2552,7 @@ def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch)
 
     async def fake_exec(*args, **kwargs):
         if args[0] == "ffmpeg":
-            # Точный вид ответа ffmpeg на пустой вход: rc=0 и ненулевой файл без аудио-пакетов.
+            # Exact form of ffmpeg's response to empty input: rc=0 and a nonzero file with no audio packets.
             with open(args[-1], "wb") as fh:
                 fh.write(b"OggS" + b"\x00" * 131)
         return SimpleNamespace(pid=1, returncode=0, kill=lambda: None)
@@ -2566,8 +2566,8 @@ def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setattr(lc, "_communicate_process", no_duration)
     monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_ogg)
-    # Беззвучное 0:00 вместо ошибки: контейнер формально создан, но говорить в нём нечем,
-    # а sendVoice с duration=None всё равно уходит в чат и стоит пользователю нейроны (круг 11).
+    # Silent 0:00 instead of an error: the container is formally created but has nothing to speak with,
+    # and sendVoice with duration=None still goes to chat and costs the user neurons (round 11).
     with pytest.raises(TtsContainerUnusableError):
         asyncio.run(lc._synthesize_tts_voice("текст"))
 
@@ -2580,9 +2580,9 @@ def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch)
 
 
 def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
-    # Круг 12 (панель C): отказ по одному только voice_duration == 0 срабатывал и на годном
-    # контейнере, если ffprobe молчал (rc!=0, пустой stdout). Теперь пустой файл отличают от
-    # молчаливого зонда по размеру: 451 Б — это реальная озвучка в 1 мс.
+    # Round 12 (panel C): rejection based on voice_duration == 0 alone also fired on a valid
+    # container if ffprobe was silent (rc!=0, empty stdout). Now an empty file is distinguished from
+    # a silent probe by size: 451 B is real voiceover at 1 ms.
     import lumen.commands as lc
     from lumen.tts import TtsContainerUnusableError
 
@@ -2604,7 +2604,7 @@ def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
     audio, name, duration = asyncio.run(lc._synthesize_tts_voice("текст"))
     assert name == "speech.ogg" and len(audio) == 451 and duration == 0
 
-    # Тот же молчаливый зонд на 135-байтовом контейнере без пакетов остаётся отказом.
+    # The same silent probe on a 135-byte container with no packets remains a rejection.
     async def fake_exec_empty(*args, **kwargs):
         if args[0] == "ffmpeg":
             with open(args[-1], "wb") as fh:
@@ -2617,10 +2617,10 @@ def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
 
 
 def test_falsy_exception_group_child_keeps_its_place_in_the_chain():
-    # Круг 11 (панель Sentry): event_from_exception кладёт в exception.values КАЖДОГО члена
-    # группы независимо от truthiness (проверено на SDK этого венва: ValueError, Falsy,
-    # ExceptionGroup), а скроб сверяет исходные типы по индексу. Фильтрация по `if child`
-    # давала цепь короче и смещала статус.
+    # Round 11 (Sentry panel): event_from_exception puts EVERY member of the group
+    # into exception.values regardless of truthiness (checked on this vendor's SDK: ValueError, Falsy,
+    # ExceptionGroup), while scrub matches original types by index. Filtering by `if child`
+    # produced a shorter chain and shifted the status.
     class _Falsy(Exception):
         def __bool__(self):
             return False
@@ -2637,16 +2637,16 @@ def test_falsy_exception_group_child_keeps_its_place_in_the_chain():
         "ExceptionGroup",
     ]
     safe = bot._safe_exception(group, "provider failed")
-    # Санитайзер пересобирает детей в безопасные классы, но сохраняет состав, порядок и статус.
+    # The sanitizer rebuilds children into safe classes but preserves composition, order, and status.
     assert [e._lumen_original_type.__name__ for e in safe.exceptions] == ["_Falsy", "ValueError"]
     assert safe.exceptions[0]._lumen_http_status == 429
     assert safe.exceptions[1]._lumen_http_status is None
 
 
 def test_chat_error_reply_survives_a_cancelled_exception_sanitizer(rate_guard_setup, monkeypatch):
-    # Круг 11 (панель Sentry): _safe_exception намеренно пробрасывает CancelledError, а стоит
-    # внутри except до сервисного ответа — отмена санитайзера оставляла человека без сообщения
-    # (тот же wrap уже есть в lumen_tts.py).
+    # Round 11 (Sentry panel): _safe_exception intentionally re-raises CancelledError and sits
+    # inside except before the service response — sanitizer cancellation left the person without a message
+    # (the same wrap is already in lumen_tts.py).
     from unittest.mock import AsyncMock
 
     message = rate_guard_setup()
@@ -2671,10 +2671,10 @@ def test_chat_error_reply_survives_a_cancelled_exception_sanitizer(rate_guard_se
 
 
 def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
-    # Круг 11 (панель Sentry) предлагал отпускать наружу жёсткую отмену задачи main(): это
-    # вернулось бы отказом, потому что хвост finally — финальный сброс состояния и закрытие
-    # сессий — перестал бы выполняться (LUMEN-2, комментарий про server.capture_signals).
-    # Широкое подавление здесь намеренно: отмену flush_task мы запросили сами строкой выше.
+    # Round 11 (Sentry panel) suggested letting hard cancellation of the main() task escape: that
+    # would come back as a failure because the finally tail — final state reset and closing
+    # sessions — would stop running (LUMEN-2, comment about server.capture_signals).
+    # Broad suppression here is intentional: we requested the flush_task cancellation ourselves on the line above.
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -2691,7 +2691,7 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
     flushed_now = []
     monkeypatch.setattr(lumen_chat_state, "_flush_state_now", lambda: flushed_now.append("chats"))
     monkeypatch.setattr(lumen_chat_state, "save_global_quota", lambda: flushed_now.append("quota"))
-    # Финальный сброс вызывается только при наличии грязных чатов (висячая бронь состояния).
+    # The final reset is called only when there are dirty chats (dangling state reservation).
     orig_dirty = set(lumen_chat_state._dirty_chat_ids)
     lumen_chat_state._dirty_chat_ids.clear()
     lumen_chat_state._dirty_chat_ids.add(999001)
@@ -2708,7 +2708,7 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
         outer = asyncio.current_task()
 
         async def hostile_forever():
-            # Жёсткая остановка: отменяем задачу main(), как это делает внешний kill.
+            # Hard stop: cancel the main() task, as an external kill does.
             outer.cancel()
             await asyncio.sleep(3600)
 
@@ -2728,8 +2728,8 @@ def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
 
 
 def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, monkeypatch):
-    # Круг 13 (панель message-core): _error_text и _error_status читали str() и свойства
-    # исключения провайдера без обёртки, а стоят в except-хвосте до сервисного ответа.
+    # Round 13 (message-core panel): _error_text and _error_status read str() and provider
+    # exception properties without a wrapper, and sit in the except tail before the service response.
     from unittest.mock import AsyncMock
     import lumen.errors as le
 
@@ -2771,8 +2771,8 @@ def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, mon
 
 
 def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup, monkeypatch):
-    # Круг 13 (панель message-core): флаг остановки снимался только на успешном пути, и после
-    # сбоя следующий полный ответ помечался прерванным, а «продолжить» возобновляло не тот ход.
+    # Round 13 (message-core panel): the stop flag was cleared only on the success path, and after
+    # a failure the next full response was marked interrupted, while «продолжить» resumed the wrong turn.
     from unittest.mock import AsyncMock
 
     message = rate_guard_setup()
@@ -2790,7 +2790,7 @@ def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup
 
 def test_clean_draw_answer_keeps_a_noun_label_that_starts_the_description():
     from lumen import commands as lumen_commands
-    # Круг 13 (панель draw): существительные-ярлыки из _DRAW_FILLER снимались как подводка.
+    # Round 13 (draw panel): noun labels from _DRAW_FILLER were stripped as a lead-in.
     for text in (
         "Portrait: woman in red dress",
         "Scene: a red fox in snow, golden hour",
@@ -2803,10 +2803,10 @@ def test_clean_draw_answer_keeps_a_noun_label_that_starts_the_description():
 
 def test_draw_none_sentinel_reads_a_refusal_behind_a_noun_label():
     from lumen import commands as lumen_commands
-    # Круг 13 (панель draw): широкий срез живёт только в поиске отказа.
+    # Round 13 (draw panel): the broad slice lives only in failure search.
     for text in ("Portrait: NONE", "The picture: NONE", "Scene: NONE", "Sure: NONE"):
         assert lumen_commands._draw_none_sentinel(text), text
-    # Круг 15 (панель draw): тот же срез не должен съедать сам отказ.
+    # Round 15 (draw panel): the same slice must not eat the refusal itself.
     for text in ("NONE. Nothing more in the frame", "NONE. I can't draw that",
                  "**NONE**\nNothing else in the scene"):
         assert lumen_commands._draw_none_sentinel(text), text
@@ -2814,8 +2814,8 @@ def test_draw_none_sentinel_reads_a_refusal_behind_a_noun_label():
 
 def test_draw_none_sentinel_keeps_a_description_that_begins_with_no():
     from lumen import commands as lumen_commands
-    # Круг 15 (панель draw): «No, none of them are missing» — описание, а не отказ: срез
-    # подводки оставлял «none of them are missing», и lenient-правило считало это NONE.
+    # Round 15 (draw panel): «No, none of them are missing» is a description, not a refusal: the lead-in
+    # slice left «none of them are missing», and the lenient rule treated it as NONE.
     for text in ("No, none of them are missing", "Now, none of the flags are missing",
                  "none of them are missing, parade at dusk"):
         assert not lumen_commands._draw_none_sentinel(text), text
@@ -2823,7 +2823,7 @@ def test_draw_none_sentinel_keeps_a_description_that_begins_with_no():
 
 def test_draw_prompt_ascii_keeps_a_fraction_attached_to_its_integer():
     from lumen import commands as lumen_commands
-    # Круг 13 (панель draw): «1½ cup» складывалось в «11/2 cup», «2×3 m» — в «23 m».
+    # Round 13 (draw panel): «1½ cup» collapsed into «11/2 cup», «2×3 m» into «23 m».
     assert lumen_commands._draw_prompt_ascii("1\u00bd cup") == "1 1/2 cup"
     assert lumen_commands._draw_prompt_ascii("a \u00be inch") == "a 3/4 inch"
     assert lumen_commands._draw_prompt_ascii("a poster 2\u00d73 m wide") == "a poster 2*3 m wide"
@@ -2831,10 +2831,10 @@ def test_draw_prompt_ascii_keeps_a_fraction_attached_to_its_integer():
 
 
 def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
-    # Круг 13 (панель test-infra): loader в bot.py вставляет обратно ровно те имена, которые
-    # conftest снял, и в checkout с .env тесты видели транспорт и пути из окружения
-    # разработчика (в CI файла нет, поэтому деградация невидима). Проверка в подпроцессе:
-    # в самом процессе теста bot уже импортирован.
+    # Round 13 (test-infra panel): the loader in bot.py inserts back exactly the names that
+    # conftest removed, and in a checkout with .env tests saw transport and paths from the developer's
+    # environment (in CI the file is absent, so the degradation is invisible). Check in a subprocess:
+    # in the test process itself bot is already imported.
     import os
     import subprocess
 
@@ -2859,8 +2859,8 @@ def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
 
 
 def test_tts_needs_a_full_frame_header_to_call_bytes_mp3():
-    # Круг 13 (панель TTS): двух байт синхрослова мало — сырой PCM с таким началом уходил
-    # в чат нечитаемым speech.mp3.
+    # Round 13 (TTS panel): two sync-word bytes are not enough — raw PCM with such a start went
+    # to chat as unreadable speech.mp3.
     from lumen.tts import _looks_like_mp3, _tts_container_ext
 
     assert _looks_like_mp3(b"\xff\xfb\x90\x00") is True
@@ -2873,8 +2873,8 @@ def test_tts_needs_a_full_frame_header_to_call_bytes_mp3():
 
 
 def test_tts_routes_a_compressed_container_instead_of_wrapping_pcm(monkeypatch):
-    # Круг 13 (панель TTS): OggS/fLaC/ftyp попадали в ветку «сырой PCM», и ffmpeg делал из
-    # них беззвучный OGG длительностью 1 с, который ещё и списывал нейроны.
+    # Round 13 (TTS panel): OggS/fLaC/ftyp fell into the «сырой PCM» branch, and ffmpeg turned
+    # them into a silent 1 s OGG, which also deducted neurons.
     import lumen.commands as lc
     from lumen.tts import TtsContainerUnusableError
 
@@ -2892,23 +2892,23 @@ def test_tts_routes_a_compressed_container_instead_of_wrapping_pcm(monkeypatch):
         return b"OggS\x00\x02" + b"\x00" * 200, "audio/opus", "m1"
 
     monkeypatch.setattr(lumen_commands, "_gemini_tts_bytes", fake_ogg)
-    # Фолбэк: sendVoice принимает только OGG/MP3 по содержимому, поэтому здесь ожидаем отказ,
-    # но исходным файлом должен уйти именно Ogg, а не WAV-обёртка.
+    # Fallback: sendVoice accepts only OGG/MP3 by content, so a rejection is expected here,
+    # but the source file sent must be Ogg itself, not a WAV wrapper.
     with pytest.raises(TtsContainerUnusableError):
         asyncio.run(lc._synthesize_tts_voice("текст"))
     assert seen["src"].endswith(".ogg") and seen["head"] == b"OggS"
 
 
 def test_tts_accepts_a_streaming_wav_with_an_unknown_size():
-    # Круг 13 (панель TTS): ffmpeg в непозиционируемый поток пишет data size 0xFFFFFFFF при
-    # полностью валидном теле — раньше такой синтез выбрасывался как «пустой».
+    # Round 13 (TTS panel): ffmpeg writing to a non-seekable stream writes data size 0xFFFFFFFF with
+    # a fully valid body — previously such synthesis was discarded as «пустой».
     import struct
 
     from lumen.tts import _tts_audio_from_response
 
     def streamed(body: bytes) -> bytes:
-        # ffmpeg в непозиционируемый поток пишет оба размера 0xFFFFFFFF: 36 + data_len при
-        # этом не переполняется, потому что реальный размер заголовка тоже sentinel.
+        # ffmpeg writing to a non-seekable stream writes both sizes as 0xFFFFFFFF: 36 + data_len
+        # does not overflow here because the real header size is also a sentinel.
         return (
             b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
             + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 24000, 48000, 2, 16)
@@ -2920,9 +2920,9 @@ def test_tts_accepts_a_streaming_wav_with_an_unknown_size():
 
 
 def test_sentry_chain_caps_agree_for_a_wide_exception_group():
-    # Круг 13 (панель Sentry): _exception_chain обрезает по числу узлов, а безопасная копия
-    # — только по глубине. Широкая группа приходила в скроббер с большим числом значений,
-    # чем узлов в цепи, и типы вместе с HTTP-статусами съезжали на ширину группы.
+    # Round 13 (Sentry panel): _exception_chain truncates by node count, while the safe copy
+    # truncates only by depth. A wide group reached the scrubber with more values than
+    # nodes in the chain, and types along with HTTP statuses drifted to the group width.
     import json
 
     from sentry_sdk.utils import exceptions_from_error_tuple
@@ -2954,8 +2954,8 @@ def test_tg_call_relay_nested_decode_error_is_unknown(monkeypatch):
     async def method(**kwargs):
         attempts.append(kwargs)
         exc = RuntimeError("Authenticated proxy request failed: UnicodeDecodeError")
-        # UnicodeDecodeError — ValueError, не ClientError и не OSError: whitelist
-        # _tg_relay_original его не видит, и сбой на уже отправленный запрос ретраился дублем.
+        # UnicodeDecodeError is a ValueError, not ClientError or OSError: the whitelist
+        # _tg_relay_original does not see it, and a failure on an already sent request was retried as a duplicate.
         exc.original = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
         raise exc
 
@@ -2987,8 +2987,8 @@ def test_tg_call_wrapper_text_still_wins_over_nested_incomplete_read(monkeypatch
         exc.original = asyncio.IncompleteReadError(b"", 10)
         raise exc
 
-    # Проверка вложенного типа идёт ДО подмены wrapper'а: прежняя форма не должна деградировать
-    # в definite None (круг 14, критик E1).
+    # The nested type check runs BEFORE wrapper substitution: the previous form must not degrade
+    # into definite None (round 14, critic E1).
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=2)) is lumen_transport_calls._TG_UNKNOWN
     assert reasons == ["вызове (не-JSON ответ прокси)"]
 
@@ -3003,8 +3003,8 @@ def test_tg_call_localized_network_error_is_counted_as_unknown(monkeypatch):
     async def method(**kwargs):
         attempts.append(kwargs)
         exc = TelegramNetworkError(method=MagicMock(), message="Bot Network Error")
-        # Русская strerror не содержит reset/aborted/eof/disconnected: ветка разрыва не срабатывала,
-        # вызывающий код получал definite None и слал второй POST, а relay не считался больным.
+        # The Russian strerror does not contain reset/aborted/eof/disconnected: the disconnect branch did not fire,
+        # caller code got definite None and sent a second POST, while the relay was not considered unhealthy.
         exc.original = aiohttp.ClientOSError(10054, "Удаленный хост принудительно разорвал связь")
         raise exc
 
@@ -3037,7 +3037,7 @@ def _r14_guard_probe_containers():
 
 
 def test_r14_guard_pair_plants_containers_outside_chat_state():
-    """Круг 14 (панель test-infra, F5): посев — следующий тест проверяет откат."""
+    """Round 14 (test-infra panel, F5): seeding — the next test checks rollback."""
     containers = _r14_guard_probe_containers()
     for container, key in containers:
         if isinstance(container, set):
@@ -3048,7 +3048,7 @@ def test_r14_guard_pair_plants_containers_outside_chat_state():
 
 
 def test_r14_guard_pair_leaves_no_planted_containers():
-    """Глобальный guard обязан вернуть контейнеры вне chat_state (review 30.11.2026)."""
+    """The global guard must return containers outside chat_state (review 30.11.2026)."""
     leaked = [repr(c) for c, k in _r14_guard_probe_containers() if k in c]
     assert not leaked
 
@@ -3067,22 +3067,22 @@ def test_tg_call_relay_http_error_status_still_retries_next_host(monkeypatch):
         )
         raise exc
 
-    # Релей отказал сам: до Telegram запрос не дошёл, поэтому повтор на следующем хосте разрешён.
+    # The relay failed itself: the request did not reach Telegram, so retry on the next host is allowed.
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
     assert len(attempts) == 2
 
 
 def test_scrub_event_survives_a_non_dict_value_entry():
     import bot
-    # Круг 15 (панель Sentry): не-словарь последним элементом values ронял scrub, и событие
-    # терялось целиком — ровно то, для чего список уже защищали в цикле.
+    # Round 15 (Sentry panel): a non-dict as the last element of values crashed scrub, and the event
+    # was lost entirely — exactly what the list was already guarded against in the loop.
     event = {"exception": {"values": [{"type": "ValueError", "value": "raw user text"}, None,
                                        "сырой текст из интеграции"]},
              "logentry": {"message": "raw user text", "params": ["x"]}}
     out = bot._scrub_event_secrets(event, {})
     assert out is not None
-    # Круг 15 (критик D1): не-словарь нельзя было просто пропустить — сериализатор отправил бы
-    # его как есть, и сырой текст ушёл бы в Sentry.
+    # Round 15 (critic D1): a non-dict could not simply be skipped — the serializer would send
+    # it as is, and raw text would go to Sentry.
     shipped = out["exception"]["values"]
     assert all(isinstance(entry, dict) for entry in shipped)
     assert "сырой текст" not in repr(out)
@@ -3093,8 +3093,8 @@ def test_scrub_event_survives_a_non_dict_value_entry():
 def test_scrub_event_aligns_originals_from_the_root():
     import bot
     from sentry_sdk.utils import event_from_exception
-    # Круг 15 (панель Sentry): при широкой группе values длиннее нашего обхода, и прежняя
-    # сверка с головы приписывала тип и HTTP-статус чужому узлу.
+    # Round 15 (Sentry panel): with a wide group, values is longer than our traversal, and the previous
+    # head-based matching assigned a type and HTTP status to the wrong node.
     kids = []
     for i in range(60):
         try:
@@ -3114,14 +3114,14 @@ def test_scrub_event_aligns_originals_from_the_root():
     assert out_values[-1]["type"] == "ExceptionGroup"
     for offset, original in enumerate(reversed(chain)):
         assert out_values[len(out_values) - 1 - offset]["type"] == type(original).__name__
-    # Узлы за кэпом у нас отсутствуют — обязаны остаться со своим SDK-типом, а не получить чужой.
+    # Nodes beyond the cap are absent for us — they must keep their own SDK type, not get someone else's.
     assert [v["type"] for v in out_values[:head]] == head_types
 
 
 def test_exception_group_children_iterates_any_exceptions_container():
     import bot
-    # Круг 15 (панель Sentry): SDK разворачивает генератор и смешанный список, а наш обход
-    # видел только список/кортеж целиком из исключений и терял подслог.
+    # Round 15 (Sentry panel): the SDK expands a generator and a mixed list, while our traversal
+    # saw only a list/tuple entirely of exceptions and lost the sub-entry.
     class GenGroup(Exception):
         @property
         def exceptions(self):
@@ -3146,12 +3146,12 @@ def test_exception_group_children_iterates_any_exceptions_container():
 
 def test_draw_bare_ack_never_becomes_a_prompt():
     import lumen.commands as lc
-    # Круг 15 (панель draw, F3): междометие из 20+ символов проходило гейт длины и
-    # становилось промптом; edit-ветка проверяет только однословный гейт.
+    # Round 15 (draw panel, F3): a 20+ character interjection passed the length gate and
+    # became a prompt; the edit branch checks only the one-word gate.
     for ack in ("Perfect! Here you go.", "Sounds good, coming up!", "Great!", "Understood.",
                 "Noted.", "Хорошо.", "Ладно, сделано", "Any time!"):
         assert lc._DRAW_CHATTER_RE.match(ack) or lc._DRAW_ACK_ONLY_RE.match(ack), ack
-    # Настоящее описание не распадается на служебные слова.
+    # A real description does not break down into function words.
     for keep in ("A cat on the roof", "Great Barrier Reef at sunset poster",
                  "Понятная схема узла", "Good vibes neon sign", "Nice poster of a rocket"):
         assert not lc._DRAW_CHATTER_RE.match(keep), keep
@@ -3160,8 +3160,8 @@ def test_draw_bare_ack_never_becomes_a_prompt():
 
 def test_draw_happy_scene_keeps_its_adjective():
     import lumen.commands as lc
-    # Круг 15 (панель draw, F5): happy был в якоре снятия, и «Happy, colorful circus scene»
-    # теряло определение настроения. Срез по междометию остаётся.
+    # Round 15 (draw panel, F5): happy was in the stripping anchor, and «Happy, colorful circus scene»
+    # lost its mood descriptor. The interjection-based slice remains.
     assert lc._strip_draw_preamble(
         "Happy, colorful circus scene with balloons") == "Happy, colorful circus scene with balloons"
     assert lc._strip_draw_preamble("Sure, a ginger cat on the roof") == "a ginger cat on the roof"
@@ -3170,13 +3170,13 @@ def test_draw_happy_scene_keeps_its_adjective():
 
 def test_draw_prompt_ascii_folds_glyphs_without_losing_letters():
     import lumen.commands as lc
-    # Круг 15 (панель draw, F4): № и римские цифры NFKD раскладывает в буквы, и прежний
-    # строгий гейт откатывал весь фолд — промпт оставался не-ASCII и sana отказывала.
+    # Round 15 (draw panel, F4): NFKD decomposes № and Roman numerals into letters, and the previous
+    # strict gate rolled back the whole fold — the prompt stayed non-ASCII and sana rejected it.
     assert lc._draw_prompt_ascii("dom № 5 in Moscow").isascii()
     assert lc._draw_prompt_ascii("Ⅳ roman numeral poster") == "IV roman numeral poster"
     assert lc._draw_prompt_ascii("2 \u00d7 3 = 6") == "2 * 3 = 6"
     assert lc._draw_prompt_ascii("10\u00f72") == "10/2"
-    # Защита от потери объекта и букв остаётся прежней.
+    # Protection against loss of the object and letters remains the same.
     assert lc._draw_prompt_ascii("кот 16\u00d79") == "кот 16\u00d79"
     assert lc._draw_prompt_ascii("\u00f8l street") == "\u00f8l street"
     assert lc._draw_prompt_ascii("\u2615\u2615") == "\u2615\u2615"
@@ -3186,8 +3186,8 @@ def test_draw_prompt_ascii_folds_glyphs_without_losing_letters():
 def test_draw_filler_words_cannot_blow_up_the_regexes():
     import time
     import lumen.commands as lc
-    # Круг 15: список служебных слов участвует в трёх regex; граница токена обязана остаться,
-    # иначе webhook-процесс (он один на всех) виснет на экспоненциальном переборе.
+    # Round 15: the stopword list participates in three regexes; the token boundary must remain,
+    # otherwise the webhook process (one for all) hangs on exponential backtracking.
     for probe in (("good " * 120) + "x", ("sounds good " * 60) + "!", "хорошо " * 120):
         started = time.monotonic()
         lc._DRAW_CHATTER_RE.match(probe)
@@ -3198,8 +3198,8 @@ def test_draw_filler_words_cannot_blow_up_the_regexes():
 
 def test_error_status_skips_a_non_http_close_code():
     import lumen.errors as le
-    # Круг 15 (панель errors): genai кладёт в .status close-код websocket (1008), а HTTP-код
-    # держит в .code — прежний первый встречный int давал 1008 и терял rate_limit.
+    # Round 15 (errors panel): genai puts the websocket close code (1008) in .status, while it keeps the HTTP code
+    # in .code — the previous first int encountered gave 1008 and lost rate_limit.
     class GenaiLike(Exception):
         status = 1008
         code = 429
@@ -3226,8 +3226,8 @@ def test_tg_call_hostile_exception_fields_keep_the_tri_state(monkeypatch):
     import asyncio
     import lumen.transport_calls as tc
 
-    # Круг 15 (панель transport, F17): свойство или __str__ сетевого исключения могут бросить,
-    # и тогда _tg_call выходит наружу вместо result / None / _TG_UNKNOWN.
+    # Round 15 (transport panel, F17): a network exception's property or __str__ may throw,
+    # and then _tg_call escapes instead of returning result / None / _TG_UNKNOWN.
     class BoomRetryAfter(Exception):
         @property
         def retry_after(self):
@@ -3258,7 +3258,7 @@ def test_tg_call_hostile_exception_fields_keep_the_tri_state(monkeypatch):
         assert out is None or out is tc._TG_UNKNOWN, type(hostile).__name__
         assert attempts == 1, type(hostile).__name__
 
-    # Сами хелперы тоже тотальны.
+    # The helpers themselves are total too.
     assert tc._tg_retry_after_sec(BoomRetryAfter("x")) is None
     assert tc._tg_relay_original(BoomOriginal("x")) is None
     assert tc._tg_is_post_response_garbage(BoomOriginal("x")) is False
@@ -3268,8 +3268,8 @@ def test_falsy_exception_node_ships_no_cause_or_children():
     import bot
     from sentry_sdk.utils import event_from_exception
 
-    # Круг 15 (панель Sentry, критик D2): SDK читает причину и детей только у truthy-узла
-    # (`exc_value and ...`) и отбрасывает falsy-звено (`if causing_exception:`).
+    # Round 15 (Sentry panel, critic D2): the SDK reads the cause and children only from a truthy node
+    # (`exc_value and ...`) and drops a falsy link (`if causing_exception:`).
     class FalsyWithChildren(Exception):
         def __bool__(self):
             return False
@@ -3309,8 +3309,8 @@ def test_falsy_exception_node_ships_no_cause_or_children():
         assert len(chain) == len(shipped), (name, len(chain), len(shipped))
         safe = bot._safe_exception(exc, "probe")
         assert len(bot._exception_chain(safe)) == len(shipped), name
-    # Хостильный __bool__ не должен ронять ни обход, ни нишку события: сам SDK на такой форме
-    # падает внутри exceptions_from_error, поэтому сравниваем только нашу тотальность.
+    # A hostile __bool__ must not crash either the traversal or the event niche: the SDK itself crashes
+    # inside exceptions_from_error on such a shape, so we compare only our totality.
     assert len(bot._exception_chain(HostileBool("h"))) == 2
     assert type(bot._safe_exception(HostileBool("h"), "probe")).__name__.endswith("ExceptionGroup")
     assert bot._scrub_event_secrets(
@@ -3321,9 +3321,9 @@ def test_falsy_exception_node_ships_no_cause_or_children():
 
 def test_draw_none_sentinel_cuts_a_label_only_at_a_strong_separator():
     from lumen.commands import _draw_none_sentinel
-    # Круг 15 (критик draw): срез подводки до последнего NONE терял отказы вида «ярлык: NONE of
-    # them», а срез до первого сильного разделителя (кроме запятой и точки) ловит их, не трогая
-    # описания, начатые с «No, none ...».
+    # Round 15 (draw critic): slicing the lead-in up to the last NONE lost refusals like «ярлык: NONE of
+    # them», while slicing to the first strong separator (except comma and period) catches them without touching
+    # descriptions starting with «No, none ...».
     for refusal in (
         "The picture: NONE of them",
         "The picture: NONE of them are missing",
@@ -3345,9 +3345,9 @@ def test_draw_none_sentinel_cuts_a_label_only_at_a_strong_separator():
 
 def test_sentry_scrub_keeps_sdk_types_when_the_chain_diverges():
     import bot
-    # Круг 15 (критик D1): если наш обход потерял узел в середине дерева, хвостовое
-    # выравнивание приписывало чужой тип и чужой HTTP-статус. Тогда оставляем SDK-метки,
-    # текст по-прежнему редуцируется.
+    # Round 15 (critic D1): if our traversal lost a node in the middle of the tree, tail
+    # alignment attributed someone else's type and HTTP status. Then we keep the SDK labels;
+    # the text is still redacted.
     event = {"exception": {"values": [
         {"type": "ValueError", "value": "raw one"},
         {"type": "KeyError", "value": "raw two"},
@@ -3367,7 +3367,7 @@ def test_sentry_scrub_keeps_sdk_types_when_the_chain_diverges():
 
 def test_tts_mp3_guess_reads_the_real_layer_bits():
     from lumen.tts import _looks_like_mp3, _tts_container_ext
-    # Круг 15 (панель TTS + критик): MPEG 2.5 отклонялся, ADTS принимался за MP3.
+    # Round 15 (TTS panel + critic): MPEG 2.5 was rejected, ADTS was treated as MP3.
     assert _looks_like_mp3(bytes.fromhex("ffe344c0")) is True
     assert _looks_like_mp3(bytes.fromhex("fffb9064")) is True
     assert _looks_like_mp3(bytes.fromhex("fff35044")) is True
@@ -3382,8 +3382,8 @@ def test_tts_mp3_guess_reads_the_real_layer_bits():
 def test_tts_refuses_a_container_ffmpeg_could_not_decode(monkeypatch):
     import lumen.commands as lc
     from lumen.tts import TtsContainerUnusableError
-    # Круг 15 (панель TTS): PCM, у которого первые байты — валидный MPEG-заголовок, уходил в чат
-    # как speech.mp3 (48000 Б сырого PCM, duration 0) либо как шумовой OGG со списанием нейронов.
+    # Round 15 (TTS panel): PCM whose first bytes are a valid MPEG header went to chat
+    # as speech.mp3 (48000 B of raw PCM, duration 0) or as noisy OGG with a neuron charge.
     pcm = bytes.fromhex("fffb9064") + b"\x00" * 400
 
     async def fake_exec(*args, **kwargs):
@@ -3402,10 +3402,10 @@ def test_tts_refuses_a_container_ffmpeg_could_not_decode(monkeypatch):
         asyncio.run(lc._synthesize_tts_voice("текст"))
 
 
-# --- круг 16, панель F: битый HTTP-разбор и тотальность классификатора -----------------
+# round 16, panel F: broken HTTP parsing and classifier totality
 
 def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
-    """Сколько POST принял узел и какое из трёх состояний вернул _tg_call. Только 127.0.0.1."""
+    """How many POSTs the node received and which of the three states _tg_call returned. Only 127.0.0.1."""
     import socket
     import struct
 
@@ -3465,7 +3465,7 @@ def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
 
 
 def test_tg_call_node_replies_non_http_is_unknown_not_duplicate(monkeypatch):
-    # Узел принял POST и ответил не-HTTP: definite None здесь = повтор-дубль и возврат слота.
+    # A node accepted POST and responded non-HTTP: definite None here = duplicate retry and slot return.
     st, br, res = _r16_wire(monkeypatch, b"not-a-status-line\r\n\r\n", rst=False)
     assert lumen_transport._tg_outcome_unknown(res) is True
     assert st["posts"] == 1
@@ -3473,8 +3473,8 @@ def test_tg_call_node_replies_non_http_is_unknown_not_duplicate(monkeypatch):
 
 
 def test_tg_call_http_502_json_stays_retryable(monkeypatch):
-    # Круг 15 (панель F): структурный признак не должен ломать failover. HTTP-ответ с JSON
-    # не имеет HttpProcessingError в причине, и запрос обязан повториться на следующем узле.
+    # Round 15 (panel F): a structural marker must not break failover. An HTTP response with JSON
+    # has no HttpProcessingError in its cause, and the request must be retried on the next node.
     body = b'{"ok":false,"error_code":502,"description":"Bad Gateway"}'
     head = ("HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nConnection: close\r\n"
             "Content-Length: %d\r\n\r\n" % len(body)).encode()
@@ -3484,9 +3484,9 @@ def test_tg_call_http_502_json_stays_retryable(monkeypatch):
 
 
 def test_tg_call_plain_text_relay_page_stays_unknown():
-    # Наследие R4-03 (сверено на baseline круга 16 до фикса): не-JSON от узла после ответа
-    # = исход неизвестен, слот не возвращается. Повтор дал бы дубль медиа, поэтому фикс
-    # панели F обязан был оставить эту ветку нетронутой.
+    # R4-03 legacy (verified on the round 16 baseline before the fix): non-JSON from a node after a response
+    # = unknown outcome, slot is not returned. A retry would duplicate media, so the panel F fix
+    # had to leave this branch untouched.
     import aiohttp
     import lumen.transport_calls as tc
 
@@ -3509,15 +3509,15 @@ def test_response_parse_garbage_is_structural_not_a_status_number():
     assert tc._tg_is_response_parse_garbage(parsed) is True
     assert tc._tg_is_post_response_garbage(parsed) is True
 
-    # Обёртка relay: решение принимает первопричина, а не имя wrapper'а.
+    # Relay wrapper: the root cause makes the decision, not the wrapper's name.
     wrapped = RuntimeError("RelayError")
     wrapped.original = parsed
     assert tc._tg_is_post_response_garbage(wrapped) is True
 
 
 def test_tg_call_survives_str_raising_base_exception(monkeypatch):
-    # __str__, бросающий CancelledError, вылетал из except-блока _tg_call: вызывающий код
-    # терял три-стейт, слот не возвращался и fallback не отправлялся (круг 15, панель F).
+    # A __str__ that throws CancelledError escaped the _tg_call except block: caller code
+    # lost the tri-state, the slot was not returned, and fallback was not sent (round 15, panel F).
     reasons = []
 
     async def fake_handler(reason):
@@ -3542,8 +3542,8 @@ def test_tg_call_survives_str_raising_base_exception(monkeypatch):
 
 
 def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatch):
-    # Круг 16: ветка «не-JSON ответ прокси» выходила из _tg_call раньше общей строки лога,
-    # и в Space не оставалось ни класса ошибки, ни имени метода.
+    # Round 16: the «не-JSON ответ прокси» branch exited _tg_call before the common log line,
+    # and Space was left with neither the error class nor the method name.
     import logging
 
     import lumen.transport_calls as tc
@@ -3567,15 +3567,15 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
         res = asyncio.run(tc._tg_call(method, chat_id=1, retries=1))
     assert lumen_transport._tg_outcome_unknown(res) is True
     assert "[telegram] call failed" in caplog.text
-    # Первopричину в лог не печатаем намеренно (в .original aiogram может держать токен):
-    # строка обязана содержать хотя бы имя класса wrapper'а, по которому узел опознаётся.
+    # We intentionally do not log the root cause (in .original aiogram may hold the token):
+    # the line must contain at least the wrapper class name by which the node is recognized.
     assert "RuntimeError: RelayError" in caplog.text
 
 
 def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog):
-    # Круг 16 (критик 1): aiohttp вшивает сырые байты узла в текст ClientPayloadError, и фраза
-    # «message is not modified» из хвоста _tg_call превращала unknown в definite None плюс обнуляла
-    # счётчик релея: слот возвращался, а принятое узлом медиа могло уйти повторно (R4-03).
+    # Round 16 (critic 1): aiohttp embeds the node's raw bytes into the ClientPayloadError text, and the phrase
+    # «message is not modified» from the tail of _tg_call turned unknown into definite None and also zeroed
+    # the relay counter: the slot was returned while media accepted by the node could be sent again (R4-03).
     import aiohttp
 
     br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
@@ -3606,16 +3606,16 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
 
 
 def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
-    # Круг 16 (критик 3): aiogram ClientDecodeError печатает сырое тело ответа в «Content:»,
-    # и его MRO не проходит ни под TelegramNetworkError, ни под aiohttp.ClientError. Номер из
-    # relay-страницы («error 403») скрейпился текстом, ветка клиентской ошибки срабатывала раньше
-    # ветки мусора, и исход «тело не разобрано» превращался в definite None: возврат слота и
-    # повтор уже принятого узлом медиа.
+    # Round 16 (critic 3): aiogram ClientDecodeError prints the raw response body in «Content:»,
+    # and its MRO passes under neither TelegramNetworkError nor aiohttp.ClientError. The number from
+    # the relay page («error 403») was scraped by text, the client error branch fired before
+    # the garbage branch, and the outcome «тело не разобрано» turned into definite None: slot return and
+    # retry of media already accepted by the node.
     from aiogram.exceptions import ClientDecodeError
 
-    # Круг 18 (критик V): текстовый матчер _looks_like_proxy_garbage тоже видел «decode»
-    # и давал unknown без isinstance-гарда, поэтому тест не пинил сам фикс. Гард остаётся
-    # единственным путём к unknown.
+    # Round 18 (critic V): the text matcher _looks_like_proxy_garbage also saw «decode»
+    # and gave unknown without an isinstance guard, so the test did not pin the fix itself. The guard
+    # remains the only path to unknown.
     import lumen.transport_calls as tc
 
     monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
@@ -3644,12 +3644,12 @@ def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
 
 
 def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
-    # Позитивный контроль на реальном loopback-узле: POST принят, ответ — 200 + html-страница
-    # «error 403», и aiogram поднимает именно ClientDecodeError. Без разбора это выглядело бы как
-    # клиентская ошибка 403 -> definite None -> возврат слота и дубль медиа.
-    # Круг 18 (критик V): текстовый матчер _looks_like_proxy_garbage тоже видел «decode»
-    # и давал unknown без isinstance-гарда, поэтому тест не пинил сам фикс. Гард остаётся
-    # единственным путём к unknown.
+    # Positive control on a real loopback node: POST accepted, response is 200 + html page
+    # «error 403», and aiogram raises specifically ClientDecodeError. Without parsing this would look like
+    # a client error 403 -> definite None -> slot return and media duplicate.
+    # Round 18 (critic V): the text matcher _looks_like_proxy_garbage also saw «decode»
+    # and gave unknown without an isinstance guard, so the test did not pin the fix itself. The guard
+    # remains the only path to unknown.
     import lumen.transport_calls as tc
     monkeypatch.setattr(tc, "_looks_like_proxy_garbage", lambda exc: False)
     page = b"<html>nginx error 403 forbidden</html>"
@@ -3662,10 +3662,10 @@ def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
 
 
 def test_tg_call_wire_deserialize_error_body_is_unknown_single_post(monkeypatch):
-    # Круг 17 (панель C, критик K1): тело парсится как JSON, но не ложится на модель ответа
-    # Telegram, и aiogram поднимает ClientDecodeError с текстом «Failed to deserialize object» —
-    # без слова «decode» матчинг по тексту его не видел, и мутация уходила в слепой повтор: два
-    # POST на одно сообщение и счётчик битого узла не тронут.
+    # Round 17 (panel C, critic K1): the body parses as JSON but does not fit the Telegram response
+    # model, and aiogram raises ClientDecodeError with the text «Failed to deserialize object» —
+    # without the word «decode», text matching did not see it, and the mutation went into a blind retry: two
+    # POSTs for one message and the broken-node counter untouched.
     page = b'{"ok": true, "result": {"id": 9, "error 403": "Forbidden"}}'
     reply = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
              + str(len(page)).encode() + b"\r\n\r\n" + page)
@@ -3676,10 +3676,10 @@ def test_tg_call_wire_deserialize_error_body_is_unknown_single_post(monkeypatch)
 
 
 def test_tg_is_client_error_never_scrapes_aiogram_typed_text():
-    # Круг 17 (панель A): aiogram уже выбрал класс по HTTP-статусу, а str() у него = description
-    # из тела узла. Номер вида «error 403» в этом описании скрейпился текстом, и 5xx чужеродного
-    # узла считался клиентской ошибкой: definite None (возврат слота, повтор принятого медиа) плюс
-    # note_success() на битом релее. Настоящие 4xx покрыты типами, текст для них не нужен.
+    # Round 17 (panel A): aiogram already chose the class by HTTP status, and its str() = description
+    # from the node's body. A number like «error 403» in this description was scraped from text, and a 5xx from a foreign
+    # node was considered a client error: definite None (slot return, retry of accepted media) plus
+    # note_success() on a broken relay. Real 4xx are covered by types; text is not needed for them.
     from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter, TelegramServerError
 
     import lumen.transport_calls as tc
@@ -3694,10 +3694,10 @@ def test_tg_is_client_error_never_scrapes_aiogram_typed_text():
 
 
 def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
-    # Круг 17 (критик K3): pydantic обрезает repr тела ответа посередине, поэтому замена целого
-    # BOT_TOKEN в _tg_log_text не находит значение и осколок токена (вместе с текстом сообщения и
-    # названием группы из тела) уходит в лог Space. Для ClientDecodeError печатаем только имя класса
-    # и служебное поле message: сырое тело принадлежит узлу и для диагностики не нужно.
+    # Round 17 (critic K3): pydantic truncates the repr of the response body in the middle, so replacing the whole
+    # BOT_TOKEN in _tg_log_text does not find the value, and a token fragment (along with the message text and
+    # the group name from the body) goes into the Space log. For ClientDecodeError we print only the class name
+    # and the service field message: the raw body belongs to the node and is not needed for diagnostics.
     from aiogram.exceptions import ClientDecodeError
 
     fake = "123456789:AA" + "Zq" * 15
@@ -3732,10 +3732,10 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
     assert "Рабочий чат" not in logged
 
 def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
-    # Битое поле счётчика в восстановленном снимке не должно оставлять человека без ответа:
-    # peek отдаёт словарь без нормализации _user_daily_entry, и голый int() бросал ValueError
-    # из _reserve_user_daily ещё до try в обработчике чата (круг 17, панель D; конвенция
-    # файла — «each conversion is wrapped in try/except»).
+    # A broken counter field in a restored snapshot must not leave a person without an answer:
+    # peek returns a dict without normalizing _user_daily_entry, and a bare int() threw ValueError
+    # from _reserve_user_daily even before the try in the chat handler (round 17, panel D; the file's
+    # convention is «each conversion is wrapped in try/except»).
     import lumen.quotas as lq
 
     uid = 999888601
@@ -3747,14 +3747,14 @@ def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
     reservation = lumen_quotas._reserve_user_daily(uid, total=1, tts=1)
     assert reservation is not None
     entry = lumen_quotas.GLOBAL_QUOTA[lq.USER_DAILY_KEY][str(uid)]
-    # Мусор читается нулём (как в _user_daily_*_exhausted), поэтому резерв = 1, а не 1+мусор.
+    # Garbage is read as zero (as in _user_daily_*_exhausted), so reserve = 1, not 1+garbage.
     assert entry["total"] == 1
     assert entry["tts"] == 1
 
 
 def test_refund_user_daily_survives_garbage_counters(monkeypatch):
-    # Тот же голый int() во _refund_user_daily: отложенный возврат слота падал в callback,
-    # и счётчик оставался списанным до полуночи за ответ, которого не было.
+    # The same bare int() in _refund_user_daily: the delayed slot return crashed in the callback,
+    # and the counter stayed charged until midnight for a response that never happened.
     import lumen.quotas as lq
 
     uid = 999888602
@@ -3774,8 +3774,8 @@ def test_refund_user_daily_survives_garbage_counters(monkeypatch):
 
 
 def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
-    # lumen_quotas.py:136-137: если _quota_day_reset_in_sec бросает (битая зона), троттл
-    # откатывается на _QUOTA_CHECK_THROTTLE_SEC; раньше эта ветка не была покрыта тестами.
+    # lumen_quotas.py:136-137: if _quota_day_reset_in_sec throws (broken zone), the throttle
+    # falls back to _QUOTA_CHECK_THROTTLE_SEC; this branch was not covered by tests before.
     import time as _time
 
     import lumen.quotas as lq
@@ -3790,9 +3790,9 @@ def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
     assert before <= due <= before + lq._QUOTA_CHECK_THROTTLE_SEC + 1.0
 
 def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
-    # Покрытие круга 18 (панель D): предыдущий тест проверял только что токен выжил, но не что
-    # отложенный возврат приземлился ровно один раз, когда запись вернулась. Иначе слот сожжён
-    # до полуночи за ответ, которого не было.
+    # Round 18 coverage (panel D): the previous test checked only that the token survived, but not that
+    # the delayed return landed exactly once when the record came back. Otherwise the slot is burned
+    # until midnight for a response that never happened.
     import lumen.quotas as lq
 
     uid = 999888603
@@ -3802,7 +3802,7 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
     reservation = lumen_quotas._reserve_user_daily(uid, total=1, tts=1, draw=1)
     assert reservation is not None
     assert (reservation.total, reservation.tts, reservation.draw) == (1, 1, 1)
-    # Снимок, которого ещё нет (восстановление ещё не применилось): возврат обязан отложиться.
+    # A snapshot that does not exist yet (restore has not been applied yet): the return must be deferred.
     saved = bucket.pop(str(uid))
     lq._release_user_daily_reservation(uid, reservation)
     assert (reservation.total, reservation.tts, reservation.draw) == (1, 1, 1)
@@ -3810,15 +3810,15 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
     lq._release_user_daily_reservation(uid, reservation)
     assert (bucket[str(uid)]["total"], bucket[str(uid)]["tts"], bucket[str(uid)]["draw"]) == (0, 0, 0)
     assert (reservation.total, reservation.tts, reservation.draw) == (0, 0, 0)
-    # Третий release не должен ни задвоить возврат, ни уйти в минус.
+    # The third release must neither double the return nor go negative.
     lq._release_user_daily_reservation(uid, reservation)
     assert (bucket[str(uid)]["total"], bucket[str(uid)]["tts"], bucket[str(uid)]["draw"]) == (0, 0, 0)
 
 def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog):
-    # Круг 18 (панель U): aiogram собирает TelegramBadRequest/ServerError из description тела
-    # ответа (check_response), поэтому «TelegramAPIError: …» в логе Space — сырые байты узла:
-    # URL-кодированный кусок токена, название группы, текст сообщения. Ветка ClientDecodeError
-    # была закрыта в круге 17, остальные API-ошибки оставались.
+    # Round 18 (panel U): aiogram builds TelegramBadRequest/ServerError from the response
+    # body's description (check_response), so «TelegramAPIError: …» in the Space log is raw node bytes:
+    # a URL-encoded token fragment, group name, message text. The ClientDecodeError branch
+    # was closed in round 17; the other API errors remained.
     from urllib.parse import quote
 
     from aiogram.exceptions import TelegramServerError
@@ -3840,15 +3840,15 @@ def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog
     assert quote(fake, safe="") not in logged
     assert "Рабочий чат" not in logged
     assert "привет" not in logged
-    # Имя класса остаётся: по нему узел и опознают.
+    # The class name remains: that is how the node is recognized.
     assert "TelegramServerError" in logged
 
 
 def test_tg_call_network_error_keeps_its_own_message(monkeypatch, caplog):
-    # Круг 18 (критик X1): гард по TelegramAPIError не должен заглушить TelegramNetworkError —
-    # его message собирает aiohttp из собственной ошибки соединения, а не из тела узла, и по этому
-    # тексту узел и отличают. (TelegramEntityTooLarge наследуется от него, но приходит из
-    # check_response с description узла и потому заглушается намеренно.)
+    # Round 18 (critic X1): the TelegramAPIError guard must not swallow TelegramNetworkError —
+    # its message is assembled by aiohttp from its own connection error, not from the node body, and by this
+    # text the node is distinguished. (TelegramEntityTooLarge inherits from it, but comes from
+    # check_response with the node's description and is therefore swallowed intentionally.)
     from aiogram.exceptions import TelegramNetworkError
 
     async def method(**kwargs):
@@ -3862,9 +3862,9 @@ def test_tg_call_network_error_keeps_its_own_message(monkeypatch, caplog):
 
 
 def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
-    # Круг 18 (панель U): хвост _tg_call читает «message is not modified» из текста узла без
-    # гарда по типу, поэтому 5xx с такой фразой обнулял счётчик битого релея и понижал исход до
-    # definite None: слот возвращался, принятое узлом медиа уходило повторно, узел не ротировался.
+    # Round 18 (panel U): the _tg_call tail reads «message is not modified» from the node text without
+    # a type guard, so a 5xx with such a phrase zeroed the broken relay counter and downgraded the result to
+    # definite None: the slot was returned, media accepted by the node was sent again, and the node was not rotated.
     from aiogram.exceptions import TelegramServerError
 
     br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
@@ -3885,8 +3885,8 @@ def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
 
 
 def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
-    # Тот же круг: настоящая 400 «message is not modified» — семантический no-op, и стриминг
-    # на ней полагается (tests/test_bot_streaming.py). Гард по типу обязан оставить этот путь.
+    # Same round: a genuine 400 «message is not modified» is a semantic no-op, and streaming
+    # relies on it (tests/test_bot_streaming.py). The type guard must preserve this path.
     from aiogram.exceptions import TelegramBadRequest
 
     br = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=5)
@@ -3902,9 +3902,9 @@ def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
     assert br.consecutive_failures == 0
 
 def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
-    # Круг 18 (панель Q): int(float("inf")) бросает OverflowError, которого не было в
-    # except-кортеже читателей счётчиков, а сырой отрицательный peek превращал tts/draw в минус
-    # и выдавал около 10000 лишних попыток за день.
+    # Round 18 (panel Q): int(float("inf")) raises OverflowError, which was not in
+    # the counter readers' except tuple, and a raw negative peek turned tts/draw into a negative
+    # and produced about 10000 extra attempts per day.
     import lumen.quotas as lq
 
     uid = 999888701
@@ -3919,11 +3919,11 @@ def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
     assert (entry["total"], entry["tts"], entry["draw"]) == (1, 1, 1)
 
 
-# ── Круг 19 (R-F2): не-числа в снимке хранилища ──────────────────────────────
-# Решающий голос: «бот сам пишет NaN в квоту» опровергнуто — писатели квоты уже с
-# allow_nan=False, а load отвергает литералы. Остаётся defense-in-depth: дампы снапшота
-# чата и int()/float() читатели. Достижимо внешней порчей хранилища (тяжесть низкая),
-# но падать или запирать фичу бот не должен.
+# Round 19 (R-F2): non-numbers in the storage snapshot
+# Decisive vote: «бот сам пишет NaN в квоту» was disproved — quota writers already have
+# allow_nan=False, and load rejects literals. What remains is defense-in-depth: chat snapshot
+# dumps and int()/float() readers. Reachable through external storage corruption (low severity),
+# but the bot must not crash or lock out the feature.
 
 
 class _AdminReq:
@@ -3955,8 +3955,8 @@ def test_image_usage_total_survives_infinity():
 
 
 def test_image_neurons_total_infinity_falls_back_to_frames():
-    # Infinity не должен запирать картинки до полуночи, а NaN — прятать расход:
-    # оба идут в уже задокументированный подсчёт по числу кадров.
+    # Infinity must not lock images until midnight, and NaN must not hide usage:
+    # both go into the already documented frame-count calculation.
     lumen_quotas.GLOBAL_QUOTA["image"] = {"cf": {"used": 1, "neurons": float("inf")}}
     assert lq._image_neurons_total() == pytest.approx(lq.IMAGE_UNIT_NEURONS)
     lumen_quotas.GLOBAL_QUOTA["image"] = {"cf": {"used": 2, "neurons": float("nan")}}
@@ -3978,13 +3978,13 @@ def test_note_image_success_never_persists_non_finite(monkeypatch):
     entry = lumen_quotas.GLOBAL_QUOTA["image"]["cf"]
     assert entry["used"] == 1
     assert entry["neurons"] == pytest.approx(lq.IMAGE_UNIT_NEURONS)
-    # Заряженная запись обязана сериализоваться: иначе квота не сохраняется до полуночи.
+    # A charged entry must serialize: otherwise the quota is not saved until midnight.
     json.dumps({"image": {"cf": entry}}, allow_nan=False)
 
 
 def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
-    # Штатная защита, а не краш: валидатор отвергает Infinity, резервы закрыты,
-    # /export_state просит ретрай, чтобы cron не закоммитил пустой снимок.
+    # Normal protection, not a crash: the validator rejects Infinity, reservations are closed,
+    # /export_state asks for a retry so cron does not commit an empty snapshot.
     raw = json.dumps({"gemini": {}, "user_daily": {"1": {"total": 1}}, "stats": {}})
     raw = raw.replace('"total": 1', '"total": Infinity')
     monkeypatch.setattr(lumen_chat_state, "_storage_read_text", lambda key, path: raw)
@@ -3997,8 +3997,8 @@ def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
     assert asyncio.run(lumen_admin.export_state(_AdminReq())).status_code == 503
 
 def test_cloudflare_error_status_is_structural_not_text():
-    # Круг 22 (панель M + критики r22M2/r22V2): тело «upstream status 503» при честном
-    # HTTP 200 читалось как статус, и провайдер парковался на ложном 503.
+    # Round 22 (panel M + critics r22M2/r22V2): the body «upstream status 503» with an honest
+    # HTTP 200 was read as a status, and the provider got parked on a false 503.
     import lumen.images as li
 
     body = {"success": False, "errors": [{"message": "upstream status 503"}]}
@@ -4014,15 +4014,15 @@ def test_cloudflare_error_status_is_structural_not_text():
         assert bot._exception_http_status(exc) == 429
 
 
-# -- Круг 20 (панель покрытия r20T): два закрытых фикса круга 18 без регрессии --
-# Замер панели: откат чтения счётчиков в lumen_commands.py (круг 18, панель Q) и удаление
-# max(0, ...) в lumen_quotas._daily_field оставляют весь гейт зелёным. Ниже — тесты, которые
-# красные ровно на этих двух мутациях.
+# Round 20 (coverage panel r20T): two closed Round 18 fixes without regression
+# Panel measurement: reverting the counter reads in lumen_commands.py (Round 18, panel Q) and removing
+# max(0, ...) in lumen_quotas._daily_field leave the entire gate green. Below are tests that
+# are red on exactly these two mutations.
 
 def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
-    # Круг 18 (панель Q): advisory-проверка серии читала peek голым int(...), а int(float("inf"))
-    # бросает OverflowError, которого в except-кортеже не было, — падал весь входящий апдейт,
-    # а не только отказ по картинкам. Мусор обязан читаться нулём: «не блокировать», как и раньше.
+    # Round 18 (panel Q): the advisory series check read peek with a bare int(...), and int(float("inf"))
+    # raises OverflowError, which was not in the except tuple — the whole incoming update crashed,
+    # not just the image rejection. Garbage must read as zero: «не блокировать», as before.
     from lumen import commands as lumen_commands
 
     uid, chat_id = 777531, 999931
@@ -4034,10 +4034,10 @@ def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
         bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
         bucket[str(uid)] = {"total": float("inf"), "gemini": 0, "tts": 0, "draw": float("inf"), "bonus": 0}
         assert lumen_commands._draw_series_refusal_certain(incoming) is False
-        # Тот же peek в минусе: читается нулём, исключения нет.
+        # Same peek when negative: reads as zero, no exception.
         bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
         assert lumen_commands._draw_series_refusal_certain(incoming) is False
-        # Настоящий расход clamp прятать не вправе (мутант «всегда 0» здесь краснеет).
+        # The clamp must not hide real usage (the «всегда 0» mutant turns red here).
         bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 5, "bonus": 0}
         assert lumen_commands._draw_series_refusal_certain(incoming) is True
     finally:
@@ -4045,15 +4045,15 @@ def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
 
 
 def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
-    # Круг 18 (панель Q), вторая точка: в отказной ветке /tts счётчик читался тем же голым int().
-    # Infinity ронял озвучку целиком, а -9999 при узком лимите выглядел как «место есть» и уходил
-    # в синтез вместо отказа. Ожидание: один ответ в чат, ни одного отправленного голоса.
+    # Round 18 (panel Q), second location: in the /tts rejection branch the counter was read with the same bare int().
+    # Infinity crashed the whole TTS, and -9999 under a tight limit looked like «место есть» and went
+    # into synthesis instead of rejection. Expected: one chat reply, no voice sent.
     import lumen.chat_state as lcs
 
     uid, chat_id = 777532, 999932
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12402)
-    # Резерв уже отказал — дальше идёт та самая ветка с peek; без этой заглушки тест проверял бы
-    # не читателя счётчиков, а арифметику резерва.
+    # The reservation has already failed — next comes that same branch with peek; without this stub the test would check
+    # not the counter reader but the reservation arithmetic.
     fake_bot, notices = _tts_script(monkeypatch, ["ok", "ok"], 2)
     monkeypatch.setattr(lumen_quotas, "_reserve_user_daily", lambda *args, **kwargs: None)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 30)
@@ -4074,7 +4074,7 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
         notices[:] = []
         bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
         asyncio.run(lumen_commands.inline_tts(incoming, "text"))
-        # Отрицательный остаток = исчерпанный, а не «бесконечный запас попыток».
+        # A negative remainder = exhausted, not «бесконечный запас попыток».
         assert notices == ["<user_daily_tts>"], notices
         assert fake_bot.calls == 0
     finally:
@@ -4082,14 +4082,14 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
 
 
 def test_daily_field_negative_counter_is_zero():
-    # Круг 18 (панель Q), сам clamp в _daily_field. Тест круга 18 идёт через _reserve_user_daily,
-    # где запись сначала нормализует _user_daily_entry, поэтому удаление max(0, ...) гейт не
-    # краснит — здесь clamp закрепляется напрямую, без нормализации на входе.
+    # Round 18 (panel Q), the clamp itself in _daily_field. The Round 18 test goes through _reserve_user_daily,
+    # where the entry first normalizes _user_daily_entry, so removing max(0, ...) does not make the gate
+    # red — here the clamp is pinned directly, without normalization at the input.
     assert lq._daily_field({"tts": -9999}, "tts") == 0
     assert lq._daily_field({"draw": -2.7}, "draw") == 0
     assert lq._daily_field({"total": -9999}, "total") == 0
-    # Обратная сторона: clamp не обязан прятать настоящий расход и не должен бросать —
-    # OverflowError от Infinity и мусорное поле читаются нулём.
+    # The flip side: the clamp is not required to hide real usage and must not raise —
+    # OverflowError from Infinity and a garbage field read as zero.
     assert lq._daily_field({"total": 3}, "total") == 3
     assert lq._daily_field({"gemini": float("inf")}, "gemini") == 0
     assert lq._daily_field({"total": "три"}, "total") == 0
@@ -4097,9 +4097,9 @@ def test_daily_field_negative_counter_is_zero():
 
 
 def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
-    # Круг 18 (панель Q) через живой peek: без clamp в _daily_field проверка резерва
-    # (-9999 + 2 > 1) читается как «место есть», и человек получает тысячи лишних попыток плюс
-    # списание квоты за озвучку, которую узкий лимит уже закрыл.
+    # Round 18 (panel Q) through live peek: without the clamp in _daily_field the reservation check
+    # (-9999 + 2 > 1) reads as «место есть», and the person gets thousands of extra attempts plus
+    # a quota charge for TTS that the tight limit had already closed.
     import lumen.chat_state as lcs
 
     uid = 999888703
@@ -4112,11 +4112,11 @@ def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
     bucket = lumen_quotas.GLOBAL_QUOTA.setdefault(lq.USER_DAILY_KEY, {})
     bucket[str(uid)] = {"total": -9999, "gemini": 0, "tts": -9999, "draw": -9999, "bonus": 0}
     assert lumen_quotas._reserve_user_daily(uid, total=2, tts=2) is None
-    # Отказ не создаёт и не нормализует запись (инвариант peek).
+    # Rejection neither creates nor normalizes the entry (peek invariant).
     assert lq._user_daily_peek(uid)["total"] == -9999
     assert lumen_quotas._reserve_user_daily(uid, draw=2) is None
     assert lq._user_daily_peek(uid)["draw"] == -9999
-    # Чистая запись при том же лимите: один слот выдаётся, два — нет.
+    # A clean entry under the same limit: one slot is granted, two are not.
     bucket[str(uid)] = {"total": 0, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0}
     assert lumen_quotas._reserve_user_daily(uid, total=2, tts=2) is None
     assert lumen_quotas._reserve_user_daily(uid, total=1, tts=1) is not None

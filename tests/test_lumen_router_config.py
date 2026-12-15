@@ -34,7 +34,7 @@ from lumen import state_storage as lumen_state_storage
 
 
 
-# ─────────────────── automatic model selection (router) ───────────────────
+# automatic model selection (router)
 # /model and /provider were removed entirely, along with tests for _gemini_display_fields/_or_display_fields/.
 # _should_reveal_real_model_names/_check_public_model_names_configured were removed along with them
 # (see README/change history). Below are tests for the router that replaced them.
@@ -245,7 +245,7 @@ def test_looks_like_heavy_query_ignores_substrings_and_handles_plurals():
     assert lumen_router_config._looks_like_heavy_query("write two scripts for backup") is True
 
 
-# ─────────── route composition: Munito as the head, Gemini chains as reserve ───────────
+# route composition: Munito as the head, Gemini chains as reserve
 # OpenRouter, Groq chat, and Gemma were removed from the route on 05.11.2026: text and images
 # serves Munito; Gemini is the automatic fallback; links, YouTube, and video/audio
 # remain on Gemini, because Munito cannot physically accept them.
@@ -489,7 +489,7 @@ def test_check_unconfirmed_model_quotas_no_warnings_once_all_models_confirmed(ca
     assert warnings == []
 
 
-# ─────────── retired IDs remain in the identity-leak detector ───────────
+# retired IDs remain in the identity-leak detector
 # The OpenRouter health registry (_OR_MODEL_HEALTH), its order lists and the Gemma chain
 # were removed on 05.11.2026 with the providers themselves. One requirement remains: an exact
 # removed-model ID must not appear in an answer. The model may call itself by its old slug,
@@ -544,7 +544,7 @@ def test_live_munito_model_ids_are_known_to_leak_detection():
         assert model_id in lumen_router_config._KNOWN_MODEL_IDS_FOR_LEAK_DETECTION
 
 
-# ─────────────────── GEMINI_TTS_MODELS centralized ───────────────────
+# GEMINI_TTS_MODELS centralized
 
 def test_gemini_tts_models_centralized_in_router_config():
     assert lumen_router_config.GEMINI_TTS_MODELS == ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
@@ -587,7 +587,7 @@ def test_registry_and_default_chain_have_no_silent_aliases():
     assert len(registry) == len(set(registry)), "в реестре моделей есть дубли"
 
 
-# ─────────────── an exhausted quota no longer consumes an attempt (audit 26.09.2026) ───────────────
+# an exhausted quota no longer consumes an attempt (audit 26.09.2026)
 
 def test_munito_route_skips_models_marked_exhausted(monkeypatch):
     # A 429 mark is attached to provider "munito"; without the filter, every message
@@ -782,7 +782,7 @@ def test_quarantine_window_expires_and_stats_agree_with_routing(monkeypatch):
         lumen_router_config._QUARANTINE.clear()
 
 
-# ──────────────── automatic effort selection and model capabilities ────────────────
+# automatic effort selection and model capabilities
 
 @pytest.mark.parametrize(("text", "kwargs", "expected"), [
     # Regression 12.11.2026: a flat MUNITO_REASONING_EFFORT=low made glm-5.3-flash

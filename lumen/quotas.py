@@ -143,7 +143,7 @@ def _validate_global_quota(raw: Any) -> bool:
 
 # Recalculate the date no more than once per minute: calling ZoneInfo every time is expensive.
 _QUOTA_CHECK_THROTTLE_SEC = 60.0
-# Монотонный момент ближайшей смены дня квоты: до него троттл действует, после — отключается.
+# Monotonic moment of the next quota day change: until then the throttle applies, after it - is disabled.
 _quota_rollover_due_mono: float = 0.0
 
 
@@ -171,9 +171,9 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
     from lumen import chat_state as lumen_chat_state
     global _last_quota_check_monotonic, _quota_rollover_due_mono
     now_mono = time.monotonic()
-    # Троттл действует только до ближайшей полуночи зоны квоты: иначе в первую минуту после
-    # смены дня peek отдаёт вчерашние счётчики, и человеку, у которого лимит уже обнулился,
-    # приходит отказ «лимит исчерпан, сброс через 0ч0м» (review 30.11.2026).
+    # The throttle applies only until the next midnight in the quota zone: otherwise in the first minute after
+    # the day change peek returns yesterday's counters, and a user whose limit has already reset
+    # gets a refusal "лимит исчерпан, сброс через 0ч0м" (review 30.11.2026).
     if (
         not force
         and _last_quota_check_monotonic
@@ -468,15 +468,15 @@ def _merge_consent_maps(local: dict[str, Any]) -> None:
 def _merge_recovered_quota(local: dict[str, Any]) -> bool:
     """Merge outage mutations without exceeding the daily user capacity.
 
-    Слияние аддитивное (cur = remote + local, F-087 аудита 17.11) и потому не идемпотентно:
-    повторный вызов в том же дне удвоит локальные наработки. Двойное слияние держат не подъём
-    флага (его ставят и пути восстановления: _merge_recovered_quota, _apply_recovered_quota,
-    recover_global_quota_async), а то, что при поднятом флаге save_global_quota не пишет, а
-    повторный вход в восстановление отсекается до сброса флага и по _quota_recovery_due.
-    Точка повтора должна быть одна на эпизод флага: код складывает
-    АБСОЛЮТНЫЕ локальные счётчики (395-401), a не дельту от deepcopy, снятого
-    до применения удалённого снимка, поэтому второе слияние в том же
-    дне удвоит наработки (круг 18, панель D; V3 круга 15 это не проверила).
+    The merge is additive (cur = remote + local, audit F-087 of 17.11) and therefore not idempotent:
+    a repeated call on the same day will double local progress. Double merging is prevented not by raising
+    the flag (recovery paths also set it: _merge_recovered_quota, _apply_recovered_quota,
+    recover_global_quota_async), but by the fact that when the flag is up save_global_quota does not write, and
+    re-entry into recovery is cut off until the flag is reset and by _quota_recovery_due.
+    The retry point must be one per flag episode: the code adds
+    ABSOLUTE local counters (395-401), not the delta from the deepcopy taken
+    before applying the remote snapshot, so a second merge on the same
+    day will double progress (round 18, panel D; V3 of round 15 did not check this).
     """
     import lumen.chat_state as lcs
     # Consent and bans are not tied to days: merge them before the quota-day early return,
@@ -808,8 +808,8 @@ def _record_quota_usage(provider: str, model_id: str, *, service: bool = False) 
         log.debug("[quota] Service call %s/%s not counted.", provider, model_id)
         return
     e = _quota_entry(provider, model_id)
-    # Круг 19 (R-F2): int(float("inf")) бросает OverflowError, и учёт расхода падал на
-    # успешном ответе. Читаем как в _daily_field: испорченный счётчик обнуляется, бот отвечает.
+    # Round 19 (R-F2): int(float("inf")) raises OverflowError, and usage accounting crashed on
+    # a successful reply. We read as in _daily_field: a corrupted counter is zeroed, the bot replies.
     try:
         used = int(e.get("used") or 0)
     except (TypeError, ValueError, OverflowError):
@@ -819,7 +819,7 @@ def _record_quota_usage(provider: str, model_id: str, *, service: bool = False) 
     e["cooldown_until"] = None
     lumen_chat_state.mark_quota_dirty()
 
-# ── Daily budget and image-provider pause ──
+# Daily budget and image-provider pause
 # The same QuotaEntry as for text models: used on success, exhausted_at until tomorrow,
 # cooldown_until for a brief overload. Do not create separate storage.
 IMAGE_QUOTA_PROVIDER = "image"
@@ -862,8 +862,8 @@ def _image_neurons_total() -> float:
             else:
                 weight = float(neurons)
                 if not math.isfinite(weight):
-                    # Круг 19 (R-F2): Infinity в весе иначе запирает картинки до полуночи,
-                    # а NaN молча обнуляется max() и прячет расход. Оба идут в подсчёт по кадрам.
+                    # Round 19 (R-F2): Infinity in a weight otherwise locks images until midnight,
+                    # and NaN is silently zeroed by max() and hides usage. Both go into the per-frame counting.
                     raise ValueError("non-finite neuron weight")
                 total += max(0.0, weight)
         except (TypeError, ValueError, OverflowError):
@@ -938,8 +938,8 @@ The unit is one generation (104.2 Neuron); an edit passes its weight with megapi
     except (TypeError, ValueError, OverflowError):
         neurons = 0.0
     if not math.isfinite(neurons) or neurons < 0:
-        # Круг 19 (R-F2): иначе запись уезжает в allow_nan=False и квота перестаёт
-        # сохраняться до смены дня для всех.
+        # Round 19 (R-F2): otherwise the record goes into allow_nan=False and the quota stops
+        # being saved until the day change for everyone.
         neurons = 0.0
     entry["used"] = used + 1
     entry["neurons"] = neurons + max(0.0, float(units)) * IMAGE_UNIT_NEURONS
@@ -971,7 +971,7 @@ def _note_image_budget_exhausted(provider: str) -> None:
     lumen_chat_state._mark_quota_exhausted(IMAGE_QUOTA_PROVIDER, provider)
 
 
-# ── Daily counters for /stats (received/answered/refused) ──
+# Daily counters for /stats (received/answered/refused)
 # They live inside GLOBAL_QUOTA: the same file/key and the same flush, with no separate entry
 # per message. Day boundaries are the same (quota_day, PT).
 STATS_KEY = "stats"
@@ -997,8 +997,8 @@ _STATS_FIELDS = (
 
 def _stats_entry() -> dict[str, Any]:
     """Live daily-counter record (created with zeros on first access)."""
-    # Ленивый сеттл писал событие в старый день в окно до 60 с после полуночи, и сброс
-    # обнулял его, пока списание уходило в новый день (review 30.11.2026, круг 8).
+    # Lazy settle wrote the event to the old day in the up-to-60 s window after midnight, and the reset
+    # zeroed it while the charge went to the new day (review 30.11.2026, round 8).
     _reset_quota_if_new_day(force=True)
     stats = GLOBAL_QUOTA.get(STATS_KEY)
     if not isinstance(stats, dict):
@@ -1008,8 +1008,8 @@ def _stats_entry() -> dict[str, Any]:
         try:
             stats[field] = max(0, int(stats.get(field) or 0))
         except (TypeError, ValueError, OverflowError):
-            # Круг 19 (R-F2): _stats_entry вызывается на каждом входящем сообщении,
-            # OverflowError здесь остановил бы бота целиком.
+            # Round 19 (R-F2): _stats_entry is called on every incoming message,
+            # an OverflowError here would stop the entire bot.
             stats[field] = 0
     return stats
 
@@ -1025,7 +1025,7 @@ def _record_stats_event(name: str) -> None:
     entry[name] = int(entry.get(name) or 0) + 1
     lumen_chat_state.mark_quota_dirty()
 
-# ── Per-user daily limits (by user_id, not by chat) ──
+# Per-user daily limits (by user_id, not by chat)
 # Stored inside GLOBAL_QUOTA["user_daily"]: the same persistent file/key and
 # the same batch flush once per FLUSH_INTERVAL_SEC — not a separate Upstash write for
 # every message. Day boundaries match the quota (quota_day, PT).
@@ -1114,11 +1114,11 @@ def _user_daily_peek(user_id: int | None) -> dict[str, Any] | None:
 
 
 def _daily_field(entry: dict[str, Any] | None, field: str) -> int:
-    """Счётчик из снимка, который мог пережить битую запись: не-число и отрицание читаются
-нулём. Бросать из reserve/refund нельзя — туда peek вернулся без нормализации
-_user_daily_entry (круг 17, панель D), а Infinity проходит через json.loads и ронял
-int() OverflowError'ом, и тот же самый отрицательный остаток выдавал лишние попытки
-(круг 18, панель Q)."""
+    """A counter from a snapshot that could survive a broken write: non-number and negative are read
+    as zero. We must not throw from reserve/refund — peek returned there without normalizing
+    _user_daily_entry (round 17, panel D), while Infinity passes through json.loads and crashed
+    int() with an OverflowError, and that same negative remainder granted extra attempts
+    (round 18, panel Q)."""
     try:
         return max(0, int((entry or {}).get(field) or 0))
     except (TypeError, ValueError, OverflowError):
@@ -1199,17 +1199,17 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return
-    # _quota_load_failed здесь НЕ блокирует запись: локальные счётчики за время сбоя
-    # намеренно копятся и сливаются с восстановленным снимком аддитивно
-    # (_merge_recovered_quota, тест F-087 из аудита 17.11). Флаг останавливает только
-    # приём новых резервов в _reserve_user_daily (review 30.11.2026).
-    # День сверяется ДО сравнения резерва: без этого окно в минуту между полуночью и
-    # ближайшим сбросом списывало gemini/tts в новый день, а total оставался зарезервирован
-    # за старым, и ответ выходил бесплатным (review 30.11.2026, три критика).
+    # _quota_load_failed does NOT block writing here: local counters during the failure
+    # intentionally accumulate and merge additively with the recovered snapshot
+    # (_merge_recovered_quota, test F-087 from the 17.11 audit). The flag only stops
+    # accepting new reserves in _reserve_user_daily (review 30.11.2026).
+    # The day is checked BEFORE comparing the reserve: without this, the one-minute window between midnight and
+    # the nearest reset charged gemini/tts to the new day, while total remained reserved
+    # for the old one, and the response came out free (review 30.11.2026, three critics).
     _reset_quota_if_new_day(force=True)
     reservation = _user_daily_reservation.get()
-    # Резерв прошлого дня нельзя гасить в новом: после смены даты тот же токен обнулил бы
-    # total и не списал ответ, а остаток ушёл бы в возврат по другому дню.
+    # A previous-day reserve cannot be cleared on the new day: after the date change, the same token would zero
+    # total and fail to charge the response, while the remainder would go to a refund against another day.
     if (
         isinstance(reservation, _UserDailyReservation)
         and reservation.user_id == user_id
@@ -1223,8 +1223,8 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
         if not reservation.claimed:
             reservation.claimed = True
             reservation.total = 0
-            # Резерв tts уже лежит в счётчике: обнулять его без признания юнита списанным
-            # нельзя, иначе озвученный ответ списывал два TTS за один (review 30.11.2026, круг 8).
+            # The tts reserve is already in the counter: it cannot be zeroed without counting the unit as charged,
+            # otherwise a voiced response would charge two TTS for one (review 30.11.2026, round 8).
             if reservation.tts:
                 reservation.tts_counted = True
             reservation.tts = 0
@@ -1257,8 +1257,8 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
     The synchronous check and mutation protect one event-loop process, not replicas.
     """
     from lumen import chat_state as lumen_chat_state
-    # Отрицательный резерв прибавил бы счётчик назад и вернул токен; как в _refund_user_daily,
-    # размеры резерва неположительны (review 30.11.2026, круг 8).
+    # A negative reserve would add the counter back and return the token; as in _refund_user_daily,
+    # reserve amounts are non-positive (review 30.11.2026, round 8).
     total, tts, draw = max(0, int(total)), max(0, int(tts)), max(0, int(draw))
     if user_id is None or lumen_chat_state._is_owner(user_id):
         # Unlimited callers still need a truthy token so existing command flows proceed.
@@ -1269,8 +1269,8 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
         return None
     # Reservation boundaries cannot inherit the ordinary one-minute rollover delay.
     _reset_quota_if_new_day(force=True)
-    # Проверка лимитов читает без создания записи: отказ резерва оставлял нулевую запись и
-    # надувал day_users, вопреки документированному инварианту peek (review 30.11.2026, круг 8).
+    # Limit checks read without creating a record: a rejected reserve left a zero record and
+    # inflated day_users, contrary to the documented peek invariant (review 30.11.2026, round 8).
     snapshot = _user_daily_peek(user_id)
     used_total = _daily_field(snapshot, "total")
     used_tts = _daily_field(snapshot, "tts")
@@ -1315,9 +1315,9 @@ def _bind_user_daily_reservation(user_id: int | None, reservation: _UserDailyRes
 
 def _release_user_daily_reservation(user_id: int | None, reservation: _UserDailyReservation) -> None:
     """Clear the task binding and refund only the reservation's unused remainder."""
-    # done-колбэк привязки зовёт release с None, когда резерв не выдан: атрибуты
-    # падали AttributeError внутри колбэка, а _refund_user_daily и так рассчитан на
-    # чужой тип (review 30.11.2026, круг 9).
+    # The binding done callback calls release with None when no reserve was issued: attribute access
+    # raised AttributeError inside the callback, and _refund_user_daily already expects
+    # a foreign type anyway (review 30.11.2026, round 9).
     if not isinstance(reservation, _UserDailyReservation):
         return
     if _user_daily_reservation.get() is reservation:
@@ -1338,8 +1338,8 @@ def _refund_user_daily(
         return
     if not total and not tts and not draw:
         return
-    # Возврат тоже живёт при _quota_load_failed: он уменьшает тот же локальный счётчик,
-    # который потом суммируется с восстановленным снимком (см. _record_user_daily).
+    # Refunds also work under _quota_load_failed: they decrement the same local counter
+    # that is later summed with the recovered snapshot (see _record_user_daily).
     _reset_quota_if_new_day(force=True)
     if reservation.user_id != user_id or reservation.quota_day != GLOBAL_QUOTA.get("quota_day"):
         log.debug("[quota] refund skipped uid=%s reason=day_mismatch", user_id)
@@ -1354,10 +1354,10 @@ def _refund_user_daily(
     if not isinstance(entry, dict):
         log.warning("[quota] refund skipped uid=%s reason=entry_missing", user_id)
         return
-    # Токен гасится только когда счётчик действительно вернулся: раньше декремент стоял до
-    # проверки entry, и при снимке, которого ещё нет, резерв считался погашенным, а квота -
-    # списанной навсегда (callback release передал бы уже обнулённые остатки)
-    # (review 30.11.2026, три критика).
+    # The token is cleared only when the counter has actually been restored: previously the decrement came before
+    # the entry check, and with a snapshot that did not yet exist, the reserve was considered cleared while the quota was
+    # charged forever (callback release would have passed already-zeroed remainders)
+    # (review 30.11.2026, three critics).
     reservation.total -= refund_total
     reservation.tts -= refund_tts
     reservation.draw -= refund_draw

@@ -121,9 +121,11 @@ def _purge_expired_picks(now: float | None = None) -> None:
 
 
 def _enforce_pending_picks_cap(pending_add: int = 0) -> None:
-    """Memory cap for clarification buttons: above the limit, remove those
-closest to expiry (AUD-G-001). pending_add accounts for the new token
-that will be inserted immediately afterward (otherwise the maximum would be MAX+1)."""
+    """Cap clarification buttons in memory by removing entries closest to expiry.
+
+    pending_add accounts for the new token inserted immediately afterward;
+    otherwise the maximum would be MAX+1 (AUD-G-001).
+    """
     overflow = len(_pending_picks) + pending_add - MAX_PENDING_PICKS
     if overflow <= 0:
         return
@@ -137,8 +139,7 @@ TELEGRAM_MEDIA_TIMEOUT = _env_number("TELEGRAM_MEDIA_TIMEOUT", 25, min_value=1)
 # Telegram download cap: the Bot API does not serve files larger than 20 MB via
 # getFile/path (audit D1, 30.09.2026) — reject a larger value before downloading.
 TELEGRAM_DOWNLOAD_MAX_BYTES = _env_number("TELEGRAM_DOWNLOAD_MAX_BYTES", 20 * 1024 * 1024, cast=int, min_value=1024 * 1024)
-# ── Automatic model router timings (see the "automatic
-# model selection" below) ──
+# Automatic model router timings (see the "automatic model selection" below).
 # No retries of the same model: any error immediately advances to the next in the route; the overall ROUTE_TOTAL_BUDGET_SEC keeps the chat lock from hanging for minutes.
 ROUTE_MODEL_TIMEOUT_SEC = _env_number("ROUTE_MODEL_TIMEOUT_SEC", 22, min_value=1)
 # Shared /draw budget of 120s: otherwise 5 models × 90s produced up to 7.5 minutes of a hanging "Generating" message (review 28.08.2026).

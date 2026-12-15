@@ -124,7 +124,7 @@ def _plain_value(value: Any) -> str:
 
 
 def entry_plain_text(entry: Any) -> str:
-    """Текст реплики для любого читателя: content или text, строка или легаси-структура провайдера (круг 19). Пустая строка, если текста нет."""
+    """Message text for any reader: content or text, string or legacy provider structure (round 19). Empty string when there is no text."""
     if not isinstance(entry, dict):
         return ""
     for field in ("content", "text"):
@@ -272,8 +272,7 @@ def append_user(
 def append_user_from_meta(
     state: dict[str, Any], content: str, meta: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Adds an utterance by route meta: skip_file_ids/attach_past do not go into the
-log."""
+    """Add an utterance from route meta; skip_file_ids/attach_past stay out of the log."""
     meta = meta if isinstance(meta, dict) else {}
     return append_user(
         state, content,
@@ -322,17 +321,17 @@ def recent_media(
     sender_id: int | None = None, any_sender: bool = True,
 ) -> list[tuple[dict[str, Any], dict[str, str]]]:
     """Most recent media of the required type: (reply, link), oldest to newest."""
-    # Круг 32 (r32N): проверка len(found) >= max_items стоит после append, поэтому
-    # PHOTO_CONTEXT_MAX=0 (его допускает _env_positive) означал «одно фото», а не «выключено»,
-    # хотя соседний PHOTO_CONTEXT_WINDOW=0 уже на первой итерации даёт пустой список.
+    # Round 32 (r32N): the check len(found) >= max_items comes after append, so
+    # PHOTO_CONTEXT_MAX=0 (allowed by _env_positive) meant "one photo", not "disabled",
+    # although the neighboring PHOTO_CONTEXT_WINDOW=0 already yields an empty list on the first iteration.
     if max_items <= 0:
         return []
     history = state.get("history") if isinstance(state, dict) else None
     if not isinstance(history, list):
         return []
     skip = set(skip_file_ids or [])
-    # Круг 33 (r33E-2): репост или альбом дают один file_id несколько раз, и без дедупа
-    # оба слота бюджета занимала одна фотография — лишний download и лишние image-токены.
+    # Round 33 (r33E-2): a repost or album yields the same file_id several times, and without dedup
+    # one photo occupied both budget slots — an extra download and extra image tokens.
     taken: set[str] = set()
     found: list[tuple[dict[str, Any], dict[str, str]]] = []
     seen_entries = 0
@@ -344,12 +343,12 @@ def recent_media(
             break
         if entry.get("role") != "user":
             continue
-        # Круг 33 (r33E-3): анонимный пост админа в группе даёт sender_id=None, и старый
-        # фильтр «только свой» при неизвестном авторе превращался в «любой участник».
+        # Round 33 (r33E-3): an anonymous admin post in a group yields sender_id=None, and the old
+        # "own only" filter turned into "any participant" when the author is unknown.
         if not any_sender and (sender_id is None or entry.get("sender_id") != sender_id):
             continue
         refs = entry.get("media")
-        # Не-список в старом снапшоте давал TypeError в reversed() (круг 19).
+        # A non-list in an old snapshot caused a TypeError in reversed() (round 19).
         if not isinstance(refs, list):
             continue
         for ref in reversed(refs):

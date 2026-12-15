@@ -468,7 +468,7 @@ def test_read_page_old_day_refund_cannot_touch_new_day(monkeypatch):
 
 
 def _relay_status_response(monkeypatch, status, host="relay-one.example"):
-    """Помогатор: read_page идёт на фейковое соединение и получает только status."""
+    """Helper: read_page goes to a fake connection and gets only status."""
     import asyncio
 
     lumen_read_page.reset_read_page_counters_for_tests()
@@ -500,7 +500,7 @@ def _relay_status_response(monkeypatch, status, host="relay-one.example"):
 
 
 def test_relay_401_and_404_name_different_causes(monkeypatch, caplog):
-    # Круг 30 (P3-3): причина 401 и 404 различаются в логе, пауза и таймер - нет.
+    # Round 30 (P3-3): 401 and 404 causes differ in the log; pause and timer do not.
     from lumen.read_page import reset_read_page_counters_for_tests, reset_relay_state_for_tests
 
     for code, expected, forbidden in (
@@ -515,15 +515,15 @@ def test_relay_401_and_404_name_different_causes(monkeypatch, caplog):
         assert forbidden not in lines[-1], lines[-1]
         assert "relay-one.example" in lines[-1], lines[-1]
         assert "example.com/a" not in lines[-1], "адрес страницы не должен уходить в лог"
-        # Пауза одинаковая для обеих причин: следующий вызов не идёт в сеть.
+        # Pause is the same for both causes: the next call does not hit the network.
         assert not lumen_read_page._relay_readable()
         reset_read_page_counters_for_tests()
         reset_relay_state_for_tests()
 
 
 def test_relay_log_names_the_origin_that_answered(monkeypatch, caplog):
-    # Круг 32: перечитанный proxy_origin() называл другой узел, если релей повернулся
-    # во время запроса. Строка обязана именовать хост из origin этого запроса.
+    # Round 32: re-read proxy_origin() named a different node if the relay rotated
+    # during the request. The line must name the host from this request's origin.
     lumen_read_page.reset_relay_state_for_tests()
     monkeypatch.setattr(lumen_read_page, "proxy_origin", lambda: "https://relay-b.example")
     lumen_read_page._note_relay_stale(status=401, origin="https://relay-a.example")

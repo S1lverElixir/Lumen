@@ -19,12 +19,12 @@ log = logging.getLogger("bot")
 
 
 class TtsNoAudioError(RuntimeError):
-    """200 без звука: исчерпаемый ответ провайдера, а не баг кода (review 30.11.2026, круг 10)."""
+    """200 without audio: an exhausted provider response, not a code bug (review 30.11.2026, round 10)."""
 
 
 class TtsContainerUnusableError(RuntimeError):
-    """Возвращённый контейнер Telegram голосом не примет: отправка заведомо отвергнута,
-    поэтому дешевле честно упасть здесь, чем гонять отказ в чат (круг 10)."""
+    """The returned container will not be accepted by Telegram as a voice message: sending is guaranteed to fail,
+    so it is cheaper to fail here than to send a refusal to chat (round 10)."""
 
 
 def pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, channels: int = 1, sample_width: int = 2) -> bytes:
@@ -42,8 +42,10 @@ def pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000, channels: int = 1, sam
 
 
 def _wav_payload_bytes(buf: bytes) -> int:
-    """Сколько аудио-байт реально лежит в WAV: размер чанка data, обрезанный концом файла.
-    wave.open считает кадры только из заголовка и не смотрит на тело (круг 11, панель TTS)."""
+    """Return how many audio bytes are actually in the WAV: the data chunk size clipped to the end of the file.
+
+    wave.open counts frames only from the header and ignores the body (round 11, TTS panel).
+    """
     if len(buf) < 12 or buf[:4] != b"RIFF" or buf[8:12] != b"WAVE":
         return 0
     pos = 12
@@ -56,19 +58,19 @@ def _wav_payload_bytes(buf: bytes) -> int:
 
 
 def _looks_like_mp3(buf: bytes) -> bool:
-    """MP3 начинается с ID3v2-тега или кадрового синхрослова 0xFF E..; магия надёжнее mime,
-    который у части провайдеров просто default (круг 11, панель TTS)."""
+    """MP3 starts with an ID3v2 tag or the frame sync word 0xFF E..; magic is more reliable than mime,
+    which for some providers is just the default (round 11, TTS panel)."""
     if buf[:3] == b"ID3":
         return True
-    # Двух байт мало: сырой PCM стартует с 0xFF E.. примерно в 0,05% случаев, и такой файл
-    # уходил в чат нечитаемым speech.mp3 (промер ffmpeg 9.0.2, круг 13, панель TTS).
-    # Требуется целый заголовок кадра: версия и слой не зарезервированы, индекс битрейта не
-    # 0000/1111, частота не 11.
+    # Two bytes are not enough: raw PCM starts with 0xFF E.. in about 0.05% of cases, and such a file
+    # went to chat as an unreadable speech.mp3 (ffmpeg 9.0.2 measurement, round 13, TTS panel).
+    # A full frame header is required: version and layer are not reserved, bitrate index is not
+    # 0000/1111, sample rate is not 11.
     if len(buf) < 4 or buf[0] != 0xFF or (buf[1] & 0xE0) != 0xE0:
         return False
-    # Круг 15 (панель TTS + критик): sync требует bits7-5=111, поэтому прежний version из
-    # bits6-5 был тождественно 3, а из bits4-3 читался не слой. Итого MPEG 2.5 (version=00)
-    # отклонялся как не-MP3, а layer-биты не проверялись никогда: ADTS проходил за MP3.
+    # Round 15 (TTS panel + critic): sync requires bits7-5=111, so the previous version from
+    # bits6-5 was identically 3, and the layer was not read from bits4-3. As a result, MPEG 2.5 (version=00)
+    # was rejected as non-MP3, and layer bits were never checked: ADTS passed as MP3.
     version = (buf[1] >> 3) & 0x03
     layer = (buf[1] >> 1) & 0x03
     bitrate = (buf[2] >> 4) & 0x0F
@@ -77,17 +79,17 @@ def _looks_like_mp3(buf: bytes) -> bool:
 
 
 def _tts_container_ext(buf: bytes) -> str | None:
-    """Сжатый контейнер по магическим байтам, иначе None: значит перед нами не контейнер, а
-    сырой PCM, который и нужно заворачивать в WAV (круг 13, панель TTS)."""
+    """Compressed container by magic bytes, or None: this is not a container but raw PCM
+    that must be wrapped in WAV (round 13, TTS panel)."""
     if buf[:4] == b"OggS":
         return ".ogg"
     if buf[:4] == b"fLaC":
         return ".flac"
     if buf[4:8] == b"ftyp":
         return ".m4a"
-    # ADTS AAC после правки заголовочных битов больше не проходит _looks_like_mp3 (layer-биты
-    # у ADTS = 00 = reserved). Профиль — bits7-6 байта 2, значение 11 зарезервировано; ffmpeg
-    # пишет AAC-LC профиль 01, поэтому сравнивать нужно именно с 0xC0 (круг 15, критик T1).
+    # ADTS AAC, after the header bits fix, no longer passes _looks_like_mp3 (ADTS layer bits
+    # are 00 = reserved). The profile is bits7-6 of byte 2, value 11 is reserved; ffmpeg
+    # writes AAC-LC profile 01, so the comparison must be against 0xC0 specifically (round 15, critic T1).
     if len(buf) >= 3 and buf[:2] in (b"\xff\xf1", b"\xff\xf9") and (buf[2] & 0xC0) != 0xC0:
         return ".aac"
     return None
@@ -112,8 +114,8 @@ def _tts_audio_from_response(resp: Any) -> tuple[bytes, str] | None:
             if not inline_data:
                 continue
             audio_bytes = getattr(inline_data, "data", None)
-            # У Blob mime_type опционален и реально равен None: default у getattr не спасает,
-            # а вызывающий код звал mime_type.startswith (review 30.11.2026, панель 3).
+            # Blob's mime_type is optional and actually equals None: the getattr default does not help,
+            # and the calling code called mime_type.startswith (review 30.11.2026, panel 3).
             mime_type = getattr(inline_data, "mime_type", mime_type) or mime_type
             break
         if audio_bytes:
@@ -130,27 +132,27 @@ def _tts_audio_from_response(resp: Any) -> tuple[bytes, str] | None:
         except Exception:
             return None
     if not pcm_bytes:
-        # Провадер вернул 200 с пустым или заполненным паддингом полем: из нуля байт
-        # pcm_to_wav делает корректный 44-байтовый RIFF, и в чат уходило беззвучное
-        # голосовое вместо ошибки (review 30.11.2026, V4).
+        # The provider returned 200 with an empty or padding-filled field: from zero bytes
+        # pcm_to_wav makes a valid 44-byte RIFF, and a silent
+        # voice message went to chat instead of an error (review 30.11.2026, V4).
         return None
     if pcm_bytes[:4] == b"RIFF" and pcm_bytes[8:12] == b"WAVE":
-        # RIFF без кадров проходит pcm_to_wav как валидный WAV: молчаливое беззвучное
-        # голосовое вместо ошибки (review 30.11.2026, панель 3).
+        # A RIFF with no frames passes pcm_to_wav as a valid WAV: a silent, soundless
+        # voice message instead of an error (review 30.11.2026, panel 3).
         import wave
         try:
             with wave.open(io.BytesIO(pcm_bytes)) as _wf:
-                # Волна считает кадры из заголовка, а не из фактического тела: 44-байтовый
-                # файл с кадром 2147483640 проходит проверку «не ноль» и уходит в чат
-                # щелчком вместо речи (круг 10, панель TTS).
+                # Wave counts frames from the header, not from the actual body: a 44-byte
+                # file with a frame of 2147483640 passes the "not zero" check and goes to chat
+                # as a click instead of speech (round 10, TTS panel).
                 _payload = _wav_payload_bytes(pcm_bytes)
                 _declared = _wf.getnframes() * _wf.getsampwidth() * _wf.getnchannels()
-                # Круг 11 (панель TTS): len(pcm_bytes) — это весь файл вместе с RIFF-головой,
-                # поэтому заголовок, привравший ровно размер шапки (44 объявленных байта при
-                # пустом теле), проходил и уходил в чат беззвучным 0:00 после платного синтеза.
-                # Круг 13 (панель TTS): 0xFFFFFFF0+ — не ложь, а потоковая запись ffmpeg в
-                # непозиционируемый поток (pipe.wav пишет именно такой размер при валидном
-                # теле), поэтому отвергаем только фактически пустое тело.
+                # Round 11 (TTS panel): len(pcm_bytes) is the whole file including the RIFF header,
+                # so a header that lied by exactly the header size (44 declared bytes with
+                # an empty body) passed and went to chat as a silent 0:00 after paid synthesis.
+                # Round 13 (TTS panel): 0xFFFFFFF0+ is not a lie, but an ffmpeg streaming write into
+                # a non-seekable stream (pipe.wav writes exactly this size with a valid
+                # body), so we reject only an actually empty body.
                 if (
                     _wf.getnframes() == 0
                     or _payload == 0
@@ -158,8 +160,8 @@ def _tts_audio_from_response(resp: Any) -> tuple[bytes, str] | None:
                 ):
                     return None
         except Exception:
-            # Разобрать нечего — не отвергаем: кривой заголовок раньше проходил и давал
-            # озвучку, а молча потерять валидный синтез хуже.
+            # Nothing to parse — we do not reject: a malformed header used to pass and produce
+            # speech, and silently losing valid synthesis is worse.
             pass
     return pcm_bytes, mime_type
 
@@ -179,8 +181,8 @@ async def _gemini_tts_bytes(
     wait_for: synchronous to_thread cannot be cancelled, and a hung call held the chat
     lock (26.09.2026 audit)."""
     if (is_daily_quota_error is None) != (on_model_rate_limited is None):
-        # 429 без пары «предикат дневной квоты + колбэк кулдауна» уходил в on_model_exhausted
-        # и снимал модель до полуночи вместо минутной паузы (review 30.11.2026, панель 3).
+        # A 429 without the "daily quota predicate + cooldown callback" pair went to on_model_exhausted
+        # and took the model down until midnight instead of a one-minute pause (review 30.11.2026, panel 3).
         raise ValueError("is_daily_quota_error and on_model_rate_limited are passed together")
     async def call_tts(model_name: str):
         # GA TTS path — Interactions API: generate_content with speech_config now
@@ -203,9 +205,9 @@ async def _gemini_tts_bytes(
             except (AttributeError, TypeError) as exc:
                 # A non-async test double/old SDK is the normal fallback. A TypeError
                 # from the real async API is a bug and must remain visible.
-                # AttributeError тоже из этого же tuple (review 30.11.2026, V4): частично
-                # поддерживающий SDK бросает его внутри Interactions, и без него фолбэк
-                # generate_content не достигался - синтез умирал на первой модели.
+                # AttributeError is also from this same tuple (review 30.11.2026, V4): a partially
+                # supporting SDK raises it inside Interactions, and without it the generate_content
+                # fallback was not reached - synthesis died on the first model.
                 if inspect.iscoroutinefunction(create):
                     primary_error = exc
                     log.warning("[tts] Primary Interactions API failed (%s); trying fallback.", type(exc).__name__)
@@ -244,16 +246,16 @@ async def _gemini_tts_bytes(
     for mname in tts_models:
         try:
             resp = await asyncio.wait_for(call_tts(mname), timeout=request_timeout_sec)
-            # Извлечение и декод внутри цикла моделей: битый base64 у первой обрывал failover,
-            # и валидная вторая модель не пробовалась (review 30.11.2026, панель 3).
+            # Extraction and decoding inside the model loop: broken base64 on the first aborted failover,
+            # and a valid second model was not tried (review 30.11.2026, panel 3).
             audio = _tts_audio_from_response(resp)
             if audio is None:
-                # Последняя неудача и есть итог failover: 429 от последней модели не должен
-                # заглушаться «нет звука» от первой, иначе классификатор даёт tts_err_generic
-                # и лишнее Sentry-событие вместо tts_err_exhausted (review 30.11.2026, круг 9).
-                # Порядок неудач тоже не решает всё: пустой 200 не перекрывает настоящую
-                # ошибку другой модели, иначе безобидный ответ последней глушил её 429
-                # (круг 10, панель TTS).
+                # The last failure is the failover result: a 429 from the last model must not
+                # be masked by "no sound" from the first, otherwise the classifier gives tts_err_generic
+                # and an extra Sentry event instead of tts_err_exhausted (review 30.11.2026, round 9).
+                # Failure order does not solve everything either: an empty 200 does not override a real
+                # error from another model, otherwise the last one's harmless response masked its 429
+                # (round 10, TTS panel).
                 if last_failure is None:
                     last_failure = TtsNoAudioError("В ответе API отсутствуют звуковые данные.")
                 log.warning("[tts] Model %s returned no usable audio", mname)
@@ -265,14 +267,14 @@ async def _gemini_tts_bytes(
             log.warning("[tts] Failed with model %s (%s)", mname, type(e).__name__)
             if is_expected_error is not None and not is_expected_error(e):
                 import bot
-                # Штамп идёт ПЕРВЫМ, а сам лог обёрнут: исключение из санитайзера обрывало
-                # этот блок до flag/is_rate_limit_error/continue — остальные модели не
-                # пробовались, кулдаун не ставился, а вызывающий код писал второе событие
+                # The stamp goes FIRST, and the log itself is wrapped: an exception from the sanitizer aborted
+                # this block before flag/is_rate_limit_error/continue — other models were not
+                # tried, cooldown was not set, and the calling code wrote a second event
                 # (review 30.11.2026).
                 with contextlib.suppress(Exception):
                     e._lumen_unexpected_logged = True
-                # Свой ERROR на каждую модель: это разные Sentry-события, и их пинит
-                # тест (review 30.11.2026).
+                # A separate ERROR per model: these are distinct Sentry events, and a test
+                # pins them (review 30.11.2026).
                 try:
                     sanitized = bot._safe_exception(e, "TTS provider error")
                     log.error(
@@ -280,8 +282,8 @@ async def _gemini_tts_bytes(
                         exc_info=(RuntimeError, sanitized, sanitized.__traceback__),
                     )
                 except Exception:
-                    # Только имя класса: текста провайдера здесь быть не должно, и путь
-                    # логирования не имеет права бросать.
+                    # Only the class name: provider text must not be here, and the logging
+                    # path must not raise.
                     log.error("[tts] Unexpected provider error: %s", type(e).__name__)
             if is_rate_limit_error(e):
                 # A one-minute cooldown, not a daily timestamp: otherwise one 429 would remove
@@ -297,11 +299,11 @@ async def _gemini_tts_bytes(
             continue
 
     if used_tts_model is None or audio is None:
-        # Итог failover = последняя неудача: раньше ответ первой модели («нет звука»)
-        # переживал следующую модель и глушил её 429 (review 30.11.2026, круг 9, панель TTS).
+        # Failover result = the last failure: previously the first model's response ("no sound")
+        # survived the next model and masked its 429 (review 30.11.2026, round 9, TTS panel).
         raise last_failure or RuntimeError("Не удалось выполнить синтез с доступными моделями TTS.")
     pcm_bytes, mime_type = audio
-    # Успех фиксируется только когда звук действительно получен: иначе кривой 200
-    # сбрасывал выставленный ранее 429-кулдаун модели (review 30.11.2026, V4).
+    # Success is recorded only when sound is actually received: otherwise a malformed 200
+    # cleared the model's previously set 429 cooldown (review 30.11.2026, V4).
     on_model_success(used_tts_model)
     return pcm_bytes, mime_type, used_tts_model

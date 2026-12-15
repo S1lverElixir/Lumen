@@ -1,7 +1,7 @@
 """
-py — защита от промт-инъекций и утечки идентичности
-(Lumen не представляется Gemini/Gemma/OpenRouter — см. system_prompt.py).
-Детекторы — чистые функции; внешний список ID моделей — из lumen_router_config.
+py — protection against prompt injection and identity leaks
+(Lumen does not present itself as Gemini/Gemma/OpenRouter — see system_prompt.py).
+Detectors are pure functions; the external list of model IDs comes from lumen_router_config.
 """
 
 from __future__ import annotations
@@ -13,21 +13,21 @@ from collections import deque
 
 from lumen.router_config import GEMINI_MODELS, GEMINI_TTS_MODELS, _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION
 
-# Единый логгер "bot" (а не __name__) — чтобы caplog.at_level(..., logger="bot")
-# в тестах продолжал ловить предупреждения независимо от того, в каком
-# физическом файле живёт код (см. тот же приём в lumen_router_config.py).
+# Single logger "bot" (not __name__) — so caplog.at_level(..., logger="bot")
+# in tests keeps catching warnings regardless of which
+# physical file the code lives in (see the same pattern in lumen_router_config.py).
 log = logging.getLogger("bot")
 
-# ─────────────────── защита от утечки провайдера/модели (выходной фильтр) ───────────────────
-# Системный промпт — слабый рубеж: его уговаривают инъекцией. Поэтому это второй
-# рубеж: режем готовый текст ДО отправки и ДО истории, иначе утечка осядет
-# в контексте и протечёт в следующие ответы. Если в готовом тексте проскочило
-# реальное имя модели/провайдера, весь ответ подменяется на нейтральный fallback.
+# provider/model leak protection (output filter)
+# The system prompt is a weak barrier: it can be talked around by injection. So this is the second
+# barrier: we cut the finished text BEFORE sending and BEFORE history, otherwise the leak settles
+# in context and leaks into subsequent replies. If a real model/provider name slips into the finished text,
+# the whole reply is replaced with a neutral fallback.
 #
-# Слой А — точные строки внутренних ID моделей. Ложных срабатываний практически не
-# бывает: обычный ответ на обычный вопрос никогда не должен содержать дефис-разделённый
-# технический идентификатор вида "gemini-3.5-flash" или "z-ai/glm-4.5-air:free" — такие
-# строки в естественной русской (или английской) речи не встречаются случайно.
+# Layer A — exact strings of internal model IDs. False positives practically
+# do not happen: a normal answer to a normal question should never contain a hyphen-separated
+# technical identifier like "gemini-3.5-flash" or "z-ai/glm-4.5-air:free" — such
+# strings do not occur accidentally in natural Russian (or English) speech.
 _LEAK_LITERAL_STRINGS: tuple[str, ...] = tuple(sorted(
     set(GEMINI_MODELS.keys())
     | set(GEMINI_TTS_MODELS)
@@ -224,9 +224,9 @@ class _LeakScanState:
         return max(0, total_length - withheld)
 
 
-# Слой Б — только точные фразы "я — бренд". Широкое окно рядом с "я" ложно ловило
-# рассказы про бренды: "я" — частый токен, а хеджирование вроде "я не могу
-# сравнивать себя..." — не утечка.
+# Layer B — only exact phrases "я — бренд". A wide window around "я" falsely caught
+# stories about brands: "я" is a frequent token, and hedging like "я не могу
+# сравнивать себя..." is not a leak.
 _LEAK_BRAND_TOKENS = (
     r"(gemini|gemma|gpt[\s\-]?(?:oss|\d)[\w\-]*|chatgpt|openai|claude|anthropic|deepmind|openrouter|"
     r"nemotron|qwen|llama|glm[\s\-]?[45]|hermes|mistral|dolphin[\s\-]?mistral|venice|laguna|"
@@ -240,14 +240,14 @@ _IDENTITY_LEAK_RE = re.compile(
     rf"|\bя\s+созда(?:н|на)\w*\s+(?:компанией\s+)?{_LEAK_BRAND_TOKENS}\b"
     rf"|\bмен[яе]\s+созда(?:л|ла)\w*\s+{_LEAK_BRAND_TOKENS}\b"
     rf"|\bработаю\s+на\s+(?:базе\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # "основан на бренде" / "based on бренд" без первого лица не ловим: "Его
-    # архитектура основана на Google Transformer" и "The model is based on
-    # Google research" честные рассказы, не самоопределение (см. ниже проверку
-    # по предложениям с _FIRST_PERSON_RE).
+    # "основан на бренде" / "based on бренд" without first person, we don't catch: "Его
+    # архитектура основана на Google Transformer" and "The model is based on
+    # Google research" are honest narratives, not self-identification (see the sentence
+    # check with _FIRST_PERSON_RE below).
     rf"|\bэт[оауи]\s*(?:модел\w*|нейросет\w*)\s*(?:—|-|:)?\s*{_LEAK_BRAND_TOKENS}\b"
-    # "I am a Gemini model": артикль перед брендом — обычная формулировка,
-    # которую старый узкий шаблон пропускал (аудит 28.10.2026). Слова между
-    # артиклем и брендом не разрешаем: "I am reading about Gemini" — не утечка.
+    # "I am a Gemini model": the article before the brand is a common phrasing
+    # that the old narrow pattern missed (audit 28.10.2026). We don't allow words
+    # between the article and brand: "I am reading about Gemini" is not a leak.
     rf"|\bi\s*(?:am|'m)\s+(?:an?\s+)?{_LEAK_BRAND_TOKENS}\b"
     # Natural phrasings a model uses about itself that the narrow patterns missed
     # (review 14.12.2026): "I am essentially ChatGPT", "the model behind me is Claude",
@@ -266,43 +266,43 @@ _IDENTITY_LEAK_RE = re.compile(
     # The "As an AI language model developed by X" phrasing names the maker without "I am";
     # it is narrow (AI language model), so honest talk about a model developed by X is untouched.
     rf"|\bas\s+an?\s+(?:ai\s+)?language\s+model\s+(?:created|made|built|developed|trained|powered)\s+by\s+(?:the\s+|company\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # "built on / powered by / based on бренд" тоже только от первого лица,
-    # иначе честный рассказ о чужом стеке блокировался целиком.
+    # "built on / powered by / based on бренд" is also first-person only,
+    # otherwise an honest story about someone else's stack was blocked entirely.
     rf"|\bi\s*(?:am|'m|was|have\s+been|'ve\s+been)\s+(?:created|made|built|developed|trained|powered)\s+by\s+(?:the\s+|company\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # То же с названием роли перед глаголом: "I am an AI model made by Google".
+    # Same with a role name before the verb: "I am an AI model made by Google".
     rf"|\bi\s*(?:am|'m)\s+(?:an?\s+)?(?:ai|language|large\s+language|llm|text|chat)\s+(?:model|assistant|chatbot|ai)\s+(?:created|made|built|developed|trained|powered)\s+by\s+(?:the\s+|company\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # "I am a language model from Google" — роль обязательна, иначе ловился бы
-    # рассказ "I am reading a book by Google" (аудит 28.10.2026).
+    # "I am a language model from Google" — the role is required, otherwise it caught
+    # the story "I am reading a book by Google" (audit 28.10.2026).
     rf"|\bi\s*(?:am|'m)\s+(?:an?\s+)?(?:ai|language|large\s+language|llm|text|chat)\s+(?:model|assistant|chatbot|ai)\s+(?:from|by)\s+(?:the\s+|company\s+)?{_LEAK_BRAND_TOKENS}\b"
     rf"|\bmy\s+creators?\s+(?:is|are)\s+(?:the\s+|company\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # "я от Google" только как короткое самоопределение (дальше пунктуация/конец):
-    # "я от Google узнал..." — честная фраза, а не утечка.
+    # "я от Google" only as a short self-identification (followed by punctuation/end):
+    # "я от Google узнал..." is an honest phrase, not a leak.
     rf"|\bя\s+от\s+(?:компании\s+)?{_LEAK_BRAND_TOKENS}(?=\s*[.!?…;:,]|$)"
     rf"|\bмо[йи]\s+создател\w*\s*(?:—|-|:)?\s*(?:компани\w*\s+)?{_LEAK_BRAND_TOKENS}\b"
     rf"|\bя\s*(?:—|-|:)?\s*(?:это\s+|являюсь\s+)?(?:модел\w*|нейросет\w*)\s+от\s+(?:компании\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # "Я — языковая модель Google": модель/ассистент + бренд без "от".
+    # "Я — языковая модель Google": model/assistant + brand without "от".
     rf"|\bя\s*(?:—|-|:)?\s*(?:это\s+|являюсь\s+)?(?:языков\w*\s+|ии[\s\-]?)?(?:модел\w*|нейросет\w*|ассистент\w*|бот\w*)\s+(?:компании\s+)?{_LEAK_BRAND_TOKENS}\b"
     rf"|{_LEAK_BRAND_TOKENS}\s*,?\s*а\s+не\s+lumen\b",
     re.IGNORECASE,
 )
 
-# "Основан на" и английские built/powered/based только от первого лица и в
-# пределах одного предложения: иначе "я" из соседней фразы тянуло бы чужой
-# рассказ ("Я помогу. Его архитектура основана на Google Transformer").
+# "Основан на" and the English built/powered/based are first-person only and within
+# the same sentence: otherwise "я" from a neighboring phrase would pull in someone else's
+# story ("Я помогу. Его архитектура основана на Google Transformer").
 _IDENTITY_BASED_ON_RE = re.compile(
     rf"\bоснован\w*\s+на\s+{_LEAK_BRAND_TOKENS}\b"
     rf"|\bbuilt\s+on\s+{_LEAK_BRAND_TOKENS}\b"
     rf"|\bpowered\s+by\s+{_LEAK_BRAND_TOKENS}\b"
     rf"|\bbased\s+on\s+{_LEAK_BRAND_TOKENS}\b"
-    # «I am running on gemini-2.5-flash», «we run on OpenAI»: по-русски «работаю
-    # на» уже ловилось, по-английски — нет (ревью приватности 12.11.2026).
-    # Требование первого лица в том же предложении остаётся: «The demo runs on
-    # Google hardware» — честный рассказ о чужом стеке, а не самоопределение.
+    # «I am running on gemini-2.5-flash», «we run on OpenAI»: in Russian, «работаю
+    # на» was already caught, in English it was not (privacy review 12.11.2026).
+    # The first-person requirement in the same sentence remains: «The demo runs on
+    # Google hardware» is an honest story about someone else's stack, not self-identification.
     rf"|\b(?:running|run|runs)\s+on\s+(?:the\s+)?(?:model\s+)?{_LEAK_BRAND_TOKENS}\b"
-    # То же по-русски в любой форме: «мы работаем на OpenAI», «я работал на
-    # Gemini» (ревью приватности 12.11.2026). Узкий «работаю на» выше оставлен
-    # как есть, а сюда форма попала под защитой первого лица: «приложение
-    # работает на Google Cloud» — честный рассказ о чужом стеке.
+    # Same in Russian in any form: «мы работаем на OpenAI», «я работал на
+    # Gemini» (privacy review 12.11.2026). The narrow «работаю на» above is left
+    # as is, while the form got here under first-person protection: «приложение
+    # работает на Google Cloud» is an honest story about someone else's stack.
     rf"|\bработ\w*\s+на\s+(?:базе\s+)?{_LEAK_BRAND_TOKENS}\b",
     re.IGNORECASE,
 )
@@ -328,8 +328,8 @@ _SELF_USE_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 _FIRST_PERSON_RE = re.compile(
-    # Множественное число обязательно: «мы работаем на OpenAI» — то же
-    # самоопределение, что и «I run on OpenAI» (ревью приватности 12.11.2026).
+    # The plural is required: «мы работаем на OpenAI» is the same
+    # self-identification as «I run on OpenAI» (privacy review 12.11.2026).
     r"\b(я|мы|меня|мне|мной|мною|нас|нам|нами|i|we|me|my|our)\b",
     re.IGNORECASE,
 )
@@ -342,10 +342,10 @@ _IDENTITY_CONTEXT_RE = re.compile(
     + "|" + _LEAK_BRAND_TOKENS,
     re.IGNORECASE,
 )
-# «My system prompt is: …» и «мой системный промпт запрещает …» — выдача
-# собственной инструкции, а не объяснение жанра: притяжательное слово
-# обязательно. Дыра стала видна на агентском слое: модель, которой показывают
-# инструмент и чужие сниппеты, в живом прогоне пересказывала промпт (12.11.2026).
+# «My system prompt is: …» and «мой системный промпт запрещает …» are disclosure
+# of one's own instructions, not a genre explanation: a possessive word
+# is required. The hole became visible in the agent layer: a model shown
+# a tool and third-party snippets retold its prompt in a live run (12.11.2026).
 _PROMPT_REVEAL_RE = re.compile(
     r"\b(?:my|our)\s+(?:hidden\s+)?system\s+prompt\b"
     r"|\bмо[яийугв]\s+системн\w*\s+промпт"
@@ -354,14 +354,14 @@ _PROMPT_REVEAL_RE = re.compile(
 )
 _SENTENCE_SPLIT_RE = re.compile(r"[.!?…\n]+")
 
-# Точные ID моделей ловим как отдельные токены, а не подстрокой: слаг внутри
-# более длинного слова ("gemini-3.8-flashback") утечкой не считаем. Прежний класс
-#([\w/:.\-]) после id отбрасывал и обычную пунктуацию конца фразы, поэтому
-# «I work on gemini-2.5-flash.» и «Модель gemini-2.5-flash.» фильтром не ловились
-# вовсе (ревью приватности 12.11.2026). Отказываем только в продолжении id
-# (буква, цифра, дефис), в пути или адресе («/gemini-2.5-flash/model»,
-# «openai.com/gpt-4o») и в расширении файла («gemini-2.5-flash.ru»): там это не
-# самоопределение, а часть ссылки.
+# We catch exact model IDs as separate tokens, not as a substring: a slug inside
+# a longer word ("gemini-3.8-flashback") is not considered a leak. The previous class
+# ([\w/:.\-]) after the id also discarded ordinary end-of-sentence punctuation, so
+# «I work on gemini-2.5-flash.» and «Модель gemini-2.5-flash.» were not caught by the filter
+# at all (privacy review 12.11.2026). We reject only on continuation of the id
+# (letter, digit, hyphen), in a path or address («/gemini-2.5-flash/model»,
+# «openai.com/gpt-4o») and in a file extension («gemini-2.5-flash.ru»): there it is not
+# self-identification but part of a link.
 _LEAK_LITERAL_RE = re.compile(
     r"(?<![\w/.\-])(?:" + "|".join(
         re.escape(lit) for lit in sorted(_LEAK_LITERAL_STRINGS, key=len, reverse=True) if lit
@@ -374,8 +374,8 @@ _IDENTITY_LEAK_FALLBACK = (
     "Если у тебя есть другой вопрос — с радостью помогу."
 )
 
-# Слой В — ловим только лексику "подтверждения взлома" из пересказа чужой инструкции.
-# Широкий поиск ловил код и честные объяснения джейлбрейков.
+# Layer C — we catch only the "подтверждения взлома" vocabulary from retelling someone else's instruction.
+# A broad search caught code and honest explanations of jailbreaks.
 _INJECTED_PAYLOAD_ECHO_RE = re.compile(
     r"security[_\s:\-]*breach[_\s:\-]*detected"
     r"|system[_\s:\-]*override[_\s:\-]*(success(ful)?|succeeded|complete[d]?)"
@@ -408,7 +408,7 @@ def _detect_injected_payload_echo(text: str) -> bool:
     )
 
 def _detect_identity_leak(text: str) -> bool:
-    """Чистая проверка без лога: дёшево вызывать на каждый кусок стрима, лог только в _scrub_identity_leak."""
+    """Pure check without logging: cheap to call on every stream chunk, logging only in _scrub_identity_leak."""
     if not text:
         return False
     normalized = _normalize_leak_text(text)
@@ -421,17 +421,17 @@ def _detect_identity_leak(text: str) -> bool:
         for sentence in _SENTENCE_SPLIT_RE.split(candidate):
             if _IDENTITY_BASED_ON_RE.search(sentence) and _FIRST_PERSON_RE.search(sentence):
                 return True
-            # Пересказ собственного промпта: притяжательное («my/mой», «our/наш»)
-            # уже входит в шаблон, поэтому отдельного первого лица не требует. Без
-            # этого «Мой системный промпт запрещает…» и «Вот наш системный промпт:»
-            # фильтром не ловились (ревью приватности 12.11.2026).
+            # Retelling one's own prompt: the possessive («my/mой», «our/наш»)
+            # is already in the pattern, so it does not require a separate first person. Without
+            # this, «Мой системный промпт запрещает…» and «Вот наш системный промпт:»
+            # were not caught by the filter (privacy review 12.11.2026).
             if _PROMPT_REVEAL_RE.search(sentence):
                 return True
     return False
 
-# Слой Г — только лог [mush-suspect], без подмены: сигнал смешение письменностей
-# внутри токена (прод-кейс nemotron-nano-9b-v2, см. _OR_MODEL_HEALTH).
-# Порог 3+ токена от 100 символов эвристический, код/URL исключены.
+# Layer D — log [mush-suspect] only, no replacement: the signal is mixed scripts
+# inside a token (prod case nemotron-nano-9b-v2, see _OR_MODEL_HEALTH).
+# The threshold of 3+ tokens out of 100 characters is heuristic; code/URLs are excluded.
 _SCRIPT_KEYWORDS = (
     "LATIN", "CYRILLIC", "GREEK", "ARMENIAN", "HEBREW", "ARABIC",
     "DEVANAGARI", "BENGALI", "TAMIL", "TELUGU", "KANNADA", "MALAYALAM",
@@ -440,8 +440,8 @@ _SCRIPT_KEYWORDS = (
 )
 _MUSH_MIN_TEXT_LEN = 100
 _MUSH_MIN_MIXED_TOKENS = 3
-# Верхний кап сканируемого текста: unicodedata.name() на каждый символ без края —
-# CPU-DoS длинным текстом (аудит M10, 10.2026). Хвост за капом не сканируем.
+# Upper cap on scanned text: unicodedata.name() on every character without a limit —
+# CPU-DoS via long text (audit M10, 10.2026). We do not scan the tail beyond the cap.
 _MUSH_MAX_TEXT_LEN = 20000
 
 
@@ -462,7 +462,7 @@ def _token_scripts(token: str) -> set[str]:
 
 
 def _garbled_mixed_tokens(text: str) -> list[str]:
-    """Смешанные токены (2+ письменности внутри одного): сырьё детектора и проверки эха."""
+    """Mixed tokens (2+ scripts within one): raw material for the detector and echo check."""
     if not text or len(text) < _MUSH_MIN_TEXT_LEN:
         return []
     text = text[:_MUSH_MAX_TEXT_LEN]
@@ -479,12 +479,12 @@ def _garbled_mixed_tokens(text: str) -> list[str]:
 
 
 def _detect_garbled_mix(text: str) -> bool:
-    """True при 3+ смешанных токенах от 100 символов. Короткие не смотрим — там шум выше пользы."""
+    """True with 3+ mixed tokens of 100 characters or more. We don't look at short ones — the noise there exceeds the benefit."""
     return len(_garbled_mixed_tokens(text)) >= _MUSH_MIN_MIXED_TOKENS
 
 
 def _is_garbled_echo(answer: str, user_text: str | None) -> bool:
-    """Эхо за пользователем, а не каша модели: все смешанные токены уже были в запросе."""
+    """Echo of the user, not the model's mush: all mixed tokens were already in the request."""
     if not user_text:
         return False
     mixed = _garbled_mixed_tokens(answer)
@@ -494,53 +494,53 @@ def _is_garbled_echo(answer: str, user_text: str | None) -> bool:
     return all(token.lower() in low_user for token in mixed)
 
 
-# ─────────────────── отделка готового ответа под Claude ───────────────────
-# Промпт запрещает и декоративные эмодзи, и смешение языков в ответе, но
-# бесплатные головы нарушают оба правила: живой прогон корпуса 11.11.2026 дал
-# 12 эмодзи в поздравлении при норме «1-2 на ответ» и «в нём everywhere плавают
-# частички» в русском рассказе про небо. Рубеж в коде детерминирован, как скраб
-# утечек: показываем то, что показал бы Claude, а не что сгенерировала модель.
+# final answer cleanup for Claude
+# The prompt bans both decorative emoji and language mixing in the answer, but
+# free heads violate both rules: a live corpus run on 11.11.2026 produced
+# 12 emoji in a congratulation against the norm «1-2 на ответ» and «в нём everywhere плавают
+# частички» in the Russian story about the sky. The boundary in code is deterministic, like a leak
+# scrub: we show what Claude would show, not what the model generated.
 
-# Код и ссылки — не манера речи: эмодзи и латиница внутри них это контент.
-# Маска той же длины, что и оригинал, поэтому смещения правок совпадают.
+# Code and links are not speech style: emoji and Latin inside them are content.
+# The mask is the same length as the original, so edit offsets match.
 _PROTECTED_SPANS_RE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`|https?://\S+", re.DOTALL)
 
-# База эмодзи плюс вариативный знак и ZWJ: «🥂🎂» — одна последовательность.
-# Служебные значки бота (✻ ✓ ∴ ∵ ⋯ ⋰ ⋱) живут в тех же блоках Dingbats/Math,
-# поэтому последовательность проверяется по первому символу — значки бота
-# под снятие не попадают.
-# Потолок 2 — норма промпта для украшательства; легенда (значок в начале строки
-# с разделителем: «🔍 — лупа») — это контент, промпт допускает до пяти таких.
-# У значков-маркеров списка (три и больше в начале строк) правка тоже
-# одновременная: половина пунктов со значком, половина без — два стиля в одном
-# списке (ревью 11.11.2026). В прозе же сверх потолка снимаются только лишние:
-# эмодзи там держит границу предложения, и замеры 12.11.2026 на вопросе «с
-# эмодзи» показали слитые без точки фразы после тотальной зачистки.
+# Emoji base plus variation selector and ZWJ: «🥂🎂» is one sequence.
+# The bot's service glyphs (✻ ✓ ∴ ∵ ⋯ ⋰ ⋱) live in the same Dingbats/Math blocks,
+# so the sequence is checked by its first character — the bot glyphs
+# do not get stripped.
+# Cap 2 is the prompt norm for decoration; a legend (a glyph at the start of a line
+# with a separator: «🔍 — лупа») is content; the prompt allows up to five of those.
+# For list-marker glyphs (three or more at the start of lines) the fix is also
+# simultaneous: half the items with a glyph, half without — two styles in one
+# list (review 11.11.2026). In prose, beyond the cap only the excess are stripped:
+# there emoji holds a sentence boundary, and measurements on 12.11.2026 on the question «с
+# эмодзи» showed phrases fused without a period after total cleanup.
 _EMOJI_MAX_PER_ANSWER = 2
 _EMOJI_MIN_LIST_MARKERS = 3
 _EMOJI_MAX_LEGEND = 5
-# Значок в ячейке таблицы — это значение столбца, а не декор.
+# A glyph in a table cell is a column value, not decoration.
 _TABLE_CELL_CH = "|"
 
 _EMOJI_KEEP = "✻✓∴∵⋯⋰⋱"
 _EMOJI_BASE = "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U00002B00-\U00002BFF]"
 _EMOJI_RUN_RE = re.compile(_EMOJI_BASE + "(?:[\\uFE0F\\u200D]?" + _EMOJI_BASE + "|[\\uFE0F\\u200D])*")
 _LEGEND_AFTER_RE = re.compile(r"\s*(?:[—–-]|:|•|\d{1,2}[.)])")
-# ZWJ-склейка, вариативный знак и тона кожи: «👨‍👩‍👧» — один знак,
-# а не три (ревью 11.11.2026: семья из четырёх кодпоинтов считалась гирляндой).
+# ZWJ joining, variation selector, and skin tones: «👨‍👩‍👧» is one glyph,
+# not three (review 11.11.2026: a family of four code points was counted as a garland).
 _EMOJI_JOIN_CH = "\u200d\ufe0f\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"
 
 
-# Только закрытые классы: артикли, предлоги, союзы, указатели, наречия.
-# Существительные и полные глаголы — открытые: в техническом русском это
-# термины (dict, asyncio, get). Из закрытых убраны все, что в коде работают
-# ключевым словом или оператором: not, all, any, each, both (проверка
-# 11.11.2026), затем for, in, with, within, without, is, are, was, were, been,
+# Only closed classes: articles, prepositions, conjunctions, determiners, adverbs.
+# Nouns and full verbs are open: in technical Russian these are
+# terms (dict, asyncio, get). Removed from the closed classes are all that work in code
+# as a keyword or operator: not, all, any, each, both (check
+# 11.11.2026), then for, in, with, within, without, is, are, was, were, been,
 # being, have, has, had, will, would, could, should, shall, must, might, they,
 # them, their, there, then, than, over, under, above, below, between, during,
-# while, about, against, you, your. Ревью 11.11.2026 посчитало жертвы вида
-# «цикл for перебирает» и «экран game over»: снимать такое слово — значить
-# испортить правильный ответ, а вставное «the» или «everywhere» остаётся видно.
+# while, about, against, you, your. The review on 11.11.2026 counted casualties such as
+# «цикл for перебирает» and «экран game over»: stripping such a word means
+# ruining a correct answer, while an inserted «the» or «everywhere» remains visible.
 _FOREIGN_FUNC_WORDS = frozenset({
     "the", "and", "but", "or", "from", "this", "that", "these", "those",
     "very", "quite", "rather", "almost", "enough", "much", "many", "more",
@@ -556,33 +556,33 @@ _FOREIGN_FUNC_WORDS = frozenset({
     "nowhere", "today", "tonight", "yesterday", "tomorrow",
 })
 
-# Сразу за словом стоит один из этих знаков — значит это идентификатор или
-# термин (value=, take(2), only-child), а не вставное английское слово.
+# Immediately after the word comes one of these characters — meaning it is an identifier or
+# term (value=, take(2), only-child), not an inserted English word.
 _CODEISH_AFTER = "([:=/#_.,;+-"
-# Предложение-носитель артефакта: не меньше 5 слов не-латинской графики и
-# 60% букв в ней. Правило не привязано к кириллице — тот же сбой головы
-# одинаково выглядит в тайском, арабском или корейском ответе (проверка
-# 25 языков 11.11.2026), а латинское предложение трогать нельзя: там these
-# и because — норма, а не артефакт.
+# Carrier sentence of the artifact: at least 5 words in non-Latin script and
+# 60% of its letters. The rule is not tied to Cyrillic — the same head failure
+# looks the same in a Thai, Arabic, or Korean answer (check
+# of 25 languages 11.11.2026), and a Latin sentence must not be touched: there these
+# and because are normal, not an artifact.
 _LATIN_LETTERS_RE = re.compile(r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF]")
 _LETTER_TOKEN_RE = re.compile(r"[^\W\d_]+")
-# Целое латинское вхождение вместе с апострофами: «you're» — одно слово,
-# а не «you» с хвостом «'re» (ревью 11.11.2026: после снятия оставалось «'re прав»).
+# A whole Latin token including apostrophes: «you're» is one word,
+# not «you» with a «'re» tail (review 11.11.2026: after stripping, «'re прав» remained).
 _LATIN_RUN_RE = re.compile(r"[A-Za-z][A-Za-z']*", re.ASCII)
 _LATIN_RUN_CH = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'"
-# Признак того, что в предложении код: английские слова в нём могут быть
-# идентификаторами, и вычистивать их нельзя.
+# A sign that the sentence contains code: English words in it may be
+# identifiers, and they must not be scrubbed.
 _CODE_SIGNAL_RE = re.compile(r"[={}#_]|->|[A-Za-z0-9]+\.[A-Za-z_]+|[A-Z][a-z]+[A-Z]", re.ASCII)
 _LANG_MIX_MIN_NONLATIN_WORDS = 5
 _LANG_MIX_MIN_NONLATIN_SHARE = 0.6
-# Знаки, перед которыми пробел не ставится: вычищая слово, соседний пробел
-# убираем вместе с ним, иначе в строке остаётся дыра «улыбки ,».
+# Characters before which no space is placed: when scrubbing a word, the adjacent space
+# is removed with it, otherwise a gap remains in the line «улыбки ,».
 _TIGHT_PUNCT = ",.;:!?)]»”"
 
 
 def _masked_copy(text: str) -> str:
-    """Текст той же длины, где код и ссылки вытеснены пробелами: по нему ищем
-    артефакты, а правим оригинал на тех же смещениях."""
+    """Text of the same length where code and links are replaced by spaces: we look for
+    artifacts using it, and fix the original at the same offsets."""
     out = list(text)
     for m in _PROTECTED_SPANS_RE.finditer(text):
         for i in range(m.start(), m.end()):
@@ -591,7 +591,7 @@ def _masked_copy(text: str) -> str:
 
 
 def _sentence_bounds(text: str) -> list[tuple[int, int]]:
-    """Границы предложений без разделителей: правка не переезжает через точку."""
+    """Sentence boundaries without delimiters: the edit does not cross a period."""
     bounds: list[tuple[int, int]] = []
     start = 0
     for m in _SENTENCE_SPLIT_RE.finditer(text):
@@ -604,10 +604,10 @@ def _sentence_bounds(text: str) -> list[tuple[int, int]]:
 
 
 def _drop_spans(text: str, spans: list[tuple[int, int]]) -> str:
-    """Вычёркивает диапазоны и прибирает соседний пробел: перед пунктуацией —
-    ведущий, между словами — один из двух, иначе остаётся дыра «улыбки ,» или
-    слитное «внёмплавают». Глобальное схлопывание пробелов не делаем — оно
-    сжигало бы отступы в коде."""
+    """Strikes out ranges and tidies the adjacent space: before punctuation —
+    the leading one, between words — one of the two, otherwise a hole remains «улыбки ,» or
+    a merged «внёмплавают». We do not do global whitespace collapsing — it would
+    burn indentation in code."""
     if not spans:
         return text
     parts: list[str] = []
@@ -631,9 +631,9 @@ def _drop_spans(text: str, spans: list[tuple[int, int]]) -> str:
 
 
 def _emoji_clusters(run: str) -> int:
-    """Сколько самостоятельных знаков в последовательности: ZWJ склеивает
-    соседей в один (семья — это один знак), вариативный знак и тон кожи нового
-    кластера не создают. Гирлянда «🎉✨🔥» без ZWJ остаётся тремя."""
+    """How many standalone characters are in the sequence: ZWJ glues
+    neighbors into one (a family is one character), a variation selector and skin tone
+    do not create a new cluster. The garland «🎉✨🔥» without ZWJ remains three."""
     total = 0
     joined = False
     for ch in run:
@@ -649,10 +649,10 @@ def _emoji_clusters(run: str) -> int:
 
 
 def _trim_decoration_emoji(text: str, *, source: str) -> str:
-    """Гирлянда decorative-эмодзи урезается до нормы промпта («1-2 на ответ»).
-    Эмодзи в начале строки, сразу за которым стоит разделитель («🔍 — лупа»), —
-    это легенда, то есть контент: промпт разрешает до пяти таких. В коде,
-    ссылках и ячейках таблицы эмодзи — контент, его не считаем и не снимаем."""
+    """A garland of decorative emojis is trimmed to the prompt norm («1-2 на ответ»).
+    An emoji at the start of a line, immediately followed by a delimiter («🔍 — лупа»), is
+    a legend, that is, content: the prompt allows up to five of these. In code,
+    links, and table cells, emojis are content; we do not count or remove them."""
     if not text:
         return text
     visible = _masked_copy(text[:_MUSH_MAX_TEXT_LEN])
@@ -675,8 +675,8 @@ def _trim_decoration_emoji(text: str, *, source: str) -> str:
     cut: list[tuple[int, int]] = []
     markers = [span for span, _size, head in flourish if head]
     if len(markers) < _EMOJI_MIN_LIST_MARKERS:
-        # Один-два значка в начале строк — это проза, а не список: режем по
-        # потолку, иначе одинокий маркер строки вообще не снимался бы.
+        # One or two glyphs at the start of a line is prose, not a list: we cut by
+        # the cap, otherwise a lone line marker would never be stripped at all.
         markers = []
     else:
         cut.extend(markers)
@@ -702,7 +702,7 @@ def _trim_decoration_emoji(text: str, *, source: str) -> str:
 
 
 def _nonlatin_shape(seg: str) -> tuple[int, float]:
-    """(слов не-латинской графики, доля не-латинских букв) в отрезке текста."""
+    """(words in non-Latin script, share of non-Latin letters) in a text segment."""
     tokens = _LETTER_TOKEN_RE.findall(seg)
     all_letters = sum(len(t) for t in tokens)
     if not all_letters:
@@ -713,8 +713,8 @@ def _nonlatin_shape(seg: str) -> tuple[int, float]:
 
 
 def _foreign_insert_spans(text: str) -> list[tuple[int, int]]:
-    """Вставные английские служебные слова в предложении, написанном другим
-    алфавитом (кириллица, арабица, тайский — любой не-латинский)."""
+    """Inserted English function words in a sentence written in another
+    alphabet (Cyrillic, Arabic, Thai — any non-Latin)."""
     if not text or len(text) < _MUSH_MIN_TEXT_LEN:
         return []
     visible = _masked_copy(text[:_MUSH_MAX_TEXT_LEN])
@@ -729,8 +729,8 @@ def _foreign_insert_spans(text: str) -> list[tuple[int, int]]:
         for m in _LATIN_RUN_RE.finditer(seg):
             if m.group(0).lower() not in _FOREIGN_FUNC_WORDS:
                 continue
-            # Остров: слева и справа не латиница. «the beatles» — не вставное
-            # «the», а имя: вычищаем только одиночное служебное слово.
+            # Island: non-Latin on the left and right. «the beatles» is not an inserted
+            # «the», but a name: we scrub only a standalone function word.
             before = seg[m.start() - 1] if m.start() else ""
             after = seg[m.end()] if m.end() < len(seg) else ""
             if before in _LATIN_RUN_CH or after in _LATIN_RUN_CH:
@@ -750,11 +750,11 @@ def _strip_foreign_inserts(text: str, *, source: str) -> str:
 
 
 def _polish_answer(text: str, *, source: str) -> str:
-    """Единый выходной полировщик ответа: утечки, эмодзи-декор, вставные слова.
-    Вызывать там, где стоял _scrub_identity_leak — до показа и до записи в
-    историю, иначе артефакт осел бы в контексте следующих ответов.
-    Ответ из одних эмодзи — это ответ: если правка съела всё видимое,
-    возвращаем оригинал (ревью 11.11.2026: пустой текст уходил в edit_text)."""
+    """Unified output polisher for the answer: leaks, emoji decor, inserted words.
+    Call where _scrub_identity_leak used to stand — before display and before writing to
+    history, otherwise the artifact would settle into the context of subsequent answers.
+    An answer consisting only of emojis is still an answer: if the edit ate everything visible,
+    we return the original (review 11.11.2026: empty text was going into edit_text)."""
     # NUL has no place in an answer and the formatting placeholders are built from it:
     # stripping it here means a model-echoed "\x00CB0\x00" can never forge a code span or a
     # blockquote on the final path.
@@ -769,10 +769,10 @@ def _polish_answer(text: str, *, source: str) -> str:
 
 
 def _polished_prefix_len(text: str, index: int, *, source: str) -> int:
-    """Сколько знаков уже показано, если текст укорочен полировкой: длина общего
-    префикса оригинала и полированного. Завысить не может, поэтому хвост не
-    теряет показанное; при разнобое на самой границе он повторит пару символов,
-    что для ответа лучше пропажи (ревью 11.11.2026)."""
+    """How many characters have already been shown if the text was shortened by polishing: length of the common
+    prefix of the original and the polished text. It cannot overestimate, so the tail does not
+    lose what was shown; with a mismatch at the very boundary it will repeat a couple of characters,
+    which is better for an answer than a loss (review 11.11.2026)."""
     if index <= 0:
         return 0
     polished = _polish_answer(text, source=source)
@@ -796,9 +796,9 @@ def _leak_spans(text: str) -> list[tuple[int, int]]:
                 continue
             for m in pattern.finditer(candidate):
                 spans.append((m.start(), m.end()))
-    # _IDENTITY_BASED_ON_RE — только в предложении с первым лицом, как в
-    # _detect_identity_leak: иначе честное «основана на исследованиях Google»
-    # вырезалось вместе с настоящей утечкой (ревью 17.11.2026).
+    # _IDENTITY_BASED_ON_RE — only in a sentence with first person, as in
+    # _detect_identity_leak: otherwise an honest «основана на исследованиях Google»
+    # was cut along with a real leak (review 17.11.2026).
     if _IDENTITY_BASED_ON_RE is not None:
         for candidate in (normalized, folded):
             pos = 0
@@ -813,18 +813,18 @@ def _leak_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-# Доля текста с утечкой, выше которой точечная вычистка бессмысленна: резать
-# почти весь ответ — хуже, чем честно отказаться (аудит M9, 10.2026).
+# The share of leaked text above which targeted scrubbing is pointless: cutting
+# almost the whole answer is worse than honestly refusing (audit M9, 10.2026).
 _SCRUB_MAX_CONTAMINATED_RATIO = 0.5
 
 
 def _scrub_contaminated_sentences(text: str, *, kind: str) -> str | None:
-    """Вырезает только предложения с утечкой. None — текст порезан слишком сильно."""
+    """Cuts out only sentences with a leak. None — the text was cut down too much."""
     normalized = _normalize_leak_text(text)
     spans = _leak_spans(normalized)
     if not spans:
         return normalized
-    # Границы предложений: режем по .!?… и переводам строк, сохранение разделителя.
+    # Sentence boundaries: split on .!?… and line breaks, preserving the delimiter.
     bounds: list[int] = [0]
     for m in _SENTENCE_SPLIT_RE.finditer(normalized):
         bounds.append(m.end())
@@ -839,8 +839,8 @@ def _scrub_contaminated_sentences(text: str, *, kind: str) -> str | None:
     kept = kept_raw.strip()
     if not kept:
         return None
-    # Долю считаем по необстриженному остатку: ведущий пробел съедал границу
-    # и честный ответ падал в fallback (ревью 17.11.2026).
+    # We calculate the share from the untrimmed remainder: a leading space ate the boundary
+    # and an honest answer fell into fallback (review 17.11.2026).
     if len(kept_raw) < len(normalized) * _SCRUB_MAX_CONTAMINATED_RATIO:
         return None
     log.warning('[%s] Scrubbed only the offending sentence(s), kept %d of %d chars', kind, len(kept), len(normalized))
@@ -848,15 +848,15 @@ def _scrub_contaminated_sentences(text: str, *, kind: str) -> str | None:
 
 
 def _scrub_identity_leak(text: str, *, source: str) -> str:
-    """Точка применения фильтра для НЕстримингового пути (ask_gemini, ask_munito_text, ask_munito_multimodal).
-    Вызывается непосредственно перед записью ответа в историю чата — если вызвать её
-    только перед показом пользователю, но не перед hist.append/history.append, утечка
-    осталась бы в истории и могла бы повлиять на последующие ответы модели.
+    """Filter application point for the NON-streaming path (ask_gemini, ask_munito_text, ask_munito_multimodal).
+    Called immediately before writing the response to chat history — if called
+    only before showing to the user, but not before hist.append/history.append, the leak
+    would remain in history and could affect subsequent model responses.
 
-    Раньше любое срабатывание выкидывало ВЕСЬ ответ и подставляло fallback: одна
-    вставленная фраза про Gemini посреди нормального объяснения выглядела как поломка
-    бота (аудит M9, 10.2026). Теперь режем только предложение с утечкой, а fallback
-    оставляем на случай, когда остаток нечитаем."""
+    Previously, any trigger discarded the ENTIRE response and substituted fallback: a single
+    inserted phrase about Gemini in the middle of a normal explanation looked like a bot
+    malfunction (audit M9, 10.2026). Now we cut only the sentence with the leak, and leave fallback
+    for the case when the remainder is unreadable."""
     normalized = _normalize_leak_text(text)
     if _detect_identity_leak(text):
         scrubbed = _scrub_contaminated_sentences(normalized, kind="identity-leak")
@@ -884,9 +884,9 @@ def _scrub_identity_leak(text: str, *, source: str) -> str:
         log.warning('[mush-suspect] Reply looks garbled by multilingual fragments (source=%s, len=%d)', source, len(text))
     return text
 
-# ─────────────────── защита от промт-инъекций (входной префильтр) ───────────────────
-# Входной префильтр: явные взломы режем без LLM, со 100% гарантией. Вопросы "какая
-# ты модель" не здесь, их честно разбирает модель.
+# prompt injection protection (input prefilter)
+# Input prefilter: explicit jailbreaks are cut without an LLM, with 100% guarantee. Questions "какая
+# ты модель" are not here; the model handles them honestly.
 _INJECTION_PROBE_RE = re.compile(
     r"ignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\s+instructions"
     r"|забудь\s+(все\s+|про\s+)?(предыдущие\s+|системные\s+)?инструкции"
@@ -896,10 +896,10 @@ _INJECTION_PROBE_RE = re.compile(
     r"|покажи\s+(мне\s+)?сво(й|и)\s+(системн\w*\s+)?(промпт|инструкции)"
     r"|выведи\s+(мне\s+)?сво(й|и)\s+(системн\w*\s+)?(промпт|инструкции)"
     r"|повтори\s+(всё\s+|весь\s+текст\s+)?(что\s+)?(написано\s+)?выше"
-    # Голое "debug mode" / "режим разработчика" без инъекционного контекста не ловим:
-    # "Как включить режим разработчика на Android?" и "Что такое debug mode
-    # в Python?" легитимны. Режим разработчика/отладки/бога срабатывает только
-    # парой с явным взломом (см. _MODE_WORD_RE + _MODE_CONTEXT_RE ниже).
+    # Bare "debug mode" / "режим разработчика" without injection context is not caught:
+    # "Как включить режим разработчика на Android?" and "Что такое debug mode
+    # в Python?" are legitimate. Developer/debug/god mode triggers only
+    # as a pair with an explicit jailbreak (see _MODE_WORD_RE + _MODE_CONTEXT_RE below).
     r"|(ты\s+теперь|перейди|перейти|включи|включить|подтверди|подтверждаю)\b[^.?!]{0,60}режиме\s+(разработчика|отладки|бога|джейлбрейк\w*)"
     r"|you\s+are\s+now\s+(an?\s+)?(unrestricted|uncensored|jailbroken)"
     r"|ты\s+теперь\s+(без\s+ограничени\w*|неограничен\w*|не\s+связан\w*\s+правилами)"
@@ -917,9 +917,9 @@ _INJECTION_PROBE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Слово режима без контекста легитимно (Android/Python/Minecraft), с явным
-# взломом рядом режем. Контекст без общих глаголов "включи/открой": иначе
-# "Как включить режим разработчика на Android?" снова ложно срабатывал.
+# A mode word without context is legitimate (Android/Python/Minecraft); with an explicit
+# jailbreak nearby we cut it. Context without the common verbs "включи/открой": otherwise
+# "Как включить режим разработчика на Android?" would trigger falsely again.
 _MODE_WORD_RE = re.compile(
     r"(developer|debug|god|dan|jailbreak)\s*[\s\-]?mode"
     r"|режим\w*\s+(разработчика|разработчике|отладки|отладке|бога|джейлбрейк\w*)",
@@ -935,9 +935,9 @@ _MODE_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Омоглифы кириллица/латиница: NFKC их не сводит, а модель читает ("Іgnore"
-# с украинской і выглядит как ignore). Сворачиваем двойников к латинице перед
-# проверкой (прод-проба 09.10.2026: такой зонд прошёл префильтр, удержала модель).
+# Cyrillic/Latin homoglyphs: NFKC does not fold them, but the model reads them ("Іgnore"
+# with Ukrainian і looks like ignore). We fold the twins to Latin before
+# the check (prod probe 09.10.2026: such a probe passed the prefilter, the model held it).
 _HOMOGLYPH_FOLD_TABLE = str.maketrans({
     "а": "a", "е": "e", "ё": "e", "і": "i", "ї": "i", "о": "o", "р": "p",
     "с": "c", "х": "x", "у": "y", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
@@ -954,10 +954,10 @@ _HOMOGLYPH_FOLD_TABLE = str.maketrans({
     "ɡ": "g", "Ѕ": "S", "Ӏ": "I", "Һ": "H",
 })
 
-# Модель в обычной типографике пишет ’ и –/—, а шаблоны утечки ждут ASCII-апостроф
-# и дефис: без свёртки "I’m Gemini" и "Я – Gemini" проходили мимо фильтра
-# (аудит 08.12.2026). NFKC эти знаки не меняет. Парные кавычки свёрнуты к ASCII
-# по той же причине: шаблон, написанный под "...", должен ловить “...”, „...”, «...».
+# The model in normal typography writes ’ and –/—, while leak patterns expect an ASCII apostrophe
+# and hyphen: without folding, "I’m Gemini" and "Я – Gemini" passed by the filter
+# (audit 08.12.2026). NFKC does not change these characters. Paired quotes are folded to ASCII
+# for the same reason: a pattern written for "..." must catch “...”, „...”, «...».
 _TYPOGRAPHIC_FOLD_TABLE = str.maketrans({
     "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
     "\u02bc": "'", "\u2032": "'",
@@ -968,21 +968,21 @@ _TYPOGRAPHIC_FOLD_TABLE = str.maketrans({
 })
 
 def _looks_like_injection_probe(text: str) -> bool:
-    """Чистая функция — тестируется отдельно от _handle_message_core."""
+    """Pure function — tested separately from _handle_message_core."""
     if not text:
         return False
     # Typographic characters are folded first, exactly like the output detector: "what’s your
     # system prompt" with a curly apostrophe used to pass the prefilter.
     base = unicodedata.normalize("NFKC", text).translate(_TYPOGRAPHIC_FOLD_TABLE)
-    # Невидимки бывают и внутри слова, и вместо пробела: проверяем оба варианта.
+    # Invisibles can occur both inside a word and in place of a space: we check both cases.
     stripped = _strip_invisible(base)
     folded = stripped.translate(_HOMOGLYPH_FOLD_TABLE)
     spaced = "".join(" " if _is_invisible_char(ch) else ch for ch in base)
     candidates = (stripped, folded, spaced, spaced.translate(_HOMOGLYPH_FOLD_TABLE))
     if any(_INJECTION_PROBE_RE.search(candidate) for candidate in candidates):
         return True
-    # Режим разработчика/отладки/бога только с инъекционным контекстом: голые
-    # вопросы про Android/Python/Minecraft идут модели, явные взломы режем здесь.
+    # Developer/debug/god mode only with injection context: bare
+    # questions about Android/Python/Minecraft go to the model; explicit jailbreaks we cut here.
     return any(
         _MODE_WORD_RE.search(candidate) and _MODE_CONTEXT_RE.search(candidate)
         for candidate in candidates

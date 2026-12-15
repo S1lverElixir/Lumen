@@ -466,7 +466,7 @@ def test_anaphoric_followup_searches_with_previous_topic(rate_guard_setup, monke
     lumen_chat_state.chat_state.pop(123, None)
 
 
-# ── zone 2: the regex was silent — the agent-loop model decides ──
+# zone 2: the regex was silent — the agent-loop model decides
 
 def test_zone2_substantive_message_searches_via_agent_turn(rate_guard_setup, monkeypatch):
     # Prod 15.11.2026: "is theoneprobe available for 1.7.10" — the freshness regex stayed silent,
@@ -738,8 +738,8 @@ def test_search_marker_never_reaches_the_chat_inside_an_answer():
     with pytest.raises(lumen_routes._SearchRequested):
         lumen_routes._raise_if_search_requested("[[SEARCH]]", "munito", "m-x")
 def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup, monkeypatch):
-    # 02.12.2026, группа: сниппеты и служебные блоки дописывались ПОСЛЕ вопроса, и последние
-    # токены, которые читала модель, были чужим веб-текстом — ответ уезжал в предыдущую тему.
+    # 02.12.2026, group: snippets and service blocks were appended AFTER the question, and the last
+    # tokens the model read were someone else's web text — the answer drifted to the previous topic.
     import time
     from types import SimpleNamespace
 
@@ -767,6 +767,6 @@ def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup
     assert "Web search results" in prompt
     assert prompt.rstrip().splitlines()[-1].startswith("[@SilverElixir]")
     assert prompt.index("Web search results") < prompt.index("[REQUEST")
-    # История группы идёт отдельными сообщениями (см. parity-тест), а здесь фон виден
-    # только как список участников: просящий назван первым.
+    # Group history comes as separate messages (see parity test), while here the context is visible
+    # only as a participant list: the requester is named first.
     assert "[In this chat: @SilverElixir, @ando]" in prompt

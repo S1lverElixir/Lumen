@@ -1,6 +1,6 @@
 name: CI
 
-# Минимум прав для автодеплоя в прод ("зелёный CI = прод", см. AGENTS.md).
+# Minimum permissions for auto-deploy to prod ("green CI = prod", see AGENTS.md).
 permissions:
   contents: read
 
@@ -12,11 +12,11 @@ on:
   push:
   pull_request:
   schedule:
-    # Еженедельный прогон без единого пуша (аудит техдолга, 26 августа 2026):
-    # requirements.txt зафиксирован через == (см. комментарий в самом файле) —
-    # pip-audit сверяется с базой CVE на КАЖДЫЙ push/PR, но если пушей долго нет,
-    # новая CVE в уже задеплоенной версии оставалась бы незамеченной до следующего
-    # случайного пуша. Понедельник 06:00 UTC — произвольный, но стабильный слот.
+    # Weekly run without a single push (tech-debt audit, August 26, 2026):
+    # requirements.txt is pinned via == (see the comment in the file itself) —
+    # pip-audit checks against the CVE database on EVERY push/PR, but if there are no pushes for a long time,
+    # a new CVE in an already deployed version would remain unnoticed until the next
+    # random push. Monday 06:00 UTC — an arbitrary but stable slot.
     - cron: "0 6 * * 1"
 
 jobs:
@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # Пины по SHA (аудит 06.10.2026): теги двигаются, SHA нет. Коммит справа —
-      # снапшот тега на дату пина.
+      # Pins by SHA (audit 06.10.2026): tags move, SHAs do not. The commit on the right is
+      # the snapshot of the tag on the pin date.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -34,8 +34,8 @@ jobs:
 
       - run: pip install -r requirements.txt -r requirements-dev.txt
 
-      # тот же самый гейт, что и раньше гонялся вручную (см. README) —
-      # явный список плюс glob по каталогам, чтобы ловить кросс-файловые проблемы
+      # the same gate that used to be run manually (see README) —
+      # an explicit list plus a glob over directories to catch cross-file issues
       - run: pyflakes bot.py lumen/*.py tests/*.py eval/*.py
 
       # Tests run under branch coverage, and the total may not fall below the floor:
@@ -46,37 +46,37 @@ jobs:
       - name: Coverage floor
         run: coverage report --sort=cover --fail-under=88
 
-      # Deno-тесты прокси (proxy/proxy_test.ts — без внешних импортов, офлайн).
+      # Deno tests for the proxy (proxy/proxy_test.ts — no external imports, offline).
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v2.x
 
       - run: deno test proxy/proxy_test.ts
 
-      # Типы и линт прокси: до этого в CI не проверялось ничего, кроме тестов,
-      # поэтому @ts-ignore на duplex:"half" и опечатки в proxy.ts проходили молча
-      # (аудит 26.09.2026). deno check ловит и типы, и неиспользуемые импорты.
+      # Proxy types and lint: until now CI checked nothing except tests,
+      # so @ts-ignore on duplex:"half" and typos in proxy.ts passed silently
+      # (audit 26.09.2026). deno check catches both types and unused imports.
       - run: deno check proxy/proxy.ts
 
       - run: deno lint proxy/proxy.ts
 
-      # Workers-релей: контракт тот же, тесты чистых функций офлайн. Node 24
-      # выполняет TypeScript без сборки (strip-types по умолчанию).
+      # Workers relay: the contract is the same, pure-function tests run offline. Node 24
+      # runs TypeScript without a build (strip-types by default).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
       - run: node --test worker/worker.test.ts
 
-      # проверка requirements.txt на известные CVE в зафиксированных версиях —
-      # requirements-dev.txt (pytest/pyflakes/pip-audit) не сканируем: это
-      # dev-инструменты, не попадающие в рантайм-образ (см. Dockerfile/.dockerignore)
+      # checking requirements.txt for known CVEs in pinned versions —
+      # we do not scan requirements-dev.txt (pytest/pyflakes/pip-audit): these are
+      # dev tools that do not go into the runtime image (see Dockerfile/.dockerignore)
       - run: pip-audit -r requirements.txt
 
   docker:
-    # Образ раньше проверялся только на Space после мержа: битый Dockerfile или
-    # .dockerignore, из-за которого рантайму не хватает файла, валил прод при
-    # зелёных тестах (аудит 16.11.2026). Сборка без запуска ловит этот класс.
+    # The image used to be checked only on Space after merge: a broken Dockerfile or
+    # .dockerignore that left the runtime missing a file took down prod while
+    # tests were green (audit 16.11.2026). A build without a run catches this class.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

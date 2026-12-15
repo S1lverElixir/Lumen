@@ -152,8 +152,8 @@ def _previous_user_text(state: dict) -> str:
                 continue
             if prefer_addressed and entry.get("addressed") is False:
                 continue
-            # Легаси v0/v1 держал здесь словарь провайдера: .strip() падал и
-            # глушил чат до перезапуска (круг 19).
+            # Legacy v0/v1 kept the provider dict here: .strip() crashed and
+            # silenced the chat until restart (round 19).
             text = lumen_memory.entry_plain_text(entry)
             if len(text) >= 12:
                 return text[:300]
@@ -494,7 +494,7 @@ it does not take a place in the people queue and exits silently if the lock is h
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 return
             with contextlib.suppress(Exception):
-                # Круг 28 (панель T + критики T1a/T1b/T1c): гостю нельзя отвечать в чат.
+                # Round 28 (panel T + critics T1a/T1b/T1c): a guest must not get a reply in chat.
                 await _refuse_no_create(message, chat_id, "lock_busy")
             return
         # Response without creating a chat: ordinary _t through get_state would create a record even
@@ -512,7 +512,7 @@ it does not take a place in the people queue and exits silently if the lock is h
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 return
             with contextlib.suppress(Exception):
-                # Круг 28 (панель T + критики T1a/T1b/T1c): гостю нельзя отвечать в чат.
+                # Round 28 (panel T + critics T1a/T1b/T1c): a guest must not get a reply in chat.
                 await _refuse_no_create(message, chat_id, "lock_busy")
             return
         finally:
@@ -1165,7 +1165,7 @@ async def _refuse_daily_gemini(message: Message, uid: int | None, entry: dict | 
 
 
 async def _refuse_no_create(message: Message, chat_id: int, key: str) -> None:
-    """Отказ без создания записи чата: гостю - через answerGuestQuery, остальным - обычным sendMessage."""
+    """Rejection without creating a chat record: for a guest - via answerGuestQuery, for others - regular sendMessage."""
     text = lumen_chat_state._t_no_create(chat_id, key)
     if lumen_rich.is_guest_message(message):
         await lumen_rich._answer_guest_text(message, text)
@@ -1215,9 +1215,9 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
                 fetched = await lumen_media_flow._fetch_media(reply_fid, reply_mime)
                 if fetched:
                     # Media from a reply also enters history: a verbal reference must find the file.
-                    # Корзина — у владельца фото, не у ответившего: иначе последующее «добавь
-                    # звезду» без реплая правило чужой снимок (зеркало lumen_media_flow,
-                    # ревью 10.11.2026; круг 33 E-4).
+                    # The basket belongs to the photo's owner, not the replier: otherwise a later "add a
+                    # star" without a reply would edit someone else's photo (mirror of lumen_media_flow,
+                    # review 10.11.2026; round 33 E-4).
                     # sender_chat wins over the shared fake GroupAnonymousBot
                     # from_user, exactly like the moderation identity rules.
                     _reply_owner = (
@@ -1277,26 +1277,26 @@ def _strip_trigger_content(
     repetitions: "another version" replying to a text answer means text, not an image with
     that caption (review 10.11.2026).
     """
-    # Круг 26 (критик C9): класс лидирующего мусора шире двоеточия и запятой - узел
-    # рисования одинаково плохо читает «!! кота» и «-- кота», а буквы, цифры и эмодзи
-    # в начале промпта этот класс не трогает.
+    # Round 26 (critic C9): the class of leading garbage is wider than a colon and a comma - the drawing
+    # node reads "!! кота" and "-- кота" equally badly, while letters, digits and emoji
+    # at the start of the prompt are not touched by this class.
     content = re.sub(r'^[:\s\-,—–!?]+', '', clean_prompt[len(trigger):].strip()).strip()
-    # Круг 23 (панель D1 + критики Y1/Y2): «порисуй-ка кота» резался по голому «порисуй»,
-    # и частица оставалась в теле: на платный провайдер уходило «ка кота».
-    # Круг 26 (панель P3): после среза частицы оставался висячий разделитель -
-    # «нарисуй ка-ка» давало «-ка», «нарисуй ка!» давало «!», а общий хелпер тянул это и в
-    # правке, и в озвучке. Режем разделители и частицу до неподвижной точки: каждая итерация
-    # строго короче, зациклиться нельзя, форма «ка-ка» вычитается целиком.
+    # Round 23 (panel D1 + critics Y1/Y2): "порисуй-ка кота" was cut on the bare "порисуй",
+    # and the particle stayed in the body: "ка кота" went to the paid provider.
+    # Round 26 (panel P3): after cutting the particle a dangling separator remained -
+    # "нарисуй ка-ка" gave "-ка", "нарисуй ка!" gave "!", and the shared helper dragged this into
+    # editing and voiceover too. We cut separators and the particle to a fixed point: each iteration
+    # is strictly shorter, so it cannot loop, and the "ка-ка" form is subtracted entirely.
     while True:
         stripped = re.sub(r'^[:\s\-,—–!?]+', '', content).strip()
-        # Хвост после частицы тоже мусорный: «нарисуй ка. кота» и «нарисуй ка!! кота».
+        # The tail after the particle is garbage too: "нарисуй ка. кота" and "нарисуй ка!! кота".
         stripped = re.sub(r'^ка\b[\s,.:;!?—–-]*', '', stripped, count=1).strip()
         if stripped == content:
             break
         content = stripped
     if content and not re.search(r'\w', content, re.UNICODE):
-        # Круг 26 (критик C7): если после среза остались только знаки («!»), это мусор, а не
-        # запрос - провайдеру уходил символ и списывался платный слот.
+        # Round 26 (critic C7): if only signs remain after the cut ("!"), that is garbage, not a
+        # request - a symbol went to the provider and a paid slot was charged.
         content = ""
     content = _strip_reply_marker(content)
     if reply_fallback and not content and message.reply_to_message is not None:
@@ -1685,9 +1685,9 @@ async def _handle_message_core(
                         message, state, is_private=is_private, implicit=False,
                     )
                 except lumen_media_flow._MediaTooLargeError as exc:
-                    # Круг 27 (панель C, находка C-1): на ветке стиля выше это исключение
-                    # ловился, а здесь нет - прикреплённый файл выше капа превращал
-                    # «нарисуй это» в молчание (исключение уходило в @dp.errors).
+                    # Round 27 (panel C, finding C-1): on the style branch above this exception
+                    # was caught, but not here - an attached file above the cap turned
+                    # "нарисуй это" into silence (the exception went to @dp.errors).
                     if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                         await lumen_rich._safe_reply(message, lumen_chat_state._t(
                             message.chat.id, "media_too_big",
@@ -2140,15 +2140,15 @@ async def _handle_message_core(
                 # silence (review 12.11.2026). The bubble has no right to crash the response:
                 # all its edits are under suppress, as in the loop itself.
                 with contextlib.suppress(Exception):
-                    # Круг 29 (панель S + критики 4:0): цикл мог только прочитать
-                    # страницу — сниппетов нет, но модель получила их текст и
-                    # ссылается на адрес; "ничего не нашёл" был бы ложью.
-                    # Круг 31 (решающий критик): "Поиск · нашёл N" только когда поиск
-                    # был (сниппеты или запросы модели); count = переданные модели
-                    # доказательства, а не домены: список ниже дедуплицирован и
-                    # ограничен 5 строками намеренно (lumen_status.set_sources).
-                    # Ход без единого запроса, только с прочитанной страницей,
-                    # закрывает этап как "Ссылка прочитана", а не как поиск.
+                    # Round 29 (panel S + critics 4:0): the loop could only read
+                    # a page - there are no snippets, but the model received their text and
+                    # cites the address; "ничего не нашёл" would be a lie.
+                    # Round 31 (deciding critic): "Поиск · нашёл N" only when a search
+                    # happened (snippets or model queries); count = the evidence passed to the model,
+                    # not domains: the list below is deduplicated and
+                    # deliberately capped at 5 lines (lumen_status.set_sources).
+                    # A turn with no queries at all, only a read page,
+                    # closes the stage as "Ссылка прочитана" rather than as a search.
                     if (snippets or agent_pages) and not search_step_reported:
                         if snippets or model_queries:
                             status.add_done("progress_search_done",
@@ -2369,7 +2369,7 @@ async def _handle_message_core(
             if status is not None:
                 with contextlib.suppress(Exception):
                     if (mark_snippets or mark_pages) and not search_step_reported:
-                        # Круг 31: та же формула, что в первом проходе (см. выше).
+                        # Round 31: same formula as in the first pass (see above).
                         if mark_snippets or mark_queries:
                             status.add_done("progress_search_done",
                                             count=len(mark_snippets) + len(mark_pages))
@@ -2498,11 +2498,11 @@ async def _handle_message_core(
                     if answered_grounded:
                         web_search_failed = False
                     _continued_ok = True
-                    # Круг 33 (r33A-2): автодописка удалась — снимаем маркер обрыва, иначе
-                    # финальный блок считает ответ оборванным и поднимает interrupted у уже
-                    # полного текста; с персистентностью interrupted (r33A) это пережило бы
-                    # и рестарт. Повторный обрыв внутри самой дописки не теряется:
-                    # lumen_streaming поднимает interrupted напрямую (_run_streaming_reply).
+                    # Round 33 (r33A-2): auto-continuation succeeded - we clear the cutoff marker, otherwise
+                    # the final block treats the response as truncated and raises interrupted on an already
+                    # complete text; with interrupted persisted (r33A) this would have survived
+                    # a restart too. A repeated cutoff inside the continuation itself is not lost:
+                    # lumen_streaming raises interrupted directly (_run_streaming_reply).
                     state.pop("stream_interrupted", None)
                 except Exception as exc:
                     log.warning("[stream] Auto-continuation failed, keeping the partial answer: %s",
@@ -2599,8 +2599,8 @@ async def _handle_message_core(
     except Exception as exc:
         status_failed = True
         try:
-            # Круг 13 (панель message-core): f-строка вычисляется на месте вызова, и str() у
-            # исключения провайдера бросает уже здесь — до ответа пользователю.
+            # Round 13 (message-core panel): an f-string is evaluated at the call site, and str() on the
+            # provider exception throws right here - before the reply to the user.
             _err_desc = f"{type(exc).__name__}: {exc}"
         except BaseException:
             _err_desc = type(exc).__name__
@@ -2621,9 +2621,9 @@ async def _handle_message_core(
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
             log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
-            # Круг 11 (панель Sentry): санитайзер не тотален — он пробрасывает CancelledError и
-            # читает чужие свойства. Вызов стоит внутри except до ответа пользователю, поэтому
-            # без обёртки человек оставался вообще без сообщения (тот же wrap в lumen/tts.py).
+            # Round 11 (panel Sentry): the sanitizer is not total - it re-raises CancelledError and
+            # reads foreign properties. The call sits inside except before replying to the user, so
+            # without a wrapper a person was left with no message at all (same wrap in lumen/tts.py).
             try:
                 safe = bot._safe_exception(exc, "Chat AI processing failed")
                 log.error(
@@ -2646,15 +2646,15 @@ async def _handle_message_core(
         try:
             notice = lumen_routes._route_error_reply_text(exc, head_model, youtube_url_to_analyze=youtube_url_to_analyze, lang=lumen_chat_state._chat_lang(message.chat.id))
         except BaseException:
-            # Сборка текста сама читает чужие свойства и состояние чата: без запасной строки
-            # человек оставался без ответа (тот же класс, что закрыт выше для санитайзера).
+            # Building the text itself reads foreign properties and chat state: without a fallback line
+            # a person was left without a reply (same class as closed above for the sanitizer).
             notice = lumen_chat_state._t(message.chat.id, "model_err_fallback")
         if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             await lumen_rich._safe_reply(message, notice)
     finally:
-        # Круг 13 (панель message-core): флаг остановки снимается только на успешном пути, а на
-        # сбоящей ветке оставался в состоянии — следующий полный ответ помечался interrupted,
-        # «продолжить» возобновлял не тот вопрос, а devtrace врал про stopped.
+        # Round 13 (message-core panel): the stop flag is cleared only on the success path, and on
+        # a failing branch it stayed in state - the next full reply was marked interrupted,
+        # "продолжить" resumed the wrong question, and devtrace lied about stopped.
         state.pop("stopped_by_user", None)
         if daily_reservation is not None:
             _release_user_daily_reservation(uid, daily_reservation)
@@ -2677,20 +2677,20 @@ async def _handle_message_core(
             await lumen_streaming._remove_stop_keyboard(message, message.chat.id)
 
 
-# Лог — публикация (AGENTS.md): str(ValidationError) печатает input_value, то есть
-# фрагменты текста из апдейта. Рантаймные исключения пишутся как раньше, а в валидационном
-# берём только путь поля и тип ошибки: схемный разрыв после апгрейда aiogram по ним видно.
+# Logging - publishing (AGENTS.md): str(ValidationError) prints input_value, that is
+# text fragments from the update. Runtime exceptions are written as before, and for a validation
+# one we take only the field path and error type: a schema break after an aiogram upgrade is visible from them.
 _MAX_LOG_SCHEMA_ERRORS = 8
 _MAX_LOG_SUMMARY_CHARS = 400
 
 
 def _validation_error_summary(exc: BaseException) -> str:
-    """Только loc+type: pydantic печатает input_value, а это поле чужого запроса."""
+    """Only loc+type: pydantic prints input_value, and that is a field of someone else's request."""
     try:
         items = exc.errors(include_url=False, include_input=False, include_context=False)
-    except TypeError:  # pydantic без include_context
+    except TypeError:  # pydantic without include_context
         items = exc.errors()
-    except Exception:  # сломанный errors() не стоит записи лога
+    except Exception:  # a broken errors() is not worth a log record
         return type(exc).__name__
     items = [i for i in (items or []) if isinstance(i, dict)]
     parts = []
@@ -2704,11 +2704,11 @@ def _validation_error_summary(exc: BaseException) -> str:
 
 
 def _exc_for_log(exc: BaseException) -> str:
-    """Одна физическая строка без значений из payload: loc+type вместо input_value.
-    Узловые тексты (description у aiogram, тело ответа у genai, байты в ClientDecodeError)
-    гасит транспортный _tg_log_text — единственная точка репо, знающая, чей str() собран
-    из байт сети (круг 23, панель W-B + критики Y1/Y2: своя копия списка классов расходилась
-    бы с транспортом). Собственные RuntimeError остаются с текстом: их message пишем мы."""
+    """One physical line without payload values: loc+type instead of input_value.
+    Node texts (description in aiogram, response body in genai, bytes in ClientDecodeError)
+    are suppressed by transport _tg_log_text — the only place in the repo that knows whose str() is built
+    from network bytes (round 23, panel W-B + critics Y1/Y2: its own copy of the class list would diverge
+    from the transport). Own RuntimeErrors keep their text: we write their message."""
     import lumen.transport_calls as ltc
 
     name = type(exc).__name__
@@ -2720,15 +2720,15 @@ def _exc_for_log(exc: BaseException) -> str:
     except asyncio.CancelledError:
         raise
     except BaseException:
-        # Круг 23 (L5, голоса Y1/Y2): враждебный __str__, сломанный errors() и не-dict элемент
-        # вылетали из хелпера, и в except-блоке исходный текст узла попадал в traceback
-        # (21 строка) и дальше в Sentry. Отмену не глотаем: «503 retry» панели опровергнут
-        # (lumen/admin.py:245 — detached create_task), но таск отмены это не меняет.
+        # Round 23 (L5, votes Y1/Y2): a hostile __str__, a broken errors() and a non-dict element
+        # escaped from the helper, and in the except block the original node text got into the traceback
+        # (21 lines) and on to Sentry. We do not swallow cancellation: the panel's "503 retry" was refuted
+        # (lumen/admin.py:245 - detached create_task), but the cancellation task does not change that.
         return name
     try:
-        # Перевод строки в сообщении подделывает следующую запись лога — схлопываем.
-        # Управляющие символы (ANSI/C0/C1) тоже вырезаем: они приходят из текста провайдера
-        # или пользователя и искажают терминал (logging audit 08.12.2026).
+        # A newline in the message forges the next log record - we collapse it.
+        # Control characters (ANSI/C0/C1) are stripped too: they come from provider
+        # or user text and distort the terminal (logging audit 08.12.2026).
         summary = " ".join((summary or name).split())
         summary = lumen_log_context._CONTROL_CHARS_RE.sub("", summary)
         return summary[:_MAX_LOG_SUMMARY_CHARS]
@@ -2766,12 +2766,12 @@ async def _process_raw_update(raw_update: dict) -> None:
                  # (see _run_under_chat_lock).
                  await _run_under_chat_lock(msg_obj, lambda: _handle_message_core(msg_obj))
             except Exception as exc:
-                 # Круг 19 (замер панели): pydantic ValidationError печатает
-                 # input_value — то есть текст апдейта. Только имя класса.
+                 # Round 19 (panel measurement): pydantic ValidationError prints
+                 # input_value - that is, the update text. Class name only.
                  log.warning("[guest] Guest processing failed: %s", _exc_for_log(exc))
             return
         upd = Update.model_validate(raw_update, context={"bot": bot})
         await bot.dp.feed_update(APP.bot, upd)
     except Exception as exc:
-        # Тот же круг 19: input_value из ValidationError — это текст пользователя.
+        # Same round 19: input_value from ValidationError is the user's text.
         log.warning("[update] Raw update processing failed: %s", _exc_for_log(exc))

@@ -1,6 +1,6 @@
 /**
- * Юнит-проверки чистых функций Workers-релея. Сеть не нужна: fetch и резолвер
- * DNS подменяются. Запуск: node --test worker/worker.test.ts
+ * Unit tests for pure Workers relay functions. No network needed: fetch and DNS
+ * resolver are stubbed. Run: node --test worker/worker.test.ts
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -31,7 +31,7 @@ test("target resolution keeps the allowlist and path rules", () => {
 });
 
 test("private addresses cover the usual ranges", () => {
-  // R6-05: special-purpose внутри 2000::/3 из IANA registry.
+  // R6-05: special-purpose inside 2000::/3 from IANA registry.
   for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
@@ -97,7 +97,7 @@ test("truncation closes the stream in close mode without an error", async () => 
   assert.equal(text, "abcdef");
 });
 
-// ── Паритет с Deno-релеем (ревью 17.11.2026): контракт один и тот же. ──
+// Parity with Deno relay (review 17.11.2026): the contract is the same.
 
 test("buildResponseHeaders drops content-encoding and length, keeps the rest", () => {
   const headers = buildResponseHeaders(new Headers({
@@ -192,7 +192,7 @@ test("upstream timeout is 504", async () => {
 test("response body over the cap is cut with an error", async () => {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      // Кап режет по границам чанков, как Deno-релей: первый чанк ровно 4.
+      // The cap truncates at chunk boundaries, like Deno relay: the first chunk is exactly 4.
       controller.enqueue(new TextEncoder().encode("abcd"));
       controller.enqueue(new TextEncoder().encode("efgh"));
       controller.close();
@@ -203,8 +203,8 @@ test("response body over the cap is cut with an error", async () => {
     new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
     fakeFetch, SECRET, 4,
   );
-  // Ревью 26.11.2026: /fetch у обоих релеев рвётся ошибкой (mode "error"),
-  // обрезка close осталась только у /read.
+  // Review 26.11.2026: /fetch on both relays fails with an error (mode "error"),
+  // close truncation remained only in /read.
   assert.equal(resp.status, 200);
   await assert.rejects(() => resp.text(), /exceeds 4 byte cap/);
 });
@@ -245,11 +245,11 @@ test("full and mapped IPv6 forms are private", () => {
   }
 });
 
-// ── Паритет I18 (аудит 26.11.2026): R6-02/03/04 в /read. ──
+// Parity I18 (audit 26.11.2026): R6-02/03/04 in /read.
 
 test("read: кап отменяет апстрим, а не досчитывает его до EOF", async () => {
-  // R6-02: раньше остаток после капа вычитывался весь — поток тянул трафик
-  // и время, пока апстрим сам не закроется.
+  // R6-02: previously the entire remainder after the cap was drained — the stream pulled traffic
+  // and time until the upstream closed itself.
   let cancelled = false;
   let pulled = 0;
   const src = new ReadableStream<Uint8Array>({
@@ -268,8 +268,8 @@ test("read: кап отменяет апстрим, а не досчитывае
 });
 
 test("read: отказ по типу, статусу и редиректу отменяет непрочитанное тело", async () => {
-  // R6-03: тело отказного ответа раньше оставалось неоткрытым на соединении.
-  // У workers redirect:"manual", поэтому ветка 3xx здесь тоже своя.
+  // R6-03: the failure response body previously remained unopened on the connection.
+  // Workers have redirect:"manual", so the 3xx branch here is its own too.
   const mkSpy = (status: number, contentType: string) => {
     let cancelled = false;
     const stream = new ReadableStream<Uint8Array>({
@@ -296,8 +296,8 @@ test("read: отказ по типу, статусу и редиректу от�
 });
 
 test("read: дедлайн тикает и во время DNS", async () => {
-  // R6-04: AbortSignal.timeout создавался после резолва — медленный DNS не
-  // ограничивался ничем. Теперь дедлайн начинается с начала запроса.
+  // R6-04: AbortSignal.timeout was created after resolution — slow DNS was not
+  // limited by anything. Now the deadline starts at the beginning of the request.
   const u = new URL("https://proxy.test/read?url=" + encodeURIComponent("https://example.com/"));
   let fetched = false;
   const slowDns = () => new Promise<string[]>((res) => setTimeout(() => res(["93.184.216.34"]), 60));
@@ -311,8 +311,8 @@ test("read: дедлайн тикает и во время DNS", async () => {
 });
 
 test("read: зависший DNS отсекается дедлайном, а не дожидается резолвера", async () => {
-  // Ревью 26.11.2026 (R6-04): без гонки DNS-и-дедлайн висячий резолв
-  // переживал readTimeoutMs; здесь резолвер не возвращается никогда.
+  // Review 26.11.2026 (R6-04): without a DNS-and-deadline race, a hanging resolution
+  // outlived readTimeoutMs; here the resolver never returns.
   const u = new URL("https://proxy.test/read?url=" + encodeURIComponent("https://example.com/"));
   let fetched = false;
   const hangDns = () => new Promise<string[]>(() => {});
@@ -330,8 +330,8 @@ test("read: зависший DNS отсекается дедлайном, а н�
 });
 
 test("/fetch: редирект отменяет непрочитанное тело апстрима (R6-03)", async () => {
-  // Круг 30 (панель P3 + критики): ветка 3xx в handleRequest возвращала 502,
-  // не закрыв тело, в отличие от трёх отказов в handleReadPage.
+  // Round 30 (P3 panel + critics): the 3xx branch in handleRequest returned 502
+  // without closing the body, unlike the three failures in handleReadPage.
   let cancelled = false;
   const stream = new ReadableStream({
     pull(c) { c.enqueue(new Uint8Array(16)); },
@@ -349,7 +349,7 @@ test("/fetch: редирект отменяет непрочитанное те�
 });
 
 test("DoH: отказной ответ резолвера отменяет непрочитанное тело", async () => {
-  // Круг 30 (панель P3 + критики): при !resp.ok тело не читалось вовсе.
+  // Round 30 (P3 panel + critics): when !resp.ok, the body was not read at all.
   let cancelled = false;
   const stream = new ReadableStream({
     cancel() { cancelled = true; },
@@ -365,8 +365,8 @@ test("DoH: отказной ответ резолвера отменяет не�
 });
 
 test("/fetch: 304 без тела тоже даёт 502", async () => {
-  // Круг 30: if-none-match проходит форвард-заголовки, источник отвечает 304 с null-телом,
-  // поэтому optional chaining в отмене тела обязателен.
+  // Round 30: if-none-match passes through forward headers, the origin responds 304 with a null body,
+  // so optional chaining in body cancellation is mandatory.
   const fakeFetch = (async () => new Response(null, { status: 304 })) as typeof fetch;
   const resp = await handleRequest(
     new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
