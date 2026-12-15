@@ -2640,6 +2640,9 @@ async def _handle_message_core(
             # Deleting the bubble is cosmetic: the message is deleted, the network is down, permissions
             # no — none of this may cost the person a service reply,
             # which is written immediately afterward (review 12.11.2026).
+            if getattr(status, "has_stop_keyboard", False):
+                await lumen_streaming._clear_private_stop_keyboard(message)
+                status.has_stop_keyboard = False
             with contextlib.suppress(Exception):
                 await status.delete()
             status = None
@@ -2662,6 +2665,9 @@ async def _handle_message_core(
             lumen_streaming._ANSWER_COUNTED.reset(answer_count_token)
         if status is None and status_task is not None:
             await discard_status_start(status_task, message)
+        if status is not None and getattr(status, "has_stop_keyboard", False):
+            await lumen_streaming._clear_private_stop_keyboard(message)
+            status.has_stop_keyboard = False
         if status is not None:
             # The "typing" indicator is removed in finally: an exception from here
             # would escape the handler after the response had already been sent
@@ -2673,8 +2679,6 @@ async def _handle_message_core(
                     await status.stop()
                     if getattr(status, "reply_markup", None) is not None:
                         await status.clear_reply_markup()
-        if message is not None and getattr(getattr(message, "chat", None), "id", None) is not None:
-            await lumen_streaming._remove_stop_keyboard(message, message.chat.id)
 
 
 # Лог — публикация (AGENTS.md): str(ValidationError) печатает input_value, то есть

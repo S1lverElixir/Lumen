@@ -2388,7 +2388,7 @@ async def _stop_from_message(message: Message, *, from_button: bool = False) -> 
         if caller_id is not None and lumen_chat_state._is_banned(caller_id):
             return
     if from_button:
-        if not lumen_streaming._stop_keyboard_active(getattr(message.chat, "id", 0)):
+        if not lumen_streaming._stop_controls_enabled():
             return
     elif not bot.STOP_COMMAND_ENABLED:
         return
@@ -2409,13 +2409,13 @@ async def cmd_stop_icon(message: Message) -> None:
     chat = getattr(message, "chat", None)
     if getattr(chat, "type", None) != ChatType.PRIVATE:
         return
-    if getattr(message, "text", None) != lumen_streaming.STOP_KEYBOARD_ICON:
+    if not lumen_streaming._is_stop_icon_text(getattr(message, "text", None)):
         return
-    if not lumen_streaming._stop_keyboard_active(getattr(chat, "id", 0)):
+    if not lumen_streaming._stop_controls_enabled():
         return
+    await _stop_from_message(message, from_button=True)
     # The square click is a user message; remove it so the DM keeps only question and answer.
     await lumen_rich._delete_message_quietly(message)
-    await _stop_from_message(message, from_button=True)
 
 
 async def cmd_reset(message: Message) -> None:

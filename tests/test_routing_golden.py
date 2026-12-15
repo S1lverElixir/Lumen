@@ -75,20 +75,26 @@ def test_stop_icon_resolves_to_its_handler_in_dm():
     from aiogram.types import Message as TgMessage
     from lumen import streaming as lumen_streaming
     import bot
+
     real = Bot(token="123456:" + "x" * 35)
-    message = TgMessage(
-        message_id=1, date=datetime.datetime.now(),
-        chat=TgChat(id=999814, type="private"), text=lumen_streaming.STOP_KEYBOARD_ICON,
-    )
-    resolved = None
-    try:
+
+    def resolve(text):
+        message = TgMessage(
+            message_id=1, date=datetime.datetime.now(),
+            chat=TgChat(id=999814, type="private"), text=text,
+        )
         for handler in bot.dp.message.handlers:
             if asyncio.run(handler.check(message, bot=real))[0]:
-                resolved = handler.callback
-                break
+                return handler.callback
+        return None
+
+    try:
+        assert resolve(lumen_streaming.STOP_KEYBOARD_ICON) is lumen_commands.cmd_stop_icon
+        assert resolve(lumen_streaming.STOP_KEYBOARD_ICON + "\ufe0f") is lumen_commands.cmd_stop_icon
+        # A normal message that merely starts with the square must reach the model, not be swallowed.
+        assert resolve(lumen_streaming.STOP_KEYBOARD_ICON + " привет") is not lumen_commands.cmd_stop_icon
     finally:
         asyncio.run(real.session.close())
-    assert resolved is lumen_commands.cmd_stop_icon
 
 
 def test_settings_command_resolves_to_its_own_handler():
