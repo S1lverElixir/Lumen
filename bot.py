@@ -1389,7 +1389,7 @@ dp.message.register(lumen_commands.chat_locked(lumen_commands.cmd_reset), Comman
 dp.message.register(lumen_commands.cmd_stop, Command("stop"))
 dp.message.register(
     lumen_commands.cmd_stop_icon,
-    F.text == lumen_streaming.STOP_KEYBOARD_ICON,
+    F.text.func(lumen_streaming._is_stop_icon_text),
     F.chat.type == ChatType.PRIVATE,
 )
 dp.callback_query.register(lumen_commands.handle_stop_callback, F.data.startswith("stop:"))
