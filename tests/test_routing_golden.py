@@ -93,6 +93,16 @@ def test_stop_icon_resolves_to_its_handler_in_dm():
         assert resolve(lumen_streaming.STOP_KEYBOARD_ICON + "\ufe0f") is lumen_commands.cmd_stop_icon
         # A normal message that merely starts with the square must reach the model, not be swallowed.
         assert resolve(lumen_streaming.STOP_KEYBOARD_ICON + " привет") is not lumen_commands.cmd_stop_icon
+        group_message = TgMessage(
+            message_id=2, date=datetime.datetime.now(),
+            chat=TgChat(id=-999814, type="group"), text=lumen_streaming.STOP_KEYBOARD_ICON,
+        )
+        resolved_group = None
+        for handler in bot.dp.message.handlers:
+            if asyncio.run(handler.check(group_message, bot=real))[0]:
+                resolved_group = handler.callback
+                break
+        assert resolved_group is lumen_commands.cmd_stop_icon
     finally:
         asyncio.run(real.session.close())
 

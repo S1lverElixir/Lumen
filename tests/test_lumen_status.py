@@ -488,7 +488,7 @@ def test_status_start_sends_stop_keyboard_only_on_initial_message(monkeypatch):
         )
         assert status is not None
         await status.stop()
-        await lumen_streaming._clear_private_stop_keyboard(incoming)
+        await lumen_streaming._clear_stop_keyboard(incoming)
         return status
 
     try:

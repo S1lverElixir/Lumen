@@ -1174,7 +1174,7 @@ async def _run_route(
         )
         if not stop_keyboard_cleared and (allow_stream or status_keyboard):
             from lumen import streaming as lumen_streaming
-            await lumen_streaming._clear_private_stop_keyboard(message)
+            await lumen_streaming._clear_stop_keyboard(message)
             if status is not None:
                 status.has_stop_keyboard = False
             stop_keyboard_cleared = True
