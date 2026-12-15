@@ -460,11 +460,46 @@ def test_status_from_message_ignores_reply_keyboard():
     message = SimpleNamespace(reply_markup=keyboard, chat=SimpleNamespace(id=999907))
 
     async def scenario():
-        status = StatusMessage.from_message(message, "en", "progress_searching")
+        status = StatusMessage.from_message(
+            message, "en", "progress_searching", has_stop_keyboard=True,
+        )
         assert status.reply_markup is None
+        assert status.has_stop_keyboard is True
         await status.stop()
 
     asyncio.run(scenario())
+
+
+def test_status_from_message_remints_inline_markup_after_rotation(monkeypatch):
+    # A reused bubble's local reply_markup can carry the previous attempt's token
+    # (frozen Message cannot be mirrored); from_message must mint the live one.
+    from types import SimpleNamespace
+    from lumen import streaming as lumen_streaming
+
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    lumen_streaming._STREAM_STOPS.pop(999907, None)
+    lumen_streaming._begin_stream_stop_scope(999907, 5)
+    stale_markup = lumen_streaming._stop_button_markup(999907)
+    lumen_streaming._begin_stream_stop_scope(999907, 5, stream=True)
+    current_token = lumen_streaming._stream_stop_token(999907)
+    message = SimpleNamespace(
+        reply_markup=stale_markup, chat=SimpleNamespace(id=999907),
+    )
+
+    async def scenario():
+        status = StatusMessage.from_message(message, "en", "progress_searching")
+        await status.stop()
+        return status
+
+    try:
+        status = asyncio.run(scenario())
+        btn = status.reply_markup.inline_keyboard[0][0]
+        assert btn.callback_data == f"stop:999907:{current_token}"
+        assert btn.callback_data != stale_markup.inline_keyboard[0][0].callback_data
+    finally:
+        lumen_streaming._end_stream_stop_scope(999907)
+        lumen_streaming._end_stream_stop_scope(999907)
+        lumen_streaming._STREAM_STOPS.pop(999907, None)
 
 
 def test_status_start_sends_stop_keyboard_only_on_initial_message(monkeypatch):
@@ -572,6 +607,27 @@ def test_status_clear_reply_markup_removes_keyboard(monkeypatch):
     assert status.reply_markup is None
     assert status.message.markup_edits[-1]["reply_markup"].inline_keyboard == []
     lumen_chat_state.chat_state.pop(999908, None)
+
+
+def test_status_clear_reply_markup_handles_frozen_message():
+    # Regression: a real aiogram Message is frozen; clearing must edit via the API
+    # without assigning to message.reply_markup (which raises ValidationError).
+    import datetime
+    from aiogram.types import Chat, Message
+
+    real_message = Message(
+        message_id=1, date=datetime.datetime.now(),
+        chat=Chat(id=-999908, type="supergroup"),
+    )
+    status = StatusMessage(message=real_message, lang="en")
+    status.reply_markup = object()
+
+    async def scenario():
+        await status.clear_reply_markup()
+        await status.stop()
+
+    asyncio.run(scenario())
+    assert status.reply_markup is None
 
 
 def test_discard_status_start_deletes_unclaimed_status_once():
