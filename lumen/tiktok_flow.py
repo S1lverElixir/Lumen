@@ -776,8 +776,20 @@ async def _try_send_tiktok_slideshow(
          if probe_indices:
               async def _probe_bounded(item_bytes: bytes) -> tuple[int, int, int, bytes | None]:
                    from lumen import tiktok as lumen_tiktok
-                   async with bot._tiktok_probe_semaphore:
-                        return await lumen_tiktok._probe_and_thumbnail_from_bytes(item_bytes)
+                   if _tiktok_abort(message.chat.id):
+                        return (0, 0, 0, None)
+
+                   async def _probe_under_semaphore() -> tuple[int, int, int, bytes | None]:
+                        async with bot._tiktok_probe_semaphore:
+                             if _tiktok_abort(message.chat.id):
+                                  return (0, 0, 0, None)
+                             return await lumen_tiktok._probe_and_thumbnail_from_bytes(item_bytes)
+
+                   try:
+                        return await _await_with_message_budget(_probe_under_semaphore())
+                   except asyncio.TimeoutError:
+                        log.warning("[tiktok] slide probe exceeded the message budget")
+                        return (0, 0, 0, None)
               probed = await asyncio.gather(*(_probe_bounded(downloaded[i]) for i in probe_indices))
               probe_results = dict(zip(probe_indices, probed))
          media_items: list[Any] = []

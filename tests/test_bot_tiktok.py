@@ -5113,3 +5113,53 @@ def test_handle_tiktok_unknown_media_group_shows_the_dedicated_text(monkeypatch)
     # The media-group send must carry the per-request HTTP budget (largest payload path).
     assert isinstance(group_kwargs[0].get("request_timeout"), int)
     assert group_kwargs[0]["request_timeout"] >= 1
+
+def test_slideshow_probe_is_bounded_by_message_budget(monkeypatch):
+    from lumen import streaming as lumen_streaming
+
+    video = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"0" * 600
+    probe_started = []
+
+    async def fake_download(session, url, headers=None, cap_bytes=None):
+        return video
+
+    async def slow_probe(item_bytes):
+        probe_started.append(time.monotonic())
+        await asyncio.sleep(2.0)
+        return 0, 0, 0, None
+
+    async def fake_edit(*args, **kwargs):
+        return True
+
+    _set_slideshow_budget(monkeypatch, 10 ** 6)
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    monkeypatch.setattr(lumen_tiktok, "_probe_and_thumbnail_from_bytes", slow_probe)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", fake_edit)
+    monkeypatch.setattr(lumen_rich, "_delete_message_quietly", fake_edit)
+    monkeypatch.setattr(APP, "bot", _RecordingMediaBot())
+    incoming = _FakeIncomingMessage(999812)
+    incoming.message_id = 1
+    elapsed = {}
+
+    async def scenario():
+        token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 0.3)
+        started = time.monotonic()
+        try:
+            try:
+                await lumen_tiktok_flow._try_send_tiktok_slideshow(
+                    None, {"images": ["http://x/0.jpg"]}, incoming, None, "author", {},
+                )
+            except lumen_tiktok.TikTokUserFacingError:
+                pass
+        finally:
+            elapsed["sec"] = time.monotonic() - started
+            lumen_streaming._MSG_DEADLINE.reset(token)
+        return elapsed["sec"]
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        lumen_chat_state.chat_state.pop(999812, None)
+    assert probe_started
+    assert elapsed["sec"] < 1.0, elapsed
+
