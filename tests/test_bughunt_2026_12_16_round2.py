@@ -805,3 +805,28 @@ def test_integral_float_draw_ids_survive_restore():
     ) is True
     assert lumen_chat_state._restore_int_field(snapshot, "last_drawn_message_id") == 123
     assert lumen_chat_state._restore_int_field(snapshot, "last_drawn_user") == 456
+
+
+def test_copy_consent_carries_mirror_only_optout():
+    from lumen import quotas as lumen_quotas
+    old_cid, new_cid = 910050, 910051
+    saved_opt = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_OPTOUT_KEY)
+    saved_clean = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_CLEAN_AFTER_KEY)
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] = {}
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] = {}
+    lumen_chat_state.chat_state[old_cid] = {"trace_optout": 100.0}
+    lumen_chat_state.chat_state[new_cid] = {}
+    try:
+        lumen_chat_state._copy_consent(old_cid, new_cid)
+        assert lumen_chat_state._collection_enabled(new_cid) is False
+    finally:
+        lumen_chat_state.chat_state.pop(old_cid, None)
+        lumen_chat_state.chat_state.pop(new_cid, None)
+        for key, value in (
+            (lumen_chat_state.TRACE_OPTOUT_KEY, saved_opt),
+            (lumen_chat_state.TRACE_CLEAN_AFTER_KEY, saved_clean),
+        ):
+            if value is None:
+                lumen_quotas.GLOBAL_QUOTA.pop(key, None)
+            else:
+                lumen_quotas.GLOBAL_QUOTA[key] = value
