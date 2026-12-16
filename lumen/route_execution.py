@@ -658,6 +658,12 @@ def _build_gemini_call_config(
 
     return contents, gconfig
 
+def _gemini_finish_reason(value: Any) -> str:
+    """Normalize the SDK finish_reason enum/string: MAX_TOKENS means output cap hit."""
+    reason = str(value or "UNKNOWN")
+    return "length" if "MAX_TOKENS" in reason else reason
+
+
 async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents: list, gconfig, deadline: float | None = None, out: dict[str, Any] | None = None) -> str:
     """Gemini response text: resp.text first, otherwise manual parsing of candidates/parts (including a retry WITHOUT tools on MALFORMED_FUNCTION_CALL)."""
     from lumen.app_context import APP
@@ -671,8 +677,7 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
     candidates = getattr(resp, "candidates", []) or []
     if out is not None and "finish_reason" not in out:
         for cand in candidates:
-            reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
-            out["finish_reason"] = "length" if reason == "MAX_TOKENS" else reason
+            out["finish_reason"] = _gemini_finish_reason(getattr(cand, "finish_reason", "UNKNOWN"))
             break
     if not ans:
         reasons = []
@@ -730,10 +735,10 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                             retry_candidates = getattr(retry_resp, "candidates", None) or []
                             retry_reason = ""
                             for cand in retry_candidates:
-                                retry_reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
+                                retry_reason = _gemini_finish_reason(getattr(cand, "finish_reason", "UNKNOWN"))
                                 break
                             if retry_reason:
-                                out["finish_reason"] = "length" if retry_reason == "MAX_TOKENS" else retry_reason
+                                out["finish_reason"] = retry_reason
                             out["_usage_resp"] = retry_resp
                         log.warning("[gemini] Model %s had MALFORMED_FUNCTION_CALL, retried without tools successfully.", model_id)
                     elif retry_resp is not None:

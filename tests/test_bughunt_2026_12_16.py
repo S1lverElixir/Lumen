@@ -284,3 +284,21 @@ def test_passive_group_history_uses_sender_chat_author():
         assert "GroupAnonymousBot" not in entry["sender"]
     finally:
         lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
+
+def test_gemini_finish_reason_enum_becomes_length():
+    from google.genai import types
+    from lumen import route_execution as lumen_routes
+
+    resp = types.GenerateContentResponse(candidates=[
+        types.Candidate(
+            finish_reason=types.FinishReason.MAX_TOKENS,
+            content=types.Content(parts=[types.Part.from_text(text="обрезанный ответ")]),
+        )
+    ])
+    out = {}
+    asyncio.run(lumen_routes._extract_gemini_answer_text(
+        resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None, out=out,
+    ))
+    assert out["finish_reason"] == "length"
