@@ -287,9 +287,25 @@ def test_frame_safe_is_linear_on_long_space_runs():
 
     # Round 26 (panel P4): wall-clock at n=6000 gave a false RED under parallel
     # load (53.6 ms vs 50 ms). The quadratic version here is ~16 s, the linear one ~1 ms.
-    started = time.process_time()
-    _frame_safe("[" + chr(0x3000) * 60000)
-    assert time.process_time() - started < 0.3
+    # 16.12.2026: the absolute budget reddened the CI twice on the SAME commit
+    # (PR #100 and main) — process_time() counts every thread of the process, so a
+    # loaded runner charged the 0.3 s limit for someone else's CPU.
+    def _run(chars: int) -> float:
+        # thread_time() counts this thread only: the work of the function under
+        # test, without the CPU of the other threads of the process.
+        started = time.thread_time()
+        _frame_safe("[" + chr(0x3000) * chars)
+        return time.thread_time() - started
+
+    small = _run(6000)
+    large = _run(60000)
+    # The guard is the RATIO: a linear implementation costs ~10x for a 10x input,
+    # a quadratic one ~100x (~16 s against ~0.16 s). The ratio does not move when
+    # the runner is loaded; the absolute number did.
+    assert large < 30 * small + 0.5
+    # A loose absolute ceiling keeps the guard where the small measurement is too
+    # coarse to compare (the clock tick on Windows).
+    assert large < 5.0
 
 
 def test_frame_safe_still_cuts_forged_frame():
