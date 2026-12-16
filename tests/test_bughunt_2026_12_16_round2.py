@@ -855,3 +855,15 @@ def test_cloudflare_base_url_is_forced_to_https():
     assert lumen_images._normalize_cloudflare_ai_base_url(
         "https://relay.example/x?token=1"
     ) == lumen_images._DEFAULT_CLOUDFLARE_AI_BASE_URL
+
+
+def test_python_public_host_rejects_special_ipv6_and_multicast():
+    from lumen import search as lumen_search
+
+    for url in (
+        "https://[2001:1::3]/",
+        "https://[2001:1::4]/",
+        "https://[::ffff:0:7f00:1]/",
+        "https://224.0.0.1/",
+    ):
+        assert lumen_search.url_host_is_public(url) is False, url

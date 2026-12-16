@@ -630,7 +630,7 @@ Deno.test("read: hex-виды и зарезервированные диапаз
   // R6-05: special-purpose entries from the IANA registry inside 2000::/3 previously passed as public.
   for (const ip of ["::ffff:7f00:1", "::127.0.0.1", "64:ff9b::10.0.0.1", "ff02::1", "192.0.0.8", "198.51.100.4", "203.0.113.9",
     "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1",
-    "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1"]) {
+    "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1", "2001:1::3", "2001:1::4", "::ffff:0:7f00:1"]) {
     assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
   }
   // Review 26.11.2026: public control — the classifier must not block everything indiscriminately.
