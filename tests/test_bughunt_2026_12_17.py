@@ -87,3 +87,52 @@ def test_trace_clean_after_uses_chat_mirror_when_quota_map_entry_is_evicted(monk
     monkeypatch.setitem(lumen_chat_state.chat_state, cid, state)
     assert lumen_chat_state._trace_clean_after(cid) == now
     assert lumen_message_core._trace_ctx_tail(cid, state) == []
+
+def test_passive_album_records_media_in_message_order_when_caption_is_later(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from lumen import chat_state as lumen_chat_state
+    from lumen import message_core as lumen_message_core
+
+    cid = -424243
+    chat = SimpleNamespace(id=cid, type="supergroup")
+
+    def item(fid, caption=None):
+        return SimpleNamespace(
+            chat=chat,
+            from_user=SimpleNamespace(id=777, username="u", first_name="U"),
+            sender_chat=None,
+            forward_origin=None,
+            text=None,
+            caption=caption,
+            photo=[SimpleNamespace(file_id=fid, mime_type="image/jpeg")],
+            document=None,
+            video=None,
+            audio=None,
+            voice=None,
+            animation=None,
+            video_note=None,
+            sticker=None,
+            message_id=1,
+            date=SimpleNamespace(timestamp=lambda: 1000.0),
+            media_group_id="mg-order",
+            reply_to_message=None,
+            entities=[],
+            caption_entities=[],
+        )
+
+    monkeypatch.setattr(lumen_message_core, "_album_passes_to_background", lambda _m: True)
+    monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda _uid: False)
+    try:
+        asyncio.run(
+            lumen_message_core._process_media_group_buffers_locked(
+                [item("fid1"), item("fid2", caption="caption"), item("fid3")]
+            )
+        )
+        state = lumen_chat_state.chat_state[cid]
+        assert [ref["file_id"] for ref in state["history"][-1]["media"]] == ["fid1", "fid2", "fid3"]
+        assert [fid for fid, _mime in state["recent_media_ids"]["777"]] == ["fid1", "fid2", "fid3"]
+    finally:
+        lumen_chat_state.chat_state.pop(cid, None)
+        lumen_chat_state._dirty_chat_ids.discard(cid)
