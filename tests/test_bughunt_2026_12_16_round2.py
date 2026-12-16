@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 import bot
 from lumen import chat_state as lumen_chat_state
 from lumen import message_core as lumen_message_core
@@ -579,3 +581,39 @@ def test_guest_relay_accounting_uses_caller_identity():
     assert lumen_chat_state._message_author_identity(msg)[0] == -100555005
     assert lumen_quotas._user_key_for_message(msg) == -100555005
     assert lumen_message_core._rate_limit_key_for_message(msg) == -100555005
+
+
+def test_quota_recovery_counts_unweighted_image_entry_with_neurons():
+    import copy
+    from lumen import quotas as lumen_quotas
+    from lumen import state_storage
+
+    day = state_storage._current_quota_day()
+    base = {
+        "quota_day": day,
+        "gemini": {}, "groq": {}, "munito": {}, "image": {},
+        "banned_users": {}, "ban_meta": {},
+        lumen_quotas.USER_DAILY_KEY: {},
+        lumen_quotas.STATS_KEY: {field: 0 for field in lumen_quotas._STATS_FIELDS},
+        lumen_quotas.SEARCH_USAGE_KEY: {"month": day[:7], "calls": 0},
+        "last_storage_write_ts": 0.0,
+    }
+    saved = copy.deepcopy(lumen_quotas.GLOBAL_QUOTA)
+    try:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(copy.deepcopy(base))
+        lumen_quotas.GLOBAL_QUOTA["image"] = {
+            "m": {"used": 1, "neurons": lumen_quotas.IMAGE_UNIT_NEURONS},
+        }
+        remote = copy.deepcopy(base)
+        remote["image"] = {"m": {"used": 3}}
+        assert lumen_quotas._apply_recovered_quota(remote) is True
+        entry = lumen_quotas.GLOBAL_QUOTA["image"]["m"]
+        assert entry["used"] == 4
+        assert entry["neurons"] == pytest.approx(4 * lumen_quotas.IMAGE_UNIT_NEURONS)
+        assert lumen_quotas._image_neurons_total() == pytest.approx(
+            4 * lumen_quotas.IMAGE_UNIT_NEURONS
+        )
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(saved)
