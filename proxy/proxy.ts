@@ -313,6 +313,23 @@ export function buildResponseHeaders(upstreamHeaders: Headers): Headers {
   return headers;
 }
 
+export function combineAbortSignals(first: AbortSignal, second: AbortSignal): AbortSignal {
+  const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anySignal === "function") return anySignal.call(AbortSignal, [first, second]);
+  const controller = new AbortController();
+  const forward = (event: Event) => {
+    if (!controller.signal.aborted) controller.abort((event.target as AbortSignal).reason);
+  };
+  if (first.aborted) controller.abort(first.reason);
+  else if (second.aborted) controller.abort(second.reason);
+  else {
+    first.addEventListener("abort", forward, { once: true });
+    second.addEventListener("abort", forward, { once: true });
+  }
+  return controller.signal;
+}
+
+
 // Page reading (/read).
 // A separate route, not an entry in ALLOWED_HOSTS: the allowlist does not scale to
 // "any public site", and an open relay would expose the account to abuse (audit 16.11.2026).
@@ -502,7 +519,7 @@ export async function handleReadPage(
       headers: { "user-agent": "Lumen/1.0", "accept": "text/html,text/plain;q=0.9,*/*;q=0.1" },
       // A redirect could lead outside the checked address.
       redirect: "error",
-      signal: deadline,
+      signal: combineAbortSignals(deadline, req.signal),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "TimeoutError") {
@@ -609,7 +626,7 @@ export async function handleRequest(
       // directly as a stream, without buffering it entirely in memory (important for
       // multipart file uploads to Telegram, see docstring above).
       body: uploadBody,
-      signal: guard.controller.signal,
+      signal: combineAbortSignals(guard.controller.signal, req.signal),
       // @ts-ignore — Deno requires duplex:"half" for a streaming request body
       // (part of the WHATWG fetch standard for a ReadableStream body).
       duplex: "half",

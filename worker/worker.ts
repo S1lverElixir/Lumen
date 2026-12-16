@@ -213,6 +213,23 @@ export function buildResponseHeaders(upstreamHeaders: Headers): Headers {
   return headers;
 }
 
+export function combineAbortSignals(first: AbortSignal, second: AbortSignal): AbortSignal {
+  const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anySignal === "function") return anySignal.call(AbortSignal, [first, second]);
+  const controller = new AbortController();
+  const forward = (event: Event) => {
+    if (!controller.signal.aborted) controller.abort((event.target as AbortSignal).reason);
+  };
+  if (first.aborted) controller.abort(first.reason);
+  else if (second.aborted) controller.abort(second.reason);
+  else {
+    first.addEventListener("abort", forward, { once: true });
+    second.addEventListener("abort", forward, { once: true });
+  }
+  return controller.signal;
+}
+
+
 function isPrivateV4(a: number, b: number): boolean {
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true;
@@ -390,7 +407,7 @@ export async function handleReadPage(
       // Workers does not accept redirect:"error" (only follow/manual): manual plus
       // an explicit rejection on 3xx gives the same semantics — we do not go past the checked address.
       redirect: "manual",
-      signal: deadline,
+      signal: combineAbortSignals(deadline, req.signal),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "TimeoutError") {
@@ -474,7 +491,7 @@ export async function handleRequest(
       headers: forwardHeaders,
       redirect: "manual",
       body: uploadBody,
-      signal: guard.controller.signal,
+      signal: combineAbortSignals(guard.controller.signal, req.signal),
       // @ts-ignore — Deno/undici duplex for a streamed request body
       duplex: "half",
     });
