@@ -702,10 +702,14 @@ def cmd_batch(args: argparse.Namespace) -> int:
     require_unsafe_host_ack()
     from concurrent.futures import ThreadPoolExecutor
 
-    tasks = [t.id for t in load_tasks()]
+    all_tasks = [t.id for t in load_tasks()]
+    tasks = all_tasks
     if args.tasks:
-        wanted = set(args.tasks.split(","))
+        wanted = {item.strip() for item in args.tasks.split(",") if item.strip()}
         tasks = [t for t in tasks if t in wanted]
+        if not tasks:
+            log(f"batch: ни одна задача не выбрана; доступны: {', '.join(all_tasks)}")
+            return 1
     out_dir = Path(args.out) if args.out else OUT_ROOT / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     agents_md = Path(args.agents_md) if args.agents_md else None
@@ -856,15 +860,18 @@ def cmd_report(args: argparse.Namespace) -> int:
 
     header = "| Задача | " + " | ".join(variants) + " |"
     sep = "|---|" + "---|" * len(variants)
+    models = sorted({str(row.get("model")) for row in rows if row.get("model")})
+    model_label = ", ".join(models) if models else AGENT_MODEL
     lines = [
         "# Harness-eval: варианты AGENTS.md на задачах из истории",
         "",
-        f"Модель агента: {AGENT_MODEL} · Модель-редактор: {PROPOSER_MODEL}",
+        f"Модель агента: {model_label} · Модель-редактор: {PROPOSER_MODEL}",
         "",
         header,
         sep,
     ]
     totals = {v: 0 for v in variants}
+    variant_tasks = {v: 0 for v in variants}
     for task_id, task_variants in sorted(by_task.items()):
         cells = []
         for variant in variants:
@@ -872,6 +879,7 @@ def cmd_report(args: argparse.Namespace) -> int:
             if not data:
                 cells.append("-")
                 continue
+            variant_tasks[variant] += 1
             ok = bool(data.get("solved"))
             totals[variant] += ok
             viol = data.get("violations") or {}
@@ -882,7 +890,8 @@ def cmd_report(args: argparse.Namespace) -> int:
                 mark += " (unix)"
             cells.append(mark)
         lines.append(f"| {task_id} | " + " | ".join(cells) + " |")
-    lines += ["", "Итог: " + " · ".join(f"{v}: {totals[v]}/{len(by_task)}" for v in variants), ""]
+    lines += ["", "Итог: " + " · ".join(
+        f"{v}: {totals[v]}/{variant_tasks[v]}" for v in variants), ""]
     text = "\n".join(lines)
     print(text)
     if args.out:

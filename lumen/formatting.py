@@ -165,6 +165,9 @@ def _convert_markdown_tables_to_lists(text: str) -> str:
                             if not val:
                                 continue
                             parts.append(f"**{header}:** {val}" if header else val)
+                        for extra in row[len(header_cells):]:
+                            if extra:
+                                parts.append(extra)
                         if parts:
                             out.append("• " + "; ".join(parts))
                     i = j
@@ -727,6 +730,29 @@ def _md_to_html(text: str) -> str:
         return ""
     text = _sanitize_text(text)
 
+    # Phase 1 code extraction first, so Phase 0 raw-HTML rewriting cannot touch code examples.
+    _saved: dict[str, str] = {}
+    _counter = [0]
+
+    def _save_block(m: re.Match) -> str:
+        key = f"\x00CB{_counter[0]}\x00"
+        _counter[0] += 1
+        _saved[key] = m.group(0)
+        return key
+
+    def _save_bare_block(m: re.Match) -> str:
+        clean, tail = _split_bare_url(m.group(0))
+        key = f"\x00CB{_counter[0]}\x00"
+        _counter[0] += 1
+        _saved[key] = clean
+        return key + tail
+
+    def _extract_code(value: str) -> str:
+        value = _FENCE_BLOCK_RE.sub(_save_block, value)
+        return re.sub(r"`[^`\n\x00]+`", _save_block, value)
+
+    text = _extract_code(text)
+
     # Phase 0: convert the model's raw HTML to markdown before escaping, or '&lt;b&gt;' remains visible.
     # <br> into a sentinel; leave <blockquote> untouched.
     text = re.sub(r"<br\s*/?>", "\x00BR\x00", text, flags=re.IGNORECASE)
@@ -750,36 +776,18 @@ def _md_to_html(text: str) -> str:
     # The model leaves an unclosed ``` in a truncated answer; streaming cuts the tail
     # closed it further, and the final assembly showed the user a literal fence
     # (external audit 16.11.2026).
-    if text.count("```") % 2 and not text.rstrip().endswith("```"):
+    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
         text = text.rstrip() + "\n```"
-
-    # Phase 1: cut out code before processing
-    _saved: dict[str, str] = {}
-    _counter = [0]
-
-    def _save_block(m: re.Match) -> str:
-        key = f"\x00CB{_counter[0]}\x00"
-        _counter[0] += 1
-        _saved[key] = m.group(0)
-        return key
-
-    def _save_bare_block(m: re.Match) -> str:
-        clean, tail = _split_bare_url(m.group(0))
-        key = f"\x00CB{_counter[0]}\x00"
-        _counter[0] += 1
-        _saved[key] = clean
-        return key + tail
-
-    text = _FENCE_BLOCK_RE.sub(_save_block, text)
-    text = re.sub(r"`[^`\n]+`", _save_block, text)
+    # Extract code created by Phase 0 (<pre>/<code>) as well.
+    text = _extract_code(text)
     # Extract links as code: "_" in a URL breaks italic/bold. Markdown inside label is not supported.
     # Parentheses in a URL form one balanced pair (wiki titles such as "X_(1993)"); double
     # nesting is deliberately unsupported: there are no real titles with it, and recursive
     # the regex risks backtracking (review 16.11.2026).
-    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()]|\([^()\s]*\))+)\)", _save_block, text)
+    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", _save_block, text)
     # Hide bare URLs before inline markup: "__b__" and "*x*" in a path are part
     # addresses, not bold/italic (external audit 16.11.2026).
-    text = re.sub(r"https?://[^\s<>\"'`*~|]+", _save_bare_block, text)
+    text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+", _save_bare_block, text)
     text, _escaped_emphasis = _protect_escaped_emphasis(text)
 
     # Phase 1.3: raw LaTeX -> Unicode (see _scrub_latex above); the code is already
@@ -852,7 +860,7 @@ def _md_to_html(text: str) -> str:
     for key, orig in _saved.items():
         if not orig.startswith("["):
             continue
-        m = re.match(r"\[([^\[\]]+)\]\((https?://(?:[^\s()]|\([^()\s]*\))+)\)", orig, re.DOTALL)
+        m = re.match(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", orig, re.DOTALL)
         label, url = m.group(1), m.group(2)
         label, escaped = _protect_escaped_emphasis(label)
         label = _safe_link_label(label, url)
@@ -866,9 +874,9 @@ def _md_to_html(text: str) -> str:
         if orig.startswith("http"):
             # Bare link: return it unchanged; only escape HTML characters.
             replacement = orig.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        elif orig.startswith("```"):
+        elif orig.lstrip().startswith("```"):
             m = _FENCE_UNWRAP_RE.match(orig)
-            lang, inner = (m.group(1), m.group(2)) if m else ("", orig[3:-3])
+            lang, inner = (m.group(1), m.group(2)) if m else ("", orig.lstrip()[3:-3])
             inner = inner.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             # language is an entity "pre" attribute in Telegram (enables syntax highlighting
             # in clients that support it); previously the language was stripped from ```python
@@ -881,9 +889,8 @@ def _md_to_html(text: str) -> str:
         text = text.replace(key, replacement)
 
     # The <br> sentinel (see Phase 0): on the normal HTML path, it is a line break.
-    # Caveat: <br> INSIDE code blocks will also become a line break (Phase 0
-    # runs before code extraction) — the same class of tradeoff already present in
-    # <b>/<i> higher up in the code; code examples with a literal <br> are rare.
+    # Raw backtick code is extracted before Phase 0; <br> inside code produced by
+    # Phase 0 (<pre>/<code> tags) still becomes a line break, which is acceptable.
     text = text.replace("\x00BR\x00", "\n")
 
     return _repair_html_nesting(text)
@@ -913,6 +920,11 @@ def _build_rich_table(header: list[str], rows: list[list[str]], *, split: bool =
     """Builds <table bordered> from parsed cells (see _split_table_cells).
     Cells go through _rich_inline, which supports **bold**/*italic*/`code`
     (code placeholders are expanded by the shared final pass later)."""
+    width = len(header)
+    for row in rows:
+        last = max((i for i, value in enumerate(row) if value.strip()), default=-1) + 1
+        width = max(width, last)
+
     def render(indexes: list[int], *, compact: bool) -> str:
         attr = " bordered compact" if compact else " bordered"
         combined = " ".join(header + [cell for row in rows for cell in row])
@@ -922,27 +934,28 @@ def _build_rich_table(header: list[str], rows: list[list[str]], *, split: bool =
             return _rich_inline(_scrub_latex(text, force_scripts=has_latex))
 
         parts = [f"<table{attr}>"]
-        parts.append("<tr>" + "".join(f"<th>{cell(header[i])}</th>" for i in indexes) + "</tr>")
+        parts.append("<tr>" + "".join(
+            f"<th>{cell(header[i] if i < len(header) else '')}</th>" for i in indexes) + "</tr>")
         for row in rows:
             cells = [row[i] if i < len(row) else "" for i in indexes]
             parts.append("<tr>" + "".join(f"<td>{cell(c)}</td>" for c in cells) + "</tr>")
         parts.append("</table>")
         return "".join(parts)
 
-    if not split or len(header) <= 3:
-        return render(list(range(len(header))), compact=len(header) > 3)
+    if not split or width <= 3:
+        return render(list(range(width)), compact=width > 3)
 
     # Production 24.11.2026: four or more columns ran past the right edge of the chat.
     # Split into blocks of up to three columns, repeating the first as the row label.
     tables: list[str] = []
-    for start in range(1, len(header), 2):
-        indexes = [0, *range(start, min(start + 2, len(header)))]
+    for start in range(1, width, 2):
+        indexes = [0, *range(start, min(start + 2, width))]
         tables.append(render(indexes, compact=True))
     split = "".join(tables)
     # Repeating a row inflates the HTML and block count. We keep a large table
     # one compact table: better horizontal scrolling than losing rich formatting.
     if (len(rows) + 1) * len(tables) > 500 or _tg_len(split) > 4096:
-        return render(list(range(len(header))), compact=True)
+        return render(list(range(width)), compact=True)
     return split
 
 
@@ -963,6 +976,26 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
         return ""
     text = _sanitize_text(text)
 
+    _code: dict[str, str] = {}
+    _links: dict[str, str] = {}
+    _bare: dict[str, str] = {}
+    _math: dict[str, tuple[str, bool]] = {}
+    _tables: dict[str, tuple[list[str], list[list[str]]]] = {}
+    _heads: dict[str, tuple[int, str]] = {}
+    _counter = [0]
+
+    def _take(store: dict, prefix: str, value) -> str:
+        key = f"\x00{prefix}{_counter[0]}\x00"
+        _counter[0] += 1
+        store[key] = value
+        return key
+
+    def _extract_code(value: str) -> str:
+        value = _FENCE_BLOCK_RE.sub(lambda m: _take(_code, "CB", m.group(0)), value)
+        return re.sub(r"`[^`\n\x00]+`", lambda m: _take(_code, "CB", m.group(0)), value)
+
+    text = _extract_code(text)
+
     # The same <br> sentinel as in _md_to_html above, but expanded to <br/>
     # (a valid rich line-break tag, including inside <td> cells).
     text = re.sub(r"<br\s*/?>", "\x00BR\x00", text, flags=re.IGNORECASE)
@@ -981,28 +1014,12 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 
     # Close an unclosed fence in the rich path too: otherwise the final message
     # showed "```python" literally (external audit 16.11.2026).
-    if text.count("```") % 2 and not text.rstrip().endswith("```"):
+    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
         text = text.rstrip() + "\n```"
-
-    _code: dict[str, str] = {}
-    _links: dict[str, str] = {}
-    _bare: dict[str, str] = {}
-    _math: dict[str, tuple[str, bool]] = {}
-    _tables: dict[str, tuple[list[str], list[list[str]]]] = {}
-    _heads: dict[str, tuple[int, str]] = {}
-    _counter = [0]
-
-    def _take(store: dict, prefix: str, value) -> str:
-        key = f"\x00{prefix}{_counter[0]}\x00"
-        _counter[0] += 1
-        store[key] = value
-        return key
-
-    text = _FENCE_BLOCK_RE.sub(lambda m: _take(_code, "CB", m.group(0)), text)
-    text = re.sub(r"`[^`\n]+`", lambda m: _take(_code, "CB", m.group(0)), text)
-    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()]|\([^()\s]*\))+)\)", lambda m: _take(_links, "CB", m.group(0)), text)
+    text = _extract_code(text)
+    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", lambda m: _take(_links, "CB", m.group(0)), text)
     # Hide bare URLs in the rich path too: "__b__" in a path is an address, not bold.
-    text = re.sub(r"https?://[^\s<>\"'`*~|]+",
+    text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+",
                   lambda m: _take(_bare, "CB", _split_bare_url(m.group(0))[0]) + _split_bare_url(m.group(0))[1],
                   text)
     text, _escaped_emphasis = _protect_escaped_emphasis(text)
@@ -1106,7 +1123,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     # EM placeholders could end up inside a heading, table, or formula.
     text = _restore_escaped_emphasis(text, _escaped_emphasis)
     for key, orig in _links.items():
-        m = re.match(r"\[([^\[\]]+)\]\((https?://(?:[^\s()]|\([^()\s]*\))+)\)", orig, re.DOTALL)
+        m = re.match(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", orig, re.DOTALL)
         label, url = m.group(1), m.group(2)
         label, escaped = _protect_escaped_emphasis(label)
         label = _safe_link_label(label, url)
@@ -1117,9 +1134,9 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     for key, orig in _bare.items():
         text = text.replace(key, orig.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
     for key, orig in _code.items():
-        if orig.startswith("```"):
+        if orig.lstrip().startswith("```"):
             m = _FENCE_UNWRAP_RE.match(orig)
-            lang, inner = (m.group(1), m.group(2)) if m else ("", orig[3:-3])
+            lang, inner = (m.group(1), m.group(2)) if m else ("", orig.lstrip()[3:-3])
             inner = inner.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             replacement = f'<pre><code class="language-{lang}">{inner}</code></pre>' if lang else f"<pre>{inner}</pre>"
         else:
@@ -1155,8 +1172,8 @@ def _strip_markdown(text: str) -> str:
         return key
     text = _FENCE_CONTENT_RE.sub(_save_code, text)
     text = re.sub(r"`([^`\n]+)`", _save_code, text)
-    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()]|\([^()\s]*\))+)\)", r"\1", text)
-    text = re.sub(r"https?://[^\s<>\"'`*~|]+", _save_url, text)
+    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", r"\1", text)
+    text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+", _save_url, text)
     text, _escaped_emphasis = _protect_escaped_emphasis(text)
     text = _scrub_latex(text)
     text = re.sub(r"(\*\*|__)(.*?)\1", r"\2", text, flags=re.DOTALL)
@@ -1208,9 +1225,18 @@ def _take_prefix_by_units(text: str, max_units: int) -> str:
 
 
 _FENCE_LANG = r"[a-zA-Z0-9_+#.-]*"
-_FENCE_BLOCK_RE = re.compile(rf"```{_FENCE_LANG}\n.*?\n```", re.DOTALL)
-_FENCE_CONTENT_RE = re.compile(rf"```{_FENCE_LANG}\n(.*?)\n```", re.DOTALL)
-_FENCE_UNWRAP_RE = re.compile(rf"\A```({_FENCE_LANG})\n(.*)\n```\Z", re.DOTALL)
+_FENCE_HEAD = r"[ \t]*```[ \t]*" + _FENCE_LANG + r"[ \t]*\n"
+_FENCE_TAIL = r"\n[ \t]*```"
+_FENCE_BLOCK_RE = re.compile(_FENCE_HEAD + r".*?" + _FENCE_TAIL, re.DOTALL)
+_FENCE_CONTENT_RE = re.compile(_FENCE_HEAD + r"(.*?)" + _FENCE_TAIL, re.DOTALL)
+_FENCE_UNWRAP_RE = re.compile(
+    r"\A[ \t]*```[ \t]*(" + _FENCE_LANG + r")[ \t]*\n(.*)" + _FENCE_TAIL + r"\Z", re.DOTALL)
+
+
+def _has_unclosed_fence(text: str) -> bool:
+    """True only when a fence opened at line start was never closed."""
+    rest = _FENCE_BLOCK_RE.sub("", text)
+    return bool(re.search(r"(?m)^[ \t]*```", rest))
 # Do not split below this floor: pathological syntax could theoretically inflate
 # HTML without end; an endless bisect is worse than one oversized chunk with a fallback.
 _SPLIT_FLOOR_UNITS = 64

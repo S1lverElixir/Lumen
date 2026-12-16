@@ -5,6 +5,7 @@ bot.py re-exports the names, so tests using bot.X did not change.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 
@@ -28,6 +29,9 @@ def _env_number(name: str, default: float | int, *, cast: type = float,
         value = cast(str(raw).strip())
     except (TypeError, ValueError):
         _log.warning("[setup] %s=%r is not a number — using default %s", name, raw, default)
+        return cast(default)
+    if isinstance(value, float) and not math.isfinite(value):
+        _log.warning("[setup] %s=%r is not a finite number — using default %s", name, raw, default)
         return cast(default)
     if min_value is not None and value < min_value:
         _log.warning("[setup] %s=%s is below the allowed minimum %s — using default %s", name, value, min_value, default)

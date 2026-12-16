@@ -129,8 +129,10 @@ def _validate_global_quota(raw: Any) -> bool:
             return False
         for chat_id, stamp in bucket.items():
             try:
-                int(chat_id)
+                canonical = str(int(chat_id))
             except (TypeError, ValueError):
+                return False
+            if not isinstance(chat_id, str) or canonical != chat_id:
                 return False
             if not _is_finite_number(stamp) or stamp < 0:
                 return False
@@ -147,7 +149,7 @@ _QUOTA_CHECK_THROTTLE_SEC = 60.0
 _quota_rollover_due_mono: float = 0.0
 
 
-_last_gemini_exhausted_alert_monotonic: float = 0.0
+_last_gemini_exhausted_alert_monotonic: float = -1e9
 
 
 async def _maybe_alert_gemini_exhausted() -> None:
@@ -513,6 +515,21 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
                 break
             GLOBAL_QUOTA.setdefault(lcs.BAN_META_KEY, {})[uid] = meta
             meta_room -= 1
+    # Monthly search usage is not tied to the quota day: merge it before the
+    # day-scoped early return, otherwise outage usage across midnight is dropped.
+    remote_usage = GLOBAL_QUOTA.setdefault(SEARCH_USAGE_KEY, {"month": "", "calls": 0})
+    local_usage = local.get(SEARCH_USAGE_KEY)
+    if isinstance(local_usage, dict):
+        try:
+            local_month = str(local_usage.get("month") or "")
+            local_calls = max(0, int(local_usage.get("calls") or 0))
+            remote_month = str(remote_usage.get("month") or "")
+            if local_month > remote_month:
+                remote_usage["month"], remote_usage["calls"] = local_month, local_calls
+            elif local_month == remote_month:
+                remote_usage["calls"] = max(int(remote_usage.get("calls") or 0), local_calls)
+        except (TypeError, ValueError, OverflowError):
+            pass
     if local.get("quota_day") != GLOBAL_QUOTA.get("quota_day"):
         return True
     remote_daily = GLOBAL_QUOTA.setdefault(USER_DAILY_KEY, {})
@@ -614,21 +631,6 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             remote_stats[field] = int(remote_stats.get(field) or 0) + int(local_stats.get(field) or 0)
         except (TypeError, ValueError, OverflowError):
             continue
-    remote_usage = GLOBAL_QUOTA.setdefault(SEARCH_USAGE_KEY, {"month": "", "calls": 0})
-    local_usage = local.get(SEARCH_USAGE_KEY)
-    if isinstance(local_usage, dict):
-        try:
-            local_month = str(local_usage.get("month") or "")
-            local_calls = max(0, int(local_usage.get("calls") or 0))
-            remote_month = str(remote_usage.get("month") or "")
-            if local_month > remote_month:
-                remote_usage["month"], remote_usage["calls"] = local_month, local_calls
-            elif local_month == remote_month:
-                # Max, not sum: a repeated recovery merge must not double the
-                # monthly counter and silently disable the keyed layer.
-                remote_usage["calls"] = max(int(remote_usage.get("calls") or 0), local_calls)
-        except (TypeError, ValueError, OverflowError):
-            pass
     for provider in _QUOTA_PROVIDERS:
         local_models = local.get(provider) or {}
         if not isinstance(local_models, dict):
@@ -680,7 +682,9 @@ def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
     _reset_quota_if_new_day(force=True)
     if not _merge_recovered_quota(local):
         return False
-    lcs._drain_consent_migrations()
+    # Runs on the event loop: apply consent copies without blocking on storage I/O;
+    # the journal is cleared by _finalize_consent_journal_after_save once the snapshot lands.
+    lcs._drain_consent_migrations(persist=False)
     lcs._quota_load_failed = False
     return True
 

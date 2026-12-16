@@ -210,18 +210,25 @@ async def _resolve_edit_references(
     if not collected and _fresh_generation_ref(state, sender_id):
         from lumen.message_parse import _find_recent_media_by_category
 
-        buckets = state.get("recent_media_ids") if isinstance(state, dict) else None
-        if isinstance(buckets, dict):
-            own_bucket = buckets.get(str(sender_id)) if sender_id is not None else None
-            candidates = [own_bucket] if own_bucket else (list(buckets.values()) if is_private else [])
-            for bucket in candidates:
-                fid_mime = _find_recent_media_by_category(bucket, "photo")
-                if not fid_mime:
-                    continue
-                fetched = await _fetch_media(fid_mime[0], fid_mime[1])
-                if fetched:
-                    collected.append(fetched)
-                    break
+        own_fid = state.get("last_drawn_file_id") if isinstance(state, dict) else None
+        own_mime = state.get("last_drawn_file_mime") if isinstance(state, dict) else None
+        if isinstance(own_fid, str) and own_fid:
+            fetched = await _fetch_media(own_fid, own_mime if isinstance(own_mime, str) else "image/jpeg")
+            if fetched:
+                collected.append(fetched)
+        if not collected:
+            buckets = state.get("recent_media_ids") if isinstance(state, dict) else None
+            if isinstance(buckets, dict):
+                own_bucket = buckets.get(str(sender_id)) if sender_id is not None else None
+                candidates = [own_bucket] if own_bucket else (list(buckets.values()) if is_private else [])
+                for bucket in candidates:
+                    fid_mime = _find_recent_media_by_category(bucket, "photo")
+                    if not fid_mime:
+                        continue
+                    fetched = await _fetch_media(fid_mime[0], fid_mime[1])
+                    if fetched:
+                        collected.append(fetched)
+                        break
 
     if not collected and implicit:
         if not is_private and sender_id is None:

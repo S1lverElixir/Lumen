@@ -88,7 +88,11 @@ def _edit_with_not_modified_success(editor: Any, msg: Message) -> Any:
         try:
             return await editor(*args, **kwargs)
         except Exception as exc:
-            if "message is not modified" in str(exc).lower():
+            try:
+                _exc_text = str(exc)
+            except BaseException:
+                _exc_text = ""
+            if "message is not modified" in _exc_text.lower():
                 return msg
             raise
     return edit

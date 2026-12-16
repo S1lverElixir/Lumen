@@ -411,9 +411,27 @@ export type ReadTarget =
   | { ok: true; url: string }
   | { ok: false; status: 400 | 403 | 502; message: string };
 
+export async function resolveViaDoh(host: string, type: "A" | "AAAA"): Promise<string[]> {
+  const resp = await fetch(
+    `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,
+    { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(3_000) },
+  );
+  if (!resp.ok) {
+    await resp.body?.cancel();
+    throw new Error(`DoH HTTP ${resp.status}`);
+  }
+  const data = await resp.json() as { Status?: number; Answer?: Array<{ type: number; data: string }> };
+  const status = typeof data.Status === "number" ? data.Status : 0;
+  if (status !== 0 && status !== 3) {
+    throw new Error(`DoH status ${status}`);
+  }
+  const wanted = type === "A" ? 1 : 28;
+  return (data.Answer ?? []).filter((a) => a.type === wanted).map((a) => a.data);
+}
+
 export async function resolveReadTarget(
   raw: string,
-  resolveDnsImpl: (name: string, type: "A" | "AAAA") => Promise<string[]> = (n, t) => Deno.resolveDns(n, t),
+  resolveDnsImpl: (name: string, type: "A" | "AAAA") => Promise<string[]> = resolveViaDoh,
 ): Promise<ReadTarget> {
   let parsed: URL;
   try {
@@ -434,13 +452,17 @@ export async function resolveReadTarget(
   // Resolve both families and check EVERY address: a name can point to a
   // private address without a literal (protection against rebinding after resolution).
   const addrs: string[] = [];
+  let resolutionFailed = false;
   for (const type of ["A", "AAAA"] as const) {
     try {
       addrs.push(...await resolveDnsImpl(host, type));
     } catch {
-      // No records of this type — not an error.
+      // An empty answer is NODATA; a resolver/transport failure must fail closed:
+      // otherwise the failed family skips the private-address check.
+      resolutionFailed = true;
     }
   }
+  if (resolutionFailed) return { ok: false, status: 502, message: "Host resolution failed" };
   if (addrs.length === 0) return { ok: false, status: 502, message: "Host did not resolve" };
   if (addrs.some(isPrivateAddress)) return { ok: false, status: 403, message: "Host resolves to a private address" };
   return { ok: true, url: parsed.toString() };

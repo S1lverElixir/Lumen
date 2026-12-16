@@ -278,7 +278,7 @@ def _strip_tags_linear(raw: str) -> str:
         if gt == -1:
             out.append(raw[lt:])
             break
-        inner = raw[lt + 1:gt].strip().lstrip("/")
+        inner = raw[lt + 1:gt].strip().strip("/").strip()
         parts_inner = inner.split(None, 1)
         # “<>” and “</>” produce an empty name: previously this was an IndexError, and the page
         # was not read at all, although the quota had already been charged (third audit pass 16.11.2026).
@@ -315,7 +315,7 @@ def url_is_readable(url: str) -> bool:
         if parsed.username or parsed.password:
             return False
         port = parsed.port
-        if port and port != 443:
+        if port is not None and port != 443:
             return False
         return url_host_is_public(url)
     except Exception:
@@ -465,13 +465,13 @@ _SEARCH_MARKER_RE = re.compile(r"(?i)\[\s*search\s*\]")
 
 
 def _frame_safe(text: str) -> str:
-    from lumen.security import _strip_invisible
+    from lumen.security import _strip_invisible, _sub_folded_pattern
     clean = _strip_invisible(_FORMAT_CHARS_RE.sub("", text or ""))
-    clean = _FRAME_MARK_RE.sub(" ", clean)
-    clean = _SEARCH_MARKER_RE.sub("(search)", clean)
+    clean = _sub_folded_pattern(clean, _FRAME_MARK_RE, " ")
+    clean = _sub_folded_pattern(clean, _SEARCH_MARKER_RE, "(search)")
     # Remove the remaining "Fetched" (<-> "page") as a word: nesting at any depth
     # no longer reassembles the marker (final check 16.11.2026).
-    return _FRAME_WORDS_RE.sub(" ", clean)
+    return _sub_folded_pattern(clean, _FRAME_WORDS_RE, " ")
 
 
 def _frame_safe_url(url: str) -> str:
