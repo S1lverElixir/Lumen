@@ -1071,7 +1071,9 @@ async def _run_streaming_reply(
                     # stop editing after this point; send the remaining answer as a new message at the end.
                     edit_fail_streak = 0 if edit_ok is not None else edit_fail_streak + 1
                     edits_dead = edit_fail_streak >= 3
-                    if edit_ok is not None:
+                    if edit_ok is not None and idx == last_finalized_idx + 1:
+                        # Only a contiguous confirmed prefix counts: a later success
+                        # must not hide an earlier chunk that only got its preview.
                         last_finalized_idx = idx
                 sent_messages.append(new_msg)
                 if len(sent_messages) > 1:
@@ -1153,7 +1155,7 @@ async def _run_streaming_reply(
                 # a success, it does not join the failure streak (point 7, review 11.11.2026).
                 edit_fail_streak = 0 if edit_ok is not None else edit_fail_streak + 1
                 edits_dead = edit_fail_streak >= 3
-                if edit_ok is not None:
+                if edit_ok is not None and idx == last_finalized_idx + 1:
                     last_finalized_idx = idx
                 if edits_dead:
                     break
