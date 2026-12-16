@@ -35,6 +35,7 @@ from lumen.state_storage import (
     ChatJournalEntry,
     StorageConfig,
     _chat_storage_key,
+    _has_finite_json_numbers,
     _is_json_integer,
     _serialize_chat_state,
     _validate_chat_snapshot,
@@ -727,6 +728,8 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
     schema_version = s.get("schema_version", 0)
     log.debug('[state] Restoring chat %s (schema_version=%s)', cid, schema_version)
     legacy_schema = type(schema_version) is int and schema_version in (0, 1)
+    if not _has_finite_json_numbers(s):
+        raise ValueError("invalid chat snapshot: non-finite number")
     if not legacy_schema:
         # Versions 0 and 1 used the legacy field set. Current snapshots are a
         # strict contract; silent normalization could publish a partial backup.
@@ -831,6 +834,8 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         "last_drawn_at": _restore_last_drawn_at(s),
         "last_drawn_user": _restore_int_field(s, "last_drawn_user"),
         "last_draw_prompt": s.get("last_draw_prompt")[:600] if isinstance(s.get("last_draw_prompt"), str) else "",
+        "last_drawn_file_id": s.get("last_drawn_file_id") if isinstance(s.get("last_drawn_file_id"), str) else "",
+        "last_drawn_file_mime": s.get("last_drawn_file_mime") if isinstance(s.get("last_drawn_file_mime"), str) else "",
         "draw_versions": _restore_draw_versions(s.get("draw_versions")),
         "draw_redo": _restore_draw_versions(s.get("draw_redo")),
     }
@@ -855,15 +860,18 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
         if not isinstance(role, str) or role not in ("user", "assistant", "model"):
             dropped += 1
             continue
-        media = item.get("media", ())
-        needs_text = any(not isinstance(item.get(f), str)
-                         for f in ("content", "text") if f in item)
-        needs_media = not isinstance(media, list)
-        has_text_field = "content" in item or "text" in item
-        # Round 23 (panel W-B + Z1/X3 critics): passthrough returned the record as is,
-        # including role "model", which payload builders read as assistant: the reply
-        # became empty and consumed a slot from the 200-message budget. We normalize such a role.
-        if not needs_text and not needs_media and has_text_field and role != "model":
+        media = item.get("media")
+        valid_media = isinstance(media, list) and all(
+            isinstance(ref, dict)
+            and isinstance(ref.get("file_id"), str)
+            and (("mime" not in ref) or isinstance(ref.get("mime"), str))
+            for ref in media
+        )
+        clean_text_fields = (
+            isinstance(item.get("content"), str)
+            and (("text" not in item) or isinstance(item.get("text"), str))
+        )
+        if clean_text_fields and valid_media and role != "model":
             out.append(item)
             continue
         entry = dict(item)
@@ -888,7 +896,18 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
         entry["content"] = text
         if "text" in entry:
             entry["text"] = text
-        if needs_media:
+        if isinstance(media, list):
+            clean_media = [
+                dict(ref) for ref in media
+                if isinstance(ref, dict)
+                and isinstance(ref.get("file_id"), str)
+                and (("mime" not in ref) or isinstance(ref.get("mime"), str))
+            ]
+            if clean_media:
+                entry["media"] = clean_media
+            else:
+                entry.pop("media", None)
+        else:
             # The recent_media reader turned non-list media into a TypeError.
             entry.pop("media", None)
         out.append(entry)
@@ -1898,6 +1917,7 @@ async def _flush_dirty_state_once() -> None:
                     with _quota_meta_lock:
                         if _quota_generation == started_quota_generation:
                             _quota_dirty = False
+                    _finalize_consent_journal_after_save()
                 elif _quota_generation == started_quota_generation and not cycle_failed:
                     cycle_failed = True
                     _note_flush_failure("quota save")
@@ -2352,6 +2372,7 @@ _CONSENT_CLOCK_SKEW_SEC = 300.0
 _consent_save_pending: set[int] = set()
 _PENDING_MIGRATIONS_FILE = _STATE_DIR / "devtrace_consent_migrations.jsonl"
 _pending_migrations_lock = threading.Lock()
+_consent_migration_unsaved = False
 
 
 def _consent_map(key: str, *, create: bool = False) -> dict[str, Any]:
@@ -2563,6 +2584,9 @@ def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
             created = not _PENDING_MIGRATIONS_FILE.exists()
             with open(_PENDING_MIGRATIONS_FILE, "a", encoding="utf-8") as f:
                 f.write(line)
+                f.flush()
+                with contextlib.suppress(OSError):
+                    os.fsync(f.fileno())
             if created and os.name == "posix":
                 with contextlib.suppress(OSError):
                     os.chmod(_PENDING_MIGRATIONS_FILE, 0o600)
@@ -2570,8 +2594,12 @@ def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
             log.warning("[devtrace] Failed to queue consent migration: %s", exc.__class__.__name__)
 
 
-def _drain_consent_migrations() -> bool:
-    """Apply parked group-upgrade consent copies once the quota store is readable."""
+def _drain_consent_migrations(*, persist: bool = True) -> bool:
+    """Apply parked group-upgrade consent copies once the quota store is readable.
+
+    persist=False is for callers on the event loop (async recovery): it applies and
+    keeps the journal, leaving the actual snapshot write to the off-loop flush.
+    """
     if not _PENDING_MIGRATIONS_FILE.exists():
         return False
     with _pending_migrations_lock:
@@ -2580,8 +2608,10 @@ def _drain_consent_migrations() -> bool:
         except OSError as exc:
             log.warning("[devtrace] Reading consent migration journal failed (%s)", type(exc).__name__)
             return False
+        global _consent_migration_unsaved, _quota_dirty
         changed = False
         failed_lines: list[str] = []
+        applied_lines: list[str] = []
         malformed = 0
         for line in lines:
             try:
@@ -2596,6 +2626,7 @@ def _drain_consent_migrations() -> bool:
             try:
                 if _copy_consent(old_id, new_id):
                     changed = True
+                applied_lines.append(line)
             except Exception as exc:
                 # An opt-out that failed to travel across a group upgrade is a privacy
                 # incident; keep the line so the next drain retries it instead of losing it.
@@ -2603,6 +2634,29 @@ def _drain_consent_migrations() -> bool:
                             old_id, new_id, type(exc).__name__)
                 failed_lines.append(line)
                 continue
+        snapshot_saved = False
+        if changed or _consent_migration_unsaved:
+            if not persist:
+                _consent_migration_unsaved = True
+                failed_lines = applied_lines + failed_lines
+            else:
+                generation = _quota_generation
+                try:
+                    payload = json.dumps(lumen_quotas.GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
+                    saved = _save_quota_payload(payload, generation=generation)
+                except Exception:
+                    saved = False
+                if saved is True:
+                    with _quota_meta_lock:
+                        if _quota_generation == generation:
+                            _quota_dirty = False
+                    _consent_migration_unsaved = False
+                    snapshot_saved = True
+                else:
+                    # The journal must outlive a crash before the quota snapshot lands,
+                    # otherwise the migrated opt-out is lost on the next restart.
+                    _consent_migration_unsaved = True
+                    failed_lines = applied_lines + failed_lines
         if malformed:
             log.warning("[devtrace] Dropped %d malformed consent migration line(s)", malformed)
         if failed_lines:
@@ -2632,9 +2686,18 @@ def _drain_consent_migrations() -> bool:
                 _PENDING_MIGRATIONS_FILE.unlink()
             except OSError as exc:
                 log.warning("[devtrace] Clearing consent migration journal failed (%s)", type(exc).__name__)
-        if changed:
+        if changed and not snapshot_saved:
             mark_quota_dirty()
         return changed
+
+
+def _finalize_consent_journal_after_save() -> None:
+    """Drop applied migration lines once a quota snapshot containing them is persisted."""
+    global _consent_migration_unsaved
+    if not _consent_migration_unsaved:
+        return
+    _consent_migration_unsaved = False
+    _drain_consent_migrations(persist=False)
 
 
 async def _save_quota_snapshot_now() -> bool:
@@ -2664,6 +2727,7 @@ async def _save_quota_snapshot_now() -> bool:
             if ok and _quota_generation == generation:
                 _quota_dirty = False
         if ok:
+            _finalize_consent_journal_after_save()
             return True
         if ok is None:
             continue

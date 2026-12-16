@@ -61,7 +61,8 @@ class _TelegramProxyCircuitBreaker:
     def trip(self) -> None:
         now = time.monotonic()
         self.down_until = now + self.cooldown_sec
-        self.down_logged_at = now
+        # Sentinel, not now: the first skipped call should still log "still unavailable".
+        self.down_logged_at = -1e9
 
     def status_text(self) -> str:
         """Ready-made HTML fragment for /stats: previously assembled in the command itself
@@ -150,9 +151,13 @@ def proxy_auth_middlewares(
             continue
         try:
             parsed = urlsplit(base_url)
-            port = parsed.port or 443
+            port = parsed.port
         except ValueError:
             raise ValueError("Invalid proxy base URL") from None
+        if port == 0:
+            raise ValueError("Invalid proxy base URL")
+        if port is None:
+            port = 443
         if (
             parsed.scheme != "https" or not parsed.hostname
             or parsed.username is not None or parsed.password is not None

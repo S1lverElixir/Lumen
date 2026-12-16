@@ -230,6 +230,45 @@ def _remaining_budget(deadline: float | None) -> float:
         return float("inf")
     return max(0.0, deadline - time.monotonic())
 
+def _consumed_source_len(source: str, chunk: str) -> int:
+    """How many raw source characters a displayed (transformed) chunk covers.
+
+    The chunker rewrites inline lists and moves dangling headings, so len(chunk) is not
+    a valid raw offset; comparing the non-whitespace sequence gives the source boundary.
+    """
+    if not source:
+        return 0
+    i = j = 0
+    consumed = 0
+    n = len(source)
+    m = len(chunk)
+    while j < m:
+        c = chunk[j]
+        if c.isspace():
+            j += 1
+            if i < n and source[i].isspace():
+                i += 1
+                consumed = i
+            continue
+        k = i
+        while k < n and (source[k].isspace() or 0xD800 <= ord(source[k]) <= 0xDFFF):
+            k += 1
+        if k < n and (source[k] == c or (c in "•·" and source[k] in "•·")):
+            i = k + 1
+            consumed = i
+            j += 1
+            continue
+        if c == "`" and chunk[j:].strip() == "```":
+            # Synthetic closing fence reopened by the chunker.
+            break
+        # A mismatch means the chunk contains transformation text not present in source;
+        # stop at the last confirmed source boundary.
+        break
+    if consumed <= 0:
+        return min(len(chunk), n)
+    return min(consumed, n)
+
+
 def _stream_deadline(overall_start_ts: float, now_piece: float) -> float:
     """Live-stream deadline: allows extra time for a long answer, but never beyond
     the message ceiling (audit 16.11.2026: the search phase plus the extension
@@ -239,9 +278,9 @@ def _stream_deadline(overall_start_ts: float, now_piece: float) -> float:
 
     deadline = min(overall_start_ts + bot.STREAM_ROUTE_MAX_SEC,
                    now_piece + bot.STREAM_ROUTE_STALL_GRACE_SEC)
-    message_left = _msg_remaining_sec()
-    if message_left is not None:
-        deadline = min(deadline, now_piece + message_left)
+    msg_deadline = _MSG_DEADLINE.get()
+    if msg_deadline is not None:
+        deadline = min(deadline, msg_deadline)
     return deadline
 
 
@@ -268,6 +307,14 @@ def _note_stream_finish(stream_meta: dict | None, value: Any) -> None:
     if "MAX_TOKENS" in text:
         text = "length"
     stream_meta["finish_reason"] = text
+
+
+def _note_stream_usage(stream_meta: dict | None, prompt: Any, completion: Any, total: Any) -> None:
+    if stream_meta is None:
+        return
+    if prompt is None and completion is None and total is None:
+        return
+    stream_meta["usage"] = (prompt, completion, total)
 
 
 def _stream_wait(bot: Any, deadline: float | list[float] | None) -> float:
@@ -300,6 +347,14 @@ async def _gemini_stream_pieces(
             candidates = getattr(chunk, "candidates", None)
             if isinstance(candidates, list) and candidates:
                 _note_stream_finish(stream_meta, getattr(candidates[0], "finish_reason", None))
+            usage_meta = getattr(chunk, "usage_metadata", None)
+            if usage_meta is not None:
+                _note_stream_usage(
+                    stream_meta,
+                    getattr(usage_meta, "prompt_token_count", None),
+                    getattr(usage_meta, "candidates_token_count", None),
+                    getattr(usage_meta, "total_token_count", None),
+                )
             try:
                 piece = getattr(chunk, "text", "") or ""
             except Exception:
@@ -367,6 +422,12 @@ async def _sse_pieces(
                 err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
                 err_code = err_obj.get("code") if isinstance(err_obj, dict) else None
                 raise err_cls(err_msg or f"{provider_label} returned an error in the stream body", status_code=err_code)
+            usage_obj = obj.get("usage")
+            if isinstance(usage_obj, dict):
+                _note_stream_usage(
+                    stream_meta, usage_obj.get("prompt_tokens"),
+                    usage_obj.get("completion_tokens"), usage_obj.get("total_tokens"),
+                )
             choices = obj.get("choices") or []
             if not isinstance(choices, list) or not choices:
                 continue
@@ -425,7 +486,8 @@ async def _munito_stream_pieces(
     from lumen.router_config import _munito_payload_extras
     async for piece in _sse_pieces(
         session, f"{lumen_config.MUNITO_BASE_URL}/chat/completions", headers,
-        {"model": model_id, "messages": messages, "stream": True, **_munito_payload_extras(effort, model_id)},
+        {"model": model_id, "messages": messages, "stream": True,
+         "stream_options": {"include_usage": True}, **_munito_payload_extras(effort, model_id)},
         err_cls=lumen_routes.MunitoAPIError, provider_label="Munito", deadline=deadline,
         stream_meta=stream_meta,
     ):
@@ -547,6 +609,15 @@ async def _run_streaming_reply(
     from lumen import route_execution as lumen_routes
     from lumen import chat_state as lumen_chat_state
     import bot
+
+    def _log_stream_usage() -> None:
+        _usage = (stream_meta or {}).get("usage")
+        if isinstance(_usage, tuple) and len(_usage) == 3:
+            lumen_routes._log_llm_usage(
+                chat_id=chat_id, provider=provider, model_id=model_id,
+                prompt=_usage[0], completion=_usage[1], total=_usage[2],
+            )
+
     state = lumen_chat_state.get_state(chat_id)
     # The stop flag lives on the chat: /stop sets it, and the loop reads it on every chunk.
     _begin_stream_stop_scope(
@@ -839,7 +910,7 @@ async def _run_streaming_reply(
                 deadline = _stream_deadline(overall_start_ts, now_piece)
                 if deadline_box is not None:
                     deadline_box[0] = deadline
-                if now_piece > deadline:
+                if now_piece >= deadline:
                     raise lumen_routes.RouteBudgetExceededError([f"{provider}:{model_id}"])
             first_piece = first_piece_ts is None
             if first_piece:
@@ -887,6 +958,7 @@ async def _run_streaming_reply(
                 turn_committed = True
                 await _remember_turn(state, history_text, user_text, final_answer, history_meta)
                 lumen_quotas._record_quota_usage(provider, model_id)
+                _log_stream_usage()
                 return final_answer, None
 
             visible_text = full_text[:leak_scan.safe_length(len(full_text))]
@@ -924,7 +996,7 @@ async def _run_streaming_reply(
                     # continuation is unnecessary; the finalizer will append the tail.
                     break
                 frozen.append(chunk_text)
-                covered_len += len(chunk_text)
+                covered_len += _consumed_source_len(visible_text[covered_len:], chunk_text)
                 tail_chunks = _split_text_chunks(visible_text[covered_len:], lumen_limits.TG_MAX_LEN)
                 tail_basis_len = len(visible_text) - covered_len
                 tail_updated_len = tail_basis_len
@@ -959,6 +1031,7 @@ async def _run_streaming_reply(
                     turn_committed = True
                     await _remember_turn(state, history_text, user_text, final_answer, history_meta)
                     lumen_quotas._record_quota_usage(provider, model_id)
+                    _log_stream_usage()
                     return final_answer, None
                 if not edits_dead:
                     # Finalization requires an edit: the boundary was frozen, but the text
@@ -1291,6 +1364,11 @@ async def _run_streaming_reply(
             state["stream_interrupted"] = True
             lumen_chat_state.mark_state_dirty(chat_id)
     except asyncio.CancelledError:
+        # The route-level cancellation cleanup is outside the streaming branch; an empty
+        # "Thinking..." placeholder would otherwise stay in the chat after a graceful drain.
+        if not full_text.strip() and sent_messages and not keep_placeholder_live:
+            with contextlib.suppress(BaseException):
+                await lumen_rich._delete_message_quietly(sent_messages[0])
         # Round 28 (panel F + critics F1/F2): hard task cancellation on graceful
         # shutdown (bot._drain_inflight_tasks) bypassed the Exception branch, and the turn
         # vanished from history entirely: the user saw half the response on screen, and
@@ -1394,6 +1472,7 @@ async def _run_streaming_reply(
     _paint_span = (_now_end - first_piece_ts) if first_piece_ts is not None else 0.0
     log.info("[stream] smoothness frames=%d max_step=%d chars=%d sec=%.1f ttft=%.1f paint_span=%.1f",
              paint_frames, paint_max_step, len(final_answer), _now_end - overall_start_ts, _ttft, _paint_span)
+    _log_stream_usage()
     return final_answer, None
 
 async def _try_gemini_streaming(chat_id: int, user_text: str, message: Message, model_id: str, *, deadline: float | None = None, status=None, history_text=None, reuse_placeholder=None, wait_started=None, history_meta=None, effort=None, provenance: dict | None = None) -> tuple[str | None, Message | None]:

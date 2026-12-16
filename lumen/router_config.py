@@ -143,6 +143,10 @@ def _is_quota_exhausted(provider: str, model_id: str) -> bool:
         sub = lumen_quotas.GLOBAL_QUOTA.get(provider) or {}
         entry = sub.get(model_id) or {}
         if entry.get("exhausted_at"):
+            from lumen import state_storage as lumen_state_storage
+            quota_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day")
+            if quota_day and quota_day != lumen_state_storage._current_quota_day():
+                return False
             return True
         cooldown_until = entry.get("cooldown_until")
         return bool(cooldown_until and cooldown_until > time.time())

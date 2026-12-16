@@ -689,7 +689,13 @@ def comparison_objects(text: str) -> list[str]:
         framed = True
     if not source or not framed:
         return []
-    body = source.split(":", 1)[1] if ":" in source else source
+    body = source
+    if ":" in source:
+        prefix, rest = source.split(":", 1)
+        # A colon is a lead-in only when the prefix is the comparison frame itself
+        # ("Что лучше: ..."), not part of an object ("python 3.12 vs 3.13: ...").
+        if _COMPARE_FRAME_RE.search(prefix.strip()):
+            body = rest
     body = _COMPARE_TRAIL_RE.sub("", body).strip(" ,:;-")
     for _ in range(2):
         cleaned = _COMPARE_NOISE_RE.sub("", body).strip(" ,:;-")
@@ -782,8 +788,13 @@ _CURRENCY_ALIASES = {
     "BYN": ("белорусский рубль", "byn"),
 }
 _WEATHER_RE = re.compile(
-    r"\bпогод[аеыоу]\w*|\bпогоді\b|temperatur\w*|weather"
-    r"|\bдожд(?:ь|я|ю|и|ем|ей|ями|ях|ик\w*)?\b|снег\w*|мороз|ветер|жарк\w*|прогноз\w*\s+погоде?",
+    r"\bпогод[аеыоу]\w*|\bпогоді\b|temperatur\w*|\bweather\b"
+    r"|\bдожд(?:ь|я|ю|и|ем|ей|ями|ях|ик\w*)?\b"
+    r"|\bснег(?:а|у|ом|е|и|ов|ам|ами|ах)?\b|\bснегопад\w*|\bснеж\w*"
+    r"|\bмороз(?:а|у|ом|е|ы|ов|ам|ами|ах)?\b|\bморозн\w*"
+    r"|\bветер(?:а|у|ом|е|ы|ов|ам|ами|ах)?\b"
+    r"|\bжарк(?:о|ий|ая|ие|ого|ому|им|ом|ой|ую|их|ими)\b|\bжара\b|\bжарче\b"
+    r"|прогноз\w*\s+погоде?",
     re.IGNORECASE,
 )
 # Astronomy by date: the open-meteo layer provided sunrise/sunset only when
@@ -1030,7 +1041,21 @@ _CITY_FORMS = {
     "Дели": ("дели", "new delhi", "delhi"),
     "Бангкок": ("бангкок", "банкоке", "bangkok"),
 }
-_CITY_TOKEN_RE = re.compile(r"(?:в|во|у|для|над)\s+([A-ZА-ЯЁ][\wА-ЯЁ-]{2,24})", re.UNICODE)
+_CITY_TOKEN_RE = re.compile(
+    r"(?i)\b(?:в|во|у|для|над|in|at|for|near)\s+([A-Za-zА-Яа-яЁё][\wА-ЯЁа-яё-]{2,24})",
+    re.UNICODE,
+)
+_CITY_STOPWORDS = frozenset((
+    "погода", "погоде", "погоду", "температура", "температуру", "прогноз", "час",
+    "том", "этом", "течение", "выходные", "выходной", "утром", "вечером", "днём",
+    "днем", "ночью", "связи", "среднем", "целом", "виду", "зависимости", "результате",
+    "случае", "время", "сейчас", "сегодня", "завтра", "послезавтра", "неделю", "месяц",
+    "weather", "forecast", "temperature", "today", "tomorrow", "now", "the", "a", "an",
+    "morning", "evening", "night", "afternoon", "week", "weekend", "summer",
+    "winter", "spring", "autumn", "fall", "total", "general", "particular", "addition",
+    "fact", "short", "case", "time", "days", "monday", "tuesday", "wednesday", "thursday",
+    "friday", "saturday", "sunday",
+))
 
 
 def _alias_present(alias: str, text: str) -> bool:
@@ -1042,21 +1067,37 @@ def _alias_present(alias: str, text: str) -> bool:
     return re.search(pattern, text, re.IGNORECASE) is not None
 
 
-def _cities_in(text: str) -> list[str]:
-    """Request cities in the nominative case: first the known table, then any
-    capitalized word after a preposition as an attempt for an unknown city."""
+_KNOWN_CITY_FORMS = frozenset(
+    form.lower() for forms in _CITY_FORMS.values() for form in forms
+)
+
+
+def _cities_in(text: str, *, strict: bool = False) -> list[str]:
+    """Request cities in the nominative case: known table hits and words after
+    a preposition that may be an unknown city, together rather than dropping the unknown one.
+
+    strict=True (used for filtering snippets) ignores lowercase unknown tokens, since every
+    word after a preposition cannot be assumed to be a city."""
     low = (text or "").lower()
     found: list[str] = []
     for canonical, forms in _CITY_FORMS.items():
         if any(_alias_present(form, low) for form in forms) and canonical not in found:
             found.append(canonical)
-    if found:
-        return found[:2]
     for match in _CITY_TOKEN_RE.finditer(text or ""):
         token = match.group(1)
-        if token.lower() not in ("погода", "температура", "прогноз", "час"):
-            return [token]
-    return []
+        token_low = token.lower()
+        if token_low in _CITY_STOPWORDS or token_low in _KNOWN_CITY_FORMS:
+            continue
+        if strict and token[0].islower():
+            continue
+        if token_low in {item.lower() for item in found}:
+            continue
+        if token[0].islower():
+            token = token[0].upper() + token[1:]
+        found.append(token)
+        if len(found) >= 2:
+            break
+    return found[:2]
 
 
 def is_anaphoric_followup(text: str) -> bool:
@@ -1070,7 +1111,7 @@ def _filter_other_city(items: list[dict], text: str) -> list[dict]:
     """Weather query: results for another city push the model away from the number
     (measurement 11.11.2026: for "weather in Gomel", the web layer returned three Mogilev pages).
     """
-    wanted = set(_cities_in(text))
+    wanted = set(_cities_in(text, strict=True))
     if not wanted:
         return items
     out: list[dict] = []
@@ -1078,7 +1119,7 @@ def _filter_other_city(items: list[dict], text: str) -> list[dict]:
         if item.get("kind") in ("live", "fact"):
             out.append(item)
             continue
-        found = set(_cities_in(f"{item.get('title') or ''} {item.get('snippet') or ''}"))
+        found = set(_cities_in(f"{item.get('title') or ''} {item.get('snippet') or ''}", strict=True))
         if found and not found & wanted:
             continue
         out.append(item)
@@ -1157,7 +1198,7 @@ def url_host_is_public(url: str) -> bool:
     except ValueError:
         return False
     host = (parts.hostname or "").strip(".").lower()
-    if not host or parts.username or parts.password or port:
+    if not host or parts.username or parts.password or port is not None:
         return False
     try:
         return ipaddress.ip_address(host).is_global
@@ -1196,7 +1237,8 @@ def _unwrap_ddg_url(href: str) -> str:
         parts = urllib.parse.urlparse(href)
         if "duckduckgo.com" in (parts.netloc or ""):
             target = urllib.parse.parse_qs(parts.query).get("uddg", [""])[0]
-            href = urllib.parse.unquote(target).strip() or href
+            # parse_qs already percent-decodes; a second unquote corrupts nested query strings.
+            href = target.strip() or href
             parts = urllib.parse.urlparse(href)
     except ValueError:
         return ""
@@ -1346,7 +1388,7 @@ def _clean_link(url: str) -> str:
         target = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("url", [""])[0]
     except ValueError:
         return url
-    return urllib.parse.unquote(target).strip() or url
+    return target.strip() or url
 
 
 def _wiki_lang(text: str) -> str:
@@ -2112,8 +2154,9 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
             # allow_redirects=False on all three key calls (audit R4-02,
             # 26.11.2026): on redirect, aiohttp removes only Authorization,
             # while X-Subscription-Token and x-api-key go to someone else's domain.
+            brave_query = f"site:{include_domains[0]} {query}" if include_domains else query
             async with session.get("https://api.search.brave.com/res/v1/web/search",
-                                   params={"q": query, "count": limit},
+                                   params={"q": brave_query, "count": limit},
                                    headers={"X-Subscription-Token": os.environ["BRAVE_API_KEY"],
                                             "Accept": "application/json"},
                                    allow_redirects=False, timeout=budget) as resp:
@@ -2395,31 +2438,38 @@ async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, de
 async def _official_snippets(session: aiohttp.ClientSession, query: str, domains: list[str],
                              deadline: float, limit: int) -> list[dict]:
     """Official manufacturer page first, then a free site-scoped search."""
+    def _on_domains(rows: list[dict]) -> list[dict]:
+        kept: list[dict] = []
+        for item in rows:
+            publisher = (item.get("publisher") or "").lower().removeprefix("www.")
+            url_host = urllib.parse.urlparse(item.get("url") or "").netloc.lower().removeprefix("www.")
+            if not any(
+                host == domain or host.endswith("." + domain)
+                for domain in domains
+                for host in (publisher, url_host) if host
+            ):
+                # A failed site query can return completely unrelated pages; they
+                # are not official sources and must not be promoted as such.
+                continue
+            row = dict(item)
+            row["kind"] = "official"
+            kept.append(row)
+        return kept
+
     items: list[dict] = []
     if search_api_provider():
         items = await _api_provider_snippets(
             session, query, limit, deadline, include_domains=domains)
-    if not items and domains:
+    out = _on_domains(items)
+    if not out and domains:
+        # The keyed provider may return non-empty off-domain rows; the free site-scoped
+        # search is still needed to find the official page.
         site_query = f"site:{domains[0]} {query}"
-        items = await _ddg_source(session, site_query, deadline, limit)
-        if not items:
-            items = await _bing_web_snippets(
+        fallback = await _ddg_source(session, site_query, deadline, limit)
+        if not fallback:
+            fallback = await _bing_web_snippets(
                 session, site_query, max(0.5, deadline - time.monotonic()), limit)
-    out: list[dict] = []
-    for item in items:
-        publisher = (item.get("publisher") or "").lower().removeprefix("www.")
-        url_host = urllib.parse.urlparse(item.get("url") or "").netloc.lower().removeprefix("www.")
-        if not any(
-            host == domain or host.endswith("." + domain)
-            for domain in domains
-            for host in (publisher, url_host) if host
-        ):
-            # A failed site query can return completely unrelated pages; they
-            # are not official sources and must not be promoted as such.
-            continue
-        row = dict(item)
-        row["kind"] = "official"
-        out.append(row)
+        out = _on_domains(fallback)
     return out[:limit]
 
 
@@ -2877,15 +2927,15 @@ def _one_line(text: str) -> str:
     """An external search-result line becomes a single line without frame markers
     or invisible characters; otherwise a heading containing a newline could
     open a page block on behalf of the prompt (audit 16.11.2026)."""
-    from lumen.security import _strip_invisible
+    from lumen.security import _strip_invisible, _sub_folded_pattern
     clean = _strip_invisible(_SNIPPET_INVIS_RE.sub("", text or ""))
     # Someone else's [[SEARCH]] must not look like the model requesting a search.
-    clean = _SNIPPET_MARKER_RE.sub("(search)", clean)
+    clean = _sub_folded_pattern(clean, _SNIPPET_MARKER_RE, "(search)")
     clean = " ".join(clean.splitlines())
     # Try the parenthesized form first, then the word itself: nesting of any depth must not
     # rebuilds the marker from scratch (final check 16.11.2026).
-    clean = _SNIPPET_FRAME_RE.sub(" ", clean)
-    return _SNIPPET_FRAME_WORDS_RE.sub(" ", clean)
+    clean = _sub_folded_pattern(clean, _SNIPPET_FRAME_RE, " ")
+    return _sub_folded_pattern(clean, _SNIPPET_FRAME_WORDS_RE, " ")
 
 
 def format_snippets_for_prompt(snippets: list[dict], *, expanded: bool = False) -> str:

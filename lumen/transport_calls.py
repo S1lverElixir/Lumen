@@ -83,7 +83,8 @@ async def _close_session_later(session) -> None:
 async def _get_telegram_session() -> aiohttp.ClientSession:
     return await _lumen_get_telegram_session(
         lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
-        proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=_TELEGRAM_PROXY_CANDIDATES,
+        proxy_secret=lumen_config.LUMEN_PROXY_SECRET,
+        proxy_base_urls=_valid_proxy_scopes(_TELEGRAM_PROXY_CANDIDATES),
     )
 
 async def _rotate_telegram_proxy() -> bool:
@@ -95,10 +96,15 @@ async def _rotate_telegram_proxy() -> bool:
     from lumen.app_context import APP
     global _telegram_proxy_idx, TELEGRAM_API_BASE_URL
     async with _proxy_rotation_lock:
-        if len(_TELEGRAM_PROXY_CANDIDATES) < 2:
+        candidates = _valid_proxy_scopes(_TELEGRAM_PROXY_CANDIDATES)
+        if len(candidates) < 2:
             return False
-        new_idx = (_telegram_proxy_idx + 1) % len(_TELEGRAM_PROXY_CANDIDATES)
-        new_url = _TELEGRAM_PROXY_CANDIDATES[new_idx]
+        try:
+            current_idx = candidates.index(TELEGRAM_API_BASE_URL)
+        except ValueError:
+            current_idx = -1
+        new_idx = (current_idx + 1) % len(candidates)
+        new_url = candidates[new_idx]
         old_url = TELEGRAM_API_BASE_URL
         # The session is built BEFORE modifying globals (review 30.11.2026, three critics): the previous order
         # left TELEGRAM_API_BASE_URL already switched to an address that no session
@@ -107,7 +113,7 @@ async def _rotate_telegram_proxy() -> bool:
         if APP.bot is not None:
             new_session = IPv4AiohttpSession(
                 api=TelegramAPIServer.from_base(new_url),
-                proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=_TELEGRAM_PROXY_CANDIDATES,
+                proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=candidates,
             )
         _telegram_proxy_idx = new_idx
         TELEGRAM_API_BASE_URL = new_url
@@ -136,8 +142,10 @@ def _valid_proxy_scopes(urls: list[str]) -> list[str]:
             continue
         try:
             parsed = urlsplit(base)
-            parsed.port
+            port = parsed.port
         except ValueError:
+            continue
+        if port == 0:
             continue
         if (
             parsed.scheme != "https" or not parsed.hostname
@@ -170,9 +178,9 @@ async def _get_http_session() -> aiohttp.ClientSession:
             middlewares=proxy_auth_middlewares(
                 proxy_secret=lumen_config.LUMEN_PROXY_SECRET,
                 proxy_base_urls=(
-                    *_TELEGRAM_PROXY_CANDIDATES,
+                    *_valid_proxy_scopes(_TELEGRAM_PROXY_CANDIDATES),
                     *_valid_proxy_scopes(bot._tikwm_proxy_candidates()),
-                    *bot._cloudflare_proxy_candidates(),
+                    *_valid_proxy_scopes(bot._cloudflare_proxy_candidates()),
                 ),
             ),
         )

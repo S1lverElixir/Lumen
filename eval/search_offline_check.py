@@ -34,7 +34,7 @@ for case in cases:
     forms = lumen_search.plan_search_queries(question, context=previous)
     intents = lumen_search.detect_intents(question)
     want_intent = case.get("expect_intent")
-    got_intent = next((k for k in ("news", "entity", "weather", "fx", "crypto") if intents[k]), None)
+    active_intents = [k for k in ("news", "entity", "weather", "fx", "crypto") if intents[k]]
     wiki_signal = lumen_search._wants_game_wiki(question)
     if case.get("expect_wiki"):
         wiki_expected.append(case["id"])
@@ -49,12 +49,12 @@ for case in cases:
         model_zone.append(case["id"])
     else:
         verdict = "ок"
-    if want_intent and got_intent != want_intent:
+    if want_intent and not intents.get(want_intent):
         verdict += " интент≠"
         intent_misses.append(case["id"])
     rows.append(
         f"{verdict:<22} id={case['id']:<3} trig={int(trigger)!s:<5} forms={len(forms)} "
-        f"intent={got_intent or '-':<7} wiki_sig={int(wiki_signal)} «{question[:52]}»"
+        f"intent={','.join(active_intents) or '-':<12} wiki_sig={int(wiki_signal)} «{question[:52]}»"
     )
 
 print("\n".join(rows))
@@ -68,3 +68,7 @@ if false_positives:
     print(f"ложные: {false_positives}")
 if model_zone:
     print(f"модель-зона: {model_zone}")
+if intent_misses:
+    print(f"интент-промахи: {intent_misses}")
+if false_positives or intent_misses:
+    sys.exit(1)

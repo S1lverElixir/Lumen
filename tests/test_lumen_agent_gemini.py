@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from google.genai import types
 from lumen import agent_gemini as lumen_agent_gemini
 from lumen.agent import WEB_SEARCH_TOOL
-from lumen.search import format_snippets_for_prompt, web_search_max_results
+from lumen.search import format_snippets_for_prompt, web_search_agent_max_results
 from lumen import streaming as lumen_streaming
 from lumen import route_execution as lumen_routes
 from lumen.app_context import APP
@@ -103,7 +103,7 @@ def test_gemini_loop_executes_a_search_and_returns_evidence(monkeypatch):
         # the cleaned prompt, and the search keeps its own budget knobs.
         assert text == "курс доллара"
         assert context == "курс доллара сегодня"
-        assert max_results == web_search_max_results()
+        assert max_results == web_search_agent_max_results()
         assert 0.0 < timeout_sec
         return [{"title": "T", "url": "https://e.com/x", "snippet": "s",
                  "publisher": "e.com", "date": "2026-11-16"}]

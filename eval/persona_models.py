@@ -688,10 +688,29 @@ def cmd_run(args: argparse.Namespace) -> int:
     data = load_questions(Path(args.questions) if args.questions else None)
     questions = data["questions"]
     if args.only:
-        wanted = {int(x) for x in args.only.split(",")}
+        try:
+            wanted = {int(x) for x in args.only.split(",") if x.strip()}
+        except ValueError:
+            log(f"не понял --only: {args.only}")
+            return 1
+        known_ids = {q["id"] for q in questions}
+        unknown = sorted(wanted - known_ids)
         questions = [q for q in questions if q["id"] in wanted]
+        if not wanted or unknown:
+            log(f"неизвестные id вопросов: {unknown or list(wanted)}")
+            return 1
+    if not questions:
+        log("нет вопросов для оценки")
+        return 1
     targets = parse_targets(args.models)
-    judge_target = parse_targets(args.judge)[0]
+    if not targets:
+        log("не выбрано ни одной модели")
+        return 1
+    judges = parse_targets(args.judge)
+    if not judges:
+        log("не выбран судья")
+        return 1
+    judge_target = judges[0]
     out_dir = Path(args.out) if args.out else OUT_ROOT / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
     log(f"каталог: {out_dir}")

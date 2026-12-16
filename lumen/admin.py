@@ -307,7 +307,11 @@ async def probe_url(
             return {"status": resp.status, "elapsed_sec": round(time.time() - start, 2), "ok": ok}
     except Exception as exc:
         elapsed = round(time.time() - start, 2)
-        exc_str = str(exc) or repr(exc) or type(exc).__name__
+        try:
+            exc_str = str(exc) or repr(exc)
+        except BaseException:
+            exc_str = ""
+        exc_str = exc_str or type(exc).__name__
         if redact:
             exc_str = exc_str.replace(redact, "<TOKEN>")
         return {"error": exc_str, "elapsed_sec": elapsed, "ok": False}
@@ -408,7 +412,14 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         try:
             name, res = task.result()
         except Exception as exc:
-            name, res = tasks[task], {"error": str(exc), "elapsed_sec": diag_budget, "ok": False}
+            try:
+                _err_text = str(exc)
+            except BaseException:
+                _err_text = ""
+            name, res = tasks[task], {
+                "error": _err_text or type(exc).__name__,
+                "elapsed_sec": diag_budget, "ok": False,
+            }
         results[name] = res
     for task in pending:
         task.cancel()
