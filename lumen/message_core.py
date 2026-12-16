@@ -2434,9 +2434,20 @@ async def _handle_message_core(
                 )
                 answered_grounded = answered_with_live_search(provenance)
                 kept_answer_with_evidence = bool(snippets_injected or answered_grounded)
-            except _SearchRequested:
+            except _SearchRequested as req:
                 log.warning("[web-search] The model asked for a search again; answering as is.")
                 web_search_failed = True
+                # No further pass reuses this bubble; the answer goes out through
+                # _safe_reply, so the old status/placeholder must not stay frozen
+                # in the chat (and a DM stop keyboard must not remain either).
+                status_failed = True
+                if status is None and getattr(req, "placeholder", None) is not None:
+                    with contextlib.suppress(Exception):
+                        await lumen_transport._tg_call(
+                            req.placeholder.delete, call_timeout=15.0,
+                        )
+                    with contextlib.suppress(Exception):
+                        await lumen_streaming._clear_stop_keyboard(message)
             except Exception as exc:
                 log.warning("[web-search] Retry after the model's search request failed: %s", exc.__class__.__name__)
                 web_search_failed = True
