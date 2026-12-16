@@ -95,22 +95,26 @@ FIRST_PAINT_MIN_CHARS = 36
 # edits stable from frame to frame.
 _PARTIAL_LINK_URL_RE = re.compile(r"\[([^\[\]\n]+)\]\([^)\n]*\Z")
 _PARTIAL_LINK_LABEL_RE = re.compile(r"\[([^\[\]\n]*)\Z")
-_PARTIAL_TRAILING_MARKERS_RE = re.compile(r"(?:[*_~]+|`+)\s*\Z")
+_PARTIAL_TRAILING_MARKERS_RE = re.compile(r"(?:[*_~]+|(?<!`)`(?!`))\s*\Z")
 
 
 def _close_partial_markdown(text: str) -> str:
-    if text.count("```") % 2:
+    fence_markers = list(re.finditer(r"(?m)^[ \t]*```", text))
+    if len(fence_markers) % 2:
         # Unclosed code block: if the language/body has not arrived yet, cut the marker
         # itself,
         # otherwise, close them afterward: hanging ``` would be visible raw.
-        head, _sep, tail = text.rpartition("```")
+        last = fence_markers[-1]
+        head = text[:last.start()]
+        tail = text[last.end():]
         if "\n" not in tail:
             return head.rstrip("` \n")
         return (text + "```") if text.endswith("\n") else (text + "\n```")
     # A dangling lone backtick: show the content of unclosed inline code
     # without a marker (the marker is OPENING, the last of those remaining).
-    if text.count("`") % 2:
-        i = text.rfind("`")
+    single_ticks = [m.start() for m in re.finditer(r"(?<!`)`(?!`)", text)]
+    if len(single_ticks) % 2:
+        i = single_ticks[-1]
         text = text[:i] + text[i + 1:]
     text = _PARTIAL_LINK_URL_RE.sub(r"\1", text)
     text = _PARTIAL_LINK_LABEL_RE.sub(r"\1", text)

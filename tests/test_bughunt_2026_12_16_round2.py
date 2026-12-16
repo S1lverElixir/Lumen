@@ -258,3 +258,12 @@ def test_pull_dangling_headings_moves_the_whole_heading_stack():
     assert out[0] == "A" * 3000
     assert out[1].startswith("## Head\n\n## Sub")
     assert "body text" in out[1]
+
+
+def test_stream_partial_markdown_keeps_inline_triple_backticks():
+    from lumen import streaming as lumen_streaming
+
+    text = "Use ``` to denote a code fence in markdown. It is standard."
+    assert lumen_streaming._close_partial_markdown(text) == text
+    html_text = lumen_streaming._stream_reveal_html(text, 4096)
+    assert "Use" in html_text and "code fence" in html_text
