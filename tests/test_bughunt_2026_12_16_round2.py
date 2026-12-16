@@ -549,3 +549,12 @@ def test_english_anaphoric_questions_are_recognized():
 
     for text in ("Who came before her?", "Who was before her?", "What about him?"):
         assert lumen_search.is_anaphoric_followup(text) is True, text
+
+
+def test_explicit_standard_https_port_is_readable():
+    from lumen import read_page as lumen_read_page
+    from lumen import search as lumen_search
+
+    assert lumen_search.url_host_is_public("https://example.com:443/x") is True
+    assert lumen_search.url_host_is_public("https://example.com:8443/x") is False
+    assert lumen_read_page.url_is_readable("https://example.com:443/x") is True

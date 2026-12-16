@@ -1274,7 +1274,9 @@ def url_host_is_public(url: str) -> bool:
     except ValueError:
         return False
     host = (parts.hostname or "").strip(".").lower()
-    if not host or parts.username or parts.password or port is not None:
+    if not host or parts.username or parts.password:
+        return False
+    if port is not None and not (port == 443 and parts.scheme.lower() == "https"):
         return False
     try:
         return ipaddress.ip_address(host).is_global
