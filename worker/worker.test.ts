@@ -543,4 +543,3 @@ test("fetch: client abort cancels the upstream fetch signal", async () => {
   assert.equal(status, 502);
   assert.equal(upstreamAborted, true);
 });
-
