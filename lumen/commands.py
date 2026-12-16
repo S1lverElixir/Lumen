@@ -1753,8 +1753,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         state = lumen_chat_state.get_state(chat.id)
         user_id = query.from_user.id if query.from_user else None
         owner = state.get("last_drawn_user")
+        chat_owned = isinstance(owner, int) and not isinstance(owner, bool) and owner < 0
         lang = lumen_chat_state._chat_lang(chat.id)
-        if owner is not None and user_id is not None and owner != user_id:
+        if owner is not None and user_id is not None and owner != user_id and not chat_owned:
             log.info("[draw] More tap refused: not the author (chat=%s, uid=%s, owner=%s).", chat.id, user_id, owner)
             await _answer_callback(_lang_t(lang, "pick_not_yours"), show_alert=True)
             return
@@ -1767,7 +1768,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         if (
             _stale_button
             or not isinstance(last_prompt, str) or not last_prompt.strip()
-            or not lumen_media_flow._fresh_generation_ref(state, user_id)
+            or not lumen_media_flow._fresh_generation_ref(
+                state, None if chat_owned else user_id,
+            )
         ):
             # Buttons from old messages must not generate from yesterday's description.
             log.info(
