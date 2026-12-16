@@ -1488,6 +1488,11 @@ async def _handle_message(message: Message) -> None:
     # The command is unregistered, so it would otherwise reach the model as text: a paid turn
     # in a DM and a passive background record in a group (review A, 09.12.2026).
     if _is_removed_lang_command(getattr(message, "text", None) or getattr(message, "caption", None)):
+        # A caption item dropped here must take its already buffered album siblings
+        # with it; otherwise they would be served as a plain captionless album.
+        mgid = getattr(message, "media_group_id", None)
+        if mgid:
+            lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
         return
     # Owner-only commands typed by anyone else are dropped before the ban
     # check, media grouping and any chat-state access: no reply, no model
