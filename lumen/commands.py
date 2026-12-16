@@ -2365,11 +2365,13 @@ async def handle_stop_callback(query: CallbackQuery) -> None:
         # An old button without a token must not stop a new stream in the same chat.
         if token is None and lumen_streaming._stream_stop_token(chat_id) is not None:
             return
+        if not lumen_streaming._stop_sender_allowed(chat_id, sender):
+            return
         lumen_streaming._request_stream_stop(chat_id, sender, token=token)
 
 
-async def _stop_from_message(message: Message, *, from_button: bool = False) -> None:
-    """Shared authorization and flag for the /stop command and the DM stop square."""
+async def _stop_from_message(message: Message, *, from_button: bool = False) -> bool:
+    """Shared authorization and flag for /stop and the DM stop square; True only when accepted."""
     from lumen import streaming as lumen_streaming
     from lumen import chat_state as lumen_chat_state
     import bot
@@ -2378,7 +2380,7 @@ async def _stop_from_message(message: Message, *, from_button: bool = False) -> 
     # emergency stop away from an innocent forwarder of a banned author's text.
     presented_id = lumen_chat_state._presented_sender_id(message)
     if presented_id is not None and lumen_chat_state._is_banned(presented_id):
-        return
+        return False
     # A guest bot relaying a banned caller's /stop is the caller acting, not
     # the bot: gate the caller ids too (the forward origin stays exempt).
     for caller_id in (
@@ -2386,14 +2388,16 @@ async def _stop_from_message(message: Message, *, from_button: bool = False) -> 
         lumen_chat_state._valid_id(getattr(message, "guest_bot_caller_chat", None)),
     ):
         if caller_id is not None and lumen_chat_state._is_banned(caller_id):
-            return
+            return False
     if from_button:
         if not lumen_streaming._stop_controls_enabled():
-            return
+            return False
     elif not bot.STOP_COMMAND_ENABLED:
-        return
+        return False
     sender = message.from_user.id if getattr(message, "from_user", None) is not None else None
-    lumen_streaming._request_stream_stop(message.chat.id, sender)
+    if not lumen_streaming._stop_sender_allowed(message.chat.id, sender):
+        return False
+    return lumen_streaming._request_stream_stop(message.chat.id, sender)
 
 
 async def cmd_stop(message: Message) -> None:
@@ -2404,19 +2408,18 @@ calls made when no stream is running; no extra chat message is sent (audit 16.11
 
 
 async def cmd_stop_icon(message: Message) -> None:
-    """The reply-keyboard stop square arrives as ordinary text; catch it before the chat lock."""
+    """The DM reply-keyboard square arrives as ordinary text; catch it before the chat lock."""
     from lumen import streaming as lumen_streaming
     chat = getattr(message, "chat", None)
-    if getattr(chat, "type", None) not in (ChatType.PRIVATE, ChatType.GROUP, ChatType.SUPERGROUP):
+    if getattr(chat, "type", None) != ChatType.PRIVATE:
         return
     if not lumen_streaming._is_stop_icon_text(getattr(message, "text", None)):
         return
     if not lumen_streaming._stop_controls_enabled():
         return
-    await _stop_from_message(message, from_button=True)
-    # Remove the keyboard at once, then the user's click message, so only the answer stays.
-    await lumen_streaming._clear_stop_keyboard(message)
-    await lumen_rich._delete_message_quietly(message)
+    # Only an accepted stop may delete the click; keyboard cleanup runs in the stream finally.
+    if await _stop_from_message(message, from_button=True):
+        await lumen_rich._delete_message_quietly(message)
 
 
 async def cmd_reset(message: Message) -> None:

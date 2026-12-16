@@ -14,6 +14,8 @@ from typing import Any
 import aiohttp
 from aiogram.enums import ChatType, ParseMode
 from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
@@ -447,51 +449,79 @@ def _stop_controls_enabled() -> bool:
     return bool(getattr(bot, "STOP_BUTTON_ENABLED", False))
 
 
-def _stop_reply_keyboard(chat_id: int, *, selective: bool = False):
-    """The square stop control lives in the persistent keyboard above the composer."""
+# Telegram's shared fake user for anonymous group admins and channel posts.
+_FAKE_ANON_USER_ID = 1087968824
+
+
+def _stop_button_markup(chat_id: int):
+    """Inline square for groups, attached to the live bubble; callbacks arrive in any group."""
+    if not _stop_controls_enabled():
+        return None
+    token = _stream_stop_token(chat_id)
+    callback = f"stop:{chat_id}:{token}" if token else f"stop:{chat_id}"
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=STOP_KEYBOARD_ICON, callback_data=callback),
+    ]])
+
+
+def _stop_reply_keyboard(chat_id: int):
+    """DM square in the persistent keyboard above the composer."""
     return ReplyKeyboardMarkup(
         keyboard=[[KeyboardButton(text=STOP_KEYBOARD_ICON)]],
         resize_keyboard=True,
         is_persistent=True,
-        selective=True if selective else None,
     )
 
 
-def _stop_keyboard(message: Message, *, selective: bool | None = None):
-    """Reply keyboard attached to the first answer bubble; selective in groups for its author."""
-    from aiogram.enums import ChatType
+def _stop_keyboard(message: Message):
+    """Reply keyboard for private chats only; groups use the inline square on the bubble."""
     if not _stop_controls_enabled():
         return None
     chat = getattr(message, "chat", None)
-    in_group = getattr(chat, "type", None) != ChatType.PRIVATE
-    return _stop_reply_keyboard(getattr(chat, "id", 0), selective=in_group if selective is None else selective)
+    if getattr(chat, "type", None) != ChatType.PRIVATE:
+        return None
+    return _stop_reply_keyboard(getattr(chat, "id", 0))
+
+
+def _initial_stop_markup(message: Message):
+    """First-bubble markup: DM reply keyboard, group inline square on the same bubble."""
+    chat = getattr(message, "chat", None)
+    chat_id = getattr(chat, "id", 0)
+    if getattr(chat, "type", None) == ChatType.PRIVATE:
+        return _stop_keyboard(message)
+    return _stop_button_markup(chat_id)
+
+
+def _stream_stop_owner(chat_id: int) -> int | None:
+    """Real stored stop owner; anonymous/fake owners are treated as unknown."""
+    entry = _STREAM_STOPS.get(chat_id)
+    owner = entry.get("user_id") if entry else None
+    if isinstance(owner, int) and not isinstance(owner, bool) and owner != _FAKE_ANON_USER_ID:
+        return owner
+    return None
+
+
+def _stop_sender_allowed(chat_id: int, user_id: int | None) -> bool:
+    """Production stop gate: a real author or the real owner; anonymous/fake ids never pass."""
+    if isinstance(user_id, int) and not isinstance(user_id, bool) and user_id == lumen_config.OWNER_ID:
+        return True
+    owner = _stream_stop_owner(chat_id)
+    return owner is not None and user_id == owner
 
 
 async def _clear_stop_keyboard(reply_to: Message | None) -> None:
-    """Remove the reply keyboard, selectively in groups, and delete the service message."""
+    """Remove the DM reply keyboard and delete the hidden service message carrying it."""
     if reply_to is None:
         return
-    from aiogram.enums import ChatType
-    if not _stop_controls_enabled():
-        return
     chat = getattr(reply_to, "chat", None)
-    in_group = getattr(chat, "type", None) != ChatType.PRIVATE
-    remove_markup = ReplyKeyboardRemove(
-        selective=True if in_group else None,
-    )
+    if getattr(chat, "type", None) != ChatType.PRIVATE or not _stop_controls_enabled():
+        return
     with contextlib.suppress(asyncio.CancelledError, Exception):
-        send_kwargs = {
-            "parse_mode": None, "reply_markup": remove_markup, "disable_notification": True,
-            "call_timeout": lumen_limits.TELEGRAM_REQUEST_TIMEOUT, "retries": 1,
-        }
         remove = await lumen_transport._tg_call(
-            lumen_rich._answer_sender(reply_to), "\u200b", **send_kwargs,
+            lumen_rich._answer_sender(reply_to), "\u200b", parse_mode=None,
+            reply_markup=ReplyKeyboardRemove(), disable_notification=True,
+            call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT, retries=1,
         )
-        if remove is None:
-            # Some Bot API deployments reject a zero-width-only text as empty; retry visibly.
-            remove = await lumen_transport._tg_call(
-                lumen_rich._answer_sender(reply_to), ".", **send_kwargs,
-            )
         if remove is not None and not lumen_transport._tg_outcome_unknown(remove):
             await lumen_transport._tg_call(remove.delete, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
 
@@ -572,10 +602,25 @@ async def _run_streaming_reply(
     paint_interval = bot.STREAM_PAINT_TICK_GROUP_SEC if is_group else bot.STREAM_PAINT_TICK_SEC
     gate_interval = bot.STREAM_EDIT_MIN_INTERVAL_GROUP_SEC if is_group else bot.STREAM_EDIT_MIN_INTERVAL_SEC
 
+    group_stop_markup = _stop_button_markup(chat_id) if is_group else None
+
     def _active_markup(msg: Message):
-        # Stop lives in a separate small bubble so a long answer does not carry
-        # the keyboard below the bottom edge of the screen (prod 24.11.2026).
+        # Groups ride the inline square on the newest bubble; DMs use the reply keyboard,
+        # which edits must not pass as an inline markup.
+        if group_stop_markup is not None and sent_messages and msg is sent_messages[-1]:
+            return group_stop_markup
         return None
+
+    async def _clear_group_markup(msg: Message) -> None:
+        if group_stop_markup is None:
+            return
+        with contextlib.suppress(Exception):
+            await lumen_transport._tg_call(
+                msg.edit_reply_markup, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+                call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            )
+        if status is not None and msg is getattr(status, "message", None):
+            status.reply_markup = None
 
     def _markup_kwargs(msg: Message) -> dict:
         markup = _active_markup(msg)
@@ -663,12 +708,12 @@ async def _run_streaming_reply(
             # The status bubble is already in the chat: reuse it, do not send a second one.
             placeholder = status.message
         else:
-            stop_keyboard = _stop_keyboard(message)
+            initial_markup = _stop_keyboard(message) or group_stop_markup
             send_kwargs = {
                 "parse_mode": None, "call_timeout": lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
             }
-            if stop_keyboard is not None:
-                send_kwargs["reply_markup"] = stop_keyboard
+            if initial_markup is not None:
+                send_kwargs["reply_markup"] = initial_markup
             placeholder = await lumen_transport._tg_call(
                 lumen_rich._answer_sender(message), _spinner_glyph(0) + " " + lumen_chat_state._t(message.chat.id, "progress_thinking", sec=0),
                 **send_kwargs,
@@ -686,6 +731,19 @@ async def _run_streaming_reply(
             resume = getattr(status, "resume", None)
             if resume is not None:
                 resume()
+        if group_stop_markup is not None and status is not None:
+            # The stream scope rotated the stop token after the status bubble was minted;
+            # refresh its inline button so a press during the first-chunk wait is not stale.
+            replace_markup = getattr(status, "replace_reply_markup", None)
+            if replace_markup is not None:
+                await replace_markup(group_stop_markup)
+        elif group_stop_markup is not None and reuse_placeholder is not None:
+            # A reused bubble without a status wrapper still carries the previous token.
+            with contextlib.suppress(Exception):
+                await lumen_transport._tg_call(
+                    placeholder.edit_reply_markup, reply_markup=group_stop_markup,
+                    call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                )
         # A model attempt occurred (the request already went to the chunk generator);
         # an empty result is counted only for an early cutoff before display — a partial response was shown.
         lumen_quotas._record_stats_event("model_attempts")
@@ -701,6 +759,7 @@ async def _run_streaming_reply(
             first_task=first_task,
             status=status,
             wait_started=wait_started,
+            reply_markup=group_stop_markup,
         )
         # The loop advances read_task with a timeout to the next frame: a chunk arrived —
         # we process it; if the timer has expired, render from the buffer. One sequential
@@ -864,6 +923,7 @@ async def _run_streaming_reply(
                     APP.bot.send_message, chat_id=message.chat.id, text=open_html,
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
+                    **({"reply_markup": group_stop_markup} if group_stop_markup is not None else {}),
                     **lumen_transport._reply_context(message),
                 )
                 if lumen_transport._tg_outcome_unknown(new_msg):
@@ -899,6 +959,8 @@ async def _run_streaming_reply(
                     edit_fail_streak = 0 if edit_ok is not None else edit_fail_streak + 1
                     edits_dead = edit_fail_streak >= 3
                 sent_messages.append(new_msg)
+                if len(sent_messages) > 1:
+                    await _clear_group_markup(sent_messages[-2])
                 # The new message is already open in the first slice: no second edit is needed.
                 last_painted_plain = open_md
                 last_painted_html = open_html
@@ -983,6 +1045,7 @@ async def _run_streaming_reply(
                     text=_md_to_html(next_chunk),
                     parse_mode=ParseMode.HTML, call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     link_preview_options=NO_LINK_PREVIEW,
+                    **({"reply_markup": group_stop_markup} if group_stop_markup is not None else {}),
                     **lumen_transport._reply_context(message),
                 )
                 if lumen_transport._tg_outcome_unknown(new_msg):
@@ -995,6 +1058,8 @@ async def _run_streaming_reply(
                     edits_dead = True
                     break
                 sent_messages.append(new_msg)
+                if len(sent_messages) > 1:
+                    await _clear_group_markup(sent_messages[-2])
                 # The new message already contains the full chunk: no catch-up is needed for it.
                 last_painted_plain = next_chunk
                 last_painted_html = _md_to_html(next_chunk)
@@ -1260,17 +1325,24 @@ async def _run_streaming_reply(
         if aclose is not None:
             with contextlib.suppress(Exception):
                 await aclose()
+        status_cleared_markup = False
         if not keep_placeholder_live and status is not None:
             with contextlib.suppress(Exception):
                 await status.stop()
             if getattr(status, "reply_markup", None) is not None:
                 await status.clear_reply_markup()
+                status_cleared_markup = True
         # Keep the Stop square while the bubble is handed to the next stream attempt or
         # search pass; remove it once the turn leaves streaming.
         if not keep_placeholder_live:
             if status is not None:
                 status.has_stop_keyboard = False
             await _clear_stop_keyboard(message)
+            if sent_messages and not (
+                status_cleared_markup and status is not None
+                and sent_messages[-1] is status.message
+            ):
+                await _clear_group_markup(sent_messages[-1])
         # The gate dicts are process-lifetime state: a finished stream must not leave
         # stale throttle entries behind (audit 08.12.2026). A live placeholder hands
         # over to the next pass, which re-arms the gate on its first chunk.

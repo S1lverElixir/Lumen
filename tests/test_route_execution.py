@@ -877,10 +877,109 @@ def test_run_route_non_stream_fallback_clears_private_stop_keyboard(monkeypatch)
         ))
         assert ans == "Ответ после стрима" and sent is True
         assert placeholder.markup_edits == []
-        assert placeholder.reply_markup is None
         remover = incoming.sent[0]
         assert isinstance(remover.send_kwargs["reply_markup"], ReplyKeyboardRemove)
         assert remover.deleted is True
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_run_route_group_fallback_clears_real_message_without_assignment(monkeypatch):
+    # Regression: the fallback clear must work on a real frozen aiogram Message
+    # (no .reply_markup assignment) in a plain group turn without a status bubble.
+    import datetime
+    from aiogram.types import Chat, Message
+
+    chat_id = 999324
+    placeholder = Message(
+        message_id=7, date=datetime.datetime.now(),
+        chat=Chat(id=chat_id, type="supergroup"),
+    )
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.chat.type = bot.ChatType.GROUP
+    edit_calls = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        edit_calls.append((method, kwargs))
+        return True
+
+    async def fake_stream_fail(cid, prompt, message, model_id, deadline=None, status=None, **kwargs):
+        return None, placeholder
+
+    async def fake_text(cid, prompt, model_chain, deadline=None, **kwargs):
+        return "a" * 5000
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(lumen_streaming, "_try_munito_streaming", fake_stream_fail)
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_text)
+    route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
+    try:
+        ans, sent = asyncio.run(lumen_routes._run_route(
+            chat_id, "привет", route, message=incoming, allow_stream=True,
+        ))
+        assert ans == "a" * 5000 and sent is False
+        assert edit_calls
+        assert edit_calls[0][1]["reply_markup"].inline_keyboard == []
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_run_route_group_fallback_clears_inline_stop_once_across_providers(monkeypatch):
+    # Without a stream attempt between providers, the inline clear must not repeat
+    # on every provider iteration (one wasted edit per extra provider).
+    from aiogram.types import InlineKeyboardMarkup
+
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    chat_id = 999325
+    placeholder = _FakeSentMessage()
+    inline_markup = lumen_streaming._stop_button_markup(chat_id)
+
+    class _FakeStatus:
+        def __init__(self):
+            self.message = placeholder
+            self.reply_markup = inline_markup
+            self.has_stop_keyboard = False
+            self.clears = 0
+
+        async def clear_reply_markup(self):
+            self.clears += 1
+            self.reply_markup = None
+            await placeholder.edit_reply_markup(
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            )
+
+        async def finish(self):
+            pass
+
+        async def set_phase(self, *args, **kwargs):
+            pass
+
+        def compose_answer(self, answer):
+            return None, answer
+
+    status = _FakeStatus()
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.chat.type = bot.ChatType.GROUP
+
+    async def failing_munito(cid, prompt, model_chain, deadline=None, **kwargs):
+        raise lumen_routes.MunitoAPIError("boom", status_code=500)
+
+    async def gemini_answer(cid, prompt, model_chain, deadline=None, **kwargs):
+        return "ответ второго провайдера"
+
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", failing_munito)
+    monkeypatch.setattr(lumen_routes, "ask_gemini", gemini_answer)
+    route = [
+        ("munito", "deepseek-ai/deepseek-v4.1-flash-1017"),
+        ("gemini", "gemini-3.5-flash-lite"),
+    ]
+    try:
+        ans, sent = asyncio.run(lumen_routes._run_route(
+            chat_id, "привет", route, message=incoming, allow_stream=False, status=status,
+        ))
+        assert ans == "ответ второго провайдера"
+        assert status.clears == 1
+        assert len(placeholder.markup_edits) == 1
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
 

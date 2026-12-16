@@ -152,6 +152,8 @@ class StatusMessage:
             # and the stream would take it as a placeholder and get lost entirely.
             return None
         status.message = sent
+        if isinstance(initial_reply_markup, InlineKeyboardMarkup):
+            status.reply_markup = initial_reply_markup
         status.has_stop_keyboard = isinstance(initial_reply_markup, ReplyKeyboardMarkup)
         status._task = asyncio.create_task(status._tick())
         return status
@@ -226,6 +228,14 @@ class StatusMessage:
         status = cls(message=message, lang=lang)
         markup = getattr(message, "reply_markup", None)
         status.reply_markup = None if isinstance(markup, ReplyKeyboardMarkup) else markup
+        if isinstance(markup, InlineKeyboardMarkup):
+            # The local reply_markup of a frozen aiogram Message can carry a previous
+            # attempt's token after rotation; re-mint so ticker edits assert the live one.
+            from lumen import streaming as lumen_streaming
+            fresh_markup = lumen_streaming._stop_button_markup(
+                getattr(getattr(message, "chat", None), "id", 0))
+            if fresh_markup is not None:
+                status.reply_markup = fresh_markup
         status.has_stop_keyboard = bool(has_stop_keyboard)
         status._set_phrase(key, timed=False, **kwargs)
         status._task = asyncio.create_task(status._tick())
@@ -378,11 +388,22 @@ class StatusMessage:
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._tick())
 
+    async def replace_reply_markup(self, markup: object) -> None:
+        """Swap the inline markup under the edit lock so ticker frames cannot re-assert stale callbacks."""
+        async with self._edit_lock:
+            self.reply_markup = markup
+            edit = getattr(self.message, "edit_reply_markup", None)
+            if edit is not None:
+                with contextlib.suppress(Exception):
+                    await lumen_transport._tg_call(
+                        edit, reply_markup=markup,
+                        call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                    )
+
     async def clear_reply_markup(self) -> None:
         """Removes the stop button from an abandoned bubble after a search fallback."""
         async with self._edit_lock:
             self.reply_markup = None
-            self.message.reply_markup = None
             edit = getattr(self.message, "edit_reply_markup", None)
             if edit is not None:
                 with contextlib.suppress(Exception):

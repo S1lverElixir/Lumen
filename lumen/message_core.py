@@ -2026,9 +2026,9 @@ async def _handle_message_core(
             status_start_kwargs = {"timed": status_timed}
             # Media and YouTube never stream: their status bubble must not show a Stop control.
             if not media_mime and not needs_youtube:
-                stop_keyboard = lumen_streaming._stop_keyboard(message)
-                if stop_keyboard is not None:
-                    status_start_kwargs["initial_reply_markup"] = stop_keyboard
+                stop_markup = lumen_streaming._initial_stop_markup(message)
+                if stop_markup is not None:
+                    status_start_kwargs["initial_reply_markup"] = stop_markup
             status_task = asyncio.create_task(
                 StatusMessage.start(message, lumen_chat_state._chat_lang(message.chat.id), status_key, **status_start_kwargs)
             )
@@ -2307,13 +2307,13 @@ async def _handle_message_core(
                 if status is None and stream_bubble is not None:
                     status = StatusMessage.from_message(
                         stream_bubble, lumen_chat_state._chat_lang(message.chat.id), "progress_searching",
-                        has_stop_keyboard=lumen_streaming._stop_controls_enabled(),
+                        has_stop_keyboard=lumen_streaming._stop_keyboard(message) is not None,
                     )
                 elif status is None and not is_guest:
                     search_status_kwargs = {}
-                    stop_keyboard = lumen_streaming._stop_keyboard(message)
-                    if stop_keyboard is not None:
-                        search_status_kwargs["initial_reply_markup"] = stop_keyboard
+                    stop_markup = lumen_streaming._initial_stop_markup(message)
+                    if stop_markup is not None:
+                        search_status_kwargs["initial_reply_markup"] = stop_markup
                     status = await StatusMessage.start(
                         message, lumen_chat_state._chat_lang(message.chat.id), "progress_searching",
                         **search_status_kwargs,

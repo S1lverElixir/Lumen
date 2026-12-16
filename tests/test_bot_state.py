@@ -3851,6 +3851,76 @@ def test_core_ban_before_search_gather_deletes_placeholder_bubble(rate_guard_set
         lumen_chat_state.chat_state.pop(123, None)
 
 
+def test_core_search_pass_marks_stop_keyboard_only_in_dm(rate_guard_setup, monkeypatch):
+    # The [[SEARCH]] reuse path must tell the status wrapper whether a DM reply
+    # keyboard (not a group inline button) is attached to the reused bubble.
+    rate_guard_setup()
+    from unittest.mock import AsyncMock
+    from lumen.search import _SearchRequested
+    from lumen import streaming as lumen_streaming
+
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+
+    class _FakeStatus:
+        def __init__(self):
+            self.message = None
+            self.reply_markup = None
+            self.has_stop_keyboard = False
+
+        def add_done(self, *args, **kwargs):
+            pass
+
+        def set_sources(self, *args, **kwargs):
+            pass
+
+        async def set_phase(self, *args, **kwargs):
+            pass
+
+        async def stop(self):
+            pass
+
+        async def delete(self):
+            pass
+
+    for chat_type, expected in ((bot.ChatType.PRIVATE, True), (bot.ChatType.GROUP, False)):
+        captured = {}
+
+        def fake_from_message(message, lang, key, **kwargs):
+            captured.update(kwargs)
+            fake = _FakeStatus()
+            fake.message = message
+            return fake
+
+        message = _FakeIncomingMessage(124)
+        message.chat.type = chat_type
+        message.from_user = SimpleNamespace(id=456)
+        message.text = (
+            "расскажи про кота" if chat_type == bot.ChatType.PRIVATE
+            else "люмен расскажи про кота"
+        )
+        monkeypatch.setattr(
+            lumen_message_core, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+        monkeypatch.setattr(
+            "lumen.status.StatusMessage.start", AsyncMock(return_value=None))
+        monkeypatch.setattr(lumen_message_core.StatusMessage, "from_message", fake_from_message)
+        placeholder = SimpleNamespace(delete=AsyncMock())
+        run_route = AsyncMock(side_effect=[
+            _SearchRequested(placeholder),
+            ("готовый ответ про кота", False),
+        ])
+        monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+        monkeypatch.setattr(
+            lumen_message_core, "_gather_web_evidence",
+            AsyncMock(return_value=([], [], False, {})))
+        monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+        try:
+            asyncio.run(lumen_message_core._handle_message_core(message))
+            assert captured.get("has_stop_keyboard") is expected
+            assert run_route.await_count == 2
+        finally:
+            lumen_chat_state.chat_state.pop(124, None)
+
+
 def test_core_ban_during_first_pass_silences_answer_send(rate_guard_setup, monkeypatch):
     rate_guard_setup()
     # The generated answer is sent in the final block after the route
