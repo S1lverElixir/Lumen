@@ -861,12 +861,15 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
             dropped += 1
             continue
         media = item.get("media")
-        valid_media = isinstance(media, list) and all(
+        # A record without a media key is the shape append_user produces: it is
+        # already clean. Copying it stripped the whitespace of every restored
+        # message on every restore (audit 16.12.2026).
+        valid_media = media is None or (isinstance(media, list) and all(
             isinstance(ref, dict)
             and isinstance(ref.get("file_id"), str)
             and (("mime" not in ref) or isinstance(ref.get("mime"), str))
             for ref in media
-        )
+        ))
         clean_text_fields = (
             isinstance(item.get("content"), str)
             and (("text" not in item) or isinstance(item.get("text"), str))
@@ -1476,6 +1479,11 @@ _PARALLEL_CHAT_READS = 8
 # a one-line in-memory snapshot; the remote copy is fuller (run-2 audit,
 # 08.11.2026).
 _chat_snapshot_unloaded: set[int] = set()
+# A subset of the frozen chats: the remote key does not exist at all (the read
+# returned nothing), so there is no history to keep discoverable. A chat whose
+# read FAILED may still have its snapshot, and must stay in the index
+# (audit 16.12.2026).
+_chat_snapshot_missing: set[int] = set()
 FLUSH_INTERVAL_SEC = 10.0
 # A storage outage must not write a per-chat line and a traceback every 10 s:
 # one warning per minute with a count, per-chat details stay at DEBUG (logging audit 08.12.2026).
@@ -1673,6 +1681,30 @@ def _mark_new_chat_id(chat_id: int) -> None:
         _replacement_publication_dirty.discard(chat_id)
         _dirty_chat_ids.add(chat_id)
         _unindexed_chat_ids.discard(chat_id)
+    _reserve_state_write(chat_id)
+    _index_dirty = True
+    _bump_index_generation()
+
+
+def _keep_frozen_chat_indexed(chat_id: int) -> None:
+    """Keep a chat whose snapshot was not restored visible in the index.
+
+    The freeze (``_chat_snapshot_unloaded``) protects the remote copy: the writes
+    are refused, so the old history stays intact. The index entry is what makes
+    that copy discoverable again after a restart. The replacement barrier must
+    not be used here: it hides the chat from the index until a NEW snapshot is
+    durable, and a frozen chat never gets one — the barrier would stay forever
+    and drop the chat from the index (audit 16.12.2026).
+    """
+    global _index_dirty
+    with _replacement_state_lock:
+        _recreated_chat_ids.discard(chat_id)
+        _replacement_generations.pop(chat_id, None)
+        _replacement_ambiguous_clears.pop(chat_id, None)
+        _replacement_publication_dirty.discard(chat_id)
+        _unindexed_chat_ids.discard(chat_id)
+        _index_extra_ids.add(chat_id)
+        _dirty_chat_ids.add(chat_id)
     _reserve_state_write(chat_id)
     _index_dirty = True
     _bump_index_generation()
@@ -2118,6 +2150,7 @@ def _load_state_from_disk() -> None:
     _replacement_publication_dirty.clear()
     _index_retry_last_ts = 0.0
     _chat_snapshot_unloaded.clear()
+    _chat_snapshot_missing.clear()
     # The quota snapshot is the authoritative consent store, and its load replaces the
     # consent maps wholesale. A chat recovered from the replacement journal merges its
     # opt-out into those maps, so the quota load has to happen first: the other order
@@ -2188,8 +2221,11 @@ def _load_state_from_disk() -> None:
                         log.warning('[state] Failed to read chat %s: %s', cid, raw)
                         continue
                     if not raw:
+                        # No key at all: the history is gone, not unreadable. The chat
+                        # stays quarantined, but there is nothing to keep discoverable.
                         _index_extra_ids.add(cid)
                         _chat_snapshot_unloaded.add(cid)
+                        _chat_snapshot_missing.add(cid)
                         missing_ids.append(cid)
                         continue
                     try:
@@ -2336,9 +2372,17 @@ def get_state(chat_id: int) -> dict[str, Any]:
     if chat_id not in chat_state:
         if chat_id in _pending_chat_deletions or chat_id in _deleted_chat_ids:
             _cancel_chat_deletion(chat_id)
-        # Barrier before insertion: when the journal cap is full, a new ID must not
-        # remain in memory without protection against orphan-index publication.
-        _mark_new_chat_id(chat_id)
+        if chat_id in _chat_snapshot_unloaded and chat_id not in _chat_snapshot_missing:
+            # The remote snapshot exists but was not restored (a failed read at
+            # startup): it stays authoritative and must stay discoverable. The
+            # replacement barrier would hide the chat from the index, and it is
+            # never released because the writes stay frozen — the chat and its
+            # history would be lost after the next restart (audit 16.12.2026).
+            _keep_frozen_chat_indexed(chat_id)
+        else:
+            # Barrier before insertion: when the journal cap is full, a new ID must not
+            # remain in memory without protection against orphan-index publication.
+            _mark_new_chat_id(chat_id)
         if _state_load_failed:
             _created_during_outage.add(chat_id)
         chat_state[chat_id] = {

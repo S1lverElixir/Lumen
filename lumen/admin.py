@@ -402,6 +402,11 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
             # therefore the probe_url error branch does not expose it. A 403 here is not a dead
             # host, while the token lacks permission for the model catalog: generation is still alive.
             headers = {"Authorization": f"Bearer {lumen_images.CLOUDFLARE_API_TOKEN}"}
+        elif name == "upstash" and lumen_config.USE_UPSTASH:
+            # The Upstash REST API needs the bearer token: an anonymous probe answers 401,
+            # and the storage backend showed red while it was perfectly healthy (audit 16.12.2026).
+            # The token goes only to the configured storage host, and only in the header.
+            headers = {"Authorization": f"Bearer {lumen_config.UPSTASH_REDIS_REST_TOKEN}"}
         return name, await probe_url(
             session, url, timeout_sec=6.0, redact=bot_token or "", headers=headers,
         )

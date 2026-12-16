@@ -326,7 +326,10 @@ def url_is_readable(url: str) -> bool:
 _URL_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~:/?#[]@$&%+-=")
 # Characters that can glue a link to adjacent text on the left: parentheses and a hyphen belong
 # do not count, so "[https://x/a]" and "word-https://x/a" were not found.
-_URL_GLUE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~:/?#@$&%+=")
+# A colon does not glue either: "вот:https://x/a" is a pasted link after a phrase, not a
+# token that continues the address, and the provenance check refused to read a URL the
+# person had actually written (audit 16.12.2026).
+_URL_GLUE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~/?#@$&%+=")
 
 
 def _continues_url(text: str, pos: int) -> bool:
