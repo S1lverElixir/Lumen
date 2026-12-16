@@ -62,3 +62,28 @@ def test_devtrace_scrubs_quoted_local_part_email():
     assert _scrub_pii('"quoted local"@example.com') == "<email>"
     assert _scrub_pii('write to "John Doe"@example.com.') == "write to <email>."
     assert _scrub_pii('"a\\"b"@example.com') == "<email>"
+
+def test_trace_clean_after_uses_chat_mirror_when_quota_map_entry_is_evicted(monkeypatch):
+    import time
+    from lumen import chat_state as lumen_chat_state
+    from lumen import message_core as lumen_message_core
+    from lumen import quotas as lumen_quotas
+
+    cid = -424242
+    now = time.time()
+    state = {
+        "history": [
+            {
+                "role": "user",
+                "content": "old background",
+                "sender": "u",
+                "ts": now - 1000,
+                "addressed": False,
+            }
+        ],
+        "trace_clean_after": now,
+    }
+    monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, lumen_chat_state.TRACE_CLEAN_AFTER_KEY, {})
+    monkeypatch.setitem(lumen_chat_state.chat_state, cid, state)
+    assert lumen_chat_state._trace_clean_after(cid) == now
+    assert lumen_message_core._trace_ctx_tail(cid, state) == []
