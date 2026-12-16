@@ -125,13 +125,23 @@ def _close_partial_markdown(text: str) -> str:
 def _stream_reveal_html(md_text: str, limit: int) -> str:
     """HTML for the displayed slice: closed constructs are converted, while an incomplete
     trailing markup fragment remains hidden. If extra closing tags make the frame
-    exceed the limit, use the overall source boundary (the same approach as
-    _truncate_html_to_fit)."""
+    exceed the limit, cut at a source boundary that keeps partial-safe markdown
+    (never converting a raw prefix with dangling markers)."""
     if not md_text:
         return ""
-    html_text = _md_to_html(_close_partial_markdown(md_text))
+    closed = _close_partial_markdown(md_text)
+    html_text = _md_to_html(closed)
     if _tg_len(html_text) > limit:
-        return _truncate_html_to_fit(md_text, limit)
+        if limit < 1:
+            return ""
+        lo, hi = 0, len(closed)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _tg_len(_md_to_html(_close_partial_markdown(closed[:mid]))) <= limit - 1:
+                lo = mid
+            else:
+                hi = mid - 1
+        return _md_to_html(_close_partial_markdown(closed[:lo])) + "…"
     return html_text
 
 
