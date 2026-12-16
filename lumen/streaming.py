@@ -435,7 +435,7 @@ class _StoppedByUser(Exception):
     """Explicit stop via /stop: not a model failure, and not an error for history or quota."""
 
 
-# Claude web keeps the stop control near the composer and the chat free of service bubbles.
+# Claude web keeps the stop control near the composer and the chat free of persistent service bubbles.
 # A reply keyboard sends its label as a normal message, so the icon is caught before the lock.
 STOP_KEYBOARD_ICON = "■"
 
@@ -510,15 +510,17 @@ def _stop_sender_allowed(chat_id: int, user_id: int | None) -> bool:
 
 
 async def _clear_stop_keyboard(reply_to: Message | None) -> None:
-    """Remove the DM reply keyboard and delete the hidden service message carrying it."""
+    """Remove the DM reply keyboard and delete the short service message carrying it."""
     if reply_to is None:
         return
     chat = getattr(reply_to, "chat", None)
     if getattr(chat, "type", None) != ChatType.PRIVATE or not _stop_controls_enabled():
         return
     with contextlib.suppress(asyncio.CancelledError, Exception):
+        # Telegram rejects zero-width-only text as empty, leaving the keyboard stuck. The visible
+        # carrier is deleted at once; if deletion fails, the keyboard is still removed.
         remove = await lumen_transport._tg_call(
-            lumen_rich._answer_sender(reply_to), "\u200b", parse_mode=None,
+            lumen_rich._answer_sender(reply_to), ".", parse_mode=None,
             reply_markup=ReplyKeyboardRemove(), disable_notification=True,
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT, retries=1,
         )
