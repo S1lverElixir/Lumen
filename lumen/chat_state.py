@@ -2637,12 +2637,32 @@ def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
     old_key, new_key = str(old_chat_id), str(new_chat_id)
     changed = False
     optout = _trace_optout_map(create=True)
-    if old_key in optout and new_key not in optout:
-        optout[new_key] = optout[old_key]
-        changed = True
     clean = _trace_clean_after_map(create=True)
-    if old_key in clean:
-        merged = max(_consent_stamp(clean.get(new_key)), _consent_stamp(clean[old_key]))
+    old_state = chat_state.get(old_chat_id)
+    mirror: tuple[float | None, float | None] | None = None
+
+    def _old_mirror() -> tuple[float | None, float | None]:
+        nonlocal mirror
+        if mirror is None:
+            mirror = _chat_consent_mirror(old_chat_id, old_state)
+        return mirror
+
+    if old_key in optout:
+        if new_key not in optout:
+            optout[new_key] = optout[old_key]
+            changed = True
+    elif new_key not in optout:
+        old_optout, _old_clean = _old_mirror()
+        if old_optout:
+            new_clean = _trusted_consent_stamp(clean.get(new_key))
+            if old_optout >= new_clean:
+                optout[new_key] = old_optout
+                changed = True
+    old_clean_value = clean[old_key] if old_key in clean else None
+    if old_clean_value is None and old_key not in clean:
+        _old_optout, old_clean_value = _old_mirror()
+    if old_clean_value is not None:
+        merged = max(_consent_stamp(clean.get(new_key)), _consent_stamp(old_clean_value))
         if _consent_stamp(clean.get(new_key)) != merged:
             clean[new_key] = merged
             changed = True
