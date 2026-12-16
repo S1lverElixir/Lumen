@@ -479,12 +479,12 @@ it does not take a place in the people queue and exits silently if the lock is h
     # Author for model quarantine: pick-button callbacks were previously counted
     # with a chat, not a person (audit 16.11.2026).
     utoken = None
-    _sender = getattr(message, "from_user", None)
-    if not lumen_log_context._LOG_USER.get() and _sender is not None:
-        utoken = lumen_log_context._LOG_USER.set(f"user={getattr(_sender, 'id', 0)}")
+    _author_id = lumen_chat_state._message_author_identity(message)[0]
+    if not lumen_log_context._LOG_USER.get() and _author_id is not None:
+        utoken = lumen_log_context._LOG_USER.set(f"user={_author_id}")
     # Actor for per-user search limits: background calls inherit the task context.
     import lumen.search as _lumen_search
-    _actor_token = _lumen_search.set_search_actor(getattr(_sender, "id", None))
+    _actor_token = _lumen_search.set_search_actor(_author_id)
     try:
         remaining = lumen_streaming._msg_remaining_sec()
         lock_timeout = bot.CHAT_LOCK_TIMEOUT_SEC if remaining is None else max(1.0, min(bot.CHAT_LOCK_TIMEOUT_SEC, remaining))
@@ -713,7 +713,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         return
     extra_media: list[tuple[bytes, str]] = []
     album_state = lumen_chat_state.get_state(main_msg.chat.id)
-    album_user_id = main_msg.from_user.id if main_msg.from_user else None
+    album_user_id = lumen_chat_state._message_author_identity(main_msg)[0]
     targets = _album_extra_sources(messages, main_msg)
     # Download in parallel rather than sequentially; otherwise a 9-photo album could wait ~10-20 s for consecutive downloads.
     fetched_list: list = [None] * len(targets)

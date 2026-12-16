@@ -1,0 +1,138 @@
+"""Regression tests for the second bug-hunt pass (sender_chat author identity gaps)."""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import bot
+from lumen import chat_state as lumen_chat_state
+from lumen import message_core as lumen_message_core
+
+
+def _anon_message(chat_id: int, *, text: str | None = "привет", chat_type=None, caption=None):
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type=chat_type or bot.ChatType.SUPERGROUP),
+        from_user=SimpleNamespace(
+            id=1087968824, username="GroupAnonymousBot", first_name="GroupAnonymousBot",
+        ),
+        sender_chat=SimpleNamespace(
+            id=-1001234567890, username=None, title="Admin Chat",
+        ),
+        text=text, caption=caption, date=None,
+        media_group_id=None, message_id=1,
+        forward_origin=None, forward_from=None, forward_from_chat=None, forward_date=None,
+        photo=None, video=None, animation=None, video_note=None,
+        voice=None, audio=None, document=None, sticker=None,
+    )
+
+
+def test_album_extra_media_uses_sender_chat_author(monkeypatch):
+    from lumen import media_flow as lumen_media_flow
+    from lumen import quotas as lumen_quotas
+
+    state = {"recent_media_ids": {}}
+    handled = []
+
+    def photo(message, fid):
+        message.photo = [SimpleNamespace(file_id=fid, mime_type="image/jpeg", file_name=None)]
+        return message
+
+    main = photo(_anon_message(910011, text=None, caption=""), "album_main")
+    extra = photo(_anon_message(910011, text=None, caption=None), "album_extra")
+
+    async def fake_fetch(file_id, mime):
+        return (b"x", "image/jpeg")
+
+    async def fake_core(message, **kwargs):
+        handled.append(message)
+
+    monkeypatch.setattr(lumen_message_core, "_album_passes_to_background", lambda m: False)
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", lambda m: asyncio.sleep(0, result=False))
+    monkeypatch.setattr(lumen_quotas, "_user_daily_peek", lambda uid: {})
+    monkeypatch.setattr(lumen_message_core, "_refuse_daily_total", lambda *a, **k: asyncio.sleep(0, result=False))
+    monkeypatch.setattr(lumen_message_core, "_direct_attachment_needs_gemini", lambda m: False)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+
+    asyncio.run(lumen_message_core._process_media_group_buffers_locked([main, extra]))
+
+    assert handled == [main]
+    buckets = state["recent_media_ids"]
+    assert "-1001234567890" in buckets
+    assert "1087968824" not in buckets
+
+
+def test_chat_lock_actor_and_handle_context_use_sender_chat(monkeypatch):
+    from lumen import search
+    from lumen import streaming
+
+    seen = {}
+
+    async def fake_acquire(chat_id, timeout):
+        return SimpleNamespace(release=lambda: None)
+
+    monkeypatch.setattr(lumen_chat_state, "acquire_chat_lock", fake_acquire)
+    monkeypatch.setattr(streaming, "_begin_stream_stop_scope", lambda *a, **k: None)
+    monkeypatch.setattr(streaming, "_end_stream_stop_scope", lambda *a, **k: None)
+
+    msg = _anon_message(910012, text="привет")
+
+    async def run():
+        seen["actor"] = search._SEARCH_ACTOR.get()
+        seen["log_user"] = bot.lumen_log_context._LOG_USER.get()
+
+    asyncio.run(lumen_message_core._run_under_chat_lock(msg, run))
+    assert seen["actor"] == -1001234567890
+    assert "user=-1001234567890" in (seen["log_user"] or "")
+
+    captured = []
+
+    async def fake_handle(message):
+        captured.append(bot.lumen_log_context._LOG_USER.get())
+
+    monkeypatch.setattr(bot, "_handle_message", fake_handle)
+    asyncio.run(bot.handle_message(_anon_message(910013, text="привет")))
+    assert captured == ["user=-1001234567890"]
+
+
+def test_pick_question_for_anonymous_admin_belongs_to_chat(monkeypatch):
+    from lumen import commands as lumen_commands
+    from lumen import limits as lumen_limits
+    from lumen import transport_calls as lumen_transport
+
+    monkeypatch.setattr(lumen_chat_state, "_chat_lang", lambda chat_id: "en")
+    monkeypatch.setattr(lumen_chat_state, "_t", lambda *a, **k: "?")
+
+    async def fake_tg_call(*args, **kwargs):
+        return SimpleNamespace(message_id=1)
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+
+    msg = _anon_message(910014, text="посоветуй фильм")
+    msg.reply = lambda *a, **k: None
+    before = set(lumen_limits._pending_picks)
+    try:
+        asyncio.run(lumen_commands._send_pick_question(msg, "film", "посоветуй фильм"))
+        added = [v for k, v in lumen_limits._pending_picks.items() if k not in before]
+        assert len(added) == 1
+        assert added[0]["user_id"] is None
+    finally:
+        for key in [k for k in lumen_limits._pending_picks if k not in before]:
+            lumen_limits._pending_picks.pop(key, None)
+
+
+def test_inbound_trace_uses_sender_chat_author(monkeypatch):
+    from lumen import devtrace as lumen_devtrace
+
+    recorded = []
+    monkeypatch.setattr(lumen_devtrace, "record_inbound", lambda *args, **kwargs: recorded.append(args))
+
+    async def handler(event, data):
+        return "handled"
+
+    msg = _anon_message(910015, text="привет")
+    result = asyncio.run(bot._trace_inbound_message(handler, msg, {}))
+    assert result == "handled"
+    assert recorded
+    assert recorded[0][1] == -1001234567890
