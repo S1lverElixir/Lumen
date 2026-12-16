@@ -94,8 +94,12 @@ def test_chat_lock_actor_and_handle_context_use_sender_chat(monkeypatch):
     async def fake_handle(message):
         captured.append(bot.lumen_log_context._LOG_USER.get())
 
-    monkeypatch.setattr(bot, "_handle_message", fake_handle)
-    asyncio.run(bot.handle_message(_anon_message(910013, text="привет")))
+    original_handle = bot._handle_message
+    bot._handle_message = fake_handle
+    try:
+        asyncio.run(bot.handle_message(_anon_message(910013, text="привет")))
+    finally:
+        bot._handle_message = original_handle
     assert captured == ["user=-1001234567890"]
 
 
@@ -356,13 +360,15 @@ def test_media_download_timeout_rechecked_after_slot_wait(monkeypatch):
     )
     old_bot = APP.bot
     APP.bot = fake_bot
-    monkeypatch.setattr(bot, "_media_download_slot", fake_slot)
+    original_slot = bot._media_download_slot
+    bot._media_download_slot = fake_slot
     monkeypatch.setattr(lumen_transport, "_get_telegram_session", fake_get_session)
     monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: remaining["sec"])
     monkeypatch.setattr(lumen_limits, "TELEGRAM_MEDIA_TIMEOUT", 25)
     try:
         data, _mime = asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid"))
     finally:
+        bot._media_download_slot = original_slot
         APP.bot = old_bot
     assert data == b"data"
     assert session.timeouts and 0 < session.timeouts[0] <= 2.0
