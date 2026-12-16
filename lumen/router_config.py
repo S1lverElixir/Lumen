@@ -412,7 +412,7 @@ def _munito_model_supports(model_id: str | None, param: str) -> bool:
 def _effort_auto_on() -> bool:
     """EFFORT_AUTO=0/off restores the previous flat mode: the level is taken only
     from MUNITO_REASONING_EFFORT, as it was before 12.11.2026."""
-    return (os.getenv("EFFORT_AUTO", "") or "").strip().lower() not in ("0", "false", "off")
+    return (os.getenv("EFFORT_AUTO", "") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 # An explicit request to think properly or a review of the previous error: in this

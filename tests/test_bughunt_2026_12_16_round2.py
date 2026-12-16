@@ -526,3 +526,19 @@ def test_agent_search_max_results_honors_small_env_value(monkeypatch):
 
     monkeypatch.setenv("WEB_SEARCH_AGENT_MAX_RESULTS", "2")
     assert lumen_search.web_search_agent_max_results() == 2
+
+
+def test_on_switches_treat_no_as_off(monkeypatch):
+    from lumen import agent as lumen_agent
+    from lumen import read_page as lumen_read_page
+    from lumen import router_config as lumen_router_config
+
+    cases = [
+        (lumen_read_page.read_page_enabled, "READ_PAGE_ENABLED"),
+        (lumen_agent._auto_read_enabled, "READ_PAGE_AUTO"),
+        (lumen_agent.agent_turn_enabled, "AGENT_TURN_ENABLED"),
+        (lumen_router_config._effort_auto_on, "EFFORT_AUTO"),
+    ]
+    for func, var in cases:
+        monkeypatch.setenv(var, "no")
+        assert func() is False, var

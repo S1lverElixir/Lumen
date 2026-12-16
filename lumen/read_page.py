@@ -70,7 +70,7 @@ def _user_reads_left() -> bool:
 
 
 def read_page_enabled() -> bool:
-    return (os.getenv("READ_PAGE_ENABLED", "1") or "").strip().lower() not in ("0", "false", "off")
+    return (os.getenv("READ_PAGE_ENABLED", "1") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def read_page_max_chars() -> int:
