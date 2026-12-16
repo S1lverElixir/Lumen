@@ -445,3 +445,17 @@ def test_route_placeholder_plain_fallback_strips_markdown(monkeypatch):
         assert "жирный" in calls[-1][0]
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_stream_reveal_html_fallback_is_partial_safe():
+    from lumen import streaming as lumen_streaming
+
+    rendered = lumen_streaming._stream_reveal_html("**" + "x" * 100 + "**", 20)
+    assert rendered
+    assert "**" not in rendered
+    assert lumen_streaming._tg_len(rendered) <= 20
+    bold = lumen_streaming._stream_reveal_html("prefix **" + "x" * 100 + "**", 20)
+    assert "<b>" in bold and "<i></i>" not in bold, bold
+    code = lumen_streaming._stream_reveal_html("prefix `" + "x" * 100, 20)
+    assert "`" not in code, code
+    assert lumen_streaming._tg_len(code) <= 20
