@@ -438,7 +438,22 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               tmp_dir_ctx = tempfile.TemporaryDirectory()
               tmp_mp3_path = os.path.join(tmp_dir_ctx.name, "music.mp3")
               # Recording and tagging are synchronous and heavy (up to 50 MB): do not block the stream or event loop.
-              await asyncio.to_thread(_write_and_tag_mp3_sync, tmp_mp3_path, music_bytes, cleaned_title, performer_name, thumb_bytes)
+              tag_task = asyncio.ensure_future(asyncio.to_thread(
+                  _write_and_tag_mp3_sync, tmp_mp3_path, music_bytes, cleaned_title, performer_name, thumb_bytes,
+              ))
+              try:
+                  await asyncio.shield(tag_task)
+              except asyncio.CancelledError:
+                  # A worker thread cannot be cancelled: wait for it before cleanup so the
+                  # temp directory outlives it, then propagate the cancellation.
+                  while not tag_task.done():
+                      try:
+                          await tag_task
+                      except asyncio.CancelledError:
+                          continue
+                      except BaseException:
+                          break
+                  raise
               if os.path.exists(tmp_mp3_path) and os.path.getsize(tmp_mp3_path) > 0:
                    audio_bytes = os.path.getsize(tmp_mp3_path) + sum(len(part) for part in (thumb_bytes,) if part)
                    # The worker may have outlived the budget: no probe or upload after it.

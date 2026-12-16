@@ -84,13 +84,32 @@ jobs:
             echo "::warning::proxy/ unchanged in the last step of this push; still deploying because a linear multi-commit push can hide a proxy change."
           fi
 
+      - name: Check the commit is the current main tip
+        id: freshness
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main
+          candidate="$(git rev-parse HEAD)"
+          tip="$(git rev-parse origin/main)"
+          if ! git merge-base --is-ancestor "$candidate" "$tip"; then
+            echo "Refusing proxy deploy: ${candidate} is not on origin/main." >&2
+            exit 1
+          fi
+          if [ "$candidate" != "$tip" ]; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping stale proxy deploy: ${candidate} is older than origin/main ${tip}"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy to primary proxy
         # Deno Deploy shuts down in April 2027, and new console tokens do not
         # work with the old deployctl: the API responds with a login page (16.11.2026,
         # same with a new token). While the relay is not migrated, the steps are disabled and
         # the job stays green; they are enabled by repository variable
         # DENO_PROXY_DEPLOY=1 when a working deployment path appears.
-        if: vars.DENO_PROXY_DEPLOY == '1'
+        if: vars.DENO_PROXY_DEPLOY == '1' && (github.event_name == 'workflow_dispatch' || steps.freshness.outputs.deploy == 'true')
         env:
           DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}
         uses: denoland/deployctl@35381c73621e1731268f80e51b54718d086f1e64 # v1
@@ -99,7 +118,7 @@ jobs:
           entrypoint: proxy/proxy.ts
 
       - name: Deploy to fallback proxy
-        if: vars.DENO_PROXY_DEPLOY == '1'
+        if: vars.DENO_PROXY_DEPLOY == '1' && (github.event_name == 'workflow_dispatch' || steps.freshness.outputs.deploy == 'true')
         env:
           DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}
         uses: denoland/deployctl@35381c73621e1731268f80e51b54718d086f1e64 # v1

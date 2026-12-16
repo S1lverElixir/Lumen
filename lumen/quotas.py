@@ -463,6 +463,20 @@ def _merge_consent_maps(local: dict[str, Any]) -> None:
                 # An opt-out always wins; a missing local entry does not re-enable anything.
                 remote.setdefault(chat_id, stamp)
         lcs._trim_consent_map(remote)
+    optout = GLOBAL_QUOTA.get(lcs.TRACE_OPTOUT_KEY)
+    clean_after = GLOBAL_QUOTA.get(lcs.TRACE_CLEAN_AFTER_KEY)
+    if isinstance(optout, dict) and isinstance(clean_after, dict) and optout:
+        now = time.time()
+        for chat_id, stamp in list(optout.items()):
+            try:
+                optout_ts = float(stamp)
+                clean_ts = float(clean_after.get(chat_id) or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            # A later explicit "on" supersedes an older opt-out, exactly as /settings did.
+            # A future clean stamp is not trusted: a fast clock must not lift an opt-out.
+            if clean_ts > optout_ts and clean_ts <= now + lcs._CONSENT_CLOCK_SKEW_SEC:
+                optout.pop(chat_id, None)
 
 
 def _merge_recovered_quota(local: dict[str, Any]) -> bool:
@@ -1056,6 +1070,7 @@ class _UserDailyReservation:
     total: int
     tts: int
     draw: int
+    gemini: int = 0
     claimed: bool = False
     gemini_counted: bool = False
     tts_counted: bool = False
@@ -1228,6 +1243,12 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
             if reservation.tts:
                 reservation.tts_counted = True
             reservation.tts = 0
+            if reservation.gemini:
+                if gemini:
+                    reservation.gemini_counted = True
+                else:
+                    entry["gemini"] = max(0, int(entry.get("gemini") or 0) - reservation.gemini)
+                reservation.gemini = 0
         if gemini and not reservation.gemini_counted:
             entry["gemini"] = int(entry.get("gemini") or 0) + 1
             reservation.gemini_counted = True
@@ -1251,7 +1272,9 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     log.debug("[quota] charged uid=%s gemini=%s tts=%s source=legacy", user_id, gemini, tts)
 
 
-def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0) -> _UserDailyReservation | None:
+def _reserve_user_daily(
+    user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0, gemini: int = 0
+) -> _UserDailyReservation | None:
     """Atomically reserve usage and return the token required to refund it.
 
     The synchronous check and mutation protect one event-loop process, not replicas.
@@ -1259,7 +1282,7 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
     from lumen import chat_state as lumen_chat_state
     # A negative reserve would add the counter back and return the token; as in _refund_user_daily,
     # reserve amounts are non-positive (review 30.11.2026, round 8).
-    total, tts, draw = max(0, int(total)), max(0, int(tts)), max(0, int(draw))
+    total, tts, draw, gemini = max(0, int(total)), max(0, int(tts)), max(0, int(draw)), max(0, int(gemini))
     if user_id is None or lumen_chat_state._is_owner(user_id):
         # Unlimited callers still need a truthy token so existing command flows proceed.
         return _UserDailyReservation(user_id or 0, str(GLOBAL_QUOTA.get("quota_day") or ""), 0, 0, 0)
@@ -1275,11 +1298,14 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
     used_total = _daily_field(snapshot, "total")
     used_tts = _daily_field(snapshot, "tts")
     used_draw = _daily_field(snapshot, "draw")
+    used_gemini = _daily_field(snapshot, "gemini")
     if total and used_total + total > _user_daily_limit(user_id, "total", snapshot):
         return None
     if tts and used_tts + tts > _user_daily_limit(user_id, "tts", snapshot):
         return None
     if draw and used_draw + draw > _user_daily_limit(user_id, "draw", snapshot):
+        return None
+    if gemini and used_gemini + gemini > _user_daily_limit(user_id, "gemini", snapshot):
         return None
     try:
         entry = _user_daily_entry(user_id)
@@ -1290,8 +1316,10 @@ def _reserve_user_daily(user_id: int | None, *, total: int = 0, tts: int = 0, dr
         entry["tts"] = _daily_field(entry, "tts") + tts
     if draw:
         entry["draw"] = _daily_field(entry, "draw") + draw
+    if gemini:
+        entry["gemini"] = _daily_field(entry, "gemini") + gemini
     lumen_chat_state.mark_quota_dirty()
-    return _UserDailyReservation(user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw)
+    return _UserDailyReservation(user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw, gemini)
 
 
 def _bind_user_daily_reservation(user_id: int | None, reservation: _UserDailyReservation) -> bool:
@@ -1325,18 +1353,19 @@ def _release_user_daily_reservation(user_id: int | None, reservation: _UserDaily
     _refund_user_daily(
         user_id, reservation=reservation,
         total=reservation.total, tts=reservation.tts, draw=reservation.draw,
+        gemini=reservation.gemini,
     )
 
 
 def _refund_user_daily(
     user_id: int | None, *, reservation: _UserDailyReservation,
-    total: int = 0, tts: int = 0, draw: int = 0,
+    total: int = 0, tts: int = 0, draw: int = 0, gemini: int = 0,
 ) -> None:
     """Refund only the unused remainder of a reservation from the current quota day."""
     from lumen import chat_state as lumen_chat_state
     if user_id is None or lumen_chat_state._is_owner(user_id) or not isinstance(reservation, _UserDailyReservation):
         return
-    if not total and not tts and not draw:
+    if not total and not tts and not draw and not gemini:
         return
     # Refunds also work under _quota_load_failed: they decrement the same local counter
     # that is later summed with the recovered snapshot (see _record_user_daily).
@@ -1347,7 +1376,8 @@ def _refund_user_daily(
     refund_total = min(max(0, total), reservation.total)
     refund_tts = min(max(0, tts), reservation.tts)
     refund_draw = min(max(0, draw), reservation.draw)
-    if not refund_total and not refund_tts and not refund_draw:
+    refund_gemini = min(max(0, gemini), reservation.gemini)
+    if not refund_total and not refund_tts and not refund_draw and not refund_gemini:
         log.debug("[quota] refund skipped uid=%s reason=nothing_unused", user_id)
         return
     entry = _user_daily_peek(user_id)
@@ -1361,11 +1391,14 @@ def _refund_user_daily(
     reservation.total -= refund_total
     reservation.tts -= refund_tts
     reservation.draw -= refund_draw
+    reservation.gemini -= refund_gemini
     entry["total"] = max(0, _daily_field(entry, "total") - refund_total)
     if refund_tts:
         entry["tts"] = max(0, _daily_field(entry, "tts") - refund_tts)
     if refund_draw:
         entry["draw"] = max(0, _daily_field(entry, "draw") - refund_draw)
+    if refund_gemini:
+        entry["gemini"] = max(0, _daily_field(entry, "gemini") - refund_gemini)
     lumen_chat_state.mark_quota_dirty()
 
 

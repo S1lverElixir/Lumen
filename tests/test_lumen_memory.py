@@ -27,6 +27,16 @@ def test_format_entry_has_author_time_and_photo_marker():
     assert "[фото] кот на подоконнике" in line
 
 
+def test_recent_media_skips_non_string_file_ids():
+    state = {"history": [{
+        "role": "user", "sender_id": 5,
+        "media": [{"file_id": ["bad"], "mime": "image/jpeg"}],
+    }]}
+    assert lumen_memory.recent_media(
+        state, "photo", window=30, max_items=2, any_sender=True,
+    ) == []
+
+
 def test_append_user_keeps_photo_without_caption():
     # A photo without a caption is a valid reply: empty content used to be discarded.
     state = _state()

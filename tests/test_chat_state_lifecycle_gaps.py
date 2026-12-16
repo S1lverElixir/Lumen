@@ -488,6 +488,57 @@ def test_load_state_from_disk_outer_exception_keeps_write_guard(monkeypatch, cap
     assert "Restoring states failed" in caplog.text
 
 
+def test_legacy_load_excludes_recreated_chat_from_migration_gates(monkeypatch):
+    # A journal-recovered replacement is published through its own barrier; putting it
+    # into the legacy migration sets blocked every flush (index gated, chats unindexed).
+    _patch_load(
+        monkeypatch,
+        index_raw=None,
+        chats={},
+        legacy_raw=json.dumps({"5": {"history": []}, "7": {"history": []}}),
+    )
+
+    def pending_restore():
+        lcs.chat_state[5] = {"history": []}
+        lcs._recreated_chat_ids.add(5)
+        lcs._dirty_chat_ids.add(5)
+        return set()
+
+    monkeypatch.setattr(lcs, "_restore_pending_replacement_chats", pending_restore)
+    with patch.dict(lcs.chat_state, {}, clear=True):
+        lcs._load_state_from_disk()
+        assert 5 in lcs.chat_state and 7 in lcs.chat_state
+        assert 5 not in lcs._unindexed_chat_ids
+        assert 5 not in lcs._legacy_migration_pending_ids
+        assert 7 in lcs._unindexed_chat_ids
+        assert 7 in lcs._legacy_migration_pending_ids
+
+
+def test_save_quota_snapshot_now_retries_when_superseded_by_concurrent_mutation(monkeypatch):
+    # A normal quota mutation between serialize and write used to turn the consent save
+    # into a false storage failure; the newer generation must be written instead.
+    writes = []
+    monkeypatch.setattr(lcs, "_quota_load_failed", False)
+    monkeypatch.setattr(lcs, "_quota_generation", 0)
+    monkeypatch.setattr(lcs, "_quota_dirty", True)
+    monkeypatch.setattr(lcs, "_storage_write_text", lambda key, path, payload: writes.append(payload))
+    lcs._quota_write_lock.acquire()
+
+    async def scenario():
+        task = asyncio.create_task(lcs._save_quota_snapshot_now())
+        await asyncio.sleep(0.02)
+        lcs.mark_quota_dirty()
+        lcs._quota_write_lock.release()
+        return await asyncio.wait_for(task, timeout=5)
+
+    try:
+        assert asyncio.run(scenario()) is True
+    finally:
+        if lcs._quota_write_lock.locked():
+            lcs._quota_write_lock.release()
+    assert writes
+
+
 def test_load_state_from_disk_skips_recreated_chat_in_legacy_blob(monkeypatch):
     _patch_load(monkeypatch, index_raw=None, chats={}, legacy_raw=json.dumps({"5": {"history": []}}))
     recreated = set()

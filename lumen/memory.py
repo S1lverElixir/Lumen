@@ -329,7 +329,7 @@ def recent_media(
     history = state.get("history") if isinstance(state, dict) else None
     if not isinstance(history, list):
         return []
-    skip = set(skip_file_ids or [])
+    skip = {item for item in (skip_file_ids or []) if isinstance(item, str)}
     # Round 33 (r33E-2): a repost or album yields the same file_id several times, and without dedup
     # one photo occupied both budget slots — an extra download and extra image tokens.
     taken: set[str] = set()
@@ -356,7 +356,7 @@ def recent_media(
                 continue
             file_id = ref.get("file_id")
             mime = str(ref.get("mime") or "")
-            if not file_id or file_id in skip or file_id in taken:
+            if not isinstance(file_id, str) or not file_id or file_id in skip or file_id in taken:
                 continue
             if category and not _mime_matches_media_category(mime, category):
                 continue

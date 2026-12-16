@@ -1161,6 +1161,56 @@ def test_split_moves_bold_heading_and_keeps_limit():
     assert all(len(part) <= 64 for part in tight), [len(p) for p in tight]
 
 
+def test_pull_dangling_heading_respects_html_limit():
+    import lumen.formatting as F
+    text = "x" * 3000 + "\n\n## Summary\n\n" + "y" * 4084 + "\nz"
+    chunks = F._split_text_chunks(text, 4096)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert F._tg_len(F._md_to_html(chunk)) <= 4096, (len(chunk), F._tg_len(F._md_to_html(chunk)))
+
+
+def test_merge_short_chunks_preserves_whitespace_between_pieces():
+    import lumen.formatting as F
+    # LaTeX shrinks in HTML, so chunks merge back: separators at the cut must survive.
+    text = ("\\alpha \n" * 700)
+    chunks = F._split_text_chunks(text, 4096)
+    assert "".join(chunks) == text
+    assert "\\alpha\\alpha" not in "".join(chunks)
+    for chunk in chunks:
+        assert F._tg_len(F._md_to_html(chunk)) <= 4096
+
+
+def test_split_fence_preserves_indentation_across_chunks():
+    import lumen.formatting as F
+    inner = "\n".join("    return value_%04d" % i for i in range(300))
+    text = "```python\n" + inner + "\n```"
+    chunks = F._split_text_chunks(text, 4096)
+    assert len(chunks) > 1
+    recovered = []
+    for chunk in chunks:
+        body = chunk.split("\n", 1)[1]
+        body = body.rsplit("\n", 1)[0]
+        recovered.extend(body.split("\n"))
+    assert recovered == inner.split("\n")
+    for chunk in chunks:
+        for line in chunk.split("\n"):
+            if "return value_" in line:
+                assert line.startswith("    return value_"), line
+
+
+def test_rich_table_scrubs_latex_in_cells():
+    rich = lumen_formatting._md_to_rich_html("| a | b |\n|---|---|\n| \\alpha | x^{2} |")
+    assert "\\alpha" not in rich and "^{2}" not in rich
+    assert "α" in rich
+
+
+def test_pre_code_raw_html_does_not_double_backticks():
+    html = lumen_formatting._md_to_html("<pre><code>x = 1</code></pre>")
+    assert "<pre>x = 1</pre>" in html
+    assert "`" not in html
+
+
 def test_split_text_chunks_never_ends_a_chunk_on_a_heading():
     import lumen.formatting as F
     body = ("Это длинный абзац про причины и ход событий, он занимает место. " * 6)

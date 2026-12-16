@@ -195,11 +195,13 @@ async def _close_sessions() -> None:
 _proxy_failure_nested: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "proxy_failure_nested", default=False,
 )
+_proxy_trip_handling = False
 
 
 async def _handle_proxy_failure(context: str) -> None:
     """Handles \"proxy returned non-JSON/is unavailable\" (previously duplicated in _tg_call and telegram_api_call). It only updates the breaker and logs; the caller decides whether to abort the attempt."""
     from lumen import chat_state as lumen_chat_state
+    global _proxy_trip_handling
     if _proxy_failure_nested.get():
         # Nested failure from _notify_owner below: the counter still grows, but a second
         # call does not start the notification branch, or the chain would repeat.
@@ -212,50 +214,59 @@ async def _handle_proxy_failure(context: str) -> None:
             context, _tg_proxy_breaker.consecutive_failures, _tg_proxy_breaker.trip_threshold,
         )
         return
-    # Totality (review 30.11.2026): an exception from here escaped directly from the except block
-    # of _tg_call, that is, the caller lost the tri-state None/_TG_UNKNOWN, and trip() was not
-    # executed and the dead address kept hammering all chats with the full timeout.
-    try:
-        lap_not_done = await _rotate_telegram_proxy()
-    except asyncio.CancelledError:
-        _tg_proxy_breaker.trip()
-        raise
-    except Exception as exc:
-        # We do not write the text: it contains the proxy address; class name + pause below is enough.
-        log.warning("[telegram] Ротация не удалась (%s) - пауза без смены адреса.", type(exc).__name__)
-        lap_not_done = False
-    if lap_not_done:
-        # There is another candidate not yet tried in this run; switch to
-        # it and reset the counter to give it a fair chance without an immediate
-        # pause (see _rotate_telegram_proxy).
-        _tg_proxy_breaker.consecutive_failures = 0
-        log.warning(
-            '[telegram] Proxy unavailable during %s %d time(s) in a row — switching to fallback address %s without a pause.',
-            context, _tg_proxy_breaker.trip_threshold, _safe_proxy_host(TELEGRAM_API_BASE_URL),
-        )
+    if _proxy_trip_handling:
+        # Another task is already rotating/tripping the breaker; a second
+        # rotation would step past the fallback and report a reset counter.
         return
-    # Either there are no reserve proxies at all, or we have already cycled through all of them during
-    # this pass — now it is a real pause. Notify BEFORE trip(), otherwise
-    # its own is_down gate for _tg_call/telegram_api_call would block the notification itself.
-    _nested_token = _proxy_failure_nested.set(True)
+    _proxy_trip_handling = True
+    failures_at_trip = _tg_proxy_breaker.consecutive_failures
     try:
-        await lumen_chat_state._notify_owner(
-            f"⚠️ Telegram-прокси недоступен при {context} ({_tg_proxy_breaker.consecutive_failures} сбоев "
-            f"подряд, резервные адреса тоже не помогли). Пауза {_tg_proxy_breaker.cooldown_sec:.0f}с. "
-            f"Активный адрес: {_safe_proxy_host(TELEGRAM_API_BASE_URL)}"
+        # Totality (review 30.11.2026): an exception from here escaped directly from the except block
+        # of _tg_call, that is, the caller lost the tri-state None/_TG_UNKNOWN, and trip() was not
+        # executed and the dead address kept hammering all chats with the full timeout.
+        try:
+            lap_not_done = await _rotate_telegram_proxy()
+        except asyncio.CancelledError:
+            _tg_proxy_breaker.trip()
+            raise
+        except Exception as exc:
+            # We do not write the text: it contains the proxy address; class name + pause below is enough.
+            log.warning("[telegram] Ротация не удалась (%s) - пауза без смены адреса.", type(exc).__name__)
+            lap_not_done = False
+        if lap_not_done:
+            # There is another candidate not yet tried in this run; switch to
+            # it and reset the counter to give it a fair chance without an immediate
+            # pause (see _rotate_telegram_proxy).
+            _tg_proxy_breaker.consecutive_failures = 0
+            log.warning(
+                '[telegram] Proxy unavailable during %s %d time(s) in a row — switching to fallback address %s without a pause.',
+                context, _tg_proxy_breaker.trip_threshold, _safe_proxy_host(TELEGRAM_API_BASE_URL),
+            )
+            return
+        # Either there are no reserve proxies at all, or we have already cycled through all of them during
+        # this pass — now it is a real pause. Notify BEFORE trip(), otherwise
+        # its own is_down gate for _tg_call/telegram_api_call would block the notification itself.
+        _nested_token = _proxy_failure_nested.set(True)
+        try:
+            await lumen_chat_state._notify_owner(
+                f"⚠️ Telegram-прокси недоступен при {context} ({failures_at_trip} сбоев "
+                f"подряд, резервные адреса тоже не помогли). Пауза {_tg_proxy_breaker.cooldown_sec:.0f}с. "
+                f"Активный адрес: {_safe_proxy_host(TELEGRAM_API_BASE_URL)}"
+            )
+        except Exception as exc:
+            # A notification must not crash transport handling (review 30.11.2026).
+            log.warning("[telegram] Не удалось уведомить владельца (%s).", type(exc).__name__)
+        finally:
+            # trip() in finally: without the pause, the next request goes to the dead address again.
+            _proxy_failure_nested.reset(_nested_token)
+            _tg_proxy_breaker.trip()
+        log.warning(
+            '[telegram] Proxy unavailable during %s %d time(s) in a row (threshold %d) — pausing for %.0fs. Check availability of %s.',
+            context, failures_at_trip, _tg_proxy_breaker.trip_threshold, _tg_proxy_breaker.cooldown_sec,
+            _safe_proxy_host(TELEGRAM_API_BASE_URL),
         )
-    except Exception as exc:
-        # A notification must not crash transport handling (review 30.11.2026).
-        log.warning("[telegram] Не удалось уведомить владельца (%s).", type(exc).__name__)
     finally:
-        # trip() in finally: without the pause, the next request goes to the dead address again.
-        _proxy_failure_nested.reset(_nested_token)
-        _tg_proxy_breaker.trip()
-    log.warning(
-        '[telegram] Proxy unavailable during %s %d time(s) in a row (threshold %d) — pausing for %.0fs. Check availability of %s.',
-        context, _tg_proxy_breaker.consecutive_failures, _tg_proxy_breaker.trip_threshold, _tg_proxy_breaker.cooldown_sec,
-        _safe_proxy_host(TELEGRAM_API_BASE_URL),
-    )
+        _proxy_trip_handling = False
 
 # 4xx (except 429 flooding): a retry will not help, so do not retry such a call.
 _TG_CLIENT_ERRORS = (
@@ -341,6 +352,34 @@ def _tg_log_text(exc: BaseException | None) -> str:
         # (Round 17, critic K3). For node diagnostics, the class name and aiogram service are enough.
         msg = _tg_quiet_attr(exc, "message")
         return f"{name}: {msg}"[:300] if isinstance(msg, str) else name
+    if isinstance(
+        exc,
+        (
+            aiohttp.ClientPayloadError,
+            aiohttp.ContentTypeError,
+            UnicodeDecodeError,
+            asyncio.IncompleteReadError,
+            HttpProcessingError,
+        ),
+    ):
+        return name
+    if isinstance(exc, TelegramNetworkError):
+        try:
+            original = _tg_quiet_attr(exc, "original")
+            if _tg_is_post_response_garbage(exc) or isinstance(
+                original,
+                (
+                    aiohttp.ClientPayloadError,
+                    aiohttp.ContentTypeError,
+                    UnicodeDecodeError,
+                    asyncio.IncompleteReadError,
+                    HttpProcessingError,
+                ),
+            ):
+                status = lumen_errors._exc_struct_status(original) if original is not None else None
+                return f"{name} HTTP {status}" if status else name
+        except BaseException:
+            return name
     if isinstance(exc, TelegramAPIError) and (
         not isinstance(exc, TelegramNetworkError) or isinstance(exc, TelegramEntityTooLarge)
     ):

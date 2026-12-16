@@ -62,7 +62,22 @@ def test_deploy_proxy_steps_are_gated_off_by_default():
     ]
     assert len(steps) == 2
     for step in steps:
-        assert step["if"] == "vars.DENO_PROXY_DEPLOY == '1'"
+        assert step["if"] in (
+            "vars.DENO_PROXY_DEPLOY == '1'",
+            "vars.DENO_PROXY_DEPLOY == '1' && (github.event_name == 'workflow_dispatch' || steps.freshness.outputs.deploy == 'true')",
+        )
+        assert "DENO_PROXY_DEPLOY" in step["if"]
+
+
+def test_trace_backup_retention_uses_month_names_not_clone_mtime():
+    workflow = _load_workflow("trace-backup.yml")
+    run = next(
+        s["run"] for s in workflow["jobs"]["backup"]["steps"]
+        if "Fetch trace since the stored cursor" in str(s.get("name", ""))
+    )
+    assert "-mtime" not in run
+    assert "90 days ago" in run
+    assert "backup-repo/devtrace/*.jsonl" in run
 
 
 def _docker_ignored(path: str) -> bool:

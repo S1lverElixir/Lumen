@@ -19,6 +19,9 @@ OUT = os.path.join(os.environ.get("TEMP", "/tmp"), "live_smoke_probe.json")
 
 
 def _token():
+    env_token = os.environ.get("TEST_BOT_TOKEN", "").strip()
+    if env_token:
+        return env_token
     for root in (os.getcwd(), os.path.expanduser("~")):
         p = os.path.join(root, ".env")
         if not os.path.exists(p):
@@ -91,10 +94,13 @@ def ask(offset, question, *, wait_sec=180):
     sent = call("sendMessage", chat_id=TARGET, text=question)
     if not sent.get("ok"):
         raise SystemExit(f"sendMessage failed: {sent.get('description')}")
+    target_chat_id = ((sent.get("result") or {}).get("chat") or {}).get("id")
     started = time.time()
     events = []
     while time.time() - started < wait_sec:
         offset, new = drain(offset)
+        if target_chat_id is not None:
+            new = [event for event in new if event.get("chat_id") == target_chat_id]
         events += new
         time.sleep(0.7)
         if events and time.time() - started > 12 and events[-1]["kind"] == "message" and not events[-1]["photo"]:
@@ -108,11 +114,11 @@ def summarize(label, events):
     fresh = [e for e in events if e["kind"] == "message"]
     by_msg = {}
     for e in edits + fresh:
-        by_msg.setdefault(e["message_id"], []).append(e)
+        by_msg.setdefault((e.get("chat_id"), e["message_id"]), []).append(e)
     lines = [f"=== {label}: событий {len(events)}, сообщений {len(by_msg)} ==="]
-    for mid, seq in sorted(by_msg.items()):
+    for (chat_id, mid), seq in sorted(by_msg.items(), key=lambda item: (item[0][0] or 0, item[0][1] or 0)):
         seq.sort(key=lambda x: x["at"])
-        lines.append(f"#{mid} кадров {len(seq)} (edit={sum(1 for s in seq if s['kind']=='edited_message')}) "
+        lines.append(f"#{mid} (chat {chat_id}) кадров {len(seq)} (edit={sum(1 for s in seq if s['kind']=='edited_message')}) "
                      f"долгий_хвост={round(seq[-1]['at']-seq[0]['at'],1)}s фото={any(s['photo'] for s in seq)}")
         if len(seq) > 1:
             gaps = [round(seq[i + 1]["at"] - seq[i]["at"], 2) for i in range(len(seq) - 1)]
