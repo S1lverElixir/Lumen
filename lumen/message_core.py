@@ -651,7 +651,10 @@ message."""
         is_guest=lumen_rich.is_guest_message(main_msg),
         mentioned=(
             bot.message_mentions_bot(main_msg)
-            or bot.group_wake_request(main_msg.text or main_msg.caption or "")[0]
+            or (
+                not getattr(main_msg, "forward_origin", None)
+                and bot.group_wake_request(main_msg.text or main_msg.caption or "")[0]
+            )
         ),
     )
 
@@ -1562,7 +1565,7 @@ async def _handle_message_core(
         if _repeat_subject and _repeat_ok:
             _repeat_count, _repeat_prompt = _split_image_variants(_repeat_rest)
             await lumen_commands.inline_draw_variants(
-                message, _repeat_prompt or _repeat_rest, variants=_repeat_count,
+                message, _repeat_prompt or _last_prompt or _repeat_rest, variants=_repeat_count,
             )
             return
         if _repeat_ok:
@@ -1618,7 +1621,16 @@ async def _handle_message_core(
             _prompt_text, matched_draw_trigger or matched_edit_trigger, message,
         )
         _count2, _variant_prompt = _split_image_variants(_base_prompt)
-        _variant_prompt = _variant_prompt or _base_prompt
+        if not _variant_prompt.strip():
+            _reply_msg = message.reply_to_message
+            _variant_prompt = (
+                getattr(_reply_msg, "text", None) or getattr(_reply_msg, "caption", None) or ""
+            ).strip() if _reply_msg is not None else ""
+        if not _variant_prompt.strip():
+            # The whole phrase was the quantity ("draw 2 options"): treat it as an empty
+            # prompt so the resolver asks for a description or uses the reply context.
+            _variant_prompt = ""
+            _prompt_text = ""
         if _variant_prompt:
             await lumen_commands.inline_draw_variants(
                 message, _variant_prompt, variants=max(_variant_count, _count2),

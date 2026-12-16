@@ -683,6 +683,8 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
             if content:
                 parts = getattr(content, "parts", []) or []
                 for part in parts:
+                    if getattr(part, "thought", False):
+                        continue
                     part_text = getattr(part, "text", "") or ""
                     if part_text:
                          ans += part_text
@@ -724,6 +726,15 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                     retry_text = getattr(retry_resp, "text", "") or "" if retry_resp is not None else ""
                     if retry_text.strip():
                         ans = retry_text
+                        if out is not None and retry_resp is not None:
+                            retry_candidates = getattr(retry_resp, "candidates", None) or []
+                            retry_reason = ""
+                            for cand in retry_candidates:
+                                retry_reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
+                                break
+                            if retry_reason:
+                                out["finish_reason"] = "length" if retry_reason == "MAX_TOKENS" else retry_reason
+                            out["_usage_resp"] = retry_resp
                         log.warning("[gemini] Model %s had MALFORMED_FUNCTION_CALL, retried without tools successfully.", model_id)
                     elif retry_resp is not None:
                         # The retry succeeded but returned empty without exhausting the budget:
@@ -821,6 +832,8 @@ async def ask_gemini(
             )
             gem_out: dict[str, Any] = {}
             ans = await _extract_gemini_answer_text(resp, model_id=curr_model_id, call_contents=call_contents, gconfig=gconfig, deadline=deadline, out=gem_out)
+            if gem_out.get("_usage_resp") is not None:
+                resp = gem_out["_usage_resp"]
             ans = _strip_provider_artifacts(ans)
             if _is_empty_like(ans):
                 # Empty response — try the next model (prod 17.09.2026: a user saw the literal “Empty response”).

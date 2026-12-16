@@ -340,7 +340,10 @@ def test_upstash_delete_hits_del_endpoint():
     # covered by no test, even though this is the entire production backend (audit 26.09.2026).
     import lumen.state_storage as lss
     calls = []
-    with patch.object(lss, "_upstash_request", side_effect=lambda url, token, path, **kw: calls.append((path, kw))):
+    with patch.object(
+        lss, "_upstash_request",
+        side_effect=lambda url, token, path, **kw: (calls.append((path, kw)), {"result": 1})[1],
+    ):
         lss._upstash_delete("https://fake", "tok", "lumen:chat:42")
     assert calls == [("del/lumen%3Achat%3A42", {"method": "POST"})]
 

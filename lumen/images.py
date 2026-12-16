@@ -150,7 +150,13 @@ def _error_strings(payload: Any, cap: int | None = 400) -> str:
             values = [result]
         else:
             values = []
-        out.extend(v for v in values if isinstance(v, str) and len(v) < 120)
+        for value in values:
+            if not isinstance(value, str):
+                continue
+            # Long base64 image blobs are not error detail; refusal text can be longer than 120 chars.
+            if len(value) >= 120 and re.fullmatch(r"[A-Za-z0-9+/=_-]+", value):
+                continue
+            out.append(value[:1000])
     joined = " ".join(out)
     return joined if cap is None else joined[:cap]
 

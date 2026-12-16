@@ -1339,6 +1339,8 @@ async def inline_draw(
                         from lumen.media import _media_file_id_and_mime
                         _vfid, _vmime, _ = _media_file_id_and_mime(_drawn_source)
                         if _vfid:
+                            _state["last_drawn_file_id"] = _vfid
+                            _state["last_drawn_file_mime"] = _vmime or "image/jpeg"
                             _versions = _state.setdefault("draw_versions", [])
                             _versions.append({
                                 "file_id": _vfid, "mime": _vmime or "image/jpeg",
@@ -1654,6 +1656,9 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     # The context owner remains the version author: otherwise, returning another frame
     # by the owner let weak verbs apply the edit to the wrong person (review 10.11.2026).
     state["last_drawn_user"] = target.get("user") or uid
+    if isinstance(target, dict) and target.get("file_id"):
+        state["last_drawn_file_id"] = target.get("file_id")
+        state["last_drawn_file_mime"] = target.get("mime") or "image/jpeg"
     _source = lumen_media._msg_media_source(sent)
     if _source is not None:
         lumen_media_flow._save_media_to_history(_source, state, uid)
@@ -2482,7 +2487,7 @@ async def cmd_reset(message: Message) -> None:
     _markup_editor = getattr(APP.bot, "edit_message_reply_markup", None)
     for _draw_key in (
         "last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id",
-        "draw_versions", "draw_redo",
+        "last_drawn_file_id", "last_drawn_file_mime", "draw_versions", "draw_redo",
     ):
         state.pop(_draw_key, None)
     lumen_chat_state.mark_state_dirty(message.chat.id)

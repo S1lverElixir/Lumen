@@ -27,7 +27,7 @@ _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.yout
 
 def extract_url(text: str) -> str | None:
     """The first link in the text. The second and later links are ignored: TikTok/YouTube paths take one link (see match handling in message_core)."""
-    m = re.search(r"https?://[^\s]+", text)
+    m = re.search(r"https?://[^\s]+", text, re.IGNORECASE)
     if not m:
          return None
     url = m.group(0)
@@ -58,6 +58,8 @@ DRAW_TRIGGER_PREFIXES = [
     "сгенерируй картинку", "сгенерируй мне картинку", "сгенерируй изображение",
     "сгенерируй мне изображение", "создай картинку", "создай мне картинку",
     "создай изображение", "создай мне изображение", "нарисуй картинку", "нарисуй изображение",
+    "нарисуй мне картинку", "нарисуй мне изображение", "нарисуйте мне картинку",
+    "нарисуйте мне изображение",
     "нарисуй мне", "нарисуй", "нарисуйте", "рисуй", "рисуйте", "порисуй",
     "изобрази картинку", "изобрази", "нарисуй-ка", "нарисуйте-ка", "рисуй-ка", "рисуйте-ка",
     "порисуй-ка", "порисуйте-ка", "изобрази-ка", "порисуйте",
@@ -267,7 +269,7 @@ def strip_group_wake_word(text: str, words: tuple[str, ...] = ("люмен", "lu
         after = re.sub(r"^[^\w/]+", "", after, flags=re.UNICODE)
         if not after:
             continue
-        if not re.search(r"[0-9A-Za-zА-Яа-яЁё]", after):
+        if not any(ch.isalnum() for ch in after):
             continue
         return True, after
     return False, text
@@ -584,6 +586,9 @@ def _wants_style_reference(text: str) -> bool:
 
 # "I want a picture" is not a trigger: it is confused with display/editing. Longer phrases precede shorter ones; otherwise the first match is returned.
 TTS_TRIGGER_PREFIXES = [
+    "озвучь мне текст", "озвучьте мне текст",
+    "прочти мне текст", "прочти мне", "прочтите мне текст", "прочтите мне",
+    "начитай мне текст", "начитай мне", "зачитай мне текст", "зачитай мне",
     "озвучьте", "озвучь текст", "озвучь мне", "озвуч текст", "озвучь", "озвуч",
     "переведи текст в голос", "переведи слова в голос", "переведи в голос",
     "переведи в аудио", "произнеси текст", "произнеси", "проговори",

@@ -60,6 +60,8 @@ def _sanitize_mime_type(file_path: str | None, mime: str | None, default_fallbac
                 ".png": "image/png",
                 ".webp": "image/webp",
                 ".gif": "image/gif",
+                ".heic": "image/heic",
+                ".heif": "image/heif",
                 ".mp4": "video/mp4",
                 ".mov": "video/quicktime",
                 # .m4v/.avi are supported by Gemini; otherwise sanitize returned a MIME type that it then rejected itself.
@@ -113,8 +115,15 @@ def _media_file_id_and_mime(source: Any) -> tuple[str, str, str]:
         if class_name == "PhotoSize":
             mime = "image/jpeg"
         elif class_name == "Sticker":
-            # A sticker is an "image/webp" category marker: the downstream format does not matter; do not send its bytes as an image.
-            mime = "image/webp"
+            is_video = getattr(source, "is_video", False) if not isinstance(source, dict) else source.get("is_video")
+            is_animated = getattr(source, "is_animated", False) if not isinstance(source, dict) else source.get("is_animated")
+            if is_video:
+                mime = "video/webm"
+            elif is_animated:
+                # Lottie .tgs is gzip, not an image; do not pass it to vision as image/webp.
+                mime = "application/x-tgsticker"
+            else:
+                mime = "image/webp"
         elif class_name == "Voice":
             mime = "audio/ogg"
         elif class_name == "VideoNote":

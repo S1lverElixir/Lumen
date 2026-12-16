@@ -311,12 +311,14 @@ export async function resolveViaDoh(host: string, type: "A" | "AAAA"): Promise<s
   );
   if (!resp.ok) {
     // The body is not read here, but the worker would hold the socket until the end of the call (round 30).
-    // cancel() on an already canceled body throws — the caller resolveReadTarget swallows
-    // the resolver exception; the outcome for the client is the same 502.
     await resp.body?.cancel();
-    return [];
+    throw new Error(`DoH HTTP ${resp.status}`);
   }
-  const data = await resp.json() as { Answer?: Array<{ type: number; data: string }> };
+  const data = await resp.json() as { Status?: number; Answer?: Array<{ type: number; data: string }> };
+  const status = typeof data.Status === "number" ? data.Status : 0;
+  if (status !== 0 && status !== 3) {
+    throw new Error(`DoH status ${status}`);
+  }
   const wanted = type === "A" ? 1 : 28;
   return (data.Answer ?? []).filter((a) => a.type === wanted).map((a) => a.data);
 }
@@ -342,13 +344,16 @@ export async function resolveReadTarget(
     return { ok: false, status: 403, message: "IP literals are not allowed" };
   }
   const addrs: string[] = [];
+  let resolutionFailed = false;
   for (const type of ["A", "AAAA"] as const) {
     try {
       addrs.push(...await resolveDnsImpl(host, type));
     } catch {
-      // No records of this type — not an error.
+      // An empty answer is NODATA; a resolver failure must fail closed.
+      resolutionFailed = true;
     }
   }
+  if (resolutionFailed) return { ok: false, status: 502, message: "Host resolution failed" };
   if (addrs.length === 0) return { ok: false, status: 502, message: "Host did not resolve" };
   if (addrs.some(isPrivateAddress)) return { ok: false, status: 403, message: "Host resolves to a private address" };
   return { ok: true, url: parsed.toString() };
