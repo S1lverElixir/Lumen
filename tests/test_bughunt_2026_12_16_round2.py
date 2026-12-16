@@ -917,3 +917,68 @@ def test_stream_leak_abort_takes_edit_slot(monkeypatch):
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+
+
+def test_gemini_planner_gets_system_instruction_and_memory(monkeypatch):
+    from lumen import agent_gemini as lumen_agent_gemini
+    from lumen import errors as lumen_errors
+    from lumen import route_execution as lumen_routes
+    from lumen.app_context import APP
+    from google.genai import types
+
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    captured = {}
+
+    async def generate_content(*, model, contents, config):
+        captured["config"] = config
+        return SimpleNamespace(function_calls=[], text="")
+
+    async def build(chat_id, text, *extra_parts, history_meta=None):
+        return [types.Content(role="user", parts=[types.Part.from_text(text=text)])]
+
+    monkeypatch.setattr(APP, "client", SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)),
+    ))
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_routes, "_usage_from_gemini_response", lambda r: (0, 0, 0))
+    monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kwargs: None)
+    monkeypatch.setattr(lumen_chat_state, "_prompt_memory_summary", lambda state: "MEM_MARKER")
+    monkeypatch.setattr(lumen_errors, "get_system_prompt", lambda model_id: "SYS_MARKER")
+
+    asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="q", clean_prompt="q",
+        model_id="gemini-3.8-flash", effort="medium", max_searches=1,
+    ))
+    instruction = str(captured["config"].system_instruction or "")
+    assert "SYS_MARKER" in instruction
+    assert "MEM_MARKER" in instruction
+
+
+def test_restore_drops_non_string_draw_version_prompt():
+    from lumen import state_storage as lss
+
+    versions = lumen_chat_state._restore_draw_versions([{"file_id": "f", "prompt": 123}])
+    assert versions == [{"file_id": "f"}]
+    snapshot = lss._serialize_chat_state({"history": [], "lang": "en"})
+    snapshot["draw_versions"] = versions
+    assert lss._validate_chat_snapshot(
+        snapshot, expected_version=lss.CHAT_STATE_SCHEMA_VERSION,
+    ) is True
+
+
+def test_quota_rollover_not_delayed_by_reset_in_floor(monkeypatch):
+    from unittest.mock import patch
+    from lumen import quotas as lumen_quotas
+    from lumen import state_storage as lumen_state_storage
+
+    nows = iter([100.0, 100.2])
+    days = iter(["2026-12-14", "2026-12-15"])
+    monkeypatch.setattr(lumen_quotas.time, "monotonic", lambda: next(nows))
+    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: next(days))
+    monkeypatch.setattr(lumen_state_storage, "_quota_day_reset_in_sec", lambda: 0.05)
+    monkeypatch.setattr(lumen_quotas, "_last_quota_check_monotonic", -1e9)
+    monkeypatch.setattr(lumen_quotas, "_quota_rollover_due_mono", 0.0)
+    with patch.dict(lumen_quotas.GLOBAL_QUOTA, {"quota_day": "2026-12-14"}, clear=True):
+        lumen_quotas._reset_quota_if_new_day()
+        lumen_quotas._reset_quota_if_new_day()
+        assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == "2026-12-15"
