@@ -867,3 +867,19 @@ def test_python_public_host_rejects_special_ipv6_and_multicast():
         "https://224.0.0.1/",
     ):
         assert lumen_search.url_host_is_public(url) is False, url
+
+
+def test_reply_context_copies_direct_topic_and_ephemeral_parameters():
+    from lumen import transport_calls as lumen_transport
+
+    message = SimpleNamespace(
+        is_topic_message=False,
+        message_thread_id=None,
+        business_connection_id=None,
+        direct_messages_topic=SimpleNamespace(topic_id=77),
+        ephemeral_message_id=5,
+        from_user=SimpleNamespace(id=42),
+    )
+    context = lumen_transport._reply_context(message)
+    assert context["direct_messages_topic_id"] == 77
+    assert context["ephemeral_message_parameters"].receiver_user_id == 42
