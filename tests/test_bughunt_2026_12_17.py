@@ -13,3 +13,25 @@ def test_draw_context_snippet_keeps_newest_messages():
     snippet = lumen_commands._draw_context_snippet({"history": history})
     assert "message-11" in snippet, "the newest message must be present in the draw context"
     assert "message-0" not in snippet, "the draw context must not keep only the oldest messages"
+
+def test_continue_after_interrupt_does_not_resume_older_question_for_media_turn():
+    from lumen import message_core as lumen_message_core
+
+    state = {
+        "interrupted": True,
+        "history": [
+            {"role": "user", "content": "old question about Mars", "addressed": True},
+            {"role": "assistant", "content": "old answer about Mars"},
+            {
+                "role": "user",
+                "content": "",
+                "media": [{"file_id": "f1", "mime": "image/jpeg"}],
+                "addressed": True,
+            },
+            {"role": "assistant", "content": "partial description of the photo"},
+        ],
+    }
+    prompt = lumen_message_core._continue_after_interrupt(state, "продолжи")
+    assert prompt is not None
+    assert "old question about Mars" not in prompt
+    assert "Continue the interrupted answer" in prompt
