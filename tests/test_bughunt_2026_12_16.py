@@ -221,3 +221,28 @@ def test_draw_series_skips_paid_prepare_when_quota_load_failed(monkeypatch):
 
     assert prepared == []
     assert len(draws) == 1
+
+
+
+def test_enabling_collection_after_mirror_only_optout_starts_new_trace_context(monkeypatch):
+    from lumen import quotas as lumen_quotas
+
+    chat_id = 910005
+    async def _saved():
+        return True
+
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] = {}
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] = {}
+    lumen_chat_state.chat_state[chat_id] = {"history": [], "trace_optout": 100.0}
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", _saved)
+    try:
+        assert lumen_chat_state._collection_enabled(chat_id) is False
+        assert asyncio.run(
+            lumen_chat_state._set_collection_enabled(chat_id, True, force=True)
+        ) is True
+        assert lumen_chat_state._collection_enabled(chat_id) is True
+        assert lumen_chat_state._trace_clean_after(chat_id) is not None
+        assert lumen_chat_state.chat_state[chat_id]["trace_clean_after"] > 0
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)

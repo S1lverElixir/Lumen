@@ -2809,12 +2809,22 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
         key = str(chat_id)
         changed = False
         if enabled:
+            mirror_off = False
+            state = chat_state.get(chat_id)
+            if isinstance(state, dict):
+                mirror_optout = _consent_stamp(state.get("trace_optout"))
+                mirror_clean = max(
+                    _consent_stamp(state.get("trace_clean_after")),
+                    _consent_stamp(_trace_clean_after_map().get(key)),
+                )
+                mirror_off = bool(mirror_optout and mirror_optout >= mirror_clean)
             if key in optout:
                 del optout[key]
                 changed = True
             # A fresh trace context starts here: background from the disabled period must not
-            # reappear in ctx_tail after the user turns collection back on.
-            if changed:
+            # reappear in ctx_tail after the user turns collection back on. The chat mirror
+            # can be the only remaining copy of an opt-out evicted from the capped map.
+            if changed or mirror_off:
                 _trace_clean_after_map(create=True)[key] = time.time()
         elif key not in optout:
             optout[key] = time.time()
