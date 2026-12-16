@@ -841,3 +841,17 @@ def test_raw_telegram_breaker_classifies_payload_and_timeouts():
         aiohttp.ClientPayloadError("Response payload is not completed")
     ) is True
     assert _looks_like_proxy_garbage(_asyncio.TimeoutError()) is True
+
+
+def test_cloudflare_base_url_is_forced_to_https():
+    from lumen import images as lumen_images
+
+    assert lumen_images._normalize_cloudflare_ai_base_url(
+        "http://relay.example/client/v4/accounts"
+    ) == "https://relay.example/client/v4/accounts"
+    assert lumen_images._normalize_cloudflare_ai_base_url(
+        "http://user:pass@relay.example/x"
+    ) == lumen_images._DEFAULT_CLOUDFLARE_AI_BASE_URL
+    assert lumen_images._normalize_cloudflare_ai_base_url(
+        "https://relay.example/x?token=1"
+    ) == lumen_images._DEFAULT_CLOUDFLARE_AI_BASE_URL
