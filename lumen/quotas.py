@@ -643,14 +643,25 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             if not isinstance(cur, dict):
                 remote_models[model] = dict(entry)
                 continue
+            remote_before = dict(cur)
             for field in ("used", "neurons"):
                 if field not in entry and field not in cur:
                     continue
                 try:
                     if field == "used":
-                        cur[field] = int(cur.get(field) or 0) + int(entry.get(field) or 0)
+                        cur[field] = int(remote_before.get(field) or 0) + int(entry.get(field) or 0)
                     else:
-                        cur[field] = float(cur.get(field) or 0.0) + float(entry.get(field) or 0.0)
+                        def _weight(source: dict[str, Any], used: int) -> float:
+                            if "neurons" not in source:
+                                return used * IMAGE_UNIT_NEURONS
+                            weight = float(source.get("neurons") or 0.0)
+                            if not math.isfinite(weight) or weight < 0:
+                                return used * IMAGE_UNIT_NEURONS
+                            return weight
+                        cur[field] = (
+                            _weight(remote_before, int(remote_before.get("used") or 0))
+                            + _weight(entry, int(entry.get("used") or 0))
+                        )
                 except (TypeError, ValueError, OverflowError):
                     continue
             for field in ("exhausted_at", "cooldown_until"):
