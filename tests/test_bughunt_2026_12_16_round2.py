@@ -402,3 +402,33 @@ def test_draw_more_callback_accepts_chat_owned_sender_chat_generation(monkeypatc
     )
     asyncio.run(lumen_commands.handle_draw_more_callback(query))
     assert called == ["кот в шляпе"]
+
+
+def test_guest_message_never_enters_draw_tts_or_pick_pipeline(rate_guard_setup, monkeypatch):
+    from lumen import commands as lumen_commands
+    from lumen import route_execution as lumen_routes
+    from lumen import sending as lumen_rich
+
+    called = []
+
+    async def forbidden(*args, **kwargs):
+        called.append("media")
+        raise AssertionError("guest message must stay a single text answer")
+
+    for name in ("inline_draw", "inline_draw_variants", "inline_tts", "_send_pick_question"):
+        monkeypatch.setattr(lumen_commands, name, forbidden)
+
+    async def fake_run_route(chat_id, ai_prompt, route, message, **kwargs):
+        return "ok", False
+
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_run_route)
+    for text in ("нарисуй кота", "озвучь привет", "посоветуй фильм"):
+        message = rate_guard_setup()
+        message.text = text
+        message.guest_query_id = "g-guest-media"
+        monkeypatch.setattr(lumen_rich, "is_guest_message", lambda m: True)
+        try:
+            asyncio.run(lumen_message_core._handle_message_core(message))
+        finally:
+            lumen_chat_state.chat_state.pop(123, None)
+    assert called == []
