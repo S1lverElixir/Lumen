@@ -369,7 +369,12 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
             and all(isinstance(item[field], str) for field in ("content", "text") if field in item)
         ):
             return False
-        media = item.get("media", [])
+        media = item.get("media")
+        if media is None:
+            # The log shape has no media key; an explicit null is the same "no media".
+            # Rejecting it quarantined a chat whose own writer normalized the record
+            # (audit 16.12.2026).
+            media = []
         if not isinstance(media, list):
             return False
         return all(

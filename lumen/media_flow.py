@@ -10,6 +10,7 @@ from typing import Any
 
 from lumen.chat_state import MAX_MEDIA_BUCKETS_PER_CHAT, MAX_MEDIA_RECENT_IDS
 from lumen.media import (
+    TGSTICKER_MIME,
     _sanitize_mime_type,
     _media_file_id_and_mime,
     _mime_suffix,
@@ -259,7 +260,9 @@ async def _download_message_attachment(source: Any) -> tuple[bytes, str, str] | 
     unnecessary round trip for every attachment.
     """
     file_id, mime, filename = _media_file_id_and_mime(source)
-    if not file_id:
+    if not file_id or mime == TGSTICKER_MIME:
+        # A Lottie sticker is animation data, not analyzable media: attaching it
+        # would end the turn with an "unsupported attachment" reply (audit 16.12.2026).
         return None
     data, real_mime = await _download_telegram_file_bytes(file_id)
     final_mime = _sanitize_mime_type(filename or "", mime)
@@ -267,6 +270,8 @@ async def _download_message_attachment(source: Any) -> tuple[bytes, str, str] | 
         final_mime = _sanitize_mime_type(None, real_mime)
     if final_mime == "application/octet-stream" or not final_mime:
         final_mime = mime or "application/octet-stream"
+    if final_mime == TGSTICKER_MIME:
+        return None
     return data, final_mime, filename or f"attachment{_mime_suffix(mime, filename)}"
 
 async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
@@ -277,6 +282,10 @@ async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
         final_mime = _sanitize_mime_type(None, mime)
         if final_mime == "application/octet-stream":
             final_mime = _sanitize_mime_type(None, real_mime)
+        if final_mime == TGSTICKER_MIME:
+            # Same rule as _download_message_attachment: a Lottie sticker is not
+            # analyzable media (audit 16.12.2026).
+            return None
         return data, final_mime
     except _MediaTooLargeError:
         # An honest refusal higher up the stack, not a silent None.

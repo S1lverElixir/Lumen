@@ -1569,6 +1569,13 @@ def _flush_semaphore() -> asyncio.Semaphore:
 async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> bool:
     from lumen import state_storage as lumen_state_storage
     async with _flush_semaphore():
+        if chat_id in _chat_snapshot_unloaded:
+            # The same protective skip as the locked writer, hoisted before the
+            # snapshot is built: serializing a full history that the writer then
+            # refuses burned the event loop for every frozen chat on every
+            # flush (audit 16.12.2026). The load-failure gate stays in the writer:
+            # that path is pinned separately.
+            return False
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
         # and live state in to_thread could mutate between iterations (broken snapshot).
         try:
@@ -1885,6 +1892,9 @@ async def _flush_dirty_state_once() -> None:
             attempted_ids = [
                 cid for cid in to_save
                 if cid in chat_state and (cid not in _unindexed_chat_ids or _state_load_failed)
+                # A frozen chat cannot be written until a restart: attempting it marked the
+                # whole cycle failed every 10 s and muted the real-outage warning (audit 16.12.2026).
+                and cid not in _chat_snapshot_unloaded
             ]
             # A failed index write leaves new chats queued, not silently clean.
             _dirty_chat_ids.update(
@@ -2029,7 +2039,7 @@ def _flush_state_now() -> None:
     saved_ids: set[int] = set()
     _replacement_publication_dirty.update(set(_dirty_chat_ids) & _recreated_chat_ids)
     for cid in list(_dirty_chat_ids):
-        if cid in _unindexed_chat_ids:
+        if cid in _unindexed_chat_ids or cid in _chat_snapshot_unloaded:
             continue
         st = chat_state.get(cid)
         if st is None:
@@ -2221,12 +2231,19 @@ def _load_state_from_disk() -> None:
                         log.warning('[state] Failed to read chat %s: %s', cid, raw)
                         continue
                     if not raw:
-                        # No key at all: the history is gone, not unreadable. The chat
-                        # stays quarantined, but there is nothing to keep discoverable.
                         _index_extra_ids.add(cid)
-                        _chat_snapshot_unloaded.add(cid)
                         _chat_snapshot_missing.add(cid)
                         missing_ids.append(cid)
+                        if cid in _legacy_migration_pending_ids:
+                            # The durable journal says the legacy blob is the authoritative
+                            # history: keep the chat frozen until that copy is read.
+                            _chat_snapshot_unloaded.add(cid)
+                            continue
+                        # Otherwise there is no remote copy to protect: the chat is NOT
+                        # frozen — the freeze plus the replacement barrier refused every
+                        # write forever and lost all new history (audit 16.12.2026). It
+                        # takes the barrier via _mark_new_chat_id and becomes writable
+                        # like a new chat.
                         continue
                     try:
                         parsed_chat = json.loads(raw)

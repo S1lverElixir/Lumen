@@ -1056,6 +1056,7 @@ def test_load_state_restores_only_pending_legacy_chats_after_index_publication()
          patch.object(lumen_chat_state, "_legacy_migration_pending_ids", set()), \
          patch.object(lumen_chat_state, "_index_extra_ids", set()), \
          patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
+         patch.object(lumen_chat_state, "_chat_snapshot_missing", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         lumen_chat_state.load_state_from_disk()
@@ -1063,7 +1064,11 @@ def test_load_state_restores_only_pending_legacy_chats_after_index_publication()
         assert 991001 in lumen_chat_state._dirty_chat_ids
         assert 991001 not in lumen_chat_state._chat_snapshot_unloaded
         assert 991002 not in lumen_chat_state.chat_state
-        assert 991002 in lumen_chat_state._chat_snapshot_unloaded
+        # Still never resurrected from legacy; a missing key outside the migration
+        # boundary has no remote copy to protect and takes the replacement barrier
+        # instead of the permanent freeze (audit 16.12.2026).
+        assert 991002 in lumen_chat_state._chat_snapshot_missing
+        assert 991002 not in lumen_chat_state._chat_snapshot_unloaded
 
 
 @pytest.mark.parametrize("legacy_result", [None, RuntimeError("legacy unavailable")])
@@ -1626,12 +1631,17 @@ def test_load_state_does_not_resurrect_legacy_chat_after_migration_completed():
          patch.object(lumen_chat_state, "_legacy_migration_pending_ids", set()), \
          patch.object(lumen_chat_state, "_index_extra_ids", set()), \
          patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()), \
+         patch.object(lumen_chat_state, "_chat_snapshot_missing", set()), \
          patch.object(lumen_chat_state, "_state_load_failed", False), \
          patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
         lumen_chat_state.load_state_from_disk()
         assert 991001 not in lumen_chat_state.chat_state
         assert 991001 not in lumen_chat_state._dirty_chat_ids
-        assert 991001 in lumen_chat_state._chat_snapshot_unloaded
+        # The stale legacy copy stays unreachable, while the orphan per-chat key is
+        # no longer frozen forever: it takes the barrier on the next message
+        # (audit 16.12.2026).
+        assert 991001 in lumen_chat_state._chat_snapshot_missing
+        assert 991001 not in lumen_chat_state._chat_snapshot_unloaded
 
 
 def test_load_state_clean_on_first_start_without_index_or_legacy():

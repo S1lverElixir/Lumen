@@ -1328,32 +1328,38 @@ async def inline_draw(
                 # "Another variant" repeats the original description (proportions are taken
                 # from it), and the button anchor belongs to the generation: an edit changes neither
                 # one or the other, so the button and text diverged (review 10.11.2026).
+                _vfid, _vmime = "", ""
+                if _drawn_source is not None and not _draw_unknown:
+                    from lumen.media import _media_file_id_and_mime
+                    _vfid, _vmime, _ = _media_file_id_and_mime(_drawn_source)
+                    if _vfid:
+                        # The file anchor follows every drawn frame, edits included:
+                        # otherwise a second implicit edit re-edited the pre-edit
+                        # picture (audit 16.12.2026).
+                        _state["last_drawn_file_id"] = _vfid
+                        _state["last_drawn_file_mime"] = _vmime or "image/jpeg"
                 if reference is None and not _draw_unknown:
                     _state["last_draw_prompt"] = prompt
                     # the id of the SENT photo, not the request: the tap comes with the photo, and
                     # recording the user's message id made every tap "old".
                     _state["last_drawn_message_id"] = getattr(sent, "message_id", None)
                     # Versions for "bring back the previous option": file_id is already with Telegram,
-                    # restoring does not download a file or call a provider (parity 10.11.2026).
-                    if _drawn_source is not None:
-                        from lumen.media import _media_file_id_and_mime
-                        _vfid, _vmime, _ = _media_file_id_and_mime(_drawn_source)
-                        if _vfid:
-                            _state["last_drawn_file_id"] = _vfid
-                            _state["last_drawn_file_mime"] = _vmime or "image/jpeg"
-                            _versions = _state.setdefault("draw_versions", [])
-                            _versions.append({
-                                "file_id": _vfid, "mime": _vmime or "image/jpeg",
-                                # file_id is tied to the attachment type: Telegram rejects a document in send_photo
-                                # (400), and the version return was silent
-                                # (review 30.11.2026, panel 2).
-                                "as_document": getattr(sent, "document", None) is not None,
-                                "prompt": prompt, "user": uid, "ts": time.time(),
-                            })
-                            del _versions[:-5]
-                            # A new generation clears canceled versions: redo after
-                            # of the new drawing would return an image from another branch.
-                            _state.pop("draw_redo", None)
+                    # restoring does not download a file or call a provider (parity 10.11.2026);
+                    # an edit changes neither the prompt nor the generation history.
+                    if _vfid:
+                        _versions = _state.setdefault("draw_versions", [])
+                        _versions.append({
+                            "file_id": _vfid, "mime": _vmime or "image/jpeg",
+                            # file_id is tied to the attachment type: Telegram rejects a document in send_photo
+                            # (400), and the version return was silent
+                            # (review 30.11.2026, panel 2).
+                            "as_document": getattr(sent, "document", None) is not None,
+                            "prompt": prompt, "user": uid, "ts": time.time(),
+                        })
+                        del _versions[:-5]
+                        # A new generation clears canceled versions: redo after
+                        # of the new drawing would return an image from another branch.
+                        _state.pop("draw_redo", None)
                 # Basket after labels: its failure must not erase context
                 # of buttons and weak verbs.
                 if _drawn_source is not None:
