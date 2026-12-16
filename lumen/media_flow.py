@@ -66,6 +66,11 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             if remaining is not None:
                 download_timeout = max(min_stage_sec, min(download_timeout, remaining))
             async with bot._media_download_slot():
+                remaining = lumen_transport_calls._tg_message_budget_remaining()
+                if remaining is not None and remaining <= min_stage_sec:
+                    raise TimeoutError("message budget exhausted")
+                if remaining is not None:
+                    download_timeout = max(min_stage_sec, min(download_timeout, remaining))
                 async with session.get(url, timeout=download_timeout) as resp:
                     resp.raise_for_status()
                     data = await _read_capped_telegram_body(resp, url)
