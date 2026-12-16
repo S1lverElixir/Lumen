@@ -570,3 +570,74 @@ def test_stream_sanitizes_leading_artifacts_before_freezing_chunks(monkeypatch):
     shown = "".join(m.edits[-1][0] for m in bubbles if m.edits)
     assert "Lumen to" not in shown and "[" not in shown
     assert shown == answer, (len(shown), shown[:80], shown[-80:])
+
+
+def test_reset_fails_closed_for_non_owner_during_quota_outage(monkeypatch):
+    from lumen import commands as lumen_commands
+    from lumen import message_core as lumen_message_core
+    from lumen import transport_calls as lumen_transport
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    chat_id = 910011
+    lumen_chat_state.chat_state[chat_id] = {
+        "history": [{"role": "user", "content": "keep me"}],
+        "lang": "ru",
+    }
+    message = _FakeIncomingMessage(chat_id)
+    message.from_user = SimpleNamespace(id=111)
+    message.text = "/reset"
+
+    async def fake_rate_limit(*args, **kwargs):
+        return False
+
+    async def fake_privileged(*args, **kwargs):
+        return True
+
+    async def fake_tg_call(fn, *args, **kwargs):
+        return None
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", fake_rate_limit)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", fake_privileged)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    try:
+        asyncio.run(lumen_commands.cmd_reset(message))
+        assert lumen_chat_state.chat_state[chat_id]["history"] == [
+            {"role": "user", "content": "keep me"}
+        ]
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
+def test_settings_mutations_fail_closed_for_non_owner_during_quota_outage(monkeypatch):
+    from lumen import commands as lumen_commands
+    from lumen import limits as lumen_limits
+    from lumen import transport_calls as lumen_transport
+    from tests.bot_test_helpers import _make_lang_query
+
+    chat_id = 777
+    lumen_chat_state.chat_state[chat_id] = {
+        "history": [],
+        "lang": "ru",
+        "memory_enabled": True,
+    }
+
+    async def fake_privileged(*args, **kwargs):
+        return True
+
+    async def fake_tg_call(fn, *args, **kwargs):
+        return await fn(*args, **kwargs)
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", fake_privileged)
+    monkeypatch.setattr(lumen_limits, "_check_and_register_settings_rate_limit", lambda *a, **k: False)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    try:
+        asyncio.run(lumen_commands.handle_settings_callback(_make_lang_query("settings:mem:pause")))
+        assert lumen_chat_state.chat_state[chat_id]["memory_enabled"] is True
+        asyncio.run(lumen_commands.handle_settings_callback(_make_lang_query("settings:lang:en")))
+        assert lumen_chat_state.chat_state[chat_id]["lang"] == "ru"
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)

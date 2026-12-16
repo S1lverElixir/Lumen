@@ -2454,11 +2454,15 @@ async def cmd_reset(message: Message) -> None:
     from lumen import chat_state as lumen_chat_state
     if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
+    requester_id = message.from_user.id if message.from_user else None
+    # The ban list lives in the quota snapshot; while it is unreadable a
+    # non-owner command must fail closed before wiping chat history.
+    if lumen_chat_state._quota_load_failed and not lumen_chat_state._is_owner(requester_id):
+        return
     # Slash commands are registered before the catch-all and did not reach the general limit
     # (the same skip closed for /start — audit 01.11.2026).
     if await lumen_message_core._reject_rate_limited_message(message):
         return
-    requester_id = message.from_user.id if message.from_user else None
     privileged = await lumen_chat_state._is_privileged_in_chat(message.chat.type, message.chat.id, requester_id)
     # A ban issued during the privilege lookup silences /reset entirely:
     # no history wipe and no reply for the newly banned requester.
@@ -2793,6 +2797,15 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             await query.answer()
         return True
 
+    async def _silence_if_quota_outage() -> bool:
+        # Ban status is unknown while the quota snapshot failed to load: refuse
+        # non-owner mutations silently, like an unseen ban.
+        if not lumen_chat_state._quota_load_failed or lumen_chat_state._is_owner(requester_id):
+            return False
+        with contextlib.suppress(Exception):
+            await query.answer()
+        return True
+
     toast = None
     intro = False
     # Views: navigation is cheaper than a mutation and has its own wider window.
@@ -2832,6 +2845,8 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             with contextlib.suppress(Exception):
                 await query.answer()
             return
+        if await _silence_if_quota_outage():
+            return
         # "Already current" means a stored choice, not the default _peek_chat_lang adds:
         # a first-run tap on English must still be written (review B1, 08.12.2026).
         stored = (lumen_chat_state.chat_state.get(chat.id) or {}).get("lang")
@@ -2859,6 +2874,8 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
             chat.id, "settings_lang_changed", current=LANG_NAMES[code])
         text, markup = _settings_lang_view(chat.id, client_lang=_query_client_lang(query))
     elif data in ("settings:mem:pause", "settings:mem:resume"):
+        if await _silence_if_quota_outage():
+            return
         if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
             return
@@ -2871,6 +2888,8 @@ async def handle_settings_callback(query: CallbackQuery) -> None:
         lumen_chat_state._set_memory_enabled(chat.id, data == "settings:mem:resume")
         text, markup = _settings_memory_view(chat.id)
     elif data == "settings:mem:reset:yes":
+        if await _silence_if_quota_outage():
+            return
         if lumen_limits._check_and_register_settings_rate_limit(limiter_id):
             await _deny("rate_limited", alert=False)
             return
