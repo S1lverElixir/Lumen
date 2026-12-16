@@ -193,3 +193,31 @@ def test_second_search_marker_removes_stale_status_bubble(rate_guard_setup, monk
 
     assert status.deleted is True
     lumen_chat_state.chat_state.pop(910003, None)
+
+
+
+def test_draw_series_skips_paid_prepare_when_quota_load_failed(monkeypatch):
+    from lumen import commands as lumen_commands
+
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=910004, type=bot.ChatType.PRIVATE),
+        from_user=SimpleNamespace(id=710004),
+        sender_chat=None,
+    )
+    prepared, draws = [], []
+
+    async def fake_prepare(*args, **kwargs):
+        prepared.append(1)
+        return "prepared description"
+
+    async def fake_draw(*args, **kwargs):
+        draws.append(kwargs)
+
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", True)
+    monkeypatch.setattr(lumen_commands, "_prepare_draw_prompt", fake_prepare)
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_draw)
+
+    asyncio.run(lumen_commands.inline_draw_variants(message, "кот в шляпе", variants=2))
+
+    assert prepared == []
+    assert len(draws) == 1

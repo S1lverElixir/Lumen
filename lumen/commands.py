@@ -1524,6 +1524,10 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     uid = lumen_quotas._user_key_for_message(message)
     if uid is None or lumen_chat_state._is_owner(uid):
         return False
+    # A quota outage or a full daily bucket refuses the reservation before any
+    # paid step; do not spend the description call for a doomed series.
+    if lumen_quotas._user_daily_admission_blocked(uid):
+        return True
     if lumen_chat_state._image_budget_exhausted():
         return True
     entry = lumen_quotas._user_daily_peek(uid)
