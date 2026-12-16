@@ -194,7 +194,9 @@ previous is the preceding question: \"who was before her\" has no topic of its o
     # A greeting/thanks is no reason to search: "lumen hi" after a short
     # from the previous reply went to Tavily (prod 18.11.2026).
     _first = text.strip().split()[0].strip(",.!?—–-").lower() if text.strip() else ""
-    if _first in _SOCIAL_WORDS:
+    # Skip only a message that is genuinely small talk. A greeting glued to a
+    # real fresh question ("привет, какая сегодня погода") must still search.
+    if _first in _SOCIAL_WORDS and is_anaphoric_followup(text):
         return False
     # A question about the bot itself needs no search: "Who are you?" after any reply
     # was treated as a topic continuation and burned Tavily (prod 17.11.2026).

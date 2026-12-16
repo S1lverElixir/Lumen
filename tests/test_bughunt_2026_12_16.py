@@ -246,3 +246,17 @@ def test_enabling_collection_after_mirror_only_optout_starts_new_trace_context(m
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
+
+def test_greeting_before_fresh_question_does_not_suppress_search():
+    from lumen import message_core as mc
+
+    for text in (
+        "привет, какая сегодня погода в Москве?",
+        "hello, who is the president now?",
+        "спасибо, какой сейчас курс доллара?",
+    ):
+        assert mc._wants_web_search(text) is True, text
+    assert mc._wants_web_search("привет, как дела?", previous="длинный прошлый вопрос") is False
+    assert mc._wants_web_search("добрый день", previous="длинный прошлый вопрос") is False
