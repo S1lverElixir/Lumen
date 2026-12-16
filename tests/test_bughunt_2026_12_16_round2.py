@@ -222,4 +222,12 @@ def test_stream_stop_and_interrupt_edits_strip_leading_artifacts():
         lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
+def test_tagged_moderation_refusal_is_an_expected_provider_outcome():
+    from lumen import commands as lumen_commands
+    from lumen import images as lumen_images
+
+    exc = lumen_images._tag(lumen_images.ImageModerationError("flagged by content filter"), 400)
+    assert lumen_commands._expected_provider_outcome(exc, str(exc)) is True
+
+
 

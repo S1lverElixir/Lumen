@@ -216,6 +216,12 @@ def _is_rate_limit_outcome(exc: Exception, txt: str) -> bool:
 
 
 def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
+    # Typed outcomes carry the provider's HTTP status tag (400/403/500 for moderation),
+    # so they must be classified before the generic status gate.
+    if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
+        return True
+    if isinstance(exc, (TtsNoAudioError, TtsContainerUnusableError)):
+        return True
     status = _provider_error_status(exc, txt)
     # Explicit HTTP failures other than quota/billing statuses are real service
     # errors even when their body mentions quota or rate limits.
@@ -223,13 +229,9 @@ def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
         return status in {402, 429}
     if _is_network_error(exc):
         return True
-    if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
-        return True
     # Empty 200 and unconvertible container are terminal provider outcomes: there is
     # already a warning with the model name for them, while Sentry-ERROR spawns a separate event per
     # voiceover (review 30.11.2026, round 10, TTS panel).
-    if isinstance(exc, (TtsNoAudioError, TtsContainerUnusableError)):
-        return True
     if _is_rate_limit_outcome(exc, txt):
         return True
     low = txt.lower()
