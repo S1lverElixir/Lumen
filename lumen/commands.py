@@ -2307,10 +2307,10 @@ async def inline_tts(message: Message, text: str) -> None:
             _refund_tts_left(uid, _tts_reservation, delivered)
             # Do not leave the user without a message: the status has already been removed.
             # Part of the voiceover is already in the chat — it is more honest to mention truncation than refusal.
-            # Unknown outcome of the last chunk: all the text was sent for synthesis, but
-            # it may or may not have been delivered. Announcing «усечение» here would be a lie,
-            # so we stay silent, as before the fix (review 30.11.2026).
-            if (send_failed or delivered < len(voices) or shortened) and not any(
+            # Unknown outcome stays charged and silent (INVARIANTS): a definite send failure
+            # or deadline truncation gets the refusal/truncation notice, but a possibly delivered
+            # voice chunk must not be followed by a false "time limit" claim.
+            if not _tts_unknown and (send_failed or delivered < len(voices) or shortened) and not any(
                 lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)
             ):
                 await lumen_rich._safe_reply(
