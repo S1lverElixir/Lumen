@@ -691,9 +691,15 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         # Files 2..10 of a passive album also enter the general log: otherwise
         # "what is in the second photo" will not find them (order matches the album).
         _passive_state = lumen_chat_state.get_state(main_msg.chat.id)
+        # Files 2..10 of a passive album also enter the general log: otherwise
+        # "what is in the second photo" will not find them (order matches the album).
+        _extra_sources = [
+            src for m in messages if m is not main_msg
+            for src in [_msg_media_source(m)] if src is not None
+        ]
         await _record_passive_group_context(
             main_msg, _passive_state, t_text,
-            extra_sources=[_msg_media_source(m) for m in messages[1:]],
+            extra_sources=_extra_sources,
         )
         return
     # The limit is BEFORE downloading: previously the entire album loaded even for a rejected

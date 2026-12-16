@@ -150,3 +150,28 @@ def test_public_log_formatter_hashes_bare_id_before_period():
     assert "#" in text
     assert "123456.78" in text
 
+
+def test_passive_album_keeps_first_photo_when_caption_is_on_second(monkeypatch):
+    from lumen import quotas as lumen_quotas
+
+    state = {"history": [], "recent_media_ids": {}}
+
+    def photo(message, fid):
+        message.photo = [SimpleNamespace(file_id=fid, mime_type="image/jpeg", file_name=None)]
+        return message
+
+    first = photo(_anon_message(910016, text=None, caption=None), "album_first")
+    second = photo(_anon_message(910016, text=None, caption="look"), "album_second")
+
+    monkeypatch.setattr(lumen_message_core, "_album_passes_to_background", lambda m: True)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda chat_id: state)
+    monkeypatch.setattr(lumen_quotas, "_user_key_for_message", lambda m: -1001234567890)
+
+    asyncio.run(lumen_message_core._process_media_group_buffers_locked([first, second]))
+
+    entry = state["history"][0]
+    refs = [ref["file_id"] for ref in entry["media"]]
+    assert len(refs) == 2
+    assert set(refs) == {"album_first", "album_second"}
+
+
