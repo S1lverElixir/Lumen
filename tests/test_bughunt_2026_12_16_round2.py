@@ -481,3 +481,11 @@ def test_gemini_planner_does_not_repeat_executed_query(monkeypatch):
     assert fetched == ["курс доллара"]
     assert result.searches == 1
     assert result.failed is False
+
+
+def test_search_marker_state_accepts_filler_and_repeated_markers():
+    from lumen import search as lumen_search
+
+    for text in ("Hmm, [[SEARCH]]", "Хм, [[SEARCH]]", "[[SEARCH]][[SEARCH]]", "[[SEARCH]] [[SEARCH]]"):
+        assert lumen_search.search_marker_requested(text) is True
+        assert lumen_search.search_marker_state(text) == "requested"
