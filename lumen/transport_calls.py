@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp.http_exceptions import HttpProcessingError
 from aiogram.client.telegram import TelegramAPIServer
+from aiogram.types import EphemeralMessageParameters
 from aiogram.exceptions import (
     ClientDecodeError,
     TelegramAPIError,
@@ -62,6 +63,17 @@ def _reply_context(message: Any) -> dict[str, Any]:
     business_connection_id = getattr(message, "business_connection_id", None)
     if isinstance(business_connection_id, str) and business_connection_id:
         context["business_connection_id"] = business_connection_id
+    topic = getattr(message, "direct_messages_topic", None)
+    topic_id = getattr(topic, "topic_id", None) if topic is not None else None
+    if isinstance(topic_id, int) and not isinstance(topic_id, bool):
+        context["direct_messages_topic_id"] = topic_id
+    if getattr(message, "ephemeral_message_id", None):
+        from_user = getattr(message, "from_user", None)
+        receiver_id = getattr(from_user, "id", None) if from_user is not None else None
+        if isinstance(receiver_id, int) and not isinstance(receiver_id, bool):
+            context["ephemeral_message_parameters"] = EphemeralMessageParameters(
+                receiver_user_id=receiver_id,
+            )
     return context
 
 # Deferred closures of old aiogram sessions: keep references so garbage collection
@@ -523,6 +535,8 @@ def _tg_is_post_response_garbage(exc: Exception) -> bool:
     if isinstance(nested, (UnicodeDecodeError, asyncio.IncompleteReadError)):
         return True
     exc = _tg_relay_original(exc) or exc
+    if isinstance(exc, asyncio.TimeoutError):
+        return False
     if isinstance(exc, (UnicodeDecodeError, aiohttp.ContentTypeError, aiohttp.ClientPayloadError)):
         return True
     if _tg_is_response_parse_garbage(exc):

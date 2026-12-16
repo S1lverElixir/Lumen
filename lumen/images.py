@@ -26,7 +26,35 @@ log = logging.getLogger("bot")
 # the five-model catalog and prompt-based selection were removed — they selected nothing.
 POLLINATIONS_IMAGE_URL = "https://image.pollinations.ai/prompt"
 POLLINATIONS_IMAGE_MODEL = (os.getenv("POLLINATIONS_IMAGE_MODEL", "").strip() or "sana")
-CLOUDFLARE_AI_BASE_URL = (os.getenv("CLOUDFLARE_AI_BASE_URL", "").strip() or "https://api.cloudflare.com/client/v4/accounts").rstrip("/")
+_DEFAULT_CLOUDFLARE_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts"
+
+
+def _normalize_cloudflare_ai_base_url(raw: str | None) -> str:
+    """An API base is always https without credentials, query, fragment or bad port."""
+    url = (raw or "").strip().rstrip("/")
+    if not url:
+        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
+    if "://" not in url:
+        url = "https://" + url
+    if url.lower().startswith("http://"):
+        url = "https://" + url[len("http://"):]
+    if not url.lower().startswith("https://") or "://" in url.split("://", 1)[1]:
+        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
+    if (
+        not parsed.hostname or parsed.scheme != "https"
+        or parsed.username is not None or parsed.password is not None
+        or parsed.query or parsed.fragment or port == 0
+    ):
+        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
+    return url
+
+
+CLOUDFLARE_AI_BASE_URL = _normalize_cloudflare_ai_base_url(os.getenv("CLOUDFLARE_AI_BASE_URL", ""))
 # Live measurement 10.11.2026: flux-2-klein-4b draws and edits with ONE model (input_image_0),
 # accepts a Russian prompt directly and 1024x1024 input without resizing; ~104 Neuron per
 # a 1024x1024 image versus 1364 at klein-9b. flux-1-schnell remains only

@@ -150,3 +150,19 @@ def test_git_ignores_private_runtime_state(path):
         check=False,
     )
     assert result.returncode == 0, path
+
+
+def test_trace_backup_accepts_exactly_limit_complete_page():
+    workflow = _load_workflow("trace-backup.yml")
+    run = next(
+        s["run"] for s in workflow["jobs"]["backup"]["steps"]
+        if "Fetch trace since the stored cursor" in str(s.get("name", ""))
+    )
+    assert '-ge 20000' not in run
+    assert '-gt 20000' in run
+
+
+def test_ci_docker_job_smokes_runtime_imports():
+    workflow = _load_workflow("ci.yml")
+    runs = [step.get("run", "") for step in workflow["jobs"]["docker"]["steps"]]
+    assert any("docker run" in run and "import bot" in run for run in runs)

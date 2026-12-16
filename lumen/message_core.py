@@ -479,12 +479,12 @@ it does not take a place in the people queue and exits silently if the lock is h
     # Author for model quarantine: pick-button callbacks were previously counted
     # with a chat, not a person (audit 16.11.2026).
     utoken = None
-    _sender = getattr(message, "from_user", None)
-    if not lumen_log_context._LOG_USER.get() and _sender is not None:
-        utoken = lumen_log_context._LOG_USER.set(f"user={getattr(_sender, 'id', 0)}")
+    _author_id = lumen_chat_state._message_author_identity(message)[0]
+    if not lumen_log_context._LOG_USER.get() and _author_id is not None:
+        utoken = lumen_log_context._LOG_USER.set(f"user={_author_id}")
     # Actor for per-user search limits: background calls inherit the task context.
     import lumen.search as _lumen_search
-    _actor_token = _lumen_search.set_search_actor(getattr(_sender, "id", None))
+    _actor_token = _lumen_search.set_search_actor(_author_id)
     try:
         remaining = lumen_streaming._msg_remaining_sec()
         lock_timeout = bot.CHAT_LOCK_TIMEOUT_SEC if remaining is None else max(1.0, min(bot.CHAT_LOCK_TIMEOUT_SEC, remaining))
@@ -691,9 +691,15 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         # Files 2..10 of a passive album also enter the general log: otherwise
         # "what is in the second photo" will not find them (order matches the album).
         _passive_state = lumen_chat_state.get_state(main_msg.chat.id)
+        # Files 2..10 of a passive album also enter the general log: otherwise
+        # "what is in the second photo" will not find them (order matches the album).
+        _extra_sources = [
+            src for m in messages if m is not main_msg
+            for src in [_msg_media_source(m)] if src is not None
+        ]
         await _record_passive_group_context(
             main_msg, _passive_state, t_text,
-            extra_sources=[_msg_media_source(m) for m in messages[1:]],
+            extra_sources=_extra_sources,
         )
         return
     # The limit is BEFORE downloading: previously the entire album loaded even for a rejected
@@ -713,7 +719,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         return
     extra_media: list[tuple[bytes, str]] = []
     album_state = lumen_chat_state.get_state(main_msg.chat.id)
-    album_user_id = main_msg.from_user.id if main_msg.from_user else None
+    album_user_id = lumen_chat_state._message_author_identity(main_msg)[0]
     targets = _album_extra_sources(messages, main_msg)
     # Download in parallel rather than sequentially; otherwise a 9-photo album could wait ~10-20 s for consecutive downloads.
     fetched_list: list = [None] * len(targets)
@@ -1080,11 +1086,9 @@ def _rate_limit_key_for_message(message: Message) -> int:
     """Rate-limit key: a message on behalf of a chat is limited as that chat, not under
     Telegram's shared fake from_user; otherwise paid-provider limits could be bypassed, or
     every anonymous admin would share one window."""
-    sender_chat = getattr(message, "sender_chat", None)
-    if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
-        return sender_chat.id
-    if message.from_user:
-        return message.from_user.id
+    author_id = lumen_chat_state._message_author_identity(message)[0]
+    if author_id is not None:
+        return author_id
     return message.chat.id
 
 
@@ -1114,20 +1118,26 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
     if not state.get("interrupted"):
         return None
     hist = state.get("history") or []
-    for idx in range(len(hist) - 1, 0, -1):
-        answer = hist[idx]
-        question = hist[idx - 1]
-        if not isinstance(answer, dict) or answer.get("role") != "assistant":
+    question_idx = None
+    question_text = ""
+    for idx in range(len(hist) - 1, -1, -1):
+        entry = hist[idx]
+        if not isinstance(entry, dict) or entry.get("role") != "user":
             continue
-        answer_text = lumen_memory.entry_plain_text(answer)
-        if not answer_text:
+        if entry.get("addressed") is False:
             continue
-        if not isinstance(question, dict) or question.get("role") != "user":
+        text = lumen_memory.entry_plain_text(entry)
+        if text:
+            question_idx = idx
+            question_text = text
+            break
+    if question_idx is None:
+        return None
+    for idx in range(len(hist) - 1, question_idx, -1):
+        entry = hist[idx]
+        if not isinstance(entry, dict) or entry.get("role") != "assistant":
             continue
-        if question.get("addressed") is False:
-            continue
-        question_text = lumen_memory.entry_plain_text(question)
-        if not question_text:
+        if not lumen_memory.entry_plain_text(entry):
             continue
         return question_text + _CONTINUE_INSTRUCTION
     return None
@@ -1518,7 +1528,7 @@ async def _handle_message_core(
 
     # Return to the previous image version: before both repetition and editing, otherwise
     # "return the previous version" would generate a new frame instead of the existing one.
-    if not is_continuation:
+    if not is_guest and not is_continuation:
         _revert_hit, _revert_cut = _match_trigger_with_fillers(
             lower_prompt, REVERT_TRIGGER_PREFIXES,
         )
@@ -1544,7 +1554,7 @@ async def _handle_message_core(
     _repeat_hit, _repeat_cut = _match_trigger_with_fillers(
         lower_prompt, REPEAT_TRIGGER_PREFIXES,
     )
-    if not is_continuation and _repeat_hit:
+    if not is_guest and not is_continuation and _repeat_hit:
         matched_repeat = _repeat_hit
         _last_prompt = state.get("last_draw_prompt")
         _has_draw_ctx = isinstance(_last_prompt, str) and bool(_last_prompt.strip())
@@ -1614,7 +1624,7 @@ async def _handle_message_core(
         message.reply_to_message is not None and _msg_media_source(message.reply_to_message) is not None
     )
     if (
-        _variant_count > 1 and not is_continuation and not _explicit_media
+        _variant_count > 1 and not is_continuation and not _explicit_media and not is_guest
         and (matched_draw_trigger or matched_edit_trigger)
     ):
         _base_prompt = _strip_trigger_content(
@@ -1640,7 +1650,7 @@ async def _handle_message_core(
     # Voice before editing: “make a voice note” starts with a weak verb,
     # and within the fresh-generation window sent the request to image editing — after any
     # audio was unavailable for 10 minutes (review 10.11.2026).
-    if matched_tts_trigger:
+    if matched_tts_trigger and not is_guest:
         tts_content = _strip_trigger_content(_prompt_text, matched_tts_trigger, message)
         if tts_content:
             await lumen_commands.inline_tts(message, tts_content)
@@ -1648,7 +1658,7 @@ async def _handle_message_core(
 
     # Image editing: a verb + a real reference. Without an image, the text goes
     # an ordinary model (“change the world” is not drawing), so the trigger here is soft.
-    if matched_edit_trigger and not is_continuation and not (_new_artifact and not _explicit_media):
+    if matched_edit_trigger and not is_guest and not is_continuation and not (_new_artifact and not _explicit_media):
         try:
             reference = await lumen_media_flow._resolve_edit_references(
                 message, state,
@@ -1691,7 +1701,7 @@ async def _handle_message_core(
 
     _ctx_deadline = time.monotonic() + _draw_budget_seconds(lumen_streaming._msg_remaining_sec())
 
-    if matched_draw_trigger:
+    if matched_draw_trigger and not is_guest:
         prompt_content = _strip_trigger_content(_prompt_text, matched_draw_trigger, message)
         # "draw this" previously reached the model with the word "this" and drew garbage.
         # Resolve the instruction from chat history; if there is no basis for it, honestly
@@ -1776,7 +1786,7 @@ async def _handle_message_core(
     # "need a coffee shop logo", "a cat in a hat, draw it", "picture of a cat"
     # (parity with ChatGPT, 10.11.2026). The question and service verbs are removed by
     # _match_draw_intent, so "how to draw" and "show me" do not reach here.
-    if not is_continuation and not _explicit_media:
+    if not is_continuation and not _explicit_media and not is_guest:
         _intent, _intent_prompt = _match_draw_intent(lower_prompt, clean_prompt)
         if _intent == "draw" and _intent_prompt:
             _i_count, _i_prompt = _split_image_variants(_intent_prompt)
@@ -1788,7 +1798,7 @@ async def _handle_message_core(
     # A drawing request without an artifact name: "I want to see a cat on the moon,"
     # "imagine a city on the moon". Resolved by one short contextual question;
     # NONE — and the message goes to the text model, as before.
-    if not is_continuation and not _explicit_media and _has_visual_signal(lower_prompt):
+    if not is_continuation and not _explicit_media and not is_guest and _has_visual_signal(lower_prompt):
         # A ban landing during any earlier resolve await in this turn
         # must stop before the paid resolver runs here too.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
@@ -1810,7 +1820,7 @@ async def _handle_message_core(
     # making the model guess.
     # _pick_resolved is set only by callbacks: without the flag, augmented text would be sent
     # into buttons in a cycle.
-    if bot.PICK_BUTTONS_ENABLED and not is_continuation and not getattr(message, "_pick_resolved", False):
+    if bot.PICK_BUTTONS_ENABLED and not is_guest and not is_continuation and not getattr(message, "_pick_resolved", False):
         pick_scenario = match_pick_request(lower_prompt)
         if pick_scenario:
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):

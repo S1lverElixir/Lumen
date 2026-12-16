@@ -186,7 +186,7 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
     _last_quota_check_monotonic = now_mono
     today = lumen_state_storage._current_quota_day()
     try:
-        _quota_rollover_due_mono = now_mono + max(1.0, float(lumen_state_storage._quota_day_reset_in_sec()))
+        _quota_rollover_due_mono = now_mono + max(0.0, float(lumen_state_storage._quota_day_reset_in_sec()))
     except Exception:
         _quota_rollover_due_mono = now_mono + _QUOTA_CHECK_THROTTLE_SEC
     if GLOBAL_QUOTA.get("quota_day") == today:
@@ -643,14 +643,25 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             if not isinstance(cur, dict):
                 remote_models[model] = dict(entry)
                 continue
+            remote_before = dict(cur)
             for field in ("used", "neurons"):
                 if field not in entry and field not in cur:
                     continue
                 try:
                     if field == "used":
-                        cur[field] = int(cur.get(field) or 0) + int(entry.get(field) or 0)
+                        cur[field] = int(remote_before.get(field) or 0) + int(entry.get(field) or 0)
                     else:
-                        cur[field] = float(cur.get(field) or 0.0) + float(entry.get(field) or 0.0)
+                        def _weight(source: dict[str, Any], used: int) -> float:
+                            if "neurons" not in source:
+                                return used * IMAGE_UNIT_NEURONS
+                            weight = float(source.get("neurons") or 0.0)
+                            if not math.isfinite(weight) or weight < 0:
+                                return used * IMAGE_UNIT_NEURONS
+                            return weight
+                        cur[field] = (
+                            _weight(remote_before, int(remote_before.get("used") or 0))
+                            + _weight(entry, int(entry.get("used") or 0))
+                        )
                 except (TypeError, ValueError, OverflowError):
                     continue
             for field in ("exhausted_at", "cooldown_until"):
@@ -1424,6 +1435,11 @@ def _user_key_for_message(message: Any) -> int | None:
     forward), and charging it put them all on a single daily allowance."""
     if message is None:
         return None
+    for attr in ("guest_bot_caller_user", "guest_bot_caller_chat"):
+        caller = getattr(message, attr, None)
+        caller_id = getattr(caller, "id", None) if caller is not None else None
+        if isinstance(caller_id, int) and not isinstance(caller_id, bool):
+            return caller_id
     sender_chat = getattr(message, "sender_chat", None)
     if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
         return sender_chat.id
