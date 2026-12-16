@@ -542,3 +542,10 @@ def test_on_switches_treat_no_as_off(monkeypatch):
     for func, var in cases:
         monkeypatch.setenv(var, "no")
         assert func() is False, var
+
+
+def test_english_anaphoric_questions_are_recognized():
+    from lumen import search as lumen_search
+
+    for text in ("Who came before her?", "Who was before her?", "What about him?"):
+        assert lumen_search.is_anaphoric_followup(text) is True, text

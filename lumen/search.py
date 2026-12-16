@@ -661,6 +661,7 @@ def keyword_form(text: str) -> str:
 _ANAPHORA_RE = re.compile(
     r"\b(?:а\s+(?:он|она|оно|они|оно|у\s+него|у\s+неё|у\s+нее|до\s+него|до\s+неё|до\s+нее)"
     r"|кто\s+(?:был|было|была)?\s*(?:до|ранее|раньше)"
+    r"|who\s+(?:was|were|came|is|are)?\s*(?:before|after)\s+(?:him|her|them|it|us|me)\b"
     r"|что\s+по\s+(?:нему|ней|ним)|а\s+(?:как|сколько)\s+(?:он|она|оно|они)"
     r"|the\s+former|and\s+(?:him|her|them|it)\b|what\s+about\s+(?:him|her|it|that|them)"
     r"|previous(?:ly)?|earlier|\b(?:у|до|к|над|про)\s+(?:него|нея|ней|нее|них)\b)\b",
