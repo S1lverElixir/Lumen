@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import socket
@@ -12,6 +13,7 @@ from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 import aiohttp
+from aiohttp.http_exceptions import HttpProcessingError
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import ClientDecodeError
 
@@ -98,6 +100,18 @@ def _looks_like_proxy_garbage(exc: Exception) -> bool:
     except BaseException:
         low = ""
     cls = exc.__class__.__name__.lower()
+    if isinstance(exc, (
+        aiohttp.ClientPayloadError,
+        aiohttp.ContentTypeError,
+        UnicodeDecodeError,
+        asyncio.IncompleteReadError,
+        asyncio.TimeoutError,
+    )):
+        return True
+    if isinstance(exc, aiohttp.ClientResponseError) and isinstance(
+        getattr(exc, "__cause__", None), HttpProcessingError,
+    ):
+        return True
     if "jsondecodeerror" in cls or "jsondecodeerror" in low:
         return True
     if "failed to decode" in low or "usage_exceeded" in low:
