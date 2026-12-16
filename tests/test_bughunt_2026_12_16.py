@@ -641,3 +641,57 @@ def test_settings_mutations_fail_closed_for_non_owner_during_quota_outage(monkey
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
+def test_media_download_timeout_is_clipped_to_message_budget(monkeypatch):
+    from lumen import limits as lumen_limits
+    from lumen import media_flow as lumen_media_flow
+    from lumen import streaming as lumen_streaming
+    from lumen import transport_calls as lumen_transport
+    from lumen.app_context import APP
+
+    class _Content:
+        async def iter_chunked(self, size):
+            yield b"data"
+
+    class _Resp:
+        status = 200
+        headers = {"Content-Type": "image/jpeg"}
+        content = _Content()
+
+        def raise_for_status(self):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _Session:
+        def __init__(self):
+            self.timeouts = []
+
+        def get(self, url, timeout=None):
+            self.timeouts.append(timeout)
+            return _Resp()
+
+    session = _Session()
+    fake_bot = SimpleNamespace(
+        get_file=lambda file_id: asyncio.sleep(0, result=SimpleNamespace(file_path="p", file_size=4)),
+    )
+
+    async def fake_get_session():
+        return session
+
+    old_bot = APP.bot
+    APP.bot = fake_bot
+    monkeypatch.setattr(lumen_transport, "_get_telegram_session", fake_get_session)
+    monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: 0.7)
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_MEDIA_TIMEOUT", 25)
+    try:
+        data, _mime = asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid"))
+    finally:
+        APP.bot = old_bot
+    assert data == b"data"
+    assert session.timeouts and 0 < session.timeouts[0] <= 0.7

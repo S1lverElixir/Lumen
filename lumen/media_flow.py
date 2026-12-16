@@ -39,9 +39,17 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
     from lumen import transport_calls as lumen_transport_calls
     import bot
     last_exc: Exception | None = None
+    min_stage_sec = 0.05
     for attempt in range(retries + 1):
+        remaining = lumen_transport_calls._tg_message_budget_remaining()
+        if remaining is not None and remaining <= min_stage_sec:
+            last_exc = TimeoutError("message budget exhausted")
+            break
+        get_timeout = bot.TELEGRAM_GET_FILE_TIMEOUT
+        if remaining is not None:
+            get_timeout = max(min_stage_sec, min(get_timeout, remaining))
         try:
-            file = await asyncio.wait_for(APP.bot.get_file(file_id), timeout=bot.TELEGRAM_GET_FILE_TIMEOUT)
+            file = await asyncio.wait_for(APP.bot.get_file(file_id), timeout=get_timeout)
             file_path = getattr(file, "file_path", None) or getattr(file, "path", None)
             if not file_path:
                 raise _MediaPathError("File path is empty")
@@ -49,10 +57,16 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             if isinstance(declared_size, int) and declared_size > lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES:
                 # An up-front large size: no download, with an honest refusal above.
                 raise _MediaTooLargeError(declared_size, lumen_limits.TELEGRAM_DOWNLOAD_MAX_BYTES)
+            remaining = lumen_transport_calls._tg_message_budget_remaining()
+            if remaining is not None and remaining <= min_stage_sec:
+                raise TimeoutError("message budget exhausted")
             session = await lumen_transport_calls._get_telegram_session()
             url = f"{lumen_transport_calls.TELEGRAM_API_BASE_URL}/file/bot{lumen_config.BOT_TOKEN}/{file_path}"
+            download_timeout = timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT
+            if remaining is not None:
+                download_timeout = max(min_stage_sec, min(download_timeout, remaining))
             async with bot._media_download_slot():
-                async with session.get(url, timeout=timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT) as resp:
+                async with session.get(url, timeout=download_timeout) as resp:
                     resp.raise_for_status()
                     data = await _read_capped_telegram_body(resp, url)
                     mime = resp.headers.get("Content-Type", "application/octet-stream").split(";", 1)[0].strip()
@@ -64,13 +78,19 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
         except Exception as exc:
             last_exc = exc
             if attempt < retries:
+                remaining_after = lumen_transport_calls._tg_message_budget_remaining()
+                if remaining_after is not None and remaining_after <= min_stage_sec:
+                    break
                 # Round 25 (P-series panel): str/repr carried the node's Reason and URL with file_path into the log;
                 # aiogram puts the node description in message. Status remains distinguishable by the name
                 # of the class (in aiogram 3.34 it is TelegramNotFound, not TelegramNotFoundError),
                 # and the pause - by retry_after=N (round 26, panel PB).
                 retry_msg = lumen_errors._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
-                await asyncio.sleep(0.5)
+                pause = 0.5
+                if remaining_after is not None:
+                    pause = min(pause, max(0.0, remaining_after - min_stage_sec))
+                await asyncio.sleep(pause)
     # RuntimeError propagates up the stack to _exc_for_log, which prints str():
     # text must not be put into it, only the class and number.
     exc_str = lumen_errors._exc_struct_label(last_exc) if last_exc is not None else "unknown"
