@@ -559,9 +559,10 @@ The previous version compared the exact string with lowercase brackets: '[[searc
 in quotes or asterisks would have reached the chat as service text
 (review 11.11.2026). Pending stays narrow: brackets plus the start of the word search,
 otherwise an English answer to 'S...' would remain pending until the second chunk."""
+    if search_marker_requested(text):
+        return "requested"
     if has_leading_search_marker(text):
-        rest = _SEARCH_MARKER_LEADING_RE.sub("", text or "", count=1)
-        return "requested" if not rest.strip(_MARKER_TAIL_PUNCT) else ""
+        return ""
     return "pending" if _could_grow_into_marker(_marker_head(text)) else ""
 
 
