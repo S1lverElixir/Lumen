@@ -84,3 +84,7 @@ jobs:
 
       - name: Build the production image
         run: docker build -t lumen:ci .
+
+      - name: Smoke-check the production image imports the runtime
+        run: |
+          docker run --rm             -e BOT_TOKEN=ci-token             -e GEMINI_API_KEY=ci-key             -e ADMIN_SECRET_SEED=ci-seed             -e STATE_DIR=/tmp/lumen-state             -e BOT_LOG_PATH=/tmp/bot.log             lumen:ci python -c "import bot, lumen.admin, lumen.commands, lumen.images, lumen.tts, lumen.tiktok_flow"

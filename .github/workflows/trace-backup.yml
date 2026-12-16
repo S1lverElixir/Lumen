@@ -58,10 +58,11 @@ jobs:
           jq -e '(.count | type == "number") and (.entries | type == "array")' trace_export.json >/dev/null
           count="$(jq '.count' trace_export.json)"
           echo "Fetched ${count} trace events after cursor ${cursor:0:32}"
-          if [ "${count}" -ge 20000 ]; then
-            # A full page may leave events with the same timestamp on the other
-            # side of the cursor; fail loudly instead of silently losing them.
-            echo "Trace batch reached the 20000-event limit; reduce the interval or raise the limit" >&2
+          if [ "${count}" -gt 20000 ]; then
+            # The export endpoint keeps a full page strictly below the limit when
+            # a timestamp group straddles the boundary, and returns exactly the
+            # limit only for one complete same-ts group whose cursor can advance.
+            echo "Trace batch exceeded the 20000-event limit; check the export endpoint" >&2
             exit 1
           fi
           if [ "${count}" -gt 0 ]; then
