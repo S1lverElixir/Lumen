@@ -499,3 +499,17 @@ def test_composite_city_names_do_not_add_a_false_second_city():
     assert lumen_search._cities_in("weather in New Delhi") == ["Дели"]
     assert lumen_search._cities_in("weather in Saint Petersburg") == ["Санкт-Петербург"]
     assert lumen_search._cities_in("weather in Atlantis") == ["Atlantis"]
+
+
+def test_language_syntax_comparison_is_not_freshness_search():
+    from lumen import router_config as lumen_router_config
+
+    assert lumen_router_config._looks_like_freshness_query(
+        "что лучше python или javascript"
+    ) is False
+    assert lumen_router_config._looks_like_comparison_query(
+        "что лучше python или javascript"
+    ) is False
+    assert lumen_router_config._looks_like_comparison_query(
+        "что лучше iphone 17 или galaxy s26"
+    ) is True
