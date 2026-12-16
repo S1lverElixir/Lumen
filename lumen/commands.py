@@ -4334,9 +4334,16 @@ async def _send_pick_question(message: Message, scenario: str, original_text: st
     _enforce_pending_picks_cap(pending_add=1)
     token = secrets.token_hex(8)
     lang = lumen_chat_state._chat_lang(message.chat.id)
+    sender_chat = getattr(message, "sender_chat", None)
+    from_user = getattr(message, "from_user", None)
     lumen_limits._pending_picks[token] = {
         "chat_id": message.chat.id,
-        "user_id": message.from_user.id if message.from_user else None,
+        # Anonymous/channel authors are chat-owned: the fake shared from_user must not
+        # lock out the real person pressing the button.
+        "user_id": (
+            None if lumen_chat_state._valid_id(sender_chat) is not None
+            else lumen_chat_state._valid_id(from_user)
+        ),
         "scenario": scenario,
         "original": original_text,
         "expires": time.monotonic() + PICK_TTL_SEC,
