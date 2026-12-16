@@ -154,8 +154,7 @@ async def _resolve_edit_references(
         _, mime, _ = _media_file_id_and_mime(src)
         return (mime or "").startswith("image/")
 
-    sender = getattr(message, "from_user", None)
-    sender_id = sender.id if sender is not None else None
+    sender_id = lumen_chat_state._message_author_identity(message)[0]
     collected: list[tuple[bytes, str]] = []
     seen_ids: set[str] = set()
 

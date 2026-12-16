@@ -260,3 +260,27 @@ def test_greeting_before_fresh_question_does_not_suppress_search():
         assert mc._wants_web_search(text) is True, text
     assert mc._wants_web_search("привет, как дела?", previous="длинный прошлый вопрос") is False
     assert mc._wants_web_search("добрый день", previous="длинный прошлый вопрос") is False
+
+
+
+def test_passive_group_history_uses_sender_chat_author():
+    from lumen import message_core as mc
+
+    chat_id = 910006
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type=bot.ChatType.SUPERGROUP),
+        from_user=SimpleNamespace(id=1087968824, username="GroupAnonymousBot", first_name="GroupAnonymousBot"),
+        sender_chat=SimpleNamespace(id=-1001234567890, username=None, title="Admin Chat"),
+        text="привет", caption=None, date=None,
+        photo=None, video=None, animation=None, video_note=None,
+        voice=None, audio=None, document=None, sticker=None,
+    )
+    state = {}
+    try:
+        asyncio.run(mc._record_passive_group_context(message, state, "привет"))
+        entry = state["history"][0]
+        assert entry["sender_id"] == -1001234567890
+        assert "Admin Chat" in entry["sender"]
+        assert "GroupAnonymousBot" not in entry["sender"]
+    finally:
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)

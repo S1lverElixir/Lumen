@@ -3164,6 +3164,35 @@ def _presented_sender_id(message: Any) -> int | None:
     return presented
 
 
+def _message_author_identity(message: Any) -> tuple[int | None, str | None, str | None]:
+    """(id, username, display name) of the presented author.
+
+    A message sent on behalf of a chat (channel post, anonymous group admin) is
+    authored by that chat in history and media baskets too, never by Telegram's
+    shared fake from_user."""
+    sender_chat = getattr(message, "sender_chat", None)
+    if sender_chat is not None:
+        chat_id = _valid_id(sender_chat)
+        if chat_id is not None:
+            username = getattr(sender_chat, "username", None)
+            name = getattr(sender_chat, "title", None) or getattr(sender_chat, "first_name", None)
+            return (
+                chat_id,
+                username if isinstance(username, str) else None,
+                name if isinstance(name, str) else None,
+            )
+    user = getattr(message, "from_user", None)
+    if user is None:
+        return None, None, None
+    username = getattr(user, "username", None)
+    name = getattr(user, "first_name", None)
+    return (
+        _valid_id(user),
+        username if isinstance(username, str) else None,
+        name if isinstance(name, str) else None,
+    )
+
+
 def _moderation_author_ids(message: Any) -> tuple[int, ...]:
     """Every id a ban gate must check: the content author picked by
     ``_moderation_author_id``, the presented sender, and the caller of a
