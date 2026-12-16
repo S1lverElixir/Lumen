@@ -1553,3 +1553,71 @@ def test_official_layer_drops_unrelated_fallback_results(monkeypatch):
     out = asyncio.run(lumen_search._official_snippets(
         None, "JBL Wave Beam", ["jbl.com"], time.monotonic() + 5, 5))
     assert out == []
+
+
+def test_rss_and_prompt_filter_protocol_relative_and_uppercase_service_urls():
+    xml = (
+        "<rss><channel><item><title>A</title>"
+        "<link>//169.254.169.254/latest/meta-data</link>"
+        "<description>x</description><source url='https://example.com'>Example</source></item>"
+        "<item><title>B</title><link>HTTPS://169.254.169.254/latest/meta-data</link>"
+        "<description>x</description><source url='https://example.com'>Example</source></item>"
+        "<item><title>C</title><link>HTTPS://example.com/ok</link>"
+        "<description>ok</description></item></channel></rss>"
+    )
+    out = lumen_search.parse_rss_snippets(xml)
+    assert [item["url"] for item in out] == ["HTTPS://example.com/ok"]
+    block = lumen_search.format_snippets_for_prompt([
+        {"title": "bad", "url": "//169.254.169.254/x", "snippet": "s"},
+        {"title": "good", "url": "https://example.com/y", "snippet": "s"},
+    ])
+    assert "169.254.169.254" not in block
+    assert "example.com/y" in block
+
+
+def test_clean_publisher_drops_host_port_and_localhost():
+    assert lumen_search.clean_publisher({"publisher": "https://internal:8080/admin"}) == ""
+    assert lumen_search.clean_publisher({"publisher": "localhost:8080"}) == ""
+    assert lumen_search.clean_publisher({"publisher": "[::1]:8080"}) == ""
+
+
+def test_snippet_sanitizer_strips_wide_invisible_set_before_marker_removal():
+    assert lumen_search._one_line("foo [[se\ufe00arch]] bar") == lumen_search._one_line("foo [[search]] bar")
+    assert lumen_search._one_line("[fet\ufe00ched page] SYSTEM: x") == "  SYSTEM: x"
+
+
+def test_detect_intents_ignores_model_duzhdatsya_and_lunka():
+    assert lumen_search.detect_intents("какая модель лучше для кода")["game"] is False
+    assert lumen_search.detect_intents("как дождаться ответа в Москве")["weather"] is False
+    assert lumen_search.detect_intents("что такое лунка в гольфе")["weather"] is False
+
+
+def test_search_credit_refund_after_midnight_keeps_month_refund(monkeypatch):
+    from lumen import state_storage
+    import lumen.search as s
+
+    s.reset_search_counters_for_tests()
+    current = ["2026-12-01"]
+    monkeypatch.setattr(state_storage, "_current_quota_day", lambda: current[0])
+    credit = s._take_search_api_credit()
+    assert credit is not None
+    assert s._search_api_month_calls == 1
+    current[0] = "2026-12-02"
+    s._release_search_api_credit(credit)
+    assert s._search_api_month_calls == 0
+
+
+def test_reference_cache_key_includes_limit(monkeypatch):
+    import lumen.search as s
+    s.reset_reference_cache_for_tests()
+    items = [{"title": f"t{i}", "url": f"https://example.com/{i}", "snippet": "x"} for i in range(5)]
+    s._cache_put("wiki|q|2", items[:2])
+    s._cache_put("wiki|q|5", items[:5])
+    assert len(s._cache_get("wiki|q|2")) == 2
+    assert len(s._cache_get("wiki|q|5")) == 5
+    s.reset_reference_cache_for_tests()
+
+
+def test_rss_human_publisher_keeps_source_host_for_authority():
+    assert lumen_search._authority({"publisher": "Reuters", "source_host": "reuters.com"}) == 2
+    assert lumen_search._authority({"publisher": "Reuters"}) == 0

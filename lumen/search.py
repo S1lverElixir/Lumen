@@ -386,15 +386,16 @@ def _release_search_api_credit(credit: tuple[str, str, int | None]) -> None:
     # and who was charged, so an old answer does not open an extra credit.
     # Roll first and use its day so an old refund cannot consume a new-day credit.
     _roll_search_api_day()
-    if credit[0] != _search_api_day or credit[1] != _search_api_month:
+    if credit[1] != _search_api_month:
         return
     global _search_api_calls, _search_api_month_calls
-    _search_api_calls = max(0, _search_api_calls - 1)
+    same_day = credit[0] == _search_api_day
+    if same_day:
+        _search_api_calls = max(0, _search_api_calls - 1)
     _search_api_month_calls = max(0, _search_api_month_calls - 1)
     _persist_search_month()
     user_id = credit[2]
-    if user_id is not None:
-        _roll_search_api_user_day()
+    if user_id is not None and same_day:
         if user_id in _search_api_user_calls:
             _search_api_user_calls[user_id] = max(0, _search_api_user_calls[user_id] - 1)
 
@@ -780,13 +781,19 @@ _CURRENCY_ALIASES = {
     "UAH": ("гривна", "гривны", "uah"),
     "BYN": ("белорусский рубль", "byn"),
 }
-_WEATHER_RE = re.compile(r"\bпогод[аеыоу]\w*|\bпогоді\b|temperatur\w*|weather|дожд\w*|снег\w*|мороз|ветер|жарк\w*|прогноз\w*\s+погоде?", re.IGNORECASE)
+_WEATHER_RE = re.compile(
+    r"\bпогод[аеыоу]\w*|\bпогоді\b|temperatur\w*|weather"
+    r"|\bдожд(?:ь|я|ю|и|ем|ей|ями|ях|ик\w*)?\b|снег\w*|мороз|ветер|жарк\w*|прогноз\w*\s+погоде?",
+    re.IGNORECASE,
+)
 # Astronomy by date: the open-meteo layer provided sunrise/sunset only when
 # the question contained "weather," while "what time is sunrise in Moscow tomorrow"
 # searched for as fresh — and without a single minute in the snippets (offline measurement
 # 11.11.2026, question 6: the model calculated time from memory).
 _SKY_ASK_RE = re.compile(
-    r"рассвет|закат|восход|заход\s+светил|лун\w*|полнолуни\w*|новолуни\w*|"
+    r"рассвет|закат|восход|заход\s+светил"
+    r"|\bлун[аыуеой]\b|\bлунн(?:ый|ая|ое|ые|ого|ому|ым|ом|ой|ую|ых|ыми)\b"
+    r"|полнолуни\w*|новолуни\w*|"
     r"sunrise|sunset|moonrise|moon\s+phase",
     re.IGNORECASE,
 )
@@ -809,7 +816,8 @@ _VIDEO_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _GAME_INTENT_RE = re.compile(
-    r"\bигр[аеыу]\w*|\bигр\w*|\bgame\w*|\bsteam\b|\bdlc\b|\bмод\w*|\bmod\w*"
+    r"\bигр[аеыу]\w*|\bигр\w*|\bgame\w*|\bsteam\b|\bdlc\b"
+    r"|\bмод(?:ы|ов|ам|ами|ах|е|у|ом)?\b|\bmod\w*"
     r"|\bгеймплей\w*|\bgameplay\b|\bрелиз\w*\s+игр",
     re.IGNORECASE,
 )
@@ -1095,14 +1103,14 @@ def detect_intents(text: str) -> dict[str, bool]:
 
 # search-result parsers
 _DDG_ANCHOR_RE = re.compile(
-    r'<a\s[^>]*rel="nofollow"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+    r'<a\s[^<>]*rel="nofollow"[^<>]*href="([^"]+)"[^<>]*>(.{0,2000}?)</a>',
     re.IGNORECASE | re.DOTALL,
 )
 _DDG_SNIPPET_RE = re.compile(
-    r"<td[^>]*class='result-snippet'[^>]*>(.*?)</td>",
+    r"<td[^<>]*class='result-snippet'[^<>]*>(.{0,2000}?)</td>",
     re.IGNORECASE | re.DOTALL,
 )
-_TAG_RE = re.compile(r"<[^>]+>")
+_TAG_RE = re.compile(r"<[^<>]*>")
 _WS_RE = re.compile(r"\s+")
 
 
@@ -1170,6 +1178,13 @@ def url_host_is_public(url: str) -> bool:
         ".nip.io", ".sslip.io", ".xip.io", ".lvh.me", ".vcap.me",
     )
     return "." in host and not host.endswith(blocked_suffixes)
+
+
+def _is_public_http_url(url: str) -> bool:
+    value = (url or "").strip()
+    if not value.lower().startswith(("http://", "https://")):
+        return False
+    return url_host_is_public(value)
 
 
 def _unwrap_ddg_url(href: str) -> str:
@@ -1285,29 +1300,34 @@ def parse_rss_snippets(xml_page: str, max_results: int = _DEFAULT_MAX_RESULTS,
         source = item.find("source")
         publisher_host = ""
         publisher_name = ""
+        source_domain = ""
         if source is not None:
-            publisher_host = (source.get("url") or "").strip()
             publisher_name = _clean_text(source.text or "", 80)
+            source_url = (source.get("url") or "").strip()
+            if _is_public_http_url(source_url):
+                source_domain = urllib.parse.urlparse(source_url).netloc.removeprefix("www.")
+                publisher_host = source_domain
         if date_iso:
             # Put the date in a separate field; no longer duplicate it in the text.
             snippet = _clean_text(snippet[:_SNIPPET_MAX_CHARS], _SNIPPET_MAX_CHARS)
-        if publisher_host.startswith(("http://", "https://")):
-            publisher_host = urllib.parse.urlparse(publisher_host).netloc
-        host = publisher_host or urllib.parse.urlparse(url).netloc
+        if url and not _is_public_http_url(url):
+            continue
+        host = publisher_host or (urllib.parse.urlparse(url).netloc.removeprefix("www.") if url else "")
         if "news.google.com" in host:
             # A Google News redirect as the link: keep it, but cite the publisher.
             host = publisher_host or publisher_name or host
-        if not url.startswith(("http://", "https://")) and not publisher_name:
+        if not url and not publisher_name:
             continue
         if not title and not snippet:
             continue
-        key = url if url.startswith("http") else f"{publisher_name}|{title}"
+        key = url or f"{publisher_name}|{title}"
         if key in seen:
             continue
         seen.add(key)
         out.append({
             "title": title, "url": url, "snippet": snippet,
             "publisher": publisher_name or host.removeprefix("www."),
+            "source_host": source_domain or host.removeprefix("www."),
             "date": date_iso, "kind": kind,
         })
         if len(out) >= max_results:
@@ -1446,7 +1466,8 @@ def _wiki_page_score(query: str, title: str, snippet: str) -> int:
 async def _wikipedia_pages(session: aiohttp.ClientSession, query: str, limit: int, deadline: float) -> list[dict]:
     """Wikipedia: a clean URL, exact title, and date — what Claude uses to support
     \"who is X / what is X\" questions when news is silent."""
-    cached = _cache_get("wiki|" + query)
+    cache_key = f"wiki|{query}|{limit}"
+    cached = _cache_get(cache_key)
     if cached is not None:
         return cached[:max(1, limit)]
     lang = _wiki_lang(query)
@@ -1479,7 +1500,7 @@ async def _wikipedia_pages(session: aiohttp.ClientSession, query: str, limit: in
     for item in out:
         item.pop("_score", None)
     result = out[:limit]
-    _cache_put("wiki|" + query, result)
+    _cache_put(f"wiki|{query}|{limit}", result)
     return result
 
 
@@ -1712,9 +1733,10 @@ We search with several term candidates and take the Q with an open
 statement about the leader: inflected and compound forms produce junk without
 statements, while the first hit is a different entity (measurement 11.11.2026).
 The loop fits within the remaining deadline and stops at the first success."""
-    cached = _cache_get("wd|" + query)
+    cache_key = f"wd|{query}|{limit}"
+    cached = _cache_get(cache_key)
     if cached is not None:
-        return cached
+        return cached[:max(1, limit)]
     lang = _wiki_lang(query)
     props = _LEADER_PROPS.get(lang) or _LEADER_PROPS["en"]
     tried: set[str] = set()
@@ -1790,7 +1812,7 @@ The loop fits within the remaining deadline and stops at the first success."""
         out.append({"title": f"{role}: {name}", "url": f"https://www.wikidata.org/wiki/{qid}",
                     "snippet": snippet, "publisher": "wikidata.org", "date": start, "kind": "fact"})
     result = out[:limit]
-    _cache_put("wd|" + query, result)
+    _cache_put(f"wd|{query}|{limit}", result)
     return result
 
 
@@ -2417,7 +2439,7 @@ _GAME_WIKI_HINT_RE = re.compile(r"(?<![\w./])(?:wiki|вики|фандом|fando
 
 
 def _game_wiki_bonus(item: dict) -> int:
-    host = (item.get("publisher") or "").lower()
+    host = (item.get("source_host") or item.get("publisher") or "").lower().removeprefix("www.")
     return 2 if any(host == h or host.endswith("." + h) for h in _GAME_WIKI_HOSTS) else 0
 
 
@@ -2428,7 +2450,7 @@ def _wants_game_wiki(text: str) -> bool:
 
 
 def _authority(item: dict) -> int:
-    host = (item.get("publisher") or "").lower().strip().rstrip(".")
+    host = (item.get("source_host") or item.get("publisher") or "").lower().strip().rstrip(".")
     if not host:
         return 0
     # By domain boundary: “reuters.com.evil.tld” is a foreign domain and gets no +2
@@ -2445,7 +2467,7 @@ def _dedupe(items: list[dict]) -> list[dict]:
         url = (item.get("url") or "").strip()
         # RSS and keyed providers did not undergo host validation: a service address from
         # external output reached the prompt and bubble (17.11.2026 review).
-        if url.startswith("http") and not url_host_is_public(url):
+        if url and not _is_public_http_url(url):
             continue
         title_key = re.sub(r"\W+", "", (item.get("title") or "").lower())[:60]
         # A "title + text" pair: CoinGecko has the same title for all coins, and
@@ -2486,7 +2508,8 @@ def _limit_per_publisher(items: list[dict], cap: int = 2) -> list[dict]:
     counts: dict[str, int] = {}
     out: list[dict] = []
     for item in items:
-        host = (item.get("publisher") or "").lower().removeprefix("www.") or "unknown"
+        host = ((item.get("source_host") or item.get("publisher") or "").lower()
+                .removeprefix("www.") or "unknown")
         kind = item.get("kind") or "web"
         allowed = 3 if kind in ("video", "game", "code") else cap
         if counts.get(host, 0) >= allowed:
@@ -2722,11 +2745,11 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
 # 10 result__a links versus zero (measured 11.11.2026 for "which processor is best to buy").
 _DDG_HTML_URL = "https://duckduckgo.com/html/"
 _DDG_HTML_LINK_RE = re.compile(
-    r'<a[^>]+class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+    r'<a[^<>]+class="[^"]*result__a[^"]*"[^<>]*href="([^"]+)"[^<>]*>(.{0,2000}?)</a>',
     re.IGNORECASE | re.DOTALL,
 )
 _DDG_HTML_SNIPPET_RE = re.compile(
-    r'<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>',
+    r'<a[^<>]+class="[^"]*result__snippet[^"]*"[^<>]*>(.{0,2000}?)</a>',
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -2800,9 +2823,11 @@ _AGGREGATOR_HOSTS = ("bing.com", "duckduckgo.com", "google.com", "news.google.co
 
 def _looks_like_host(value: str) -> bool:
     """The value looks like an address, not a human publication name: no spaces
-    and with a dot (\"cbr.ru\", \"169.254.169.254\"). \"Central Bank of Russia\" is not considered
+    and with a dot, a port/colon, or localhost (\"cbr.ru\", \"internal:8080\"). \"Central Bank of Russia\" is not considered
     an address and there is no way to check it."""
-    return bool(value) and " " not in value and "." in value
+    if not value or " " in value:
+        return False
+    return "." in value or ":" in value or value.lower() == "localhost"
 
 
 def _public_host_or_empty(value: str) -> str:
@@ -2819,7 +2844,7 @@ def clean_publisher(item: dict) -> str:
     of sources. A human-readable publication name is kept as is; the address must
     be public."""
     value = (item.get("publisher") or "").strip()
-    if value.startswith(("http://", "https://", "www.")) or "/" in value:
+    if value.lower().startswith(("http://", "https://", "www.")) or "/" in value:
         value = urllib.parse.urlparse(value if "//" in value else "https://" + value).netloc
     value = (value or "").removeprefix("www.").rstrip("/").strip()
     if not value or any(value == host or value.endswith("." + host) for host in _AGGREGATOR_HOSTS):
@@ -2832,7 +2857,9 @@ def _source_label(item: dict) -> str:
     publisher = clean_publisher(item)
     if publisher:
         return f"{publisher}, {item['date']}" if item.get("date") else publisher
-    host = urllib.parse.urlparse(item.get("url") or "").netloc.removeprefix("www.")
+    raw_url = item.get("url") or ""
+    host = (urllib.parse.urlparse(raw_url).netloc.removeprefix("www.")
+            if _is_public_http_url(raw_url) else "")
     if item.get("date") and host:
         return f"{host}, {item['date']}"
     return host or ""
@@ -2842,7 +2869,7 @@ def _source_label(item: dict) -> str:
 # from someone else’s output; U+E0000-E007F is entirely outside the BMP (review 17.11.2026).
 _SNIPPET_INVIS_RE = re.compile("[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2065\u2066-\u206f\ufff9-\ufffb\ufe0f\u115f\u1160\u3164\uffa0\ufeff\U000e0000-\U000e007f]")
 _SNIPPET_MARKER_RE = re.compile(r"(?i)\[\s*search\s*\]")
-_SNIPPET_FRAME_RE = re.compile(r"(?i)\[\s*/?\s*fetched\s*page[^\]\n]{0,200}\]?")
+_SNIPPET_FRAME_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 _SNIPPET_FRAME_WORDS_RE = re.compile(r"(?i)fetched")
 
 
@@ -2850,7 +2877,8 @@ def _one_line(text: str) -> str:
     """An external search-result line becomes a single line without frame markers
     or invisible characters; otherwise a heading containing a newline could
     open a page block on behalf of the prompt (audit 16.11.2026)."""
-    clean = _SNIPPET_INVIS_RE.sub("", text or "")
+    from lumen.security import _strip_invisible
+    clean = _strip_invisible(_SNIPPET_INVIS_RE.sub("", text or ""))
     # Someone else's [[SEARCH]] must not look like the model requesting a search.
     clean = _SNIPPET_MARKER_RE.sub("(search)", clean)
     clean = " ".join(clean.splitlines())
@@ -2879,7 +2907,7 @@ def format_snippets_for_prompt(snippets: list[dict], *, expanded: bool = False) 
     total = len(header)
     for item in snippets:
         item_url = (item.get("url") or "").strip()
-        if item_url.startswith("http") and not url_host_is_public(item_url):
+        if item_url and not _is_public_http_url(item_url):
             continue
         title = _one_line((item.get("title") or "").strip())
         snippet = _one_line((item.get("snippet") or "").strip())

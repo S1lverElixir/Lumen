@@ -72,6 +72,10 @@ DRAW_TRIGGER_PREFIXES = [
     "generate an image", "generate me an image", "create an image", "draw a picture",
     "draw me", "draw an", "draw a", "paint me", "paint", "sketch",
 ]
+# Bare English "draw" is matched separately in the core: it stays out of
+# DRAW_TRIGGER_PREFIXES so the prefix-level idiom check ("draw conclusions")
+# remains intact, while requests like "draw this" still reach the draw branch.
+BARE_DRAW_PREFIXES = ["draw"]
 # Image-edit verbs: trigger only when a reference exists — an attachment,
 # a reply to a photo or (for strong verbs) a recent photo by the author. Without an image
 # the text goes to an ordinary model, so 'change the world' draws nothing.
@@ -117,10 +121,19 @@ REDO_TRIGGER_PREFIXES = [
 # "Draw 2 options" as in ChatGPT: the option count comes from the prompt, 2-4.
 # Search only near the word option/picture/image, not for any number.
 _VARIANTS_RE = re.compile(
-    r"(?<!\d)([2-4])\s*(?:вариант\w*|картинк\w*|изображени\w*|верси\w*|versions?|variants?)(?!\w)",
+    r"(?<!\d)([2-4])\s*(?:вариант\w*|картинк\w*|изображени\w*|верси\w*|versions?|variants?|options?|pictures?|images?)(?!\w)",
     re.IGNORECASE,
 )
+_VARIANTS_DESCRIPTOR_RE = re.compile(
+    r"(?<!\d)([2-4])\s+((?:[^\W\d_][\w-]*)(?:\s+[^\W\d_][\w-]*)?)\s+"
+    r"(?i:options?|pictures?|images?|versions?|variants?)(?!\w)"
+)
 _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "четыре": 4, "two": 2, "three": 3, "four": 4}
+
+
+def _strip_of_after_quantity(text: str) -> str:
+    cleaned = re.sub(r"(^|\s)of\s+", lambda m: " " if m.group(1) else "", text, count=1, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
 def _split_image_variants(text: str) -> tuple[int, str]:
@@ -132,14 +145,31 @@ def _split_image_variants(text: str) -> tuple[int, str]:
     m = _VARIANTS_RE.search(source)
     if m:
         cleaned = (source[:m.start()] + " " + source[m.end():]).strip()
+        cleaned = _strip_of_after_quantity(re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-"))
+        return int(m.group(1)), cleaned
+    m = _VARIANTS_DESCRIPTOR_RE.search(source)
+    if m:
+        cleaned = (source[:m.start()] + " " + m.group(2) + " " + source[m.end():]).strip()
         return int(m.group(1)), re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
     for word, num in _VARIANTS_WORDS.items():
         mm = re.search(
-            r"(?<!\w)" + word + r"\s+(?:вариант\w*|картинк\w*|изображени\w*|versions?|variants?)",
+            r"(?<!\w)" + word
+            + r"\s+(?:вариант\w*|картинк\w*|изображени\w*|versions?|variants?|options?|pictures?|images?)(?!\w)",
             source, re.IGNORECASE,
         )
         if mm:
             cleaned = (source[:mm.start()] + " " + source[mm.end():]).strip()
+            cleaned = _strip_of_after_quantity(re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-"))
+            return num, cleaned
+        mm = re.search(
+            r"(?<!\w)" + word
+            + r"\s+(?P<desc>(?:[^\W\d_][\w-]*\s+){1,2})"
+            r"(?:options?|pictures?|images?|versions?|variants?)(?!\w)",
+            source, re.IGNORECASE,
+        )
+        if mm:
+            desc = mm.group("desc").strip()
+            cleaned = (source[:mm.start()] + " " + desc + " " + source[mm.end():]).strip()
             return num, re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
     return 1, text
 
@@ -439,7 +469,8 @@ _WEAK_DRAW_LAST_WORDS = frozenset(("draw", "paint", "sketch"))
 # Textual artifacts are the model's answer in words. "summary card/poster/..." remain
 # images: this is a visual object, not a description (fix verification 16.11.2026).
 _DRAW_TEXTUAL_TAIL_RE = re.compile(
-    r"^(?:a |an |the )?(?:table|list|comparison|conclusion|summary)\b"
+    r"^(?:some\s+|a\s+few\s+)?(?:a |an |the )?"
+    r"(?:tables?|lists?|comparisons?|conclusions?|summar(?:y|ies))\b"
     r"(?!\s+(?:card|poster|infographic|chart|diagram|image|picture))", re.IGNORECASE)
 
 
@@ -528,8 +559,10 @@ def _match_draw_intent(text_lower: str, text_original: str) -> tuple[str, str]:
             (text_original[core_start:core_start + m.start()] + " "
              + text_original[core_start + m.end():]),
         ).strip(" ,.!?:;-")
-        if rest:
+        if rest and _draw_trigger_is_visual(m.group(0).lower(), rest):
             return "draw", rest
+        if rest:
+            return "", ""
     if _IMAGE_LED_RE.match(core):
         return "draw", text_original.strip()
     return "", ""
@@ -600,6 +633,11 @@ _NO_MEDIA_NOTE = (
     "Ничего не выдумывай.]"
 )
 
+_CONTINUE_INSTRUCTION = (
+    "\n\n[Продолжи оборванный ответ с места обрыва, не повторяя уже сказанное. / "
+    "Continue the interrupted answer from the cut point without repeating what was already said.]"
+)
+
 # Marks that close the reference block built by lumen_message_core._prompt_with_reference. History must keep
 # the person's own question, so everything up to this sentinel is cut (group, 02.12.2026).
 _REFERENCE_END_MARK = "[End of reference material. The request is the text below.]"
@@ -618,10 +656,16 @@ def _history_user_text(user_text: str) -> str:
     if end != -1 and user_text.startswith(_REFERENCE_HEADER_START):
         tail = user_text[end + len(_REFERENCE_END_MARK):].lstrip("\n")
         if tail:
-            return tail
-    if user_text.endswith(_NO_MEDIA_NOTE):
-        return user_text[:-len(_NO_MEDIA_NOTE)]
-    return user_text
+            return _strip_turn_service_suffixes(tail)
+    return _strip_turn_service_suffixes(user_text)
+
+
+def _strip_turn_service_suffixes(text: str) -> str:
+    if text.endswith(_NO_MEDIA_NOTE):
+        text = text[:-len(_NO_MEDIA_NOTE)]
+    if text.endswith(_CONTINUE_INSTRUCTION):
+        text = text[:-len(_CONTINUE_INSTRUCTION)]
+    return text
 
 
 # Chats saved before 30.10.2026 store a one-time service item inside replies: a block

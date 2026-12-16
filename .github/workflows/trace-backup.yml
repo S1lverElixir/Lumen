@@ -69,9 +69,16 @@ jobs:
             jq -c '.entries[]' trace_export.json >> "backup-repo/devtrace/${month}.jsonl"
             jq -r '.last_ts // empty' trace_export.json > backup-repo/devtrace/cursor.txt
           fi
-          # Retention: drop month files older than 90 days. Git history keeps
-          # their older revisions, so this is a working-tree limit, not a purge.
-          find backup-repo/devtrace -name '*.jsonl' -mtime +90 -delete
+          # Retention: drop month files older than 90 days by filename, not mtime —
+          # a fresh git clone sets every file's mtime to the clone time.
+          cutoff="$(date -u -d '90 days ago' +%Y-%m)"
+          for month_file in backup-repo/devtrace/*.jsonl; do
+            [ -e "$month_file" ] || continue
+            month="$(basename "$month_file" .jsonl)"
+            if [[ "$month" < "$cutoff" ]]; then
+              rm -f "$month_file"
+            fi
+          done
           cd backup-repo
           git config --global user.name "lumen-backup"
           git config --global user.email "lumen-backup@local"

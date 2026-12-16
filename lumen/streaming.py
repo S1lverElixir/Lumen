@@ -23,7 +23,7 @@ from aiogram.types import (
 )
 
 from lumen.errors import _error_status, _is_empty_like
-from lumen.formatting import _md_to_html, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
+from lumen.formatting import _md_to_html, _sanitize_text, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
 from lumen.lang import t as _lang_t
 from lumen.message_parse import _history_user_text
 from lumen import memory as lumen_memory
@@ -566,6 +566,7 @@ async def _run_streaming_reply(
     covered_len = 0
     tail_chunks: list[str] = []
     tail_basis_len = 0
+    tail_updated_len = 0
     edit_fail_streak = 0
     edits_dead = False
     delivery_unknown = False
@@ -887,9 +888,20 @@ async def _run_streaming_reply(
                 return final_answer, None
 
             visible_text = full_text[:leak_scan.safe_length(len(full_text))]
-            if not tail_chunks or len(visible_text) - covered_len - tail_basis_len >= 1000:
-                tail_chunks = _split_text_chunks(visible_text[covered_len:], lumen_limits.TG_MAX_LEN)
-                tail_basis_len = len(visible_text) - covered_len
+            visible_tail = visible_text[covered_len:]
+            if (
+                not tail_chunks or len(tail_chunks) != 1
+                or len(visible_tail) - tail_basis_len >= 1000
+                or _tg_len(visible_tail) > lumen_limits.TG_MAX_LEN
+            ):
+                tail_chunks = _split_text_chunks(visible_tail, lumen_limits.TG_MAX_LEN)
+                tail_basis_len = len(visible_tail)
+                tail_updated_len = len(visible_tail)
+            elif len(visible_tail) > tail_updated_len:
+                # Keep the growing last bubble live between full re-splits (the
+                # 1000-character threshold only bounds the O(n^2) chunker cost).
+                tail_chunks[0] += _sanitize_text(visible_tail[tail_updated_len:])
+                tail_updated_len = len(visible_tail)
             # The painter edits the same bubble on the way that finalization is about to
             # it: a late frame overwrote the final slice. The order of edits
             # Telegram server does not guarantee it (review 17.11.2026).
@@ -913,6 +925,7 @@ async def _run_streaming_reply(
                 covered_len += len(chunk_text)
                 tail_chunks = _split_text_chunks(visible_text[covered_len:], lumen_limits.TG_MAX_LEN)
                 tail_basis_len = len(visible_text) - covered_len
+                tail_updated_len = tail_basis_len
                 # Continuation is opened by the FIRST real slice, not by "...":
                 # a placeholder line followed immediately by an edit causes visible flicker
                 # (item 6).

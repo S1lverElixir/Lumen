@@ -129,6 +129,20 @@ def test_media_log_sites_do_not_pass_bare_exception():
 
 
 # Round 25, package C: structured status => class name + number, without node text
+def test_tg_log_text_hides_network_error_response_bytes():
+    import aiohttp
+    from aiogram.exceptions import TelegramNetworkError
+
+    exc = TelegramNetworkError(
+        method="sendMessage",
+        message="HTTP Client says - ClientResponseError: 400, message=\"Invalid chunk size b'MARKER-USER-TEXT'\"",
+    )
+    exc.original = aiohttp.ClientPayloadError("Invalid chunk length b'MARKER-USER-TEXT'")
+    assert ltc._tg_log_text(exc) == "TelegramNetworkError"
+    direct = ltc._tg_log_text(aiohttp.ClientPayloadError("Invalid chunk length b'MARKER-USER-TEXT'"))
+    assert direct == "ClientPayloadError"
+
+
 def test_tg_log_text_clamps_provider_wrapper():
 
     exc = lumen_routes.MunitoAPIError("provider says: ЧУЖОЙ-ТЕКСТ-31", status_code=400, payload={})

@@ -540,3 +540,38 @@ def test_variant_phrase_after_a_capital_i_keeps_the_original_offsets():
     from lumen.message_parse import _split_image_variants
 
     assert _split_image_variants("İ 3 варианта кота") == (3, "İ кота")
+
+
+def test_bare_english_draw_reaches_the_draw_branch_and_text_artifacts_stay_text():
+    # Bare "draw this"/"draw it" must take the anaphora path instead of drawing the
+    # pronoun literally, while textual artifacts stay with the text model.
+    from lumen.message_parse import _draw_trigger_is_visual, _match_draw_intent
+
+    assert _draw_trigger_is_visual("draw", " the table of the results") is False
+    assert _draw_trigger_is_visual("draw", " some conclusions here") is False
+    assert _match_draw_intent("draw the table of the results", "draw the table of the results") == ("", "")
+    assert _match_draw_intent("please draw the table", "please draw the table") == ("", "")
+
+
+def test_core_bare_draw_this_uses_reply_text(rate_guard_setup, monkeypatch):
+    message = _ctx_env(monkeypatch, rate_guard_setup, "draw this", _RESOLVED)
+    # Reply text fallback is exercised through the resolver prompt.
+    message.reply_to_message = SimpleNamespace(
+        message_id=7, text="рыжий кот на луне", caption=None,
+        photo=None, document=None, video=None, audio=None, voice=None,
+        animation=None, video_note=None, sticker=None,
+        from_user=SimpleNamespace(id=456),
+    )
+    asyncio.run(lumen_message_core._handle_message_core(message))
+    lumen_commands.inline_draw.assert_awaited_once()
+    assert lumen_commands.inline_draw.await_args.args[1] == _RESOLVED
+    assert message._ctx_calls, "resolver must receive the replied-to description"
+
+def test_core_bare_draw_table_stays_text(rate_guard_setup, monkeypatch):
+    message = rate_guard_setup()
+    message.text = "please draw the table of the results"
+    run_route = AsyncMock(return_value=("ok", False))
+    monkeypatch.setattr(lumen_routes, "_run_route", run_route)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+    lumen_commands.inline_draw.assert_not_awaited()
+    run_route.assert_awaited()

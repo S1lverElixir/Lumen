@@ -19,6 +19,7 @@ from aiogram.enums import ChatType, ParseMode
 from aiogram.types import Message, Update
 
 from lumen.message_parse import (
+    BARE_DRAW_PREFIXES,
     DRAW_TRIGGER_PREFIXES,
     EDIT_TRIGGER_IMPLICIT,
     EDIT_TRIGGER_PREFIXES,
@@ -41,6 +42,7 @@ from lumen.message_parse import (
     _strip_variants_phrase,
     _wants_style_reference,
     _NO_MEDIA_NOTE,
+    _CONTINUE_INSTRUCTION,
     _find_recent_media_by_category,
     _media_reference_category,
     _strip_reply_marker,
@@ -352,7 +354,10 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                      "marker_fetch_done": bool(getattr(turn, "marker_fetch_done", False))}
             turn_stats = stats
             if turn.has_evidence:
-                remaining = max(0, max_searches - int(stats.get("searches") or 0))
+                left = getattr(turn, "searches_left", None)
+                if left is None:
+                    left = max(0, max_searches - int(stats.get("searches") or 0))
+                remaining = max(0, int(left))
                 snippets = await _complete_comparison(list(turn.snippets), queries, stats, remaining)
                 return snippets, queries, True, stats
 
@@ -383,7 +388,10 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
             turn_stats = _gstats
             if _gturn.has_evidence:
                 _gqueries = list(_gturn.queries)
-                _remaining = max(0, max_searches - int(_gstats.get("searches") or 0))
+                _gleft = getattr(_gturn, "searches_left", None)
+                if _gleft is None:
+                    _gleft = max(0, max_searches - int(_gstats.get("searches") or 0))
+                _remaining = max(0, int(_gleft))
                 _gsnippets = await _complete_comparison(list(_gturn.snippets), _gqueries, _gstats, _remaining)
                 return _gsnippets, _gqueries, True, _gstats
 
@@ -1093,11 +1101,6 @@ _CONTINUE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_CONTINUE_INSTRUCTION = (
-    "\n\n[Продолжи оборванный ответ с места обрыва, не повторяя уже сказанное. / "
-    "Continue the interrupted answer from the cut point without repeating what was already said.]"
-)
-
 def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
     """\"continue\" after an interrupted stream: the original question plus a note
     to resume from the cutoff. The question-answer pair is searched from the end:
@@ -1587,6 +1590,13 @@ async def _handle_message_core(
     if matched_draw_trigger and not _draw_trigger_is_visual(
             matched_draw_trigger, lower_prompt[_draw_cut + len(matched_draw_trigger):]):
         matched_draw_trigger, _draw_cut = None, 0
+    if matched_draw_trigger is None:
+        _bare_draw, _bare_cut = _match_trigger_with_fillers(
+            lower_prompt, BARE_DRAW_PREFIXES,
+        )
+        if _bare_draw and _draw_trigger_is_visual(
+                _bare_draw, lower_prompt[_bare_cut + len(_bare_draw):]):
+            matched_draw_trigger, _draw_cut = _bare_draw, _bare_cut
     if matched_tts_trigger and not _tts_trigger_is_speech(
             matched_tts_trigger, lower_prompt[_tts_cut + len(matched_tts_trigger):]):
         matched_tts_trigger, _tts_cut = None, 0
@@ -1964,7 +1974,9 @@ async def _handle_message_core(
     if not wants_tiktok:
         from lumen.quotas import _bind_user_daily_reservation, _release_user_daily_reservation
 
-        daily_reservation = lumen_quotas._reserve_user_daily(uid, total=1)
+        daily_reservation = lumen_quotas._reserve_user_daily(
+            uid, total=1, gemini=1 if any(provider == "gemini" for provider, _ in route) else 0,
+        )
         if daily_reservation is None:
             if lumen_chat_state._user_daily_admission_blocked(uid):
                 lumen_quotas._record_stats_event("daily_limit_denials")
@@ -2170,7 +2182,8 @@ async def _handle_message_core(
         if status is None and status_task is not None:
             status = await status_task
             status_task = None
-        if status is not None and not search_will_run and (media_tuple or extra_media):
+        if status is not None and not search_will_run and (
+                media_tuple or extra_media or needs_website or needs_youtube):
             # The file is already downloaded: close the preview stage with a checkmark and show
             # a live thinking timer, like Claude (review 28.10.2026). The edit
             # failure of a bubble must not cost the answer (review 12.11.2026).

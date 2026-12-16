@@ -271,6 +271,7 @@ async def run_search_turn(
         result.snippets = list(result.by_url.values())
 
     result.snippets = list(result.by_url.values())
+    result.searches_left = searches_left
     log.info(
         "[agent-gemini] chat=%s model=%s steps=%d searches=%d queries=%d snippets=%d planning_ms=%d failed=%s",
         chat_id, model_id, result.steps, result.searches, len(result.queries),

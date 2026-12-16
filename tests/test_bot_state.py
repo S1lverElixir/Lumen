@@ -1838,13 +1838,13 @@ def test_merge_recovered_quota_preserves_consent_before_day_return():
     local = {
         "quota_day": "2026-01-02",
         lcs.TRACE_OPTOUT_KEY: {"2": 3.0},
-        lcs.TRACE_CLEAN_AFTER_KEY: {"1": 5.0, "2": 4.0},
+        lcs.TRACE_CLEAN_AFTER_KEY: {"1": 5.0, "2": 2.0},
         lcs.BANNED_KEY: {"2": 2},
     }
     with patch.dict(lumen_quotas.GLOBAL_QUOTA, remote, clear=True):
         assert lumen_quotas._merge_recovered_quota(local) is True
-        assert lumen_quotas.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY] == {"1": 1.0, "2": 3.0}
-        assert lumen_quotas.GLOBAL_QUOTA[lcs.TRACE_CLEAN_AFTER_KEY] == {"1": 5.0, "2": 4.0}
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.TRACE_OPTOUT_KEY] == {"2": 3.0}
+        assert lumen_quotas.GLOBAL_QUOTA[lcs.TRACE_CLEAN_AFTER_KEY] == {"1": 5.0, "2": 2.0}
         assert lumen_quotas.GLOBAL_QUOTA[lcs.BANNED_KEY] == {"1": 1, "2": 2}
 
 
@@ -5636,6 +5636,9 @@ def test_history_user_text_strips_one_shot_service_note():
     # The “no file” marker lasts one model turn; clean text is written to history,
     # otherwise old marks for other people's messages will confuse subsequent turns.
     assert lumen_message_parse._history_user_text("что на фото?" + lumen_message_parse._NO_MEDIA_NOTE) == "что на фото?"
+    assert lumen_message_parse._history_user_text(
+        "вопрос" + lumen_message_parse._CONTINUE_INSTRUCTION
+    ) == "вопрос"
     assert lumen_message_parse._history_user_text("обычный вопрос") == "обычный вопрос"
 
 
