@@ -349,7 +349,7 @@ leave the drawing module."""
             lines.append(_flatten_untrusted(text, 400))
         if sum(len(x) for x in lines) > limit:
             break
-    return "\n".join(reversed(lines[-8:]))[-limit:]
+    return "\n".join(reversed(lines[:8]))[-limit:]
 
 
 async def resolve_draw_request(message, request: str, state: dict, deadline: float) -> str:
