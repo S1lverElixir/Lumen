@@ -1120,20 +1120,26 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
     if not state.get("interrupted"):
         return None
     hist = state.get("history") or []
-    for idx in range(len(hist) - 1, 0, -1):
-        answer = hist[idx]
-        question = hist[idx - 1]
-        if not isinstance(answer, dict) or answer.get("role") != "assistant":
+    question_idx = None
+    question_text = ""
+    for idx in range(len(hist) - 1, -1, -1):
+        entry = hist[idx]
+        if not isinstance(entry, dict) or entry.get("role") != "user":
             continue
-        answer_text = lumen_memory.entry_plain_text(answer)
-        if not answer_text:
+        if entry.get("addressed") is False:
             continue
-        if not isinstance(question, dict) or question.get("role") != "user":
+        text = lumen_memory.entry_plain_text(entry)
+        if text:
+            question_idx = idx
+            question_text = text
+            break
+    if question_idx is None:
+        return None
+    for idx in range(len(hist) - 1, question_idx, -1):
+        entry = hist[idx]
+        if not isinstance(entry, dict) or entry.get("role") != "assistant":
             continue
-        if question.get("addressed") is False:
-            continue
-        question_text = lumen_memory.entry_plain_text(question)
-        if not question_text:
+        if not lumen_memory.entry_plain_text(entry):
             continue
         return question_text + _CONTINUE_INSTRUCTION
     return None
