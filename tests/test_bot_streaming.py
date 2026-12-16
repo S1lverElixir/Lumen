@@ -2234,8 +2234,8 @@ def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
 
 
 def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
-    # Claude web puts Stop near the composer and keeps the chat free of service bubbles.
-    # In private chats the square rides the placeholder bubble itself; only the hidden
+    # Claude web puts Stop near the composer and keeps the chat free of persistent service bubbles.
+    # In private chats the square rides the placeholder bubble itself; only the short
     # keyboard-removal service message is sent afterwards and deleted.
     from types import SimpleNamespace
     from aiogram.types import ReplyKeyboardRemove
@@ -2267,6 +2267,128 @@ def test_private_stop_keyboard_survives_stream_edits(monkeypatch):
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
+def test_private_stop_keyboard_clears_when_telegram_rejects_invisible_text(monkeypatch):
+    # Feedback loop for the reported bug: Telegram rejects a zero-width-only
+    # service text as empty, so the reply keyboard stayed visible after the end
+    # of an answer (and on press). Removal must send a non-empty service text.
+    from types import SimpleNamespace
+    from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
+
+    chat_id = 999430
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=77)
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
+    state = {"keyboard": False}
+
+    def visible(text):
+        invisible = {0x200b, 0x200c, 0x200d, 0x2060, 0xfeff}
+        return any(not ch.isspace() and ord(ch) not in invisible for ch in text)
+
+    async def reply(text, **kwargs):
+        if not visible(text):
+            return None
+        msg = _FakeSentMessage()
+        msg.chat = incoming.chat
+        msg.send_kwargs = {**kwargs, "text": text}
+        markup = kwargs.get("reply_markup")
+        if isinstance(markup, ReplyKeyboardMarkup):
+            state["keyboard"] = True
+        elif isinstance(markup, ReplyKeyboardRemove):
+            state["keyboard"] = False
+            state["remover"] = msg
+        return msg
+
+    incoming.reply = reply
+
+    async def pieces():
+        yield "Привет"
+
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-clear",
+            piece_agen=pieces(),
+        ))
+        assert answer == "Привет"
+        assert state["keyboard"] is False
+        assert state["remover"].send_kwargs["text"] == "."
+        assert state["remover"].deleted is True
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_private_stop_keyboard_clears_on_square_press_when_invisible_text_rejected(monkeypatch):
+    # Pressing the square during an active answer must stop it, hide the click
+    # message and clear the reply keyboard even if invisible cleanup text is rejected.
+    from types import SimpleNamespace
+    from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
+
+    chat_id = 999431
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=77)
+    monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
+    state = {"keyboard": False}
+    placeholder_ready = asyncio.Event()
+
+    def visible(text):
+        invisible = {0x200b, 0x200c, 0x200d, 0x2060, 0xfeff}
+        return any(not ch.isspace() and ord(ch) not in invisible for ch in text)
+
+    async def reply(text, **kwargs):
+        if not visible(text):
+            return None
+        msg = _FakeSentMessage()
+        msg.chat = incoming.chat
+        msg.send_kwargs = {**kwargs, "text": text}
+        markup = kwargs.get("reply_markup")
+        if isinstance(markup, ReplyKeyboardMarkup):
+            state["keyboard"] = True
+            placeholder_ready.set()
+        elif isinstance(markup, ReplyKeyboardRemove):
+            state["keyboard"] = False
+            state["remover"] = msg
+        return msg
+
+    incoming.reply = reply
+
+    async def pieces():
+        await placeholder_ready.wait()
+        await asyncio.sleep(0.05)
+        yield "поздний кусок"
+
+    click_deleted = []
+
+    async def delete_click():
+        click_deleted.append(True)
+
+    click = SimpleNamespace(
+        chat=incoming.chat, from_user=SimpleNamespace(id=77),
+        text=lumen_streaming.STOP_KEYBOARD_ICON, delete=delete_click,
+    )
+
+    async def scenario():
+        task = asyncio.create_task(lumen_streaming._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-press",
+            piece_agen=pieces(),
+        ))
+        await asyncio.wait_for(placeholder_ready.wait(), 5)
+        assert state["keyboard"] is True
+        await lumen_commands.cmd_stop_icon(click)
+        return await task
+
+    try:
+        answer, _ = asyncio.run(scenario())
+        assert answer == ""
+        assert state["keyboard"] is False
+        assert state["remover"].send_kwargs["text"] == "."
+        assert state["remover"].deleted is True
+        assert click_deleted == [True]
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+
+
 def test_clear_stop_keyboard_unknown_outcome_is_not_deleted(monkeypatch):
     # An unknown outcome for the keyboard-removal send must not call delete on the sentinel.
     from types import SimpleNamespace
@@ -2293,8 +2415,8 @@ def test_clear_stop_keyboard_unknown_outcome_is_not_deleted(monkeypatch):
 
 
 def test_clear_stop_keyboard_does_not_retry_on_failure(monkeypatch):
-    # A definite failure is not retried with different text: one hidden send only,
-    # so cleanup never doubles API calls or leaves a visible fallback bubble.
+    # A definite failure is not retried with different text: one service send only,
+    # so cleanup never doubles API calls or leaves a fallback bubble.
     from types import SimpleNamespace
 
     monkeypatch.setattr(lumen_streaming, "_stop_controls_enabled", lambda: True)
@@ -2310,7 +2432,7 @@ def test_clear_stop_keyboard_does_not_retry_on_failure(monkeypatch):
     )
     asyncio.run(lumen_streaming._clear_stop_keyboard(message))
     assert len(sends) == 1
-    assert sends[0][0] == ("\u200b",)
+    assert sends[0][0] == (".",)
 
 
 def test_hard_cancel_keeps_the_partial_stream_turn():
@@ -2598,7 +2720,7 @@ def test_stop_keyboard_stays_when_placeholder_is_reused(monkeypatch):
 
 def test_private_stop_keyboard_clears_after_reused_placeholder_finishes(monkeypatch):
     # The next stream attempt reuses the bubble without sending another keyboard;
-    # the final cleanup still sends one hidden ReplyKeyboardRemove service message.
+    # the final cleanup still sends one short ReplyKeyboardRemove service message.
     from types import SimpleNamespace
 
     monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", False)
