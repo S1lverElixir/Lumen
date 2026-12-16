@@ -609,3 +609,21 @@ def test_persona_run_returns_nonzero_for_any_evaluation_error(monkeypatch, tmp_p
     assert persona_models.cmd_run(args) == (0 if failure is None else 1)
     scores = json.loads((tmp_path / "scores.json").read_text(encoding="utf-8"))
     assert bool(scores["gemini:gemini-2.5-flash"]["errors"]) is (failure is not None)
+
+
+def test_pytest_state_keeps_parameterized_ids_with_spaces(monkeypatch, tmp_path):
+    harness_eval = _load_harness(monkeypatch)
+    out = (
+        'FAILED tests/test_x.py::test_param[case one] - AssertionError\n'
+        'FAILED tests/test_x.py::test_plain - AssertionError\n'
+    )
+    monkeypatch.setattr(
+        harness_eval, 'run_cmd',
+        lambda *a, **k: subprocess.CompletedProcess(a, 1, out, ''),
+    )
+    failed, _output, ok = harness_eval.pytest_state(tmp_path)
+    assert ok is False
+    assert failed == {
+        'tests/test_x.py::test_param[case one]',
+        'tests/test_x.py::test_plain',
+    }
