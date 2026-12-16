@@ -275,7 +275,9 @@ def _clean_preamble(text: str) -> str:
 
     from lumen.search import strip_search_marker
 
-    line = " ".join(strip_search_marker(" ".join((text or "").split())).split())
+    line = " ".join(strip_search_marker(
+        " ".join(_INVISIBLE_RE.sub(" ", text or "").split())
+    ).split())
     if not line:
         return ""
     # Without contextlib.suppress: it hid an AttributeError caused by a wrong filter name, and
