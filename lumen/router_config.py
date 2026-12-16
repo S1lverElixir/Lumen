@@ -1139,7 +1139,7 @@ _COMPARISON_TRIGGER_RE = re.compile(
 # programming languages is knowledge and must not spend a search. A digit is a
 # version or a model number and also counts as a product signal.
 _COMPARE_DATA_RE = re.compile(
-    r"цен\w*|стоит|стоимост\w*|характеристик\w*|обзор\w*|купить|выбрать|лучше"
+    r"цен\w*|стоит|стоимост\w*|характеристик\w*|обзор\w*|купить"
     r"|верси\w*|модел\w*|процессор\w*|видеокарт\w*|наушник\w*|гарнитур\w*|микрофон\w*"
     r"|телефон\w*|смартфон\w*|ноутбук\w*|планшет\w*|камер\w*|монитор\w*|клавиатур\w*"
     r"|мыш\w*|игр\w*|консол\w*|колонк\w*|часы|наушники",
