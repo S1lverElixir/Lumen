@@ -136,7 +136,7 @@ def entry_plain_text(entry: Any) -> str:
 
 def _entry_text(entry: dict[str, Any]) -> str:
     """Reply text: keep lines as they are; parse legacy provider structures via bot."""
-    return _plain_value(entry.get("content"))
+    return _plain_value(entry.get("content")) or _plain_value(entry.get("text"))
 
 
 def _escape_brackets(text: str) -> str:
@@ -154,7 +154,9 @@ def escape_prompt_brackets(text: str) -> str:
 def _escape_label(text: str) -> str:
     """A label inside the square brackets: one line, no forged envelope. A first_name may
     itself carry a newline, which would split the history line in two."""
-    return _escape_brackets(re.sub(r"[\r\n\t]+", " ", str(text))).strip()
+    return _escape_brackets(
+        re.sub(r"[\r\n\t\v\f\x1c-\x1e\x85\u2028\u2029]+", " ", str(text))
+    ).strip()
 
 
 # A group message that never addressed the bot. Marked only in one direction: an ordinary
@@ -196,6 +198,8 @@ def format_entry(entry: Any, *, now: float | None = None) -> str:
     body = " ".join(p for p in (_media_marker(entry.get("media")), text) if p)
     if not body:
         return ""
+    if not parts and kind:
+        parts.append(f"[{_BACKGROUND_LABEL}]")
     parts.append(body)
     return " ".join(parts)
 

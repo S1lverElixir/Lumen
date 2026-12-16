@@ -121,7 +121,7 @@ class _SecretLogFormatter(logging.Formatter):
             for secret in _secrets():
                 text = text.replace(secret, "<REDACTED>")
             return text
-        except Exception as exc:
+        except BaseException as exc:
             return f"<log line unavailable: {type(exc).__name__}>"
 
 
@@ -158,8 +158,8 @@ class _PublicLogFormatter(logging.Formatter):
     by enumeration.
     """
     _NAMED_ID_RE = re.compile(
-        r"\b([A-Za-z_][A-Za-z0-9_]*_id|id|by|chat|old_chat|new_chat|user|uid|owner|update)"
-        r"(\s*[=:]\s*|\s+)(-?\d+)\b",
+        r"(?<![\w])([\"']?)([A-Za-z_][A-Za-z0-9_]*_id|id|by|chat|old_chat|new_chat|user|uid|owner|update)"
+        r"([\"']?)(\s*[=:]\s*|\s+)([\"']?)(-?\d+)\b",
         re.IGNORECASE,
     )
     # Unknown keys after = or : (foo=..., {"chat":...}) — the old plain regex
@@ -201,7 +201,10 @@ class _PublicLogFormatter(logging.Formatter):
             return "#" + _hmac.new(key, value.encode("utf-8"), _hashlib.sha256).hexdigest()[:12]
 
         text = self._NAMED_ID_RE.sub(
-            lambda match: f"{match.group(1)}{match.group(2)}{tag(match.group(3))}", text
+            lambda match: (
+                f"{match.group(1)}{match.group(2)}{match.group(3)}"
+                f"{match.group(4)}{match.group(5)}{tag(match.group(6))}"
+            ), text
         )
 
         def replace_kv(match: re.Match[str]) -> str:
@@ -461,12 +464,15 @@ def _cloudflare_proxy_candidates() -> list[str]:
 the proxy secret must not be sent to api.cloudflare.com directly. An invalid or direct URL means
 an empty list, not a crash of the shared session (created by middleware with validation)."""
     base = os.getenv("CLOUDFLARE_AI_BASE_URL", "").strip().rstrip("/")
-    if not base:
+    if not base or "?" in base or "#" in base:
         return []
     from urllib.parse import urlsplit
     try:
         parsed = urlsplit(base)
+        port = parsed.port
     except ValueError:
+        return []
+    if port == 0 or (port is not None and not (1 <= port <= 65535)):
         return []
     if (
         parsed.scheme != "https" or not parsed.hostname or parsed.hostname == "api.cloudflare.com"
@@ -1999,11 +2005,13 @@ async def main() -> None:
         api_server = TelegramAPIServer.from_base(lumen_transport_calls._media_base_url)
         sess = lumen_telegram_transport.IPv4AiohttpSession(
             api=api_server,
-            proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
+            proxy_secret=lumen_config.LUMEN_PROXY_SECRET,
+            proxy_base_urls=lumen_transport_calls._valid_proxy_scopes(lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES),
         )
     else:
         sess = lumen_telegram_transport.IPv4AiohttpSession(
-            proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES,
+            proxy_secret=lumen_config.LUMEN_PROXY_SECRET,
+            proxy_base_urls=lumen_transport_calls._valid_proxy_scopes(lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES),
         )
     lumen_app_context.APP.bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
     # v1beta: system_instruction (“Developer instruction”) and response_modalities

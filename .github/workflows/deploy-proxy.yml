@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           # Manual run deployed the current main without proof of green CI
           # with id-token: write (review 17.11.2026).
-          runs="$(gh run list --workflow CI --commit "${GITHUB_SHA}" --status success --limit 1 --json databaseId --jq 'length')"
+          runs="$(gh run list -R "${GITHUB_REPOSITORY}" --workflow CI --commit "${GITHUB_SHA}" --status success --limit 1 --json databaseId --jq 'length')"
           if [ "${runs}" -eq 0 ]; then
             echo "Refusing manual deploy: no successful CI run for ${GITHUB_SHA}" >&2
             exit 1

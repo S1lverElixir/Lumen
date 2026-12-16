@@ -30,7 +30,7 @@ _CTX_TAIL_LINES = 3
 _CTX_CLIP = 500
 _ERROR_CLIP = 500
 _WRITE_ERROR_LOG_INTERVAL_SEC = 60.0
-_last_write_error_log_ts = 0.0
+_last_write_error_log_ts = -1e9
 # The writer's canonical ts form: isoformat() of an aware UTC datetime.
 _CANONICAL_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00$")
 _ADOPT_CEILING = datetime.max.replace(tzinfo=timezone.utc)
@@ -39,10 +39,10 @@ _MAX_RECORD_DEPTH = 50
 _FILE_LOCK = threading.Lock()
 _last_written_ts: datetime | None = None
 _last_written_path: str | None = None
-_defer_log_last_ts = 0.0
-_clock_anomaly_last_ts = 0.0
-_cursor_ahead_last_ts = 0.0
-_holdback_last_ts = 0.0
+_defer_log_last_ts = -1e9
+_clock_anomaly_last_ts = -1e9
+_cursor_ahead_last_ts = -1e9
+_holdback_last_ts = -1e9
 
 # Real usernames are not stored. Handles inside chat text are folded into
 # "@user"; the numeric ids are kept only as salted hashes for correlation.
@@ -67,10 +67,16 @@ _INVISIBLE_CHARS = frozenset(
     for cp in range(lo, hi + 1))
 _SCRUB_TRANSLATE = str.maketrans(
     {"＠": "@", **{char: None for char in _INVISIBLE_CHARS}})
-_EMAIL_LOCAL_CHARS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-")
-_EMAIL_DOMAIN_CHARS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+_EMAIL_LOCAL_PUNCT = frozenset("._%+-'")
+_EMAIL_DOMAIN_PUNCT = frozenset(".-")
+
+
+def _is_email_local_char(char: str) -> bool:
+    return char.isalnum() or char in _EMAIL_LOCAL_PUNCT
+
+
+def _is_email_domain_char(char: str) -> bool:
+    return char.isalnum() or char in _EMAIL_DOMAIN_PUNCT
 
 
 def _trace_salt() -> str:
@@ -118,10 +124,10 @@ def _fold_emails(text: str) -> str:
             out.append(text[i:])
             break
         lo = at
-        while lo > 0 and text[lo - 1] in _EMAIL_LOCAL_CHARS:
+        while lo > 0 and _is_email_local_char(text[lo - 1]):
             lo -= 1
         hi = at + 1
-        while hi < n and (text[hi] in _EMAIL_DOMAIN_CHARS or text[hi].isalnum()):
+        while hi < n and _is_email_domain_char(text[hi]):
             hi += 1
         # The fold ends at the alpha run after the rightmost usable dot:
         # trailing punctuation ("a@b.com.", "a@b.com-foo") stays outside,
@@ -138,8 +144,7 @@ def _fold_emails(text: str) -> str:
             tld_core = "".join(
                 char for char in unicodedata.normalize("NFD", text[dot + 1:run_end])
                 if unicodedata.category(char) not in ("Mn", "Me"))
-            if len(tld_core) >= 2 and tld_core.isascii() and tld_core.isalpha() \
-                    and dot > at + 1:
+            if len(tld_core) >= 2 and tld_core.isalpha() and dot > at + 1:
                 fold_end = run_end
                 break
         if lo < at and fold_end is not None:

@@ -8,10 +8,11 @@ without their word, so a miss is cheaper than a false trigger.
 
 import re
 
-# ASCII words are matched whole: «wind» must not match inside «Windows»,
-# «euro» — inside «neuro». Thai, Arabic, and Devanagari have no spaces
-# between words; ordinary substring matching remains there.
-_ASCII_EDGE = r"(?<!\w){0}(?!\w)"
+# Words are matched whole: «wind» must not match inside «Windows»,
+# «euro» — inside «neuro», while Cyrillic terms also matched inside unrelated
+# words without a Unicode boundary. Only scripts without spaces keep substring matching.
+_WORD_EDGE = r"(?<!\w){0}(?!\w)"
+_NO_SPACE_SCRIPT_RE = re.compile(r"[\u0e00-\u0e7f\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 
 INTENT_TERMS: dict[str, dict[str, tuple[str, ...]]] = {
     'ar': {
@@ -1141,7 +1142,7 @@ def _compile(group: str) -> re.Pattern[str]:
     for words in INTENT_TERMS.values():
         for word in words.get(group, ()):
             esc = re.escape(word)
-            parts.append(_ASCII_EDGE.format(esc) if word.isascii() else esc)
+            parts.append(esc if _NO_SPACE_SCRIPT_RE.search(word) else _WORD_EDGE.format(esc))
     return re.compile("|".join(parts), re.IGNORECASE | re.UNICODE)
 
 

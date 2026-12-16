@@ -411,7 +411,7 @@ test("DoH: отказной ответ резолвера отменяет не�
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(stream, { status: 500 })) as typeof fetch;
   try {
-    assert.deepEqual(await resolveViaDoh("example.com", "A"), []);
+    await assert.rejects(resolveViaDoh("example.com", "A"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -462,8 +462,24 @@ test("read target handles bad URL, local names, unresolved and failing resolvers
   assert.equal(noDns.ok, false);
   if (!noDns.ok) assert.equal(noDns.status, 502);
   const ipv6Only = async (_name: string, type: "A" | "AAAA") =>
-    type === "A" ? Promise.reject(new Error("nx")) : ["2606:2800:220:1::1"];
+    type === "A" ? Promise.resolve([]) : ["2606:2800:220:1::1"];
   assert.equal((await resolveReadTarget("https://example.com/", ipv6Only)).ok, true);
+  const partialError = async (_name: string, type: "A" | "AAAA") =>
+    type === "A" ? Promise.reject(new Error("resolver timeout")) : ["2606:2800:220:1::1"];
+  const partial = await resolveReadTarget("https://example.com/", partialError);
+  assert.equal(partial.ok, false);
+  if (!partial.ok) assert.equal(partial.status, 502);
+  const originalFetchStatus = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request) => new Response(
+    JSON.stringify({ Status: 2 }), { status: 200, headers: { "content-type": "application/dns-json" } },
+  )) as typeof fetch;
+  try {
+    const servfail = await resolveReadTarget("https://example.com/");
+    assert.equal(servfail.ok, false);
+    if (!servfail.ok) assert.equal(servfail.status, 502);
+  } finally {
+    globalThis.fetch = originalFetchStatus;
+  }
 });
 
 test("read page maps fetch timeout and network failure to 504 and 502", async () => {

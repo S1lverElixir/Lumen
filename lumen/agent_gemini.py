@@ -22,7 +22,7 @@ from lumen.agent import (
 )
 from lumen.search import (fetch_web_snippets, format_snippets_for_prompt,
                          search_marker_requested, strip_search_marker,
-                         web_search_max_results, web_search_timeout_sec)
+                         web_search_agent_max_results, web_search_timeout_sec)
 
 log = logging.getLogger("bot")
 
@@ -117,6 +117,8 @@ async def run_search_turn(
         timeout = (_STEP_CALL_MAX_SEC if remaining is None
                    else min(_STEP_CALL_MAX_SEC, max(1.0, remaining - net_reserve)))
         started = time.monotonic()
+        from lumen import quotas as lumen_quotas
+        lumen_quotas._record_stats_event("model_attempts")
         try:
             response = await asyncio.wait_for(
                 APP.client.aio.models.generate_content(
@@ -127,10 +129,16 @@ async def run_search_turn(
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            lumen_quotas._record_stats_event("model_failures")
             log.warning("[agent-gemini] planning call failed (%s): %s", model_id, exc.__class__.__name__)
             result.failed = True
             break
         result.planning_ms += int((time.monotonic() - started) * 1000)
+        _gpt, _gct, _gtt = lumen_routes._usage_from_gemini_response(response)
+        lumen_routes._log_llm_usage(
+            chat_id=chat_id, provider="gemini", model_id=model_id,
+            prompt=_gpt, completion=_gct, total=_gtt, phase="planner",
+        )
         if lumen_streaming._stream_stop_requested(chat_id):
             # Stop during planning must not launch an already obtained search.
             log.info("[agent-gemini] stopped by the user after planning")
@@ -164,7 +172,7 @@ async def run_search_turn(
                     try:
                         items = await fetch_web_snippets(
                             marker_query, timeout_sec=max(0.5, step_budget),
-                            max_results=web_search_max_results(), context=previous or clean_prompt)
+                            max_results=web_search_agent_max_results(), context=previous or clean_prompt)
                     except Exception as exc:
                         log.warning("[agent-gemini] marker fetch failed: %s", exc.__class__.__name__)
                         items = []
@@ -222,7 +230,7 @@ async def run_search_turn(
         per_query = step_budget / len(planned) if len(planned) > 1 else step_budget
         got = await asyncio.gather(
             *(fetch_web_snippets(query, timeout_sec=max(0.5, per_query),
-                                 max_results=web_search_max_results(), context=previous or clean_prompt)
+                                 max_results=web_search_agent_max_results(), context=previous or clean_prompt)
               for _call, query in planned),
             return_exceptions=True,
         )

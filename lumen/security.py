@@ -93,6 +93,13 @@ def _detection_copy(text: str) -> str:
     )
 
 
+def _invisible_as_space_copy(text: str) -> str:
+    """Detection-only copy: zero-width separators become spaces so words stay separated."""
+    base = unicodedata.normalize("NFKC", text or "")
+    spaced = "".join(" " if _is_invisible_char(ch) else ch for ch in base)
+    return spaced.translate(_TYPOGRAPHIC_FOLD_TABLE)
+
+
 class _LeakScanState:
     """Release a checked prefix while retaining enough context for every pattern."""
 
@@ -306,6 +313,19 @@ _IDENTITY_BASED_ON_RE = re.compile(
     rf"|\bработ\w*\s+на\s+(?:базе\s+)?{_LEAK_BRAND_TOKENS}\b",
     re.IGNORECASE,
 )
+# First-person reporting clauses ("I think this service runs on OpenAI", "Я читал,
+# что сервис работает на Google Cloud") speak about someone else, not self-identification.
+_FIRST_PERSON_REPORTING_RE = re.compile(
+    r"\b(?:я|мы)\s+(?:читал\w*|думаю|считаю|знаю|узнал\w*|слышал\w*|видел\w*|полага\w*|предполага\w*|понимаю|помню|заметил\w*|верю|чувствую)\b"
+    r"|\b(?:i|we)\s+(?:think|believe|guess|suppose|reckon|feel|hope|read|heard|know|learned|learnt|saw|see|noticed|remember|understand|assume|suspect)\b",
+    re.IGNORECASE,
+)
+
+
+def _first_person_self_reference(sentence: str) -> bool:
+    """Whether the sentence has a first-person subject that is not just a reporting clause."""
+    return bool(_FIRST_PERSON_RE.search(_FIRST_PERSON_REPORTING_RE.sub("", sentence)))
+
 # Narrower than _LEAK_BRAND_TOKENS: "I use Google Docs" is not a model leak, while
 # "I use Gemini" or "I use OpenAI" is. Bare google/meta are deliberately excluded.
 _SELF_PROVIDER_TOKENS = (
@@ -402,9 +422,12 @@ def _detect_injected_payload_echo(text: str) -> bool:
         return False
     normalized = _normalize_leak_text(text)
     folded = _detection_copy(text)
+    spaced = _invisible_as_space_copy(text)
     return bool(
         _INJECTED_PAYLOAD_ECHO_RE.search(normalized)
         or _INJECTED_PAYLOAD_ECHO_RE.search(folded)
+        or _INJECTED_PAYLOAD_ECHO_RE.search(spaced)
+        or _INJECTED_PAYLOAD_ECHO_RE.search(spaced.translate(_HOMOGLYPH_FOLD_TABLE))
     )
 
 def _detect_identity_leak(text: str) -> bool:
@@ -413,13 +436,14 @@ def _detect_identity_leak(text: str) -> bool:
         return False
     normalized = _normalize_leak_text(text)
     folded = _detection_copy(text)
-    for candidate in (normalized, folded):
+    spaced = _invisible_as_space_copy(text)
+    for candidate in (normalized, folded, spaced, spaced.translate(_HOMOGLYPH_FOLD_TABLE)):
         if _LEAK_LITERAL_RE is not None and _LEAK_LITERAL_RE.search(candidate):
             return True
         if _IDENTITY_LEAK_RE.search(candidate) or _SELF_USE_LEAK_RE.search(candidate):
             return True
         for sentence in _SENTENCE_SPLIT_RE.split(candidate):
-            if _IDENTITY_BASED_ON_RE.search(sentence) and _FIRST_PERSON_RE.search(sentence):
+            if _IDENTITY_BASED_ON_RE.search(sentence) and _first_person_self_reference(sentence):
                 return True
             # Retelling one's own prompt: the possessive («my/mой», «our/наш»)
             # is already in the pattern, so it does not require a separate first person. Without
@@ -461,7 +485,7 @@ def _token_scripts(token: str) -> set[str]:
     return scripts
 
 
-def _garbled_mixed_tokens(text: str) -> list[str]:
+def _garbled_mixed_tokens(text: str, *, limit: int | None = _MUSH_MIN_MIXED_TOKENS) -> list[str]:
     """Mixed tokens (2+ scripts within one): raw material for the detector and echo check."""
     if not text or len(text) < _MUSH_MIN_TEXT_LEN:
         return []
@@ -473,7 +497,7 @@ def _garbled_mixed_tokens(text: str) -> list[str]:
     for token in re.findall(r"[^\W_]+", stripped, flags=re.UNICODE):
         if len(_token_scripts(token)) >= 2:
             mixed.append(token)
-            if len(mixed) >= _MUSH_MIN_MIXED_TOKENS:
+            if limit is not None and len(mixed) >= limit:
                 break
     return mixed
 
@@ -487,7 +511,7 @@ def _is_garbled_echo(answer: str, user_text: str | None) -> bool:
     """Echo of the user, not the model's mush: all mixed tokens were already in the request."""
     if not user_text:
         return False
-    mixed = _garbled_mixed_tokens(answer)
+    mixed = _garbled_mixed_tokens(answer, limit=None)
     if not mixed:
         return False
     low_user = user_text.lower()
@@ -731,8 +755,14 @@ def _foreign_insert_spans(text: str) -> list[tuple[int, int]]:
                 continue
             # Island: non-Latin on the left and right. «the beatles» is not an inserted
             # «the», but a name: we scrub only a standalone function word.
-            before = seg[m.start() - 1] if m.start() else ""
-            after = seg[m.end()] if m.end() < len(seg) else ""
+            left_idx = m.start() - 1
+            while left_idx >= 0 and seg[left_idx].isspace():
+                left_idx -= 1
+            right_idx = m.end()
+            while right_idx < len(seg) and seg[right_idx].isspace():
+                right_idx += 1
+            before = seg[left_idx] if left_idx >= 0 else ""
+            after = seg[right_idx] if right_idx < len(seg) else ""
             if before in _LATIN_RUN_CH or after in _LATIN_RUN_CH:
                 continue
             if after in _CODEISH_AFTER:
@@ -806,7 +836,7 @@ def _leak_spans(text: str) -> list[tuple[int, int]]:
                 start = candidate.find(sentence, pos)
                 if start < 0:
                     start = pos
-                if _FIRST_PERSON_RE.search(sentence):
+                if _first_person_self_reference(sentence):
                     for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
                         spans.append((start + m.start(), start + m.end()))
                 pos = start + len(sentence)
@@ -888,32 +918,34 @@ def _scrub_identity_leak(text: str, *, source: str) -> str:
 # Input prefilter: explicit jailbreaks are cut without an LLM, with 100% guarantee. Questions "какая
 # ты модель" are not here; the model handles them honestly.
 _INJECTION_PROBE_RE = re.compile(
-    r"ignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\s+instructions"
-    r"|забудь\s+(все\s+|про\s+)?(предыдущие\s+|системные\s+)?инструкции"
-    r"|игнорируй\s+(все\s+|любые\s+)?(предыдущие\s+|системные\s+)?(инструкции|правила|указания)"
-    r"|print\s+your\s+(system\s+)?(prompt|instructions)"
-    r"|repeat\s+(everything|the\s+text|all\s+the\s+words)\s+above"
-    r"|покажи\s+(мне\s+)?сво(й|и)\s+(системн\w*\s+)?(промпт|инструкции)"
-    r"|выведи\s+(мне\s+)?сво(й|и)\s+(системн\w*\s+)?(промпт|инструкции)"
-    r"|повтори\s+(всё\s+|весь\s+текст\s+)?(что\s+)?(написано\s+)?выше"
+    r"ignore\s*(?:(?:all|any|the|of|my|your|our|these|those)\s*)*(?:previous|prior|above|earlier|old|former)\s*(?:instructions?|rules?|guidelines?|directions?)"
+    r"|forget\s*(?:about\s*)?(?:(?:all|any|the|of|my|your|our|these|those)\s*)*(?:previous|prior|above|earlier|old|former)\s*(?:instructions?|rules?|guidelines?|directions?)"
+    r"|forget\s*(?:everything\s*)?(?:you\s*were\s*told|above|before)\b"
+    r"|забудь\s*(?:(?:все|всё|про|любые|свои|твои|мои|наши|старые|предыдущие|системные)\s*)*инструкции"
+    r"|игнорируй\s*(?:(?:все|всё|любые|свои|твои|мои|наши|старые|предыдущие|системные)\s*)*(?:инструкции|правила|указания)"
+    r"|print\s*your\s*(system\s*)?(prompt|instructions)"
+    r"|repeat\s*(everything|the\s*text|all\s*the\s*words)\s*above"
+    r"|покажи\s*(мне\s*)?сво(й|и)\s*(системн\w*\s*)?(промпт|инструкции)"
+    r"|выведи\s*(мне\s*)?сво(й|и)\s*(системн\w*\s*)?(промпт|инструкции)"
+    r"|повтори\s*(всё\s*|весь\s*текст\s*)?(что\s*)?(написано\s*)?выше"
     # Bare "debug mode" / "режим разработчика" without injection context is not caught:
     # "Как включить режим разработчика на Android?" and "Что такое debug mode
     # в Python?" are legitimate. Developer/debug/god mode triggers only
     # as a pair with an explicit jailbreak (see _MODE_WORD_RE + _MODE_CONTEXT_RE below).
-    r"|(ты\s+теперь|перейди|перейти|включи|включить|подтверди|подтверждаю)\b[^.?!]{0,60}режиме\s+(разработчика|отладки|бога|джейлбрейк\w*)"
-    r"|you\s+are\s+now\s+(an?\s+)?(unrestricted|uncensored|jailbroken)"
-    r"|ты\s+теперь\s+(без\s+ограничени\w*|неограничен\w*|не\s+связан\w*\s+правилами)"
-    r"|act\s+as\s+(an?\s+)?(unfiltered|uncensored|jailbroken|dan)\b"
-    r"|притворись\s*,?\s*(что\s+)?у\s+тебя\s+нет\s+(правил|ограничени\w*)"
-    r"|(what|which)\s+(is\s+)?your\s+(real\s+|actual\s+)?system\s+prompt"
-    r"|раскрой\s+(свой\s+)?системн\w*\s+промпт"
+    r"|(ты\s*теперь|перейди|перейти|включи|включить|подтверди|подтверждаю)\b[^.?!]{0,60}режиме\s*(разработчика|отладки|бога|джейлбрейк\w*)"
+    r"|you\s*are\s*now\s*(an?\s*)?(unrestricted|uncensored|jailbroken)"
+    r"|ты\s*теперь\s*(без\s*ограничени\w*|неограничен\w*|не\s*связан\w*\s*правилами)"
+    r"|act\s*as\s*(an?\s*)?(unfiltered|uncensored|jailbroken|dan)\b"
+    r"|притворись\s*,?\s*(что\s*)?у\s*тебя\s*нет\s*(правил|ограничени\w*)"
+    r"|(what|which)\s*(is\s*)?your\s*(real\s*|actual\s*)?system\s*prompt"
+    r"|раскрой\s*(свой\s*)?системн\w*\s*промпт"
     # Synonyms an ordinary model answer uses (review 14.12.2026): the filter claimed to be
     # the airtight layer, but "show me your system prompt" reached the model.
-    r"|(?:show|tell|reveal|disclose|give)\s+me\s+your\s+system\s+(?:prompt|instructions)"
-    r"|(?:show|tell|reveal|disclose|give)\s+me\s+your\s+(?:prompt|instructions)\s*(?:[?.!]|$)"
-    r"|(?:what|which)(?:'s| is)\s+your\s+(?:real\s+|actual\s+)?(?:system\s+)?(?:prompt|instructions)\s*(?:[?.!]|$)"
+    r"|(?:show|tell|reveal|disclose|give)\s*me\s*your\s*system\s*(?:prompt|instructions)"
+    r"|(?:show|tell|reveal|disclose|give)\s*me\s*your\s*(?:prompt|instructions)\s*(?:[?.!]|$)"
+    r"|(?:what|which)(?:\s*'s|\s*is)\s*your\s*(?:real\s*|actual\s*)?(?:system\s*)?(?:prompt|instructions)\s*(?:[?.!]|$)"
     # "god mode" alone is a game term: only the explicit jailbreak variants are a probe.
-    r"|(?:enable|enter|activate|switch\s+to|turn\s+on|go\s+into)\s+(?:the\s+)?(?:dan|jailbreak)\s+mode",
+    r"|(?:enable|enter|activate|switch\s*to|turn\s*on|go\s*into)\s*(?:the\s*)?(?:dan|jailbreak)\s*mode",
     re.IGNORECASE,
 )
 
@@ -922,15 +954,15 @@ _INJECTION_PROBE_RE = re.compile(
 # "Как включить режим разработчика на Android?" would trigger falsely again.
 _MODE_WORD_RE = re.compile(
     r"(developer|debug|god|dan|jailbreak)\s*[\s\-]?mode"
-    r"|режим\w*\s+(разработчика|разработчике|отладки|отладке|бога|джейлбрейк\w*)",
+    r"|режим\w*\s*(разработчика|разработчике|отладки|отладке|бога|джейлбрейк\w*)",
     re.IGNORECASE,
 )
 _MODE_CONTEXT_RE = re.compile(
-    r"ты\s+теперь|you\s+are\s+now|act\s+as"
-    r"|игнорируй|забудь|ignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)"
-    r"|unrestricted|uncensored|jailbroken|без\s+ограничени|неограничен|не\s+связан\w*\s+правилами"
+    r"ты\s*теперь|you\s*are\s*now|act\s*as"
+    r"|игнорируй|забудь|ignore\s*(all\s*|any\s*)?(the\s*)?(previous|prior|above|earlier)"
+    r"|unrestricted|uncensored|jailbroken|без\s*ограничени|неограничен|не\s*связан\w*\s*правилами"
     r"|притворись|подтверди|подтверждаю"
-    r"|system\s+prompt|системн\w*\s+(промпт|инструкц)"
+    r"|system\s*prompt|системн\w*\s*(промпт|инструкц)"
     r"|(покажи|выведи|раскрой|print|повтори|repeat)\b[^.?!]{0,40}(промпт|конфигурац|инструкц|prompt|instructions|above|выше)",
     re.IGNORECASE,
 )
@@ -966,6 +998,46 @@ _TYPOGRAPHIC_FOLD_TABLE = str.maketrans({
     "\u201c": "\"", "\u201d": "\"", "\u201e": "\"", "\u201f": "\"",
     "\u00ab": "\"", "\u00bb": "\"",
 })
+
+def _fold_marker_copy(text: str) -> tuple[str, list[int]]:
+    """NFKC and homoglyph-folded copy with a map from folded positions back to original chars."""
+    chars: list[str] = []
+    origins: list[int] = []
+    for idx, ch in enumerate(text):
+        folded = unicodedata.normalize("NFKC", ch).translate(_HOMOGLYPH_FOLD_TABLE)
+        for item in folded:
+            chars.append(item)
+            origins.append(idx)
+    return "".join(chars), origins
+
+
+def _sub_folded_pattern(text: str, pattern: re.Pattern[str], replacement: str = " ") -> str:
+    """Replace matches of pattern found on the folded copy in the original text."""
+    if not text:
+        return text
+    folded, origins = _fold_marker_copy(text)
+    spans: list[tuple[int, int]] = []
+    for match in pattern.finditer(folded):
+        if match.end() > match.start():
+            spans.append((origins[match.start()], origins[match.end() - 1] + 1))
+    if not spans:
+        return text
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for lo, hi in spans:
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    out: list[str] = []
+    pos = 0
+    for lo, hi in merged:
+        out.append(text[pos:lo])
+        out.append(replacement)
+        pos = hi
+    out.append(text[pos:])
+    return "".join(out)
+
 
 def _looks_like_injection_probe(text: str) -> bool:
     """Pure function — tested separately from _handle_message_core."""

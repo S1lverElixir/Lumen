@@ -16,6 +16,7 @@ import {
   READ_PAGE_MAX_BYTES,
   isPrivateAddress,
   resolveReadTarget,
+  resolveViaDoh,
   limitStreamBytes,
   warnOnTruncation,
   resolveTarget,
@@ -774,7 +775,7 @@ Deno.test("read: resolveReadTarget rejects bad URL and unresolved names", async 
   const bad = await resolveReadTarget("https://[broken");
   assert(!bad.ok, "bad URL must be rejected");
   if (!bad.ok) assertEquals(bad.status, 400);
-  const none = async () => { throw new Error("no records"); };
+  const none = async () => [];
   const unresolved = await resolveReadTarget("https://example.com/", none);
   assert(!unresolved.ok, "unresolved host must be rejected");
   if (!unresolved.ok) {
@@ -782,9 +783,16 @@ Deno.test("read: resolveReadTarget rejects bad URL and unresolved names", async 
     assertEquals(unresolved.message, "Host did not resolve");
   }
   const ipv6Only = async (_name: string, type: "A" | "AAAA") =>
-    type === "A" ? Promise.reject(new Error("nx")) : Promise.resolve(["2606:2800:220:1::1"]);
+    type === "A"
+      ? Promise.resolve([])
+      : Promise.resolve(["2606:2800:220:1::1"]);
   const ok = await resolveReadTarget("https://example.com/", ipv6Only);
   assert(ok.ok, "an AAAA-only public host must resolve");
+  const partialError = async (_name: string, type: "A" | "AAAA") =>
+    type === "A" ? Promise.reject(new Error("resolver timeout")) : Promise.resolve(["2606:2800:220:1::1"]);
+  const rejected = await resolveReadTarget("https://example.com/", partialError);
+  assert(!rejected.ok, "a resolver error in one family must fail closed");
+  if (!rejected.ok) assertEquals(rejected.status, 502);
 });
 
 Deno.test("read: upstream timeout and failure during fetch map to 504 and 502", async () => {
@@ -807,4 +815,20 @@ Deno.test("read: malformed resolver answers are rejected fail-closed", async () 
   const rejected = await resolveReadTarget("https://example.com/", badDns);
   assert(!rejected.ok, "malformed DNS answer must be rejected");
   if (!rejected.ok) assertEquals(rejected.status, 403);
+});
+
+Deno.test("read: DoH SERVFAIL status is a resolver failure, not NODATA", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(
+    JSON.stringify({ Status: 2 }), { status: 200, headers: { "content-type": "application/dns-json" } },
+  )) as typeof fetch;
+  let threw = false;
+  try {
+    await resolveViaDoh("example.com", "A");
+  } catch {
+    threw = true;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert(threw, "SERVFAIL must throw instead of returning an empty answer");
 });

@@ -10,6 +10,7 @@ otherwise tests that swap credentials on the fly would stop working.
 from __future__ import annotations
 
 import contextlib
+import copy
 import errno
 import json
 import logging
@@ -61,8 +62,17 @@ def _upstash_request(url: str, token: str, command_path: str, *, method: str = "
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _require_upstash_result(result: Any, action: str) -> Any:
+    if not isinstance(result, dict) or "result" not in result:
+        # A response without a result field is a gateway failure, not a successful write.
+        raise RuntimeError(f"upstash response has no result field ({action})")
+    return result.get("result")
+
+
 def _upstash_set(url: str, token: str, key: str, value: str) -> None:
-    _upstash_request(url, token, f"set/{urllib.parse.quote(key, safe='')}", method="POST", body=value.encode("utf-8"))
+    result = _upstash_request(
+        url, token, f"set/{urllib.parse.quote(key, safe='')}", method="POST", body=value.encode("utf-8"))
+    _require_upstash_result(result, "set")
 
 
 def _upstash_get(url: str, token: str, key: str) -> str | None:
@@ -75,7 +85,8 @@ def _upstash_get(url: str, token: str, key: str) -> str | None:
 
 
 def _upstash_delete(url: str, token: str, key: str) -> None:
-    _upstash_request(url, token, f"del/{urllib.parse.quote(key, safe='')}", method="POST")
+    result = _upstash_request(url, token, f"del/{urllib.parse.quote(key, safe='')}", method="POST")
+    _require_upstash_result(result, "del")
 
 
 # single backend branching point
@@ -177,19 +188,20 @@ def _serialize_chat_state(
     # Lazy import: lumen_chat_state imports this module; a top-level import would create a cycle.
     from lumen.memory import MAX_MEMORY_PENDING
     raw_pending = state.get("memory_pending")
-    pending = list(raw_pending) if isinstance(raw_pending, list) else []
+    pending = copy.deepcopy(list(raw_pending)) if isinstance(raw_pending, list) else []
     snapshot = {
         "schema_version": CHAT_STATE_SCHEMA_VERSION,
         # Unified log: group background, mentions, and bot replies with authors and media links.
-        "history": list(state.get("history", [])),
+        "history": copy.deepcopy(list(state.get("history", []))),
         # The long-term summary and the queue for it survive deployment together with the log.
         "memory_summary": state.get("memory_summary", "") or "",
         "memory_pending": pending[-MAX_MEMORY_PENDING:],
         "recent_media_ids": {
-            uid: list(dq) for uid, dq in state.get("recent_media_ids", {}).items()
+            uid: copy.deepcopy(list(dq)) if isinstance(dq, list) else list(dq)
+            for uid, dq in state.get("recent_media_ids", {}).items()
         },
         # Nicknames survive restarts: without them, after a deploy the bot would not know the authors again.
-        "user_names": dict(state.get("user_names", {}) or {}),
+        "user_names": copy.deepcopy(dict(state.get("user_names", {}) or {})),
         # Wall clock for counting active chats in /stats: monotonic resets
         # on restart and made all chats “active”; time.time() survives it.
         "last_activity": state.get("last_activity", 0.0),
@@ -208,12 +220,14 @@ def _serialize_chat_state(
         "last_draw_prompt": state.get("last_draw_prompt", ""),
         # Versions for “return the previous option”: without them, after deployment, returning
         # replied "no versions" (review 10.11.2026).
+        "last_drawn_file_id": state.get("last_drawn_file_id", ""),
+        "last_drawn_file_mime": state.get("last_drawn_file_mime", ""),
         "draw_versions": [
-            v for v in list(state.get("draw_versions") or [])[-5:]
+            copy.deepcopy(v) for v in list(state.get("draw_versions") or [])[-5:]
             if isinstance(v, dict) and isinstance(v.get("file_id"), str)
         ],
         "draw_redo": [
-            v for v in list(state.get("draw_redo") or [])[-5:]
+            copy.deepcopy(v) for v in list(state.get("draw_redo") or [])[-5:]
             if isinstance(v, dict) and isinstance(v.get("file_id"), str)
         ],
     }
