@@ -127,11 +127,14 @@ _IDENTITY_FAMILIES = (
 
 # A version attached to a captured name: "Gemini 2.5 Pro", "LLaMA 3.1 70B",
 # "Claude 3.5 Sonnet". Without it, "Gemini" left "2.5 Pro" in the bubble,
-# a fragment that a person reads as a model name.
+# a fragment that a person reads as a model name. A bare version number is a
+# version too: "DeepSeek V4.1" left "V4.1" in the status line, which every
+# member of a group sees (audit 16.12.2026).
 _NAME_VERSION_TAIL = (
     r"(?:\s+\d+(?:[.,]\d+)*)*"
     r"\s*(?:pro|max|ultra|mini|micro|nano|small|lite|plus|turbo|flash|preview|thinking|"
     r"instruct|sonnet|opus|haiku|chat|code|vision|reasoner|api|oss|serverless|deep\-?r1)[\w.\-]*"
+    r"|\s+[vV]?\d+(?:[.,]\d+)*[\w.\-]*"
 )
 # What remains after cutting out the name: empty brackets, a possessive 's, a dangling
 # preposition ("news from", "data by").

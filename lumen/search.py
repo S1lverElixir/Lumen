@@ -77,8 +77,13 @@ _FRESH_MAX_AGE_DAYS = 90
 
 
 def web_search_is_enabled() -> bool:
-    """External search kill switch (WEB_SEARCH_ENABLED, default 1)."""
-    return os.getenv("WEB_SEARCH_ENABLED", "1") == "1"
+    """External search kill switch (WEB_SEARCH_ENABLED, default 1).
+
+    An ON switch is disabled by 0/false/no/off, like every other one in the
+    repository (READ_PAGE_ENABLED, message_parse). The literal "1" test disabled
+    the whole search layer for an operator who wrote "true" (audit 16.12.2026).
+    """
+    return (os.getenv("WEB_SEARCH_ENABLED", "1") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def web_search_timeout_sec() -> float:
@@ -421,8 +426,11 @@ def web_search_agent_max_results() -> int:
 
 
 def fact_apis_enabled() -> bool:
-    """Exact-fact layer (Wikipedia, prices, exchange rates, weather) — WEB_SEARCH_FACT_APIS, default 1."""
-    return os.getenv("WEB_SEARCH_FACT_APIS", "1") == "1"
+    """Exact-fact layer (Wikipedia, prices, exchange rates, weather) — WEB_SEARCH_FACT_APIS, default 1.
+
+    Disabled by 0/false/no/off, like the other on-switches (audit 16.12.2026).
+    """
+    return (os.getenv("WEB_SEARCH_FACT_APIS", "1") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def route_has_live_search(route: list[tuple[str, str]]) -> bool:
@@ -665,7 +673,20 @@ _COMPARE_TRAIL_RE = re.compile(
 _COMPARE_DECISION_RE = re.compile(
     r"лучше|сравн|compare|which|choose|выбрать|стоит\s+ли", re.IGNORECASE)
 _COMPARE_VS_RE = re.compile(r"\bvs\.?\b", re.IGNORECASE)
-_COMPARE_SPLIT_RE = re.compile(r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+|\s+или\s+|\s+и\s+)\s*", re.IGNORECASE)
+# The English conjunctions belong here too: the frame list knows "compare",
+# "which is better" and "what is better", but without "and"/"or" an English
+# comparison stayed one combined query and the second object was answered from
+# memory (audit 16.12.2026). They split only when the frame LEADS the question:
+# "compare A and B" is a comparison request, while "how do I compare rent and
+# rates" is an ordinary question whose "and" must not become two search queries.
+_COMPARE_SPLIT_RE = re.compile(
+    r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+|\s+или\s+|\s+и\s+)\s*",
+    re.IGNORECASE,
+)
+_COMPARE_SPLIT_EN_RE = re.compile(
+    r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+|\s+или\s+|\s+и\s+|\s+and\s+|\s+or\s+)\s*",
+    re.IGNORECASE,
+)
 _COMPARE_NOISE_RE = re.compile(
     r"^\s*(?:сравни(?:ть|те)?|compare|что\s+лучше|кто\s+лучше|какой\s+лучше|какая\s+лучше"
     r"|что\s+(?:брать|взять|выбрать)(?:\s+из)?|посоветуй\s+что(?:\s+(?:брать|взять|выбрать)\s+из)?"
@@ -690,19 +711,25 @@ def comparison_objects(text: str) -> list[str]:
     if not source or not framed:
         return []
     body = source
+    # Whether the frame leads the question: only then do the English conjunctions
+    # split it (audit 16.12.2026).
+    frame_leads = False
     if ":" in source:
         prefix, rest = source.split(":", 1)
         # A colon is a lead-in only when the prefix is the comparison frame itself
         # ("Что лучше: ..."), not part of an object ("python 3.12 vs 3.13: ...").
         if _COMPARE_FRAME_RE.search(prefix.strip()):
             body = rest
+            frame_leads = True
     body = _COMPARE_TRAIL_RE.sub("", body).strip(" ,:;-")
     for _ in range(2):
         cleaned = _COMPARE_NOISE_RE.sub("", body).strip(" ,:;-")
         if cleaned == body:
             break
         body = cleaned
-    parts = [part.strip(" .,:;!?()[]{}«»\"'") for part in _COMPARE_SPLIT_RE.split(body)]
+        frame_leads = True
+    splitter = _COMPARE_SPLIT_EN_RE if frame_leads else _COMPARE_SPLIT_RE
+    parts = [part.strip(" .,:;!?()[]{}«»\"'") for part in splitter.split(body)]
     out: list[str] = []
     for part in parts:
         if not part or len(part) > 60:
@@ -758,7 +785,10 @@ def google_news_query(query: str) -> str:
     """Adds a Google News freshness filter to a news query: when:1d for
 \"today\" and when:7d for other news. Without the filter, RSS returned
 articles six months old (verified 28.10.2026)."""
-    if not _looks_like_news_query(query):
+    # The news intent also comes from the term table ("сегодня", "today"), not only
+    # from a news keyword: without the filter a "today" question was answered from
+    # articles up to 90 days old (audit 16.12.2026).
+    if not (_looks_like_news_query(query) or lumen_search_terms.matches("news", query)):
         return query
     return query + (" when:1d" if _TODAY_QUERY_RE.search(query) else " when:7d")
 
@@ -870,21 +900,25 @@ _OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
     "sony": ("Sony", ("sony.com",)),
     "эпл": ("Apple", ("apple.com",)),
     "apple": ("Apple", ("apple.com",)),
-    "iphone": ("Apple", ("apple.com",)),
-    "айфон": ("Apple", ("apple.com",)),
-    "ipad": ("Apple", ("apple.com",)),
-    "macbook": ("Apple", ("apple.com",)),
-    "galaxy": ("Samsung", ("samsung.com",)),
-    "pixel": ("Google", ("store.google.com", "google.com")),
+    # A product line keeps its own word: replacing "iPhone" with the brand
+    # "Apple" sent the site-scoped query after the wrong page ("site:apple.com
+    # Apple 15" instead of "iPhone 15"). The brand lives in the domain
+    # (audit 16.12.2026).
+    "iphone": ("iPhone", ("apple.com",)),
+    "айфон": ("iPhone", ("apple.com",)),
+    "ipad": ("iPad", ("apple.com",)),
+    "macbook": ("MacBook", ("apple.com",)),
+    "galaxy": ("Galaxy", ("samsung.com",)),
+    "pixel": ("Pixel", ("store.google.com", "google.com")),
     "lenovo": ("Lenovo", ("lenovo.com",)),
-    "легион": ("Lenovo", ("lenovo.com",)),
-    "legion": ("Lenovo", ("lenovo.com",)),
+    "легион": ("Legion", ("lenovo.com",)),
+    "legion": ("Legion", ("lenovo.com",)),
     "dell": ("Dell", ("dell.com",)),
     "alienware": ("Alienware", ("dell.com",)),
     "hp": ("HP", ("hp.com",)),
-    "omen": ("HP", ("hp.com",)),
+    "omen": ("OMEN", ("hp.com",)),
     "acer": ("Acer", ("acer.com",)),
-    "predator": ("Acer", ("acer.com",)),
+    "predator": ("Predator", ("acer.com",)),
     "логітек": ("Logitech", ("logitech.com",)),
     "логитек": ("Logitech", ("logitech.com",)),
     "logitech": ("Logitech", ("logitech.com",)),
