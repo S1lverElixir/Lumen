@@ -1138,12 +1138,29 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
     word after a preposition cannot be assumed to be a city."""
     low = (text or "").lower()
     found: list[str] = []
+    known_spans: list[tuple[int, int]] = []
     for canonical, forms in _CITY_FORMS.items():
-        if any(_alias_present(form, low) for form in forms) and canonical not in found:
+        matched_forms = [
+            form for form in forms
+            if (pattern := re.compile(
+                r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
+                re.IGNORECASE,
+            )).search(low)
+        ]
+        if matched_forms and canonical not in found:
             found.append(canonical)
+        for form in matched_forms:
+            pattern = re.compile(
+                r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
+                re.IGNORECASE,
+            )
+            known_spans.extend(m.span() for m in pattern.finditer(low))
     for match in _CITY_TOKEN_RE.finditer(text or ""):
         token = match.group(1)
         token_low = token.lower()
+        tok_start, tok_end = match.span(1)
+        if any(start < tok_end and end > tok_start for start, end in known_spans):
+            continue
         if token_low in _CITY_STOPWORDS or token_low in _KNOWN_CITY_FORMS:
             continue
         if strict and token[0].islower():
