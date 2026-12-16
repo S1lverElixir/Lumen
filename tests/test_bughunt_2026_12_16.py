@@ -385,3 +385,11 @@ def test_frozen_legacy_pending_chat_stays_indexed_after_get_state():
     finally:
         for ctx in reversed(patches):
             ctx.stop()
+
+
+def test_devtrace_scrubs_punycode_tld_and_decomposed_local_part():
+    from lumen import devtrace
+
+    assert devtrace._scrub_pii("user@xn--80asehdb.xn--p1ai") == "<email>"
+    assert devtrace._scrub_pii("mail q\u0301@example.com.") == "mail <email>."
+    assert devtrace._scrub_pii("rep a@b.com-foo") == "rep <email>-foo"

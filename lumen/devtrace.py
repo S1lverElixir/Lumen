@@ -72,7 +72,9 @@ _EMAIL_DOMAIN_PUNCT = frozenset(".-")
 
 
 def _is_email_local_char(char: str) -> bool:
-    return char.isalnum() or char in _EMAIL_LOCAL_PUNCT
+    # Combining marks belong to the preceding letter (e.g. a decomposed local part).
+    return (char.isalnum() or char in _EMAIL_LOCAL_PUNCT
+            or unicodedata.category(char) in ("Mn", "Me"))
 
 
 def _is_email_domain_char(char: str) -> bool:
@@ -139,12 +141,25 @@ def _fold_emails(text: str) -> str:
             if text[dot] != ".":
                 continue
             run_end = dot + 1
-            while run_end < hi and text[run_end].isalpha():
-                run_end += 1
-            tld_core = "".join(
-                char for char in unicodedata.normalize("NFD", text[dot + 1:run_end])
-                if unicodedata.category(char) not in ("Mn", "Me"))
-            if len(tld_core) >= 2 and tld_core.isalpha() and dot > at + 1:
+            is_punycode = text.startswith("xn--", dot + 1, hi)
+            if is_punycode:
+                # A punycode TLD is letters/digits/hyphens (xn--p1ai), unlike the
+                # trailing punctuation rule that keeps "-foo" after a normal TLD.
+                while run_end < hi and (text[run_end].isalnum() or text[run_end] == "-"):
+                    run_end += 1
+                label = text[dot + 1:run_end]
+                valid_tld = (
+                    len(label) > 4 and label[-1].isalnum()
+                    and label[4:].replace("-", "").isalnum()
+                )
+            else:
+                while run_end < hi and text[run_end].isalpha():
+                    run_end += 1
+                tld_core = "".join(
+                    char for char in unicodedata.normalize("NFD", text[dot + 1:run_end])
+                    if unicodedata.category(char) not in ("Mn", "Me"))
+                valid_tld = len(tld_core) >= 2 and tld_core.isalpha()
+            if valid_tld and dot > at + 1:
                 fold_end = run_end
                 break
         if lo < at and fold_end is not None:
