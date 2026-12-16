@@ -3174,7 +3174,19 @@ def _message_author_identity(message: Any) -> tuple[int | None, str | None, str 
 
     A message sent on behalf of a chat (channel post, anonymous group admin) is
     authored by that chat in history and media baskets too, never by Telegram's
-    shared fake from_user."""
+    shared fake from_user. A guest relay posts with the guest bot's own account,
+    so its caller is the author for accounting and attribution."""
+    for attr in ("guest_bot_caller_user", "guest_bot_caller_chat"):
+        caller = getattr(message, attr, None)
+        caller_id = _valid_id(caller)
+        if caller_id is not None:
+            username = getattr(caller, "username", None)
+            name = getattr(caller, "title", None) or getattr(caller, "first_name", None)
+            return (
+                caller_id,
+                username if isinstance(username, str) else None,
+                name if isinstance(name, str) else None,
+            )
     sender_chat = getattr(message, "sender_chat", None)
     if sender_chat is not None:
         chat_id = _valid_id(sender_chat)

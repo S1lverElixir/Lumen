@@ -1086,11 +1086,9 @@ def _rate_limit_key_for_message(message: Message) -> int:
     """Rate-limit key: a message on behalf of a chat is limited as that chat, not under
     Telegram's shared fake from_user; otherwise paid-provider limits could be bypassed, or
     every anonymous admin would share one window."""
-    sender_chat = getattr(message, "sender_chat", None)
-    if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
-        return sender_chat.id
-    if message.from_user:
-        return message.from_user.id
+    author_id = lumen_chat_state._message_author_identity(message)[0]
+    if author_id is not None:
+        return author_id
     return message.chat.id
 
 

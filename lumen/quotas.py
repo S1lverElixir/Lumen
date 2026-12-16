@@ -1424,6 +1424,11 @@ def _user_key_for_message(message: Any) -> int | None:
     forward), and charging it put them all on a single daily allowance."""
     if message is None:
         return None
+    for attr in ("guest_bot_caller_user", "guest_bot_caller_chat"):
+        caller = getattr(message, attr, None)
+        caller_id = getattr(caller, "id", None) if caller is not None else None
+        if isinstance(caller_id, int) and not isinstance(caller_id, bool):
+            return caller_id
     sender_chat = getattr(message, "sender_chat", None)
     if sender_chat is not None and getattr(sender_chat, "id", None) is not None:
         return sender_chat.id
