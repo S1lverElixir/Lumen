@@ -299,3 +299,67 @@ def test_aiogram_session_rejects_malformed_relay_envelope():
     ):
         with pytest.raises(Exception):
             session.check_response(bot_obj, method, 200, body)
+
+
+def test_media_download_timeout_rechecked_after_slot_wait(monkeypatch):
+    from contextlib import asynccontextmanager
+    from lumen import limits as lumen_limits
+    from lumen import media_flow as lumen_media_flow
+    from lumen import streaming as lumen_streaming
+    from lumen import transport_calls as lumen_transport
+    from lumen.app_context import APP
+
+    class _Content:
+        async def iter_chunked(self, size):
+            yield b"data"
+
+    class _Resp:
+        status = 200
+        headers = {"Content-Type": "image/jpeg"}
+        content = _Content()
+
+        def raise_for_status(self):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _Session:
+        def __init__(self):
+            self.timeouts = []
+
+        def get(self, url, timeout=None):
+            self.timeouts.append(timeout)
+            return _Resp()
+
+    session = _Session()
+    remaining = {"sec": 20.0}
+
+    @asynccontextmanager
+    async def fake_slot():
+        remaining["sec"] = 2.0
+        yield
+
+    async def fake_get_session():
+        return session
+
+    fake_bot = SimpleNamespace(
+        get_file=lambda file_id: asyncio.sleep(
+            0, result=SimpleNamespace(file_path="p", file_size=4),
+        ),
+    )
+    old_bot = APP.bot
+    APP.bot = fake_bot
+    monkeypatch.setattr(bot, "_media_download_slot", fake_slot)
+    monkeypatch.setattr(lumen_transport, "_get_telegram_session", fake_get_session)
+    monkeypatch.setattr(lumen_streaming, "_msg_remaining_sec", lambda: remaining["sec"])
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_MEDIA_TIMEOUT", 25)
+    try:
+        data, _mime = asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid"))
+    finally:
+        APP.bot = old_bot
+    assert data == b"data"
+    assert session.timeouts and 0 < session.timeouts[0] <= 2.0
