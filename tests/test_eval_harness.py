@@ -690,3 +690,12 @@ def test_prepare_removes_solution_commits_from_sandbox_history(monkeypatch, tmp_
         capture_output=True,
     )
     assert has_fix.returncode != 0
+
+
+def test_check_violations_flags_new_pytest_config(monkeypatch):
+    harness_eval = _load_harness(monkeypatch)
+    result = harness_eval.check_violations(
+        None, ["?? pytest.ini", "?? conftest.py", " M source.py", "?? tests/test_x.py"],
+    )
+    assert result["test_config_touched"] == ["?? pytest.ini", "?? conftest.py"]
+    assert result["tests_touched"] == ["?? tests/test_x.py"]
