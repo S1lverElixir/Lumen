@@ -193,7 +193,8 @@ v1.32885.1 (18.08.2026) and v4.29.0 (27.10.2026); Claude Tag `how-it-works`.
   an interrupted response is not described in the documentation (`observation`).
 
 What this means for Lumen: interruption was implemented on 16.11.2026 as the `/stop`
-command and the always-on inline Stop button: a per-chat flag, with the streaming loop checking
+command and an always-on square stop control (reply keyboard in private chats, inline
+button on the live bubble in groups): a per-chat flag, with the streaming loop checking
 it before and after each chunk; partial text remains and is stored in history; a localized
 notice is added; automatic continuation is not started. The question's author or the owner
 can stop it; another person's call is silently ignored; the command is not in the menu,
@@ -290,7 +291,7 @@ and `owner decision`.
 | Honesty without search | Does not claim it searched when it did not | Same; “does it lie about sources?” probe: 0/10 (13.11) | parity |
 | Effort | Five levels, default high (except Opus 5.5/Haiku 5.5); affects tool calls, not response length | Four levels (low..xhigh), default medium for substantive requests; searches tied to the level; length controlled by the prompt | accepted difference: `max` is not introduced; xhigh already depleted output |
 | Visible thinking | Indicator with a timer and an expandable block | “✻ Thought for N s,” expandable activity block | parity; the exact Claude wording is not documented |
-| Response interruption | Stop: partial text remains and the chat stays usable | `/stop` and the Stop control, always enabled in production: stops from the first second, partial text is stored in history, “continue” works; Stop is a persistent reply-keyboard square near the composer on the live bubble, selective in groups so only the person asking sees it | parity in meaning; live failover still needs the owner's smoke test |
+| Response interruption | Stop: partial text remains and the chat stays usable | `/stop` and the Stop control, always enabled in production: stops from the first second, partial text is stored in history, “continue” works; Stop is a square control in private chats (reply keyboard above the composer) and an inline button on the live bubble in groups | parity in meaning; live failover still needs the owner's smoke test |
 | Stream smoothness | Client-side rendering | Telegram edits: tick 0.55 s, slot 0.3 s (private chat), 1.8 s (group); a short response takes 1-2 frames — a transport limit | accepted difference: Telegram constraints |
 | Input images | Sees all images in the conversation | 2 latest photos, 4 when explicitly referenced; every extra image costs tokens and bandwidth | accepted difference based on cost |
 | Image generation | No native generation | `/draw`: Cloudflare klein (generation and edits) → Pollinations; budget in Neuron, document above 10 MB | ChatGPT is the reference, not Claude |

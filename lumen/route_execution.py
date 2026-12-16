@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 import aiohttp
-from aiogram.enums import ParseMode
+from aiogram.enums import ChatType, ParseMode
 from aiogram.types import InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 from google.genai import types
 
@@ -1116,6 +1116,7 @@ async def _run_route(
     # restart when moving to the next model (review 28.10.2026).
     stream_wait_started: float | None = None
     stop_keyboard_cleared = False
+    inline_stop_cleared = False
     if allow_stream and (media or youtube_url):
         # Streaming wrappers build context without attachments: media uses only the ordinary path.
         allow_stream = False
@@ -1161,6 +1162,8 @@ async def _run_route(
                 streamed, placeholder = await _try_stream(provider, stream_model)
                 if placeholder is not None:
                     reusable_placeholder = placeholder
+                    # A stream attempt may have re-asserted the inline square.
+                    inline_stop_cleared = False
                 if streamed is not None:
                     log.info('[router] chat=%s response received via streaming (%s:%s)', chat_id, provider, stream_model)
                     # Stop before the first chunk: the bubble is closed with a marker, there is no answer,
@@ -1178,13 +1181,28 @@ async def _run_route(
             if status is not None:
                 status.has_stop_keyboard = False
             stop_keyboard_cleared = True
-        if reusable_placeholder is not None and getattr(reusable_placeholder, "reply_markup", None):
+        status_markup = getattr(status, "reply_markup", None) if status is not None else None
+        reusable_markup = (
+            getattr(reusable_placeholder, "reply_markup", None)
+            if reusable_placeholder is not None else None
+        )
+        is_group_turn = (
+            message is not None
+            and getattr(getattr(message, "chat", None), "type", None) != ChatType.PRIVATE
+        )
+        if reusable_placeholder is not None and (
+            status_markup is not None
+            or (
+                not inline_stop_cleared
+                and (isinstance(reusable_markup, InlineKeyboardMarkup) or is_group_turn)
+            )
+        ):
+            inline_stop_cleared = True
             # The non-streaming fallback cannot respond to Stop: remove the button,
             # so it does not look active during a normal request (review
-            # 24.11.2026).
-            if isinstance(reusable_placeholder.reply_markup, ReplyKeyboardMarkup):
-                reusable_placeholder.reply_markup = None
-            else:
+            # 24.11.2026). Never assign to the frozen aiogram Message; the server
+            # edit (or the DM keyboard removal above) is the source of truth.
+            if not isinstance(reusable_markup, ReplyKeyboardMarkup):
                 clear = getattr(status, "clear_reply_markup", None) if status is not None else None
                 if clear is not None and getattr(status, "reply_markup", None) is not None:
                     await clear()
@@ -1195,7 +1213,6 @@ async def _run_route(
                             edit, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
                             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                         )
-                reusable_placeholder.reply_markup = None
         try:
             if provider == "gemini":
                 ans = await ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)
