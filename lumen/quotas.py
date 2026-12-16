@@ -686,6 +686,11 @@ def _apply_recovered_quota(loaded: dict[str, Any]) -> bool:
     # the journal is cleared by _finalize_consent_journal_after_save once the snapshot lands.
     lcs._drain_consent_migrations(persist=False)
     lcs._quota_load_failed = False
+    try:
+        from lumen import search as lumen_search
+        lumen_search._sync_search_month_usage_from_quota()
+    except Exception:
+        pass
     return True
 
 
@@ -763,6 +768,11 @@ def recover_global_quota() -> Any:
     if loaded_snapshot and not lcs._quota_load_failed:
         _merge_recovered_quota(local)
         lcs._drain_consent_migrations()
+        try:
+            from lumen import search as lumen_search
+            lumen_search._sync_search_month_usage_from_quota()
+        except Exception:
+            pass
     return not lcs._quota_load_failed
 
 

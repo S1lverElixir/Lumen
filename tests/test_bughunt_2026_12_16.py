@@ -87,3 +87,45 @@ def test_removed_lang_caption_poisons_the_rest_of_the_album(monkeypatch):
         bot._mg_tasks.pop(mgid, None)
         lumen_message_core._mg_poisoned.pop(mgid, None)
         lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+
+def test_search_monthly_usage_resyncs_after_quota_recovery():
+    from lumen import quotas as lumen_quotas
+    from lumen import search
+    from lumen import state_storage
+
+    day = state_storage._current_quota_day()
+    month = day[:7]
+    search.reset_search_counters_for_tests()
+    lumen_quotas.GLOBAL_QUOTA.clear()
+    lumen_quotas.GLOBAL_QUOTA.update({
+        "quota_day": day,
+        "gemini": {},
+        "banned_users": {},
+        "ban_meta": {},
+        lumen_quotas.USER_DAILY_KEY: {},
+        lumen_quotas.STATS_KEY: {field: 0 for field in lumen_quotas._STATS_FIELDS},
+        lumen_quotas.SEARCH_USAGE_KEY: {"month": month, "calls": 1},
+        "last_storage_write_ts": 0.0,
+    })
+    # One owner search ran during an outage, so the in-memory counter is 1.
+    search._search_api_day = day
+    search._search_api_calls = 1
+    search._search_api_month = month
+    search._search_api_month_calls = 1
+    remote = {
+        "quota_day": day,
+        "gemini": {},
+        "banned_users": {},
+        "ban_meta": {},
+        lumen_quotas.USER_DAILY_KEY: {},
+        lumen_quotas.STATS_KEY: {field: 0 for field in lumen_quotas._STATS_FIELDS},
+        lumen_quotas.SEARCH_USAGE_KEY: {"month": month, "calls": 900},
+        "last_storage_write_ts": 0.0,
+    }
+
+    assert lumen_quotas._apply_recovered_quota(remote) is True
+    assert lumen_quotas.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 900
+    assert search.search_api_calls_this_month() == 900
+    assert search.search_api_budget_left() is False
