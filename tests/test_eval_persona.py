@@ -9,6 +9,7 @@ Why existing tests miss it: this is data, not code, and only this file checks it
 Tests for the Gemma identity-exchange replica in eval/persona_models.py were removed on 05.11.2026 along with Gemma itself: the production function the replica was checked against no longer exists.
 """
 
+import argparse
 import os
 from pathlib import Path
 from lumen import lang as lumen_lang
@@ -131,6 +132,73 @@ def test_quota_hard_stop_raises_before_the_call(monkeypatch):
         assert "quota-stop" in str(exc)
     else:
         raise AssertionError("quota-stop was not raised")
+
+
+def test_call_gemini_maps_assistant_history_role_to_model(monkeypatch):
+    # Gemini accepts only "user" and "model" roles; persona history stores "assistant".
+    from eval import persona_models
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-value")
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+    def fake_stream(client, model, contents, config):
+        captured["roles"] = [c.role for c in contents]
+        return "ok", 0.1, 1
+
+    monkeypatch.setattr(persona_models, "_gemini_stream", fake_stream)
+    from google import genai
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    target = persona_models.Target(provider="gemini", model_id="gemini-2.5-flash")
+    persona_models.call_gemini(
+        target,
+        [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}],
+        "next",
+    )
+    assert captured["roles"] == ["user", "model", "user"]
+
+
+def test_image_probe_uses_dotenv_cloudflare_keys(monkeypatch):
+    # The module reads .env directly, but lumen.images captured its globals at import.
+    import asyncio
+    from eval import image_probe
+    from lumen import images as lumen_images
+
+    monkeypatch.setattr(lumen_images, "CLOUDFLARE_ACCOUNT_ID", "")
+    monkeypatch.setattr(lumen_images, "CLOUDFLARE_API_TOKEN", "")
+    monkeypatch.setattr(lumen_images, "CLOUDFLARE_AI_BASE_URL", "https://cf.example")
+    values = {"CLOUDFLARE_ACCOUNT_ID": "acc-from-file", "CLOUDFLARE_API_TOKEN": "tok-from-file"}
+    monkeypatch.setattr(image_probe, "_env", lambda name, default="": values.get(name, default))
+    captured = {}
+
+    async def fake_request(session, url, *, form, timeout_sec):
+        captured["url"] = url
+        return 500, None, {}
+
+    monkeypatch.setattr(lumen_images, "_cloudflare_request", fake_request)
+    asyncio.run(image_probe._probe_cloudflare(object()))
+    assert "acc-from-file" in captured["url"]
+    assert lumen_images.CLOUDFLARE_API_TOKEN == "tok-from-file"
+
+
+def test_persona_report_uses_saved_question_ids(monkeypatch, tmp_path):
+    # report used to load the default 1..25 corpus even after a run with another set.
+    import json
+    from eval import persona_models
+
+    scores = {"gemini:gemini-2.5-flash": {
+        "total": 2, "judged": 1, "errors": 0, "max": 2,
+        "items": {"101": {"score": 2, "reason": "ok"}},
+    }}
+    (tmp_path / "scores.json").write_text(json.dumps(scores), encoding="utf-8")
+    (tmp_path / "questions.json").write_text(json.dumps([{"id": 101}]), encoding="utf-8")
+    assert persona_models.cmd_report(argparse.Namespace(out=str(tmp_path))) == 0
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "| 101 |" in report
+    assert "| 1 |" not in report
 
 
 def test_answer_script_check_follows_the_question_language(monkeypatch):

@@ -210,6 +210,7 @@ class AgentTurnResult:
         self.diagnostics: dict[str, int] = {}
         self.reads = 0
         self.searches = 0
+        self.searches_left: int | None = None
         self.searched = False
         self.failed = False
         self.marker_fetch_done = False
@@ -735,6 +736,7 @@ async def run_search_turn(
                         result.reads += 1
 
     result.snippets = list(result.by_url.values())
+    result.searches_left = searches_left
     # The caller draws sources and the completed stage once per response: here
     # they would double with the fallback branch (review 12.11.2026).
 

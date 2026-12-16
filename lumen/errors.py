@@ -80,7 +80,10 @@ def _error_status(e: Exception, text: str) -> int | None:
     code = _http_status_of(e)
     if code is not None:
         return code
-    response = getattr(e, "response", None)
+    try:
+        response = getattr(e, "response", None)
+    except BaseException:
+        response = None
     if response is not None and response is not e:
         code = _http_status_of(response)
         if code is not None:

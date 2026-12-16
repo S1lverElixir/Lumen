@@ -405,14 +405,22 @@ def _scrub_inline_math(match: re.Match) -> str:
     return re.sub(r"\s+", " ", match.group(1).replace("&", " ").replace("*", "∗")).strip()
 
 
-def _scrub_latex(text: str) -> str:
+def _scrub_math_scripts(text: str) -> str:
+    text = re.sub(r"\^\{([0-9n+\-]{1,3})\}", _latex_superscript, text)
+    text = re.sub(r"\^([0-9n])(?![0-9])", _latex_superscript, text)
+    text = re.sub(r"_\{([0-9]{1,3})\}", _latex_subscript, text)
+    text = re.sub(r"_([0-9])(?![0-9])", _latex_subscript, text)
+    return text
+
+
+def _scrub_latex(text: str, *, force_scripts: bool = False) -> str:
     """Raw LaTeX to Unicode. Call only after removing code, otherwise slashes in regexes/Windows paths are corrupted."""
     # European decimals come from the model as 6{,}25 or 1{\,}55 with no `$` or `\` anywhere else,
     # so this runs BEFORE the early return: after it the braces reached the chat literally
     # (live group answer 02.12.2026).
     text = re.sub(r"\{\\?,\}", ",", text)
     if "\\" not in text and "$" not in text:
-        return text
+        return _scrub_math_scripts(text) if force_scripts else text
     # A handle is not a formula: the subscript rule below turned @The_6JluH4ik into
     # "The₆JluH4ik", and the person could not tell who was meant (group, 02.12.2026).
     text, _held_mentions = _mask_telegram_mentions(text)
@@ -733,7 +741,10 @@ def _md_to_html(text: str) -> str:
     text = _replace_tag_pairs(text, ("<tg-spoiler>",), ("</tg-spoiler>",), lambda s: s)
     text = _replace_spoiler_spans(text)
     text = _replace_tag_pairs(text, ("<s>",), ("</s>",), lambda s: f"~~{s}~~")
-    text = _replace_tag_pairs(text, ("<pre>",), ("</pre>",), lambda s: f"```\n{s}\n```")
+    text = _replace_tag_pairs(
+        text, ("<pre>",), ("</pre>",),
+        lambda s: f"```\n{re.sub(r'</?code[^>]*>', '', s, flags=re.IGNORECASE)}\n```",
+    )
     text = _replace_tag_pairs(text, ("<code>",), ("</code>",), lambda s: f"`{s}`")
 
     # The model leaves an unclosed ``` in a truncated answer; streaming cuts the tail
@@ -904,11 +915,17 @@ def _build_rich_table(header: list[str], rows: list[list[str]], *, split: bool =
     (code placeholders are expanded by the shared final pass later)."""
     def render(indexes: list[int], *, compact: bool) -> str:
         attr = " bordered compact" if compact else " bordered"
+        combined = " ".join(header + [cell for row in rows for cell in row])
+        has_latex = "\\" in combined or "$" in combined
+
+        def cell(text: str) -> str:
+            return _rich_inline(_scrub_latex(text, force_scripts=has_latex))
+
         parts = [f"<table{attr}>"]
-        parts.append("<tr>" + "".join(f"<th>{_rich_inline(header[i])}</th>" for i in indexes) + "</tr>")
+        parts.append("<tr>" + "".join(f"<th>{cell(header[i])}</th>" for i in indexes) + "</tr>")
         for row in rows:
             cells = [row[i] if i < len(row) else "" for i in indexes]
-            parts.append("<tr>" + "".join(f"<td>{_rich_inline(c)}</td>" for c in cells) + "</tr>")
+            parts.append("<tr>" + "".join(f"<td>{cell(c)}</td>" for c in cells) + "</tr>")
         parts.append("</table>")
         return "".join(parts)
 
@@ -956,7 +973,10 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     text = _replace_tag_pairs(text, ("<tg-spoiler>",), ("</tg-spoiler>",), lambda s: s)
     text = _replace_spoiler_spans(text)
     text = _replace_tag_pairs(text, ("<s>",), ("</s>",), lambda s: f"~~{s}~~")
-    text = _replace_tag_pairs(text, ("<pre>",), ("</pre>",), lambda s: f"```\n{s}\n```")
+    text = _replace_tag_pairs(
+        text, ("<pre>",), ("</pre>",),
+        lambda s: f"```\n{re.sub(r'</?code[^>]*>', '', s, flags=re.IGNORECASE)}\n```",
+    )
     text = _replace_tag_pairs(text, ("<code>",), ("</code>",), lambda s: f"`{s}`")
 
     # Close an unclosed fence in the rich path too: otherwise the final message
@@ -1212,8 +1232,8 @@ def _chunk_plain(span: str, max_len: int) -> list[str]:
                 break
         if cut <= 0:
             cut = len(window)
-        chunks.append(remaining[:cut].rstrip())
-        remaining = remaining[cut:].lstrip()
+        chunks.append(remaining[:cut])
+        remaining = remaining[cut:]
     if remaining:
         chunks.append(remaining)
     return chunks
@@ -1227,9 +1247,20 @@ def _chunk_fence_block(block: str, max_len: int) -> list[str]:
     if not m:
         return _chunk_plain(block, max_len)
     lang, inner = m.group(1), m.group(2)
-    wrap_overhead = _tg_len(f"```{lang}\n") + _tg_len("\n```")
-    inner_chunks = _chunk_plain(inner, max(64, max_len - wrap_overhead)) or [inner]
-    return [f"```{lang}\n{part}\n```" for part in inner_chunks]
+    lines = inner.split("\n")
+    parts: list[str] = []
+    current: list[str] = []
+    for line in lines:
+        trial = "\n".join([*current, line])
+        piece = f"```{lang}\n{trial}\n```"
+        if current and _tg_len(_md_to_html(piece)) > max_len:
+            parts.append("\n".join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current or not parts:
+        parts.append("\n".join(current))
+    return [f"```{lang}\n{part}\n```" for part in parts]
 
 
 def _split_to_fit_html(chunk_md: str, max_len: int) -> list[str]:
@@ -1335,7 +1366,8 @@ def _pull_dangling_headings(chunks: list[str], max_len: int) -> list[str]:
         return chunks
     out = list(chunks)
     for i in range(len(out) - 1):
-        head_part, sep, tail_part = out[i].rpartition("\n\n")
+        content = out[i].rstrip()
+        head_part, sep, tail_part = content.rpartition("\n\n")
         if not sep:
             continue
         candidate = tail_part.strip()
@@ -1346,15 +1378,24 @@ def _pull_dangling_headings(chunks: list[str], max_len: int) -> list[str]:
         if not head_part.strip():
             continue
         joined = candidate + "\n\n" + out[i + 1].lstrip("\n")
-        if _tg_len(joined) <= max_len:
+        if _tg_len(_md_to_html(joined)) <= max_len:
             out[i] = head_part.rstrip()
             out[i + 1] = joined
         else:
             # It does not fit whole: the heading still moves forward, and the next
             # the chunk is cut so that the heading remains ABOVE the first paragraph
             # (otherwise the result would be a bubble containing only "## Summary").
-            room = max(16, max_len - _tg_len(candidate) - 2)
-            subs = _split_to_fit_html(out[i + 1].strip(), room) or [out[i + 1].strip()]
+            next_text = out[i + 1].strip()
+            room = max(16, max_len - _tg_len(_md_to_html(candidate)) - 2)
+            subs = _split_to_fit_html(next_text, room) or [next_text]
+            while (
+                subs and _tg_len(_md_to_html(candidate + "\n\n" + subs[0])) > max_len
+                and room > 16
+            ):
+                room = max(16, room - max(1, (room - 16 + 1) // 2))
+                subs = _split_to_fit_html(next_text, room) or [next_text]
+            if not subs or _tg_len(_md_to_html(candidate + "\n\n" + subs[0])) > max_len:
+                continue
             subs[0] = candidate + "\n\n" + subs[0]
             out[i] = head_part.rstrip()
             out[i + 1:i + 2] = subs

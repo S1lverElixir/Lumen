@@ -2598,7 +2598,7 @@ def test_denied_text_reservation_skips_model_and_search(rate_guard_setup, monkey
     monkeypatch.setattr("lumen.message_core.web_search_is_enabled", lambda: True)
     reserve_calls = []
 
-    def deny_reservation(user_id, *, total):
+    def deny_reservation(user_id, *, total, gemini=0):
         reserve_calls.append((user_id, total))
         return None
 
@@ -2884,6 +2884,22 @@ def test_gemini_max_tokens_reaches_provenance_out_param():
     assert ans == "обрезанный ответ"
     assert out["finish_reason"] == "length"
 
+
+
+def test_gemini_max_tokens_with_nonempty_text_still_reaches_provenance():
+    # resp.text is populated on normal responses, so the candidate loop used to be
+    # skipped entirely and the truncated flag was lost.
+    from types import SimpleNamespace
+
+    resp = SimpleNamespace(
+        text="обрезанный ответ",
+        candidates=[SimpleNamespace(finish_reason="MAX_TOKENS", content=None)],
+    )
+    out: dict = {}
+    ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
+        resp, model_id="gemini-test", call_contents=[], gconfig=None, out=out))
+    assert ans == "обрезанный ответ"
+    assert out["finish_reason"] == "length"
 
 
 def test_gemini_selftest_probe_is_bare():

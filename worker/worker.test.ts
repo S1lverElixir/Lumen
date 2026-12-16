@@ -32,7 +32,7 @@ test("target resolution keeps the allowlist and path rules", () => {
 
 test("private addresses cover the usual ranges", () => {
   // R6-05: special-purpose inside 2000::/3 from IANA registry.
-  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1"]) {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1", "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
   assert.equal(isPrivateAddress("93.184.216.34"), false);
@@ -176,6 +176,60 @@ test("chunked oversized request body is 413", async () => {
   } as RequestInit);
   const resp = await handleRequest(req, fakeFetch, SECRET, 4);
   assert.equal(resp.status, 413);
+});
+
+test("chunked oversized body stays 413 when the runtime re-wraps the stream error", async () => {
+  const fakeFetch = (async () => {
+    throw new TypeError("fetch failed", { cause: new Error("Body exceeds 4 byte cap") });
+  }) as typeof fetch;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("1234567890"));
+      controller.close();
+    },
+  });
+  const req = new Request("https://proxy/fetch/api.telegram.org/bot1/sendMessage", {
+    method: "POST", headers: { [PROXY_AUTH_HEADER]: SECRET }, body: stream, duplex: "half",
+  } as RequestInit);
+  const resp = await handleRequest(req, fakeFetch, SECRET, 4);
+  assert.equal(resp.status, 413);
+});
+
+test("upstream timeout is idle-based, not a whole-transfer cap", async () => {
+  const encoder = new TextEncoder();
+  const slowFetch = (chunks: number, stall: boolean): typeof fetch => async (_url, init) => {
+    const signal = init?.signal as AbortSignal;
+    let index = 0;
+    let rejectPending: ((err: unknown) => void) | null = null;
+    signal.addEventListener("abort", () => {
+      rejectPending?.(signal.reason ?? new DOMException("aborted", "AbortError"));
+    }, { once: true });
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (stall && index === 1) {
+          await new Promise<void>((_resolve, reject) => {
+            rejectPending = reject;
+          });
+          return;
+        }
+        if (index >= chunks) {
+          controller.close();
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 8));
+        index += 1;
+        controller.enqueue(encoder.encode(`c${index}`));
+      },
+    });
+    return new Response(stream, { status: 200 });
+  };
+  const makeReq = () => new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", {
+    headers: { [PROXY_AUTH_HEADER]: SECRET },
+  });
+  const flowing = await handleRequest(makeReq(), slowFetch(4, false), SECRET, 1024, undefined, 30);
+  assert.equal(await flowing.text(), "c1c2c3c4");
+  const stalled = await handleRequest(makeReq(), slowFetch(1, true), SECRET, 1024, undefined, 30);
+  await assert.rejects(stalled.text());
 });
 
 test("upstream timeout is 504", async () => {

@@ -86,6 +86,8 @@ async def _probe_cloudflare(session: aiohttp.ClientSession) -> None:
     if not account or not token:
         print("  пропущено: нет CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN")
         return
+    lumen_images.CLOUDFLARE_ACCOUNT_ID = account
+    lumen_images.CLOUDFLARE_API_TOKEN = token
     print(f"  модель: {lumen_images.CLOUDFLARE_IMAGE_MODEL}, аккаунт настроен")
     start = time.monotonic()
     try:

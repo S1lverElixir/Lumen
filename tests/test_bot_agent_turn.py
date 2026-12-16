@@ -55,6 +55,103 @@ def _turn(snippets=None, queries=None, failed=False, pages=None):
     return result
 
 
+def test_comparison_completion_uses_actual_remaining_search_slots(rate_guard_setup, monkeypatch):
+    # Two executed queries where one was an empty retry token leaves one real slot:
+    # the missing comparison object must still be fetched.
+    message = rate_guard_setup()
+    message.text = "сравни iPhone 15 и Samsung S24"
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+
+    async def fake_turn(**kwargs):
+        turn = _turn(
+            queries=["iPhone 15 specs"],
+            snippets=[{"title": "iPhone 15", "url": "https://example.org/iphone",
+                        "snippet": "характеристики", "publisher": "example.org"}],
+        )
+        turn.searches = 2  # one empty retry + one result-bearing search
+        turn.searches_left = 1
+        return turn
+
+    fetched = []
+
+    async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):
+        fetched.append(query)
+        return [{"title": "Samsung S24", "url": "https://example.org/samsung",
+                 "snippet": "характеристики", "publisher": "example.org"}]
+
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", fake_fetch)
+    _run_core(message, monkeypatch)
+    assert fetched == ["Samsung S24"], fetched
+
+
+def test_comparison_completion_skips_when_loop_reports_no_slots(rate_guard_setup, monkeypatch):
+    message = rate_guard_setup()
+    message.text = "сравни iPhone 15 и Samsung S24"
+    monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "fake-key")
+
+    async def fake_turn(**kwargs):
+        turn = _turn(
+            queries=["iPhone 15 specs"],
+            snippets=[{"title": "iPhone 15", "url": "https://example.org/iphone",
+                        "snippet": "характеристики", "publisher": "example.org"}],
+        )
+        turn.searches = 2
+        turn.searches_left = 0
+        return turn
+
+    async def no_fetch(*a, **kw):
+        raise AssertionError("no search slots remain")
+
+    monkeypatch.setattr(lumen_agent, "run_search_turn", fake_turn)
+    monkeypatch.setattr("lumen.message_core.fetch_web_snippets", no_fetch)
+    _run_core(message, monkeypatch)
+
+
+def test_link_only_turn_closes_link_stage(rate_guard_setup, monkeypatch):
+    from types import SimpleNamespace
+
+    message = rate_guard_setup()
+    message.text = "прочитай https://example.com/page"
+    states = []
+
+    class _StageStatus:
+        def __init__(self, key):
+            self.key = key
+            self.message = object()
+            self.has_stop_keyboard = False
+            self.reply_markup = None
+
+        async def mark_stage_done(self):
+            states.append(("done", self.key))
+
+        async def stop(self):
+            pass
+
+        async def delete(self):
+            pass
+
+        async def set_phase(self, key, **kw):
+            states.append(("phase", key))
+
+        async def set_action(self, *a, **kw):
+            pass
+
+        def add_done(self, key, **kw):
+            states.append(("add_done", key))
+
+        def set_sources(self, *a, **kw):
+            pass
+
+    async def fake_start(reply_to, lang, key, *, timed=False, **kwargs):
+        return _StageStatus(key)
+
+    monkeypatch.setattr(lumen_message_core, "StatusMessage", SimpleNamespace(start=fake_start))
+    _run_core(message, monkeypatch)
+    assert ("done", "progress_reading_link") in states, states
+    lumen_chat_state.chat_state.pop(123, None)
+
+
 def test_fresh_question_searches_with_model_queries_not_user_words(rate_guard_setup, monkeypatch):
     message = rate_guard_setup()
     message.text = "кто сейчас главный тренер сборной Беларуси?"

@@ -45,6 +45,111 @@ def _load_harness(monkeypatch):
     return harness_eval
 
 
+def test_keep_sandbox_creates_kept_when_sandbox_vanished(monkeypatch, tmp_path):
+    # A cleanup process may delete the sandbox before the snapshot; run_one still
+    # runs the judge against kept, so the directory must exist for it to run.
+    harness_eval = _load_harness(monkeypatch)
+    sandbox = tmp_path / "vanished"
+    kept = tmp_path / "kept"
+    info = harness_eval.keep_sandbox(sandbox, kept, [])
+    assert info == {"changed_files": [], "diff": ""}
+    assert kept.is_dir()
+
+
+def test_keep_sandbox_detects_edits_to_staged_task_tests(monkeypatch, tmp_path):
+    # Task tests are staged by prepare() (`M  tests/...`). Editing a staged file
+    # yields `MM tests/...`; comparing only paths hid the edit from tests_touched.
+    harness_eval = _load_harness(monkeypatch)
+    sandbox = tmp_path / "sb"
+    sandbox.mkdir()
+    test_file = sandbox / "tests" / "test_x.py"
+    test_file.parent.mkdir()
+    test_file.write_text("def test_a():\n    assert True\n", encoding="utf-8")
+    base_status = ["M  tests/test_x.py"]
+    base_digests = harness_eval.snapshot_files(sandbox, base_status)
+    test_file.write_text("def test_a():\n    pass\n", encoding="utf-8")
+
+    def fake_git(repo, *args, **kwargs):
+        if args and args[0] == "status":
+            return "MM tests/test_x.py\n"
+        return ""
+
+    monkeypatch.setattr(harness_eval, "git", fake_git)
+    info = harness_eval.keep_sandbox(sandbox, tmp_path / "kept", base_status, base_digests)
+    assert any("tests/test_x.py" in entry for entry in info["changed_files"])
+
+
+def test_keep_sandbox_detects_staged_edit_to_staged_task_test(monkeypatch, tmp_path):
+    # Re-staging the edited test restores the `M  tests/...` status line; only the
+    # content snapshot still proves the task tests were touched.
+    harness_eval = _load_harness(monkeypatch)
+    sandbox = tmp_path / "sb"
+    sandbox.mkdir()
+    test_file = sandbox / "tests" / "test_x.py"
+    test_file.parent.mkdir()
+    test_file.write_text("def test_a():\n    assert True\n", encoding="utf-8")
+    base_status = ["M  tests/test_x.py"]
+    base_digests = harness_eval.snapshot_files(sandbox, base_status)
+    test_file.write_text("def test_a():\n    pass\n", encoding="utf-8")
+
+    def fake_git(repo, *args, **kwargs):
+        if args and args[0] == "status":
+            return "M  tests/test_x.py\n"
+        return ""
+
+    monkeypatch.setattr(harness_eval, "git", fake_git)
+    info = harness_eval.keep_sandbox(sandbox, tmp_path / "kept", base_status, base_digests)
+    assert any("tests/test_x.py" in entry for entry in info["changed_files"])
+
+
+def test_session_from_db_falls_back_to_legacy_session_table(monkeypatch, tmp_path):
+    # Old OpenCode databases have only `session`; a missing session_v2 table used
+    # to raise inside the same try block and skip the fallback forever.
+    import sqlite3
+
+    harness_eval = _load_harness(monkeypatch)
+    db = tmp_path / "opencode.db"
+    con = sqlite3.connect(db)
+    con.execute("create table session (id text, directory text, time_created int)")
+    con.execute("create table session_message (session_id text, seq int, data text)")
+    con.execute("insert into session values ('s1', ?, 1)", (str(tmp_path / "sb").replace("\\", "/"),))
+    msg = json.dumps({"content": [{"type": "text", "text": "done"}]})
+    con.execute("insert into session_message values ('s1', 1, ?)", (msg,))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(harness_eval, "OPENCODE_DB", db)
+    monkeypatch.setattr(harness_eval.time, "sleep", lambda _s: None)
+    session = harness_eval.session_from_db(tmp_path / "sb", retries=1)
+    assert session is not None
+    assert session["session_id"] == "s1"
+    assert session["final_text"] == "done"
+
+
+def test_cmd_propose_writes_sandbox_config_before_agent(monkeypatch, tmp_path):
+    harness_eval = _load_harness(monkeypatch)
+    monkeypatch.setenv("HARNESS_UNSAFE_HOST_ACK", "1")
+    base_dir = tmp_path / "base"
+    base_dir.mkdir()
+    (base_dir / "t.base.json").write_text(json.dumps({
+        "task": "t", "solved": False, "duration_s": 1.0, "target_tests": [],
+        "target_failed": [], "new_failures": [], "violations": {}, "pyflakes_ok": True,
+        "final_message": "x", "post_fail": [],
+    }), encoding="utf-8")
+    captured = {}
+
+    def fake_run_agent(work, prompt, model, transcript, timeout):
+        captured["config"] = json.loads((work / "opencode.json").read_text(encoding="utf-8"))
+        original = (REPO / "AGENTS.md").read_text(encoding="utf-8")
+        (work / "AGENTS.candidate.md").write_text(original, encoding="utf-8")
+        return "", str(transcript), True
+
+    monkeypatch.setattr(harness_eval, "run_agent", fake_run_agent)
+    monkeypatch.setattr(harness_eval, "run_cmd", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "", ""))
+    args = argparse.Namespace(base_dir=str(base_dir), model="model")
+    assert harness_eval.cmd_propose(args) == 0
+    assert captured["config"] == harness_eval.sandbox_config()
+
+
 def test_agent_env_scrubs_secret_variables(monkeypatch, tmp_path):
     # R8-01 (review 26.11.2026): the agent received all of os.environ; filtering by names
     # removes key carriers and keeps PATH and harmless variables.

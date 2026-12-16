@@ -249,7 +249,10 @@ def call_gemini(target: Target, history: list[dict], user_text: str, *, system_t
         raise RuntimeError("нет GEMINI_API_KEY (переменная или .env)")
     client = genai.Client(api_key=key)
     contents = [
-        types.Content(role=item["role"], parts=[types.Part.from_text(text=item["content"])])
+        types.Content(
+            role="model" if item["role"] in ("assistant", "model") else "user",
+            parts=[types.Part.from_text(text=item["content"])],
+        )
         for item in history
     ]
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=user_text)]))
@@ -747,6 +750,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     (out_dir / "scores.json").write_text(
         json.dumps(scores, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    (out_dir / "questions.json").write_text(
+        json.dumps([{"id": q["id"]} for q in questions], ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     print_report(scores, questions, out_dir, answers=all_answers)
     return 1 if had_errors else 0
 
@@ -790,7 +796,11 @@ def print_report(scores: dict, questions: list[dict], out_dir: Path, answers: di
 def cmd_report(args: argparse.Namespace) -> int:
     out_dir = Path(args.out)
     scores = json.loads((out_dir / "scores.json").read_text(encoding="utf-8"))
-    questions = load_questions()["questions"]
+    saved_questions = out_dir / "questions.json"
+    if saved_questions.exists():
+        questions = json.loads(saved_questions.read_text(encoding="utf-8"))
+    else:
+        questions = load_questions()["questions"]
     print_report(scores, questions, out_dir)
     return 0
 

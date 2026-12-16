@@ -200,6 +200,61 @@ def test_rotate_telegram_proxy_advances_and_reports_lap(start_idx, expected_idx,
         APP.bot = original_bot
 
 
+def test_concurrent_proxy_failures_trip_once_without_switching_back(monkeypatch):
+    import lumen.chat_state as lcs
+
+    original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
+    original_idx = lumen_transport_calls._telegram_proxy_idx
+    original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
+    original_bot = APP.bot
+    saved = _save_breaker_state()
+    breaker = lumen_transport_calls._tg_proxy_breaker
+    real_rotate = lumen_transport_calls._rotate_telegram_proxy
+    rotated = []
+
+    async def counting_rotate():
+        rotated.append(1)
+        return await real_rotate()
+
+    announced = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocking_notify(text):
+        announced.set()
+        await release.wait()
+
+    lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = [
+        "https://primary.example.com", "https://fallback.example.com",
+    ]
+    lumen_transport_calls._telegram_proxy_idx = 1
+    lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://fallback.example.com"
+    APP.bot = None
+    breaker.consecutive_failures = breaker.trip_threshold - 1
+    breaker.down_until = 0.0
+    monkeypatch.setattr(lumen_transport_calls, "_rotate_telegram_proxy", counting_rotate)
+    monkeypatch.setattr(lcs, "_notify_owner", blocking_notify)
+
+    async def scenario():
+        first = asyncio.create_task(lumen_transport_calls._handle_proxy_failure("probe-1"))
+        await asyncio.wait_for(announced.wait(), timeout=2)
+        await lumen_transport_calls._handle_proxy_failure("probe-2")
+        release.set()
+        await asyncio.wait_for(first, timeout=2)
+
+    try:
+        asyncio.run(scenario())
+        assert rotated == [1], rotated
+        assert lumen_transport_calls._telegram_proxy_idx == 0
+        assert lumen_transport_calls.TELEGRAM_API_BASE_URL == "https://primary.example.com"
+    finally:
+        lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
+        lumen_transport_calls._telegram_proxy_idx = original_idx
+        lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
+        APP.bot = original_bot
+        _restore_breaker_state(saved)
+        lumen_transport_calls._proxy_trip_handling = False
+
+
 def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
     # AUD-E-004 contract: the index and URL are mutated under the lock — two concurrent
     # from rotation take two steps (0→1→2), not two jumps to the same point.

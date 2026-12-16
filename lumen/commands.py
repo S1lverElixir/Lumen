@@ -1293,6 +1293,7 @@ async def inline_draw(
                         reply_markup=reply_markup,
                         reply_to_message_id=message.message_id,
                         call_timeout=lumen_limits.TELEGRAM_MEDIA_TIMEOUT,
+                        **lumen_transport._reply_context(message),
                     )
                     _draw_send_inflight = False
             if sent is None:
@@ -1669,12 +1670,15 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
     return True
 
 
-async def _reply_to_question(chat_id: int, message_id: Any, text: str, **kwargs: Any) -> Any:
+async def _reply_to_question(
+    chat_id: int, message_id: Any, text: str, *, question_msg: Any = None, **kwargs: Any,
+) -> Any:
     """Service reply under the message that asked the question (draw/pick callbacks)."""
     from lumen.app_context import APP
+    send_kwargs = {**lumen_transport._reply_context(question_msg), **kwargs}
     return await lumen_transport._tg_call(
         APP.bot.send_message, chat_id=chat_id, text=text,
-        reply_to_message_id=message_id, **kwargs,
+        reply_to_message_id=message_id, **send_kwargs,
     )
 
 
@@ -1698,12 +1702,18 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
     chat = question_msg.chat
 
     async def _cb_reply(text: str, **kwargs: Any) -> Any:
-        return await _reply_to_question(chat.id, getattr(question_msg, "message_id", None), text, **kwargs)
+        return await _reply_to_question(
+            chat.id, getattr(question_msg, "message_id", None), text,
+            question_msg=question_msg, **kwargs,
+        )
 
     ns = SimpleNamespace(
         text=None, caption=None, chat=chat, from_user=query.from_user,
         sender_chat=None, reply_to_message=None,
         message_id=getattr(question_msg, "message_id", None),
+        is_topic_message=getattr(question_msg, "is_topic_message", False),
+        message_thread_id=getattr(question_msg, "message_thread_id", None),
+        business_connection_id=getattr(question_msg, "business_connection_id", None),
         reply=_cb_reply,
     )
 
@@ -2470,6 +2480,12 @@ async def cmd_reset(message: Message) -> None:
     # to anchor, and the old photo would keep a working button forever (review 10.11.2026).
     _prev_drawn = state.get("last_drawn_message_id")
     _markup_editor = getattr(APP.bot, "edit_message_reply_markup", None)
+    for _draw_key in (
+        "last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id",
+        "draw_versions", "draw_redo",
+    ):
+        state.pop(_draw_key, None)
+    lumen_chat_state.mark_state_dirty(message.chat.id)
     if _prev_drawn and _markup_editor is not None:
         await lumen_transport._tg_call(
             _markup_editor,
@@ -2477,12 +2493,6 @@ async def cmd_reset(message: Message) -> None:
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
         )
-    for _draw_key in (
-        "last_drawn_at", "last_drawn_user", "last_draw_prompt", "last_drawn_message_id",
-        "draw_versions", "draw_redo",
-    ):
-        state.pop(_draw_key, None)
-    lumen_chat_state.mark_state_dirty(message.chat.id)
     log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
     # A ban landing during the keyboard-removal await silences the reply
     # (the wipe itself already happened before that await).
@@ -4419,12 +4429,18 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
     from_user = query.from_user
 
     async def _pick_reply(text: str, **kwargs: Any) -> Any:
-        return await _reply_to_question(chat.id, getattr(question_msg, "message_id", None), text, **kwargs)
+        return await _reply_to_question(
+            chat.id, getattr(question_msg, "message_id", None), text,
+            question_msg=question_msg, **kwargs,
+        )
 
     ns = SimpleNamespace(
         text=augmented, caption=None, chat=chat, from_user=from_user,
         sender_chat=None, reply_to_message=None,
         message_id=getattr(question_msg, "message_id", None),
+        is_topic_message=getattr(question_msg, "is_topic_message", False),
+        message_thread_id=getattr(question_msg, "message_thread_id", None),
+        business_connection_id=getattr(question_msg, "business_connection_id", None),
         reply=_pick_reply,
     )
     # Loop guard: the supplemented text still matches the detector — without the flag, it would go into buttons again.

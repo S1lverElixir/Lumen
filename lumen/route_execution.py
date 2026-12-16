@@ -668,15 +668,17 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
         ans = getattr(resp, "text", "") or ""
     except Exception:
         ans = ""
+    candidates = getattr(resp, "candidates", []) or []
+    if out is not None and "finish_reason" not in out:
+        for cand in candidates:
+            reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
+            out["finish_reason"] = "length" if reason == "MAX_TOKENS" else reason
+            break
     if not ans:
         reasons = []
-        for cand in (getattr(resp, "candidates", []) or []):
+        for cand in candidates:
             reason = str(getattr(cand, "finish_reason", "UNKNOWN"))
             reasons.append(reason)
-            # Round 33 (r33B-3): without a provenance record, truncation at the output ceiling was
-            # indistinguishable from a full response — there is neither «обрезано» nor auto-continuation.
-            if out is not None and "finish_reason" not in out:
-                out["finish_reason"] = "length" if reason == "MAX_TOKENS" else reason
             content = getattr(cand, "content", None)
             if content:
                 parts = getattr(content, "parts", []) or []

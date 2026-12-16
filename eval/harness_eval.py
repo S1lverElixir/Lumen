@@ -390,27 +390,32 @@ def session_from_db(sandbox: Path, retries: int = 10) -> dict | None:
     for attempt in range(retries):
         try:
             con = sqlite3.connect(f"file:{OPENCODE_DB}?mode=ro", uri=True)
-            cur = con.cursor()
-            row = cur.execute(
-                "select id from session_v2 where directory = ? order by time_created desc limit 1",
-                (target,),
-            ).fetchone()
-            if row is None:
-                row = cur.execute(
-                    "select id from session where directory = ? order by time_created desc limit 1",
-                    (target,),
-                ).fetchone()
-            if row is None:
-                con.close()
-                time.sleep(2)
-                continue
-            session_id = row[0]
-            messages = list(
-                cur.execute(
-                    "select data from session_message where session_id=? order by seq", (session_id,)
+            try:
+                cur = con.cursor()
+                row = None
+                try:
+                    row = cur.execute(
+                        "select id from session_v2 where directory = ? order by time_created desc limit 1",
+                        (target,),
+                    ).fetchone()
+                except sqlite3.Error:
+                    row = None
+                if row is None:
+                    row = cur.execute(
+                        "select id from session where directory = ? order by time_created desc limit 1",
+                        (target,),
+                    ).fetchone()
+                if row is None:
+                    time.sleep(2)
+                    continue
+                session_id = row[0]
+                messages = list(
+                    cur.execute(
+                        "select data from session_message where session_id=? order by seq", (session_id,)
+                    )
                 )
-            )
-            con.close()
+            finally:
+                con.close()
         except sqlite3.Error:
             time.sleep(2)
             continue
@@ -455,7 +460,34 @@ def session_from_db(sandbox: Path, retries: int = 10) -> dict | None:
     return None
 
 
-def keep_sandbox(sandbox: Path, kept: Path, base_status: list[str]) -> dict:
+def _status_path(line: str) -> str:
+    path = line[3:]
+    if " -> " in path:
+        path = path.split(" -> ", 1)[1]
+    return path.strip('"')
+
+
+def _file_digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def snapshot_files(sandbox: Path, base_status: list[str]) -> dict[str, str | None]:
+    """Content hashes of task tests and already-dirty files before the agent runs."""
+    paths = {_status_path(line) for line in base_status if line}
+    tests_dir = sandbox / "tests"
+    if tests_dir.is_dir():
+        for item in tests_dir.rglob("*"):
+            if item.is_file() and "__pycache__" not in item.parts and item.suffix != ".pyc":
+                paths.add(item.relative_to(sandbox).as_posix())
+    return {path: _file_digest(sandbox / path) for path in sorted(paths)}
+
+
+def keep_sandbox(
+    sandbox: Path, kept: Path, base_status: list[str], base_digests: dict[str, str | None] | None = None
+) -> dict:
     """Takes a snapshot of the sandbox: its contents may be deleted after the run.
 
     base_status is the git state immediately after task setup: staged tests and
@@ -463,6 +495,7 @@ def keep_sandbox(sandbox: Path, kept: Path, base_status: list[str]) -> dict:
     """
     info = {"changed_files": [], "diff": ""}
     if not sandbox.exists():
+        kept.mkdir(parents=True, exist_ok=True)
         return info
     # R8-01 (review 26.11.2026): after the agent runs, the sandbox belongs to it — the agent could
     # set a filter or hooksPath in .git/config, and the git call below would execute that code.
@@ -471,8 +504,29 @@ def keep_sandbox(sandbox: Path, kept: Path, base_status: list[str]) -> dict:
         status = [line for line in git(sandbox, "status", "--porcelain", env=agent_env(sandbox)).splitlines() if line]
     except RuntimeError:
         status = []
-    base_keys = {line[3:] for line in base_status}
-    info["changed_files"] = [line for line in status if line[3:] not in base_keys]
+    base_set = set(base_status)
+    base_paths = {_status_path(line) for line in base_status}
+    changed: list[str] = []
+    seen_paths: set[str] = set()
+    for line in status:
+        path = _status_path(line)
+        if path not in base_paths or line not in base_set:
+            changed.append(line)
+            seen_paths.add(path)
+    if base_digests:
+        current_lines = {_status_path(line): line for line in status}
+        for path, digest in base_digests.items():
+            if path in seen_paths:
+                continue
+            if _file_digest(sandbox / path) != digest:
+                changed.append(current_lines.get(path, path))
+                seen_paths.add(path)
+    current_paths = {_status_path(line) for line in status}
+    for path in sorted(base_paths - current_paths):
+        if path not in seen_paths:
+            changed.append(path)
+            seen_paths.add(path)
+    info["changed_files"] = changed
     if kept.exists():
         shutil.rmtree(kept, ignore_errors=True)
     shutil.copytree(sandbox, kept, ignore=shutil.ignore_patterns(".pip-target"), dirs_exist_ok=True)
@@ -576,6 +630,7 @@ def run_one(task_id: str, variant: str, out_dir: Path, agents_md: Path | None, m
     pre_fail, _, _ = pytest_state(sandbox)
     targets = compute_targets(task)["fail_to_pass"]
     base_status = [line for line in git(sandbox, "status", "--porcelain").splitlines() if line]
+    base_digests = snapshot_files(sandbox, base_status)
     log(f"до агента падают {len(pre_fail)} тестов, целевых (FAIL_TO_PASS): {len(targets)}")
 
     transcript = out_dir / f"{task.id}.{variant}.jsonl"
@@ -585,7 +640,7 @@ def run_one(task_id: str, variant: str, out_dir: Path, agents_md: Path | None, m
     duration = round(time.time() - started, 1)
 
     # Take the snapshot immediately: sandbox contents may be deleted (temp cleanup, OpenCode).
-    snapshot = keep_sandbox(sandbox, kept, base_status)
+    snapshot = keep_sandbox(sandbox, kept, base_status, base_digests)
     session = session_from_db(sandbox)
     if session:
         (out_dir / f"{task.id}.{variant}.session.json").write_text(
@@ -721,6 +776,9 @@ def cmd_propose(args: argparse.Namespace) -> int:
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
+    (work / "opencode.json").write_text(
+        json.dumps(sandbox_config(), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     shutil.copyfile(REPO / "AGENTS.md", work / "AGENTS.md")
     reports = work / "failures"
     reports.mkdir()
