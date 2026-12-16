@@ -513,3 +513,9 @@ def test_language_syntax_comparison_is_not_freshness_search():
     assert lumen_router_config._looks_like_comparison_query(
         "что лучше iphone 17 или galaxy s26"
     ) is True
+
+
+def test_clean_preamble_strips_bidi_and_invisible_characters():
+    from lumen import agent as lumen_agent
+
+    assert lumen_agent._clean_preamble("Ищу\u202eданные") == "Ищу данные"
