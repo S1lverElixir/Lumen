@@ -1126,11 +1126,12 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
             continue
         if entry.get("addressed") is False:
             continue
-        text = lumen_memory.entry_plain_text(entry)
-        if text:
-            question_idx = idx
-            question_text = text
-            break
+        # The newest addressed turn owns the interruption even when it was
+        # media-only and has no text question; falling back to an older text
+        # question would silently continue the wrong turn.
+        question_idx = idx
+        question_text = lumen_memory.entry_plain_text(entry)
+        break
     if question_idx is None:
         return None
     for idx in range(len(hist) - 1, question_idx, -1):
@@ -1139,7 +1140,7 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
             continue
         if not lumen_memory.entry_plain_text(entry):
             continue
-        return question_text + _CONTINUE_INSTRUCTION
+        return question_text + _CONTINUE_INSTRUCTION if question_text else _CONTINUE_INSTRUCTION
     return None
 
 
