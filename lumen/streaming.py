@@ -1321,7 +1321,7 @@ async def _run_streaming_reply(
                 # Stop can arrive before a sentence boundary, so the incremental
                 # gate has not scanned the tail yet. Never paint it unsanitized.
                 stop_source = f"{provider}_stream_stop:{model_id}"
-                raw_stopped = full_text.strip()
+                raw_stopped = _strip_provider_artifacts(full_text)
                 full_text = _polish_answer(raw_stopped, source=stop_source)
                 stop_covered_len = covered_len
                 if len(full_text) != len(raw_stopped):
@@ -1401,7 +1401,9 @@ async def _run_streaming_reply(
                 # shift boundaries and move displayed text between bubbles
                 # (item 5; previously the tail of the recomputed split overwrote what was
                 # displayed).
-                tail_text = full_text[covered_len:] if frozen or covered_len else full_text
+                tail_visible = _strip_provider_artifacts(full_text)
+                tail_text = tail_visible[covered_len:] if frozen or covered_len else tail_visible
+                full_text = tail_visible
                 note = lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
                 _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(

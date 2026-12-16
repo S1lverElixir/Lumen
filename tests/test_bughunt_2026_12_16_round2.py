@@ -175,3 +175,51 @@ def test_passive_album_keeps_first_photo_when_caption_is_on_second(monkeypatch):
     assert set(refs) == {"album_first", "album_second"}
 
 
+def test_stream_stop_and_interrupt_edits_strip_leading_artifacts():
+    from lumen import streaming as lumen_streaming
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    artifact = "\n\n[Lumen to @x, 21:33]\n\n"
+    chat_id = 910017
+    incoming = _FakeIncomingMessage(chat_id)
+
+    async def stop_pieces():
+        yield artifact + "hello world, this is an answer"
+        lumen_streaming._request_stream_stop(chat_id)
+        yield "ignored"
+
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "question", incoming, provider="munito", model_id="probe-artifact-stop",
+            piece_agen=stop_pieces(),
+        ))
+        assert answer and "hello world" in answer
+        last = [msg.edits[-1][0] for msg in incoming.sent if msg.edits][-1]
+        assert "[Lumen to" not in last
+        assert "hello world" in last
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+
+    chat_id = 910018
+    incoming = _FakeIncomingMessage(chat_id)
+
+    async def broken_pieces():
+        yield artifact + "hello world, this is an answer"
+        raise RuntimeError("stream cut")
+
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "question", incoming, provider="munito", model_id="probe-artifact-cut",
+            piece_agen=broken_pieces(),
+        ))
+        assert answer and "hello world" in answer
+        last = [msg.edits[-1][0] for msg in incoming.sent if msg.edits][-1]
+        assert "[Lumen to" not in last
+        assert "hello world" in last
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+
+
+
