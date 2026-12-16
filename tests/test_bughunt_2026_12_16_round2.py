@@ -248,3 +248,13 @@ def test_continue_after_empty_stop_does_not_resume_an_older_answer():
     resumed = lumen_message_core._continue_after_interrupt(state, "продолжи")
     assert resumed is not None
     assert resumed.startswith("new question")
+
+
+def test_pull_dangling_headings_moves_the_whole_heading_stack():
+    from lumen import formatting as lumen_formatting
+
+    chunks = ["A" * 3000 + "\n\n## Head\n\n## Sub", "body text"]
+    out = lumen_formatting._pull_dangling_headings(chunks, 4096)
+    assert out[0] == "A" * 3000
+    assert out[1].startswith("## Head\n\n## Sub")
+    assert "body text" in out[1]

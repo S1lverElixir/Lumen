@@ -1397,23 +1397,25 @@ def _pull_dangling_headings(chunks: list[str], max_len: int) -> list[str]:
     if len(chunks) < 2:
         return chunks
     out = list(chunks)
-    for i in range(len(out) - 1):
-        content = out[i].rstrip()
-        head_part, sep, tail_part = content.rpartition("\n\n")
-        if not sep:
-            continue
-        candidate = tail_part.strip()
-        if not candidate or "\n" in candidate or len(candidate) > 60:
-            continue
-        if not _DANGLING_HEAD_RE.match(candidate):
-            continue
-        if not head_part.strip():
-            continue
-        joined = candidate + "\n\n" + out[i + 1].lstrip("\n")
-        if _tg_len(_md_to_html(joined)) <= max_len:
-            out[i] = head_part.rstrip()
-            out[i + 1] = joined
-        else:
+    i = 0
+    while i < len(out) - 1:
+        while True:
+            content = out[i].rstrip()
+            head_part, sep, tail_part = content.rpartition("\n\n")
+            if not sep:
+                break
+            candidate = tail_part.strip()
+            if not candidate or "\n" in candidate or len(candidate) > 60:
+                break
+            if not _DANGLING_HEAD_RE.match(candidate):
+                break
+            if not head_part.strip():
+                break
+            joined = candidate + "\n\n" + out[i + 1].lstrip("\n")
+            if _tg_len(_md_to_html(joined)) <= max_len:
+                out[i] = head_part.rstrip()
+                out[i + 1] = joined
+                continue
             # It does not fit whole: the heading still moves forward, and the next
             # the chunk is cut so that the heading remains ABOVE the first paragraph
             # (otherwise the result would be a bubble containing only "## Summary").
@@ -1427,10 +1429,11 @@ def _pull_dangling_headings(chunks: list[str], max_len: int) -> list[str]:
                 room = max(16, room - max(1, (room - 16 + 1) // 2))
                 subs = _split_to_fit_html(next_text, room) or [next_text]
             if not subs or _tg_len(_md_to_html(candidate + "\n\n" + subs[0])) > max_len:
-                continue
+                break
             subs[0] = candidate + "\n\n" + subs[0]
             out[i] = head_part.rstrip()
             out[i + 1:i + 2] = subs
+        i += 1
     return out
 
 
