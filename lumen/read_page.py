@@ -465,7 +465,8 @@ _SEARCH_MARKER_RE = re.compile(r"(?i)\[\s*search\s*\]")
 
 
 def _frame_safe(text: str) -> str:
-    clean = _FORMAT_CHARS_RE.sub("", text or "")
+    from lumen.security import _strip_invisible
+    clean = _strip_invisible(_FORMAT_CHARS_RE.sub("", text or ""))
     clean = _FRAME_MARK_RE.sub(" ", clean)
     clean = _SEARCH_MARKER_RE.sub("(search)", clean)
     # Remove the remaining "Fetched" (<-> "page") as a word: nesting at any depth

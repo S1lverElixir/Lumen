@@ -1809,6 +1809,39 @@ def test_guest_answer_disables_link_previews(monkeypatch):
 
 
 
+def test_streaming_painter_shows_growing_tail_before_thousand_chars(monkeypatch):
+    # The tail buffer used to refresh only every 1000 visible characters, so the
+    # painter showed the first slice until the finalization jump.
+    chat_id = 999973
+    seen = {"second_visible": False}
+
+    async def pieces():
+        yield "alpha. " * 20
+        await asyncio.sleep(0.05)
+        yield "bravo. " * 20
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            if incoming.sent and any("bravo" in text for text, _mode in incoming.sent[0].edits):
+                seen["second_visible"] = True
+                break
+            await asyncio.sleep(0.01)
+        yield "charlie. " * 5
+
+    incoming = _FakeIncomingMessage(chat_id)
+    monkeypatch.setitem(vars(bot), "STREAM_PAINT_TICK_SEC", 0.02)
+    monkeypatch.setitem(vars(bot), "STREAM_EDIT_MIN_INTERVAL_SEC", 0.0)
+    monkeypatch.setattr(lumen_streaming, "_typing_display_speed", lambda arrival, key: 100000.0)
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-live-tail",
+            piece_agen=pieces(),
+        ))
+        assert answer and "bravo" in answer
+        assert seen["second_visible"], incoming.sent[0].edits
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
 def test_streaming_limits_chunk_resplits(monkeypatch):
     # Audit A4-11: _split_text_chunks made the loop O(n²) for every piece —
     # recalculation now happens only after a noticeable increase in text.

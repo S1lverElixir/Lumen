@@ -75,16 +75,98 @@ export function warnOnTruncation(
 export function limitStreamBytes(
   stream: ReadableStream<Uint8Array> | null,
   maxBytes: number,
+  onOverflow?: () => void,
 ): ReadableStream<Uint8Array> | null {
   if (!stream) return stream;
   let total = 0;
   return stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       total += chunk.byteLength;
-      if (total > maxBytes) controller.error(new BodyTooLargeError(`Body exceeds ${maxBytes} byte cap`));
-      else controller.enqueue(chunk);
+      if (total > maxBytes) {
+        onOverflow?.();
+        controller.error(new BodyTooLargeError(`Body exceeds ${maxBytes} byte cap`));
+      } else controller.enqueue(chunk);
     },
   }));
+}
+
+export class UpstreamTransferGuard {
+  readonly controller = new AbortController();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    this.timeoutMs = timeoutMs;
+    this.touch();
+  }
+
+  touch(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.controller.abort(new DOMException("Upstream fetch timed out", "TimeoutError"));
+    }, this.timeoutMs);
+  }
+
+  clear(): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  get timedOut(): boolean {
+    const reason = this.controller.signal.reason;
+    return this.controller.signal.aborted && reason instanceof DOMException && reason.name === "TimeoutError";
+  }
+}
+
+function touchUpload(
+  stream: ReadableStream<Uint8Array>,
+  onActivity: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = stream.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        onActivity();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (err) {
+        onActivity();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      onActivity();
+      return reader.cancel(reason);
+    },
+  });
+}
+
+function guardResponseBody(
+  stream: ReadableStream<Uint8Array>,
+  guard: UpstreamTransferGuard,
+): ReadableStream<Uint8Array> {
+  const reader = stream.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      guard.touch();
+      try {
+        const { done, value } = await reader.read();
+        guard.clear();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (err) {
+        guard.clear();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      guard.clear();
+      return reader.cancel(reason);
+    },
+  });
 }
 
 export type TargetResolution =
@@ -206,6 +288,11 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
   if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, review 26.11.2026)
   if (n === 0x20010001000000000000000000000001n) return true; // 2001:1::1/128 RTBH
+  if (n === 0x20010001000000000000000000000002n) return true; // 2001:1::2/128 TURN anycast
+  if ((n >> 96n) === 0x20010003n) return true; // 2001:3::/32 AMT
+  if ((n >> 80n) === 0x200100040112n) return true; // 2001:4:112::/48 AS112
+  if ((n >> 100n) === 0x2001003n) return true; // 2001:30::/28 Drone Remote ID
+  if ((n >> 112n) === 0x5f00n) return true; // 5f00::/16 SRv6 SIDs
   if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, reserved)
   if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (review 26.11.2026)
   return false;
@@ -331,6 +418,7 @@ export async function handleRequest(
   proxySecret: string | undefined = undefined,
   maxBodyBytes: number = MAX_REQUEST_BODY_BYTES,
   resolveReadDnsImpl?: (name: string, type: "A" | "AAAA") => Promise<string[]>,
+  upstreamTimeoutMs: number = UPSTREAM_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
   if (!proxySecret || proxySecret.length < MIN_PROXY_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(proxySecret)) {
     return new Response("Proxy authentication unavailable", { status: 503 });
@@ -359,23 +447,46 @@ export async function handleRequest(
 
   const forwardHeaders = buildForwardHeaders(req.headers);
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
-  const cappedRequestBody = hasBody ? limitStreamBytes(req.body, maxBodyBytes) : undefined;
+  let requestTooLarge = false;
+  const cappedRequestBody = hasBody
+    ? limitStreamBytes(req.body, maxBodyBytes, () => {
+      requestTooLarge = true;
+    })
+    : undefined;
+  const guard = new UpstreamTransferGuard(upstreamTimeoutMs);
+  let requestInFlight = true;
+  const uploadBody = cappedRequestBody
+    ? touchUpload(cappedRequestBody, () => {
+      if (requestInFlight) guard.touch();
+    })
+    : undefined;
   let upstreamResp: Response;
   try {
     upstreamResp = await fetchImpl(target.url, {
       method: req.method,
       headers: forwardHeaders,
       redirect: "manual",
-      body: cappedRequestBody,
-      signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+      body: uploadBody,
+      signal: guard.controller.signal,
+      // @ts-ignore — Deno/undici duplex for a streamed request body
+      duplex: "half",
     });
   } catch (err) {
-    if (err instanceof BodyTooLargeError) return new Response("Request body too large", { status: 413 });
-    if (err instanceof DOMException && err.name === "TimeoutError") {
+    requestInFlight = false;
+    guard.clear();
+    const cause = (err as { cause?: unknown } | null)?.cause;
+    const causeTooLarge = cause instanceof BodyTooLargeError ||
+      (cause instanceof Error && cause.message.startsWith("Body exceeds "));
+    if (requestTooLarge || err instanceof BodyTooLargeError || causeTooLarge) {
+      return new Response("Request body too large", { status: 413 });
+    }
+    if (guard.timedOut || (err instanceof DOMException && err.name === "TimeoutError")) {
       return new Response("Upstream fetch timed out", { status: 504 });
     }
     return new Response("Upstream fetch failed", { status: 502 });
   }
+  requestInFlight = false;
+  guard.clear();
 
   if (upstreamResp.status >= 300 && upstreamResp.status < 400) {
     // The upstream body is read only when status <= 299: a redirect rejection must
@@ -385,11 +496,17 @@ export async function handleRequest(
     return new Response("Upstream redirect not followed", { status: 502 });
   }
   const respHeaders = buildResponseHeaders(upstreamResp.headers);
+  const guardedBody = upstreamResp.body ? guardResponseBody(upstreamResp.body, guard) : null;
+  if (!guardedBody) guard.clear();
   const cappedBody = req.method === "HEAD"
     ? null
     // error — as in the Deno relay (proxy.ts:497, review 26.11.2026): the /fetch response
     // over the cap fails with an error; close truncation remains only for /read.
-    : warnOnTruncation(upstreamResp.body, maxBodyBytes, new URL(target.url).host);
+    : warnOnTruncation(guardedBody, maxBodyBytes, new URL(target.url).host);
+  if (req.method === "HEAD" && guardedBody) {
+    guard.clear();
+    await guardedBody.cancel().catch(() => {});
+  }
   return new Response(cappedBody, { status: upstreamResp.status, headers: respHeaders });
 }
 

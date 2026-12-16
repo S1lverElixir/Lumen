@@ -346,14 +346,26 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
     history = snapshot.get("history")
     pending = snapshot.get("memory_pending")
     # Legacy migration retains model roles and text-only entries.
-    if not isinstance(history, list) or not all(
-        isinstance(item, dict)
-        and isinstance(item.get("role"), str)
-        and item["role"] in ("user", "assistant", "model")
-        and ("content" in item or "text" in item)
-        and all(isinstance(item[field], str) for field in ("content", "text") if field in item)
-        for item in history
-    ):
+    def _valid_history_item(item: Any) -> bool:
+        if not (
+            isinstance(item, dict)
+            and isinstance(item.get("role"), str)
+            and item["role"] in ("user", "assistant", "model")
+            and ("content" in item or "text" in item)
+            and all(isinstance(item[field], str) for field in ("content", "text") if field in item)
+        ):
+            return False
+        media = item.get("media", [])
+        if not isinstance(media, list):
+            return False
+        return all(
+            isinstance(ref, dict)
+            and isinstance(ref.get("file_id"), str)
+            and (("mime" not in ref) or isinstance(ref["mime"], str))
+            for ref in media
+        )
+
+    if not isinstance(history, list) or not all(_valid_history_item(item) for item in history):
         return False
     if not isinstance(pending, list) or not all(isinstance(item, dict) for item in pending):
         return False

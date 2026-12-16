@@ -219,3 +219,14 @@ def test_rich_edit_message_quietly_plain_fallback(monkeypatch):
     assert calls[0][2]["parse_mode"].value == "HTML"
     assert calls[1][2]["parse_mode"] is None
     assert calls[1][1][0] == "bold text"
+
+
+def test_error_status_survives_throwing_response_property():
+    class Hostile(Exception):
+        @property
+        def response(self):
+            raise RuntimeError("boom")
+
+    exc = Hostile("timeout")
+    assert lumen_errors._error_status(exc, "") is None
+    assert isinstance(lumen_errors._or_error_msg(exc, "en"), str)

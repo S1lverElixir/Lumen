@@ -31,6 +31,81 @@ def test_validate_global_quota_rejects_malformed_snapshots(payload):
     assert lq._validate_global_quota(payload) is False
 
 
+def test_merge_consent_maps_newer_clean_after_supersedes_stale_optout():
+    now = time.time()
+    local = {
+        lumen_chat_state.TRACE_OPTOUT_KEY: {},
+        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {"42": now},
+    }
+    with patch.dict(lq.GLOBAL_QUOTA, {
+        lumen_chat_state.TRACE_OPTOUT_KEY: {"42": now - 30},
+        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {},
+    }, clear=True):
+        lq._merge_consent_maps(local)
+        assert "42" not in lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY]
+        assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY]["42"] == now
+
+
+def test_merge_consent_maps_keeps_optout_against_future_clean_stamp():
+    now = time.time()
+    future = now + lumen_chat_state._CONSENT_CLOCK_SKEW_SEC + 60
+    local = {
+        lumen_chat_state.TRACE_OPTOUT_KEY: {},
+        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {"42": future},
+    }
+    with patch.dict(lq.GLOBAL_QUOTA, {
+        lumen_chat_state.TRACE_OPTOUT_KEY: {"42": now},
+        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {},
+    }, clear=True):
+        lq._merge_consent_maps(local)
+        assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY].get("42") == now
+
+
+def test_gemini_reservation_is_atomic_and_refunded(monkeypatch):
+    import bot
+    uid = 991234567
+    monkeypatch.setitem(vars(bot), "DAILY_USER_GEMINI_LIMIT", 1)
+    monkeypatch.setitem(vars(bot), "DAILY_USER_MESSAGE_LIMIT", 10)
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", False)
+    first = lq._reserve_user_daily(uid, total=1, gemini=1)
+    assert first is not None
+    assert lq._user_daily_peek(uid)["gemini"] == 1
+    second = lq._reserve_user_daily(uid, total=1, gemini=1)
+    assert second is None
+    lq._release_user_daily_reservation(uid, first)
+    entry = lq._user_daily_peek(uid)
+    assert entry["total"] == 0
+    assert entry["gemini"] == 0
+
+
+def test_record_user_daily_releases_reserved_gemini_when_another_provider_answers(monkeypatch):
+    import bot
+    uid = 991234568
+    monkeypatch.setitem(vars(bot), "DAILY_USER_GEMINI_LIMIT", 2)
+    monkeypatch.setitem(vars(bot), "DAILY_USER_MESSAGE_LIMIT", 10)
+    monkeypatch.setattr(lumen_chat_state, "_quota_load_failed", False)
+    reservation = lq._reserve_user_daily(uid, total=1, gemini=1)
+    assert reservation is not None
+    token = lq._user_daily_reservation.set(reservation)
+    try:
+        lq._record_user_daily(uid, gemini=False)
+    finally:
+        lq._user_daily_reservation.reset(token)
+    entry = lq._user_daily_peek(uid)
+    assert entry["total"] == 1
+    assert entry["gemini"] == 0
+    reservation2 = lq._reserve_user_daily(uid, total=1, gemini=1)
+    assert reservation2 is not None
+    token = lq._user_daily_reservation.set(reservation2)
+    try:
+        lq._record_user_daily(uid, gemini=True)
+    finally:
+        lq._user_daily_reservation.reset(token)
+    entry = lq._user_daily_peek(uid)
+    assert entry["total"] == 2
+    assert entry["gemini"] == 1
+
+
 def test_is_finite_number_treats_json_overflow_int_as_not_finite():
     assert lq._is_finite_number(10 ** 400) is False
     assert lq._is_finite_number(10 ** 10) is True
@@ -158,13 +233,13 @@ def test_merge_recovered_quota_ignores_malformed_search_usage(monkeypatch):
 def test_merge_consent_maps_creates_missing_remote_bucket_and_skips_bad_stamps(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_trim_consent_map", lambda bucket: None)
     local = {
-        lumen_chat_state.TRACE_OPTOUT_KEY: {"5": 1.0},
-        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {"5": 4.0, "6": "bad"},
+        lumen_chat_state.TRACE_OPTOUT_KEY: {"5": 4.0},
+        lumen_chat_state.TRACE_CLEAN_AFTER_KEY: {"5": 2.0, "6": "bad"},
     }
     with patch.dict(lq.GLOBAL_QUOTA, {}, clear=True):
         lq._merge_consent_maps(local)
-        assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] == {"5": 1.0}
-        assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] == {"5": 4.0}
+        assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] == {"5": 4.0}
+        assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] == {"5": 2.0}
 
 
 def test_restore_local_recreates_missing_ban_and_meta_buckets(monkeypatch):

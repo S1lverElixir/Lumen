@@ -3118,6 +3118,9 @@ def test_detect_image_variants(text, expected):
     ("нарисуй 2 варианта кота", (2, "нарисуй кота")),
     ("сделай три варианта маяка", (3, "сделай маяка")),
     ("нарисуй две картинки лис", (2, "нарисуй лис")),
+    ("2 cat options", (2, "cat")),
+    ("draw 2 pictures of a cat", (2, "draw a cat")),
+    ("two pictures of a cat", (2, "a cat")),
     ("кот", (1, "кот")),
 ])
 def test_split_image_variants_removes_phrase(text, expected):

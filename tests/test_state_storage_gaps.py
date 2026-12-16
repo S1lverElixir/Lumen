@@ -68,6 +68,18 @@ def test_validate_chat_snapshot_rejects_malformed_fields(field, value):
     assert storage._validate_chat_snapshot(snapshot) is False
 
 
+def test_validate_chat_snapshot_rejects_malformed_history_media():
+    snapshot = _valid_snapshot()
+    snapshot["history"] = [{"role": "user", "content": "hi", "media": [
+        {"file_id": ["bad"], "mime": "image/jpeg"},
+    ]}]
+    assert storage._validate_chat_snapshot(snapshot) is False
+    snapshot["history"] = [{"role": "user", "content": "hi", "media": [
+        {"file_id": "ok", "mime": "image/jpeg"},
+    ]}]
+    assert storage._validate_chat_snapshot(snapshot) is True
+
+
 def test_quota_day_helpers_fall_back_to_utc_when_zoneinfo_fails(monkeypatch, caplog):
     import zoneinfo
 

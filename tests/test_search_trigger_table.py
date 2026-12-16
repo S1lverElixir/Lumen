@@ -109,6 +109,15 @@ NO_SEARCH = [
     "ты на каком модели работаешь",
     "реши уравнение 3x + 7 = 22",
     "что такое OOM в Kubernetes",
+    # Uppercase proper-name guards must not match lowercase words under IGNORECASE.
+    "кто главный в семье",
+    "кто главный герой книги",
+    "красивый закат в горах",
+    # Questions about the bot's own version/model are never web-search questions,
+    # including possessive forms and the keyword-regex path.
+    "what is your latest version",
+    "какая твоя последняя версия?",
+    "какая у тебя последняя версия модели",
 ]
 
 

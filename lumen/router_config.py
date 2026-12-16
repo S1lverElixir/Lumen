@@ -992,9 +992,11 @@ _CLASS_NEAR_NAME_RE = re.compile(rf"(?i:\b(?:{_EVENT_CLASS}))\s+(?:\d+\s+)?\b(?:
 # Questions about the bot's own model and version: the answer is not from the web, and search would push
 # it to talk about the model (owner requirement 11.11.2026). Only the new structural rules suppress it.
 _SELF_MODEL_RE = re.compile(
-    r"\b(?:ты|тебя|у\s+тебя|у\s+вас)\b[^.?!,;]{0,30}\b(?:верси|модел|движк|нейросет)\w*"
-    r"|\b(?:верси|модел|нейросет)\w*[^.?!,;]{0,30}\b(?:ты|тебя|у\s+тебя|у\s+вас|работаешь)\b"
-    r"|\b(?:what|which)\b[^.?]{0,30}\b(?:model|version)\b[^.?]{0,30}\b(?:you|your|running|using)\b",
+    r"\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|у\s+тебя|у\s+вас|ваш|ваша|вашу)\b[^.?!,;]{0,30}\b(?:верси|модел|движк|нейросет)\w*"
+    r"|\b(?:верси|модел|нейросет)\w*[^.?!,;]{0,30}\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|у\s+тебя|у\s+вас|ваш|ваша|вашу|работаешь)\b"
+    r"|\b(?:what|which)\b[^.?]{0,30}\b(?:model|version)\b[^.?]{0,30}\b(?:you|your|running|using)\b"
+    r"|\b(?:your|you)\b[^.?]{0,30}\b(?:model|version)\b"
+    r"|\b(?:model|version)\b[^.?]{0,30}\b(?:your|you)\b",
     re.IGNORECASE,
 )
 
@@ -1036,14 +1038,14 @@ _OFFICE_OR_RESULT_RE = re.compile(
     r"\b(?:канцлер\w*|президент\w*|премьер\w*|глава\w*|главн\w*|руководител\w*|председател\w*"
     r"|директор\w*|ректор\w*|спикер\w*|мэр\w*|губернатор\w*|сенатор\w*|министр\w*|monarch\w*"
     r"|king|queen|pm|ceo|founder|основател\w*)\b[^.?]{0,40}"
-    r"(?:[A-ZА-ЯЁ][\wА-ЯЁ-]{2,}|\b(?:германи|франци|великобритани|сша|америк|росси|украин|белорусси"
+    r"(?:(?-i:[A-ZА-ЯЁ][\wА-ЯЁ-]{2,})|\b(?:германи|франци|великобритани|сша|америк|росси|украин|белорусси"
     r"|польши|поли|итали|испани|китая|китай|турци|турции|казаш|беларус)\w*)",
     re.IGNORECASE,
 )
 _SPORT_RESULT_RE = re.compile(
     r"\b(?:выиграл\w*|выигрыва\w*|победил\w*|побежда\w*|чемпион\w*|призёр\w*|обладател\w*"
     r"|финалист\w*|полуфинал\w*)\b[^.?]{0,40}"
-    r"(?:[A-ZА-ЯЁ][\wА-ЯЁ-]{2,}|\b(?:лиг\w*|кубк\w*|турнир\w*|олимпиад\w*|чемпионат\w*)\b)",
+    r"(?:(?-i:[A-ZА-ЯЁ][\wА-ЯЁ-]{2,})|\b(?:лиг\w*|кубк\w*|турнир\w*|олимпиад\w*|чемпионат\w*)\b)",
     re.IGNORECASE,
 )
 # Episode and season counter: changes with every showing, do not trust memory.
@@ -1101,7 +1103,7 @@ _SKY_SCENE_RE = re.compile(
     re.IGNORECASE,
 )
 _SKY_CONTEXT_RE = re.compile(
-    r"во\s+сколько|\bкогда\b|сегодня|завтра|вчера|\bв\s+[A-ZА-ЯЁ]|\bin\s+[A-Z]"
+    r"во\s+сколько|\bкогда\b|сегодня|завтра|вчера|(?-i:\bв\s+[A-ZА-ЯЁ])|(?-i:\bin\s+[A-Z])"
     r"|\btime\b|\bwhen\b|today|tomorrow|yesterday",
     re.IGNORECASE,
 )
@@ -1163,6 +1165,8 @@ def _looks_like_search_request(text: str) -> bool:
 
 def _looks_like_freshness_query(text: str) -> bool:
     if not text:
+        return False
+    if _SELF_MODEL_RE.search(text):
         return False
     keyword = bool(_FRESHNESS_QUERY_RE.search(text))
     if keyword and _SKY_SCENE_RE.search(text) and not _SKY_CONTEXT_RE.search(text):

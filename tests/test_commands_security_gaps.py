@@ -169,6 +169,63 @@ def test_process_memory_text_falls_back_when_proc_and_resource_are_unavailable(m
     assert commands_mod._process_memory_text() == "н/д"
 
 
+def test_reply_to_question_and_draw_reset_context(monkeypatch):
+    from unittest.mock import AsyncMock
+    from lumen import transport_calls as transport
+    from lumen import message_core
+    from lumen.app_context import APP
+
+    captured = {}
+
+    async def fake_tg(method, *args, **kwargs):
+        captured.update(kwargs)
+        return True
+
+    monkeypatch.setattr(transport, "_tg_call", fake_tg)
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(send_message=object()))
+    qmsg = SimpleNamespace(is_topic_message=True, message_thread_id=77, business_connection_id="biz-1")
+    asyncio.run(commands_mod._reply_to_question(5, 9, "hi", question_msg=qmsg))
+    assert captured["message_thread_id"] == 77
+    assert captured["business_connection_id"] == "biz-1"
+
+    chat_id = 991301
+    state = {
+        "history": [{"role": "user", "content": "old"}],
+        "last_drawn_message_id": 55,
+        "draw_versions": [{"file_id": "f"}],
+        "draw_redo": [],
+    }
+    dirty = []
+    monkeypatch.setattr(lcs, "get_state", lambda cid: state)
+    monkeypatch.setattr(lcs, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lcs, "_moderation_author_ids", lambda msg: [1])
+    monkeypatch.setattr(lcs, "_is_banned", lambda uid: False)
+    monkeypatch.setattr(lcs, "mark_state_dirty", lambda cid: dirty.append(cid))
+    monkeypatch.setattr(lcs, "_t", lambda cid, key, **kw: key)
+    monkeypatch.setattr(message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
+    async def edit_message_reply_markup(**kwargs):
+        return None
+
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(edit_message_reply_markup=edit_message_reply_markup))
+
+    async def cancel_on_markup(method, *args, **kwargs):
+        if getattr(method, "__name__", "") == "edit_message_reply_markup":
+            raise asyncio.CancelledError()
+        return None
+
+    monkeypatch.setattr(transport, "_tg_call", cancel_on_markup)
+    incoming = SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type="private"),
+        from_user=SimpleNamespace(id=1), text="/reset", caption=None, message_id=5,
+        reply=AsyncMock(),
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(commands_mod.cmd_reset(incoming))
+    assert state["history"] == []
+    assert "draw_versions" not in state and "last_drawn_message_id" not in state
+    assert dirty == [chat_id]
+
+
 def test_security_edge_helpers_and_partial_leak_scrub():
     assert security_mod._token_scripts("\ue000") == set()
     assert security_mod._token_scripts("abc") == {"LATIN"}

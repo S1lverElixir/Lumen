@@ -1347,11 +1347,14 @@ def _persist_migration_progress_sync(saved_ids: set[int]) -> None:
         log.warning('[state] Legacy migration completion write failed; keeping deletion blocked.')
 
 
-def _save_quota_payload(payload: str, *, generation: int | None = None) -> bool:
-    """Write one quota snapshot unless a newer mutation already invalidated it."""
+def _save_quota_payload(payload: str, *, generation: int | None = None) -> bool | None:
+    """Write one quota snapshot unless a newer mutation already invalidated it.
+
+    Returns None for a superseded write (different from a storage failure), so a
+    consent caller can retry with the newer state instead of reporting an error."""
     with _quota_write_lock:
         if generation is not None and generation != _quota_generation:
-            return False
+            return None
         try:
             _storage_write_text("lumen:global_quota", GLOBAL_QUOTA_FILE, payload)
             _note_storage_write()
@@ -2297,9 +2300,11 @@ def _load_state_from_disk() -> None:
                 len(chat_state),
             )
         else:
-            # Legacy migration creates discoverable IDs only when the new index lands.
-            _legacy_migration_pending_ids.update(chat_state.keys())
-            _unindexed_chat_ids.update(chat_state.keys())
+            # Legacy migration creates discoverable IDs only when the new index lands;
+            # a journal-restored replacement is published through its own barrier instead.
+            migratable = set(chat_state.keys()) - _recreated_chat_ids
+            _legacy_migration_pending_ids.update(migratable)
+            _unindexed_chat_ids.update(migratable)
             mark_state_dirty()
     except Exception as exc:
         _state_load_failed = True
@@ -2633,33 +2638,43 @@ def _drain_consent_migrations() -> bool:
 
 
 async def _save_quota_snapshot_now() -> bool:
-    """Serialize on the event loop, write in a thread; a newer mutation invalidates the write."""
+    """Serialize on the event loop, write in a thread; a newer mutation restarts the write."""
     global _quota_dirty
     if _quota_load_failed:
         return False
-    try:
-        payload = json.dumps(lumen_quotas.GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
-    except Exception:
-        log.warning("[quota] Failed to serialize quota snapshot for consent")
+    last_generation = None
+    for _attempt in range(5):
+        try:
+            payload = json.dumps(lumen_quotas.GLOBAL_QUOTA, ensure_ascii=False, allow_nan=False)
+        except Exception:
+            log.warning("[quota] Failed to serialize quota snapshot for consent")
+            return False
+        generation = _quota_generation
+        last_generation = generation
+        try:
+            ok = await asyncio.to_thread(_save_quota_payload, payload, generation=generation)
+        except asyncio.CancelledError:
+            # Consent callers turn any failure into pending/queue + False; keep
+            # that contract, just without a false storage-failure warning.
+            return False
+        except Exception as exc:
+            log.warning("[quota] Failed to save quota snapshot for consent (%s)", type(exc).__name__)
+            return False
+        with _quota_meta_lock:
+            if ok and _quota_generation == generation:
+                _quota_dirty = False
+        if ok:
+            return True
+        if ok is None:
+            continue
+        if _quota_generation == generation:
+            # A real storage failure, not a superseded write: the consent callers
+            # only queue the pair for retry, so this warning is the loud signal.
+            log.warning("[quota] Failed to save quota snapshot for consent")
         return False
-    generation = _quota_generation
-    try:
-        ok = await asyncio.to_thread(_save_quota_payload, payload, generation=generation)
-    except asyncio.CancelledError:
-        # Consent callers turn any failure into pending/queue + False; keep
-        # that contract, just without a false storage-failure warning.
-        return False
-    except Exception as exc:
-        log.warning("[quota] Failed to save quota snapshot for consent (%s)", type(exc).__name__)
-        return False
-    with _quota_meta_lock:
-        if ok and _quota_generation == generation:
-            _quota_dirty = False
-    if not ok and _quota_generation == generation:
-        # A real storage failure, not a superseded write: the consent callers
-        # only queue the pair for retry, so this warning is the loud signal.
+    if last_generation is not None and _quota_generation == last_generation:
         log.warning("[quota] Failed to save quota snapshot for consent")
-    return ok
+    return False
 
 
 async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = False) -> bool:

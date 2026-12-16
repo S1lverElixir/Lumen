@@ -379,6 +379,68 @@ Deno.test("handleRequest не пропускает chunked-тело запрос
   assertEquals(await resp.text(), "Request body too large");
 });
 
+Deno.test("handleRequest отдаёт 413, когда Deno пересоздаёт ошибку переполнения тела", async () => {
+  // Deno fetch wraps a TransformStream error into TypeError("fetch failed") with a plain cause.
+  const fakeFetch: typeof fetch = async () => {
+    throw new TypeError("fetch failed", { cause: new Error("Body exceeds 3 byte cap") });
+  };
+  const req = new Request("https://proxy.example/fetch/api.telegram.org/bot123/sendVideo", {
+    method: "POST",
+    headers: { ...AUTH_HEADERS },
+    body: new Uint8Array([1, 2, 3, 4, 5]),
+  });
+  const resp = await handleRequest(req, fakeFetch, TEST_SECRET, 3);
+  assertEquals(resp.status, 413);
+});
+
+Deno.test("handleRequest отвечает 502 на 304 без Location", async () => {
+  const fakeFetch: typeof fetch = () => Promise.resolve(new Response(null, { status: 304 }));
+  const req = new Request("https://proxy.example/fetch/api.telegram.org/bot123/getMe", { headers: AUTH_HEADERS });
+  const resp = await handleRequest(req, fakeFetch, TEST_SECRET);
+  assertEquals(resp.status, 502);
+});
+
+Deno.test("handleRequest считает таймаут простоя, а не длительности потока", async () => {
+  const encoder = new TextEncoder();
+  const slowFetch = (chunks: number, stall: boolean): typeof fetch => async (_url, init) => {
+    const signal = init?.signal as AbortSignal;
+    let index = 0;
+    let rejectPending: ((err: unknown) => void) | null = null;
+    signal.addEventListener("abort", () => {
+      rejectPending?.(signal.reason ?? new DOMException("aborted", "AbortError"));
+    }, { once: true });
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (stall && index === 1) {
+          await new Promise<void>((_resolve, reject) => {
+            rejectPending = reject;
+          });
+          return;
+        }
+        if (index >= chunks) {
+          controller.close();
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 8));
+        index += 1;
+        controller.enqueue(encoder.encode(`c${index}`));
+      },
+    });
+    return new Response(stream, { status: 200 });
+  };
+  const req = () => new Request("https://proxy.example/fetch/api.telegram.org/bot123/getMe", { headers: AUTH_HEADERS });
+  const flowing = await handleRequest(req(), slowFetch(4, false), TEST_SECRET, MAX_REQUEST_BODY_BYTES, undefined, 30);
+  assertEquals(await flowing.text(), "c1c2c3c4");
+  const stalled = await handleRequest(req(), slowFetch(1, true), TEST_SECRET, MAX_REQUEST_BODY_BYTES, undefined, 30);
+  let failed = false;
+  try {
+    await stalled.text();
+  } catch {
+    failed = true;
+  }
+  assert(failed, "простаивающий ответ обязан оборваться по таймауту");
+});
+
 Deno.test("handleRequest не отдаёт тело ответа сверх капа", async () => {
   const fakeFetch: typeof fetch = () =>
     Promise.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
@@ -566,7 +628,8 @@ Deno.test("read: оба NAT64-префикса считаются приватн
 Deno.test("read: hex-виды и зарезервированные диапазоны считаются приватными", () => {
   // R6-05: special-purpose entries from the IANA registry inside 2000::/3 previously passed as public.
   for (const ip of ["::ffff:7f00:1", "::127.0.0.1", "64:ff9b::10.0.0.1", "ff02::1", "192.0.0.8", "198.51.100.4", "203.0.113.9",
-    "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1"]) {
+    "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1",
+    "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1"]) {
     assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
   }
   // Review 26.11.2026: public control — the classifier must not block everything indiscriminately.
