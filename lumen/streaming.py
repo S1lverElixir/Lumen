@@ -985,7 +985,12 @@ async def _run_streaming_reply(
                 _log_stream_usage()
                 return final_answer, None
 
-            visible_text = full_text[:leak_scan.safe_length(len(full_text))]
+            # Trim provider artifacts and outer whitespace in the same coordinates
+            # the finalizer uses: freezing raw text shifts the covered offset once
+            # the final scrub drops leading lines/spaces (audit 16.12.2026).
+            visible_text = _strip_provider_artifacts(
+                full_text[:leak_scan.safe_length(len(full_text))]
+            )
             visible_tail = visible_text[covered_len:]
             if (
                 not tail_chunks or len(tail_chunks) != 1
