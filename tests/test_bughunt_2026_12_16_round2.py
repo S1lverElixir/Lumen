@@ -792,3 +792,16 @@ def test_set_collection_enabled_without_force_persists_mirror_only_optin(monkeyp
                 lumen_quotas.GLOBAL_QUOTA.pop(key, None)
             else:
                 lumen_quotas.GLOBAL_QUOTA[key] = value
+
+
+def test_integral_float_draw_ids_survive_restore():
+    from lumen import state_storage as lss
+
+    snapshot = lss._serialize_chat_state({"history": [], "lang": "en"})
+    snapshot["last_drawn_message_id"] = 123.0
+    snapshot["last_drawn_user"] = 456.0
+    assert lss._validate_chat_snapshot(
+        snapshot, expected_version=lss.CHAT_STATE_SCHEMA_VERSION,
+    ) is True
+    assert lumen_chat_state._restore_int_field(snapshot, "last_drawn_message_id") == 123
+    assert lumen_chat_state._restore_int_field(snapshot, "last_drawn_user") == 456

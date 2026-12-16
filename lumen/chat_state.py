@@ -949,8 +949,12 @@ def _restore_int_field(s: dict[str, Any], key: str) -> int | None:
     """An integer from the snapshot: bool is also an int in Python, and garbage in the id field
     turned every "Show another option" tap into a permanent refusal (review 10.11.2026)."""
     raw = s.get(key)
-    if isinstance(raw, int) and not isinstance(raw, bool):
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
         return raw
+    if isinstance(raw, float) and math.isfinite(raw) and raw.is_integer():
+        return int(raw)
     return None
 
 
