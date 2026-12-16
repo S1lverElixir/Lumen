@@ -129,3 +129,67 @@ def test_search_monthly_usage_resyncs_after_quota_recovery():
     assert lumen_quotas.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 900
     assert search.search_api_calls_this_month() == 900
     assert search.search_api_budget_left() is False
+
+
+
+def test_second_search_marker_removes_stale_status_bubble(rate_guard_setup, monkeypatch):
+    from unittest.mock import AsyncMock
+    from lumen import message_core as mc
+    from lumen import route_execution as lumen_routes
+    from lumen import sending as lumen_rich
+    from lumen.search import _SearchRequested
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    rate_guard_setup()
+    message = _FakeIncomingMessage(910003)
+    message.from_user = SimpleNamespace(id=710003)
+    message.text = "расскажи короткий анекдот"
+    message.message_id = 77
+    message.reply_to_message = None
+    message.media_group_id = None
+    message.sender_chat = None
+    message.forward_origin = None
+    message.forward_from = None
+    message.forward_from_chat = None
+    message.forward_date = None
+    message.guest_query_id = None
+    placeholder = SimpleNamespace(delete=AsyncMock())
+
+    class _FakeStatus:
+        def __init__(self):
+            self.message = placeholder
+            self.reply_markup = None
+            self.has_stop_keyboard = False
+            self.deleted = False
+            self.stopped = False
+
+        def add_done(self, *args, **kwargs):
+            pass
+
+        def set_sources(self, *args, **kwargs):
+            pass
+
+        async def set_phase(self, *args, **kwargs):
+            pass
+
+        async def stop(self):
+            self.stopped = True
+
+        async def delete(self):
+            self.deleted = True
+
+    status = _FakeStatus()
+
+    monkeypatch.setattr(mc, "_resolve_incoming_media", AsyncMock(return_value=("", None)))
+    monkeypatch.setattr("lumen.status.StatusMessage.start", AsyncMock(return_value=None))
+    monkeypatch.setattr(mc.StatusMessage, "from_message", lambda *a, **k: status)
+    monkeypatch.setattr(mc, "_gather_web_evidence", AsyncMock(return_value=([], [], False, {})))
+    monkeypatch.setattr(lumen_routes, "_run_route", AsyncMock(side_effect=[
+        _SearchRequested(placeholder), _SearchRequested(None),
+    ]))
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+
+    asyncio.run(mc._handle_message_core(message))
+
+    assert status.deleted is True
+    lumen_chat_state.chat_state.pop(910003, None)
