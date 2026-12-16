@@ -137,7 +137,8 @@ def _quoted_email_local_start(text: str, at: int) -> int | None:
     return None
 
 
-def _fold_emails(text: str) -> str:    # Linear scan instead of a regex: the email pattern backtracks
+def _fold_emails(text: str) -> str:
+    # Linear scan instead of a regex: the email pattern backtracks
     # quadratically on long dotted runs (with or without "@"), while a
     # single left-to-right pass stays linear in the text length.
     if "@" not in text:
