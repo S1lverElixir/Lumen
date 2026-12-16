@@ -2790,6 +2790,11 @@ async def _process_raw_update(raw_update: dict) -> None:
                      return
                  if lumen_commands._is_other_bot_owner_command(msg_obj, bot.BOT_USERNAME):
                      return
+                 # The dispatcher path drops the removed /lang before routing; guest
+                 # updates bypass it and must not turn it into a paid model turn either.
+                 if bot._is_removed_lang_command(
+                         getattr(msg_obj, "text", None) or getattr(msg_obj, "caption", None)):
+                     return
                  gq_id = guest.get("guest_query_id")
                  if gq_id is not None and not getattr(msg_obj, "guest_query_id", None):
                      with contextlib.suppress(Exception):
