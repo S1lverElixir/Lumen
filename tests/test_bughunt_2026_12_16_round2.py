@@ -363,3 +363,42 @@ def test_media_download_timeout_rechecked_after_slot_wait(monkeypatch):
         APP.bot = old_bot
     assert data == b"data"
     assert session.timeouts and 0 < session.timeouts[0] <= 2.0
+
+
+def test_draw_more_callback_accepts_chat_owned_sender_chat_generation(monkeypatch):
+    from unittest.mock import AsyncMock
+    from lumen import commands as lumen_commands
+    from lumen import limits as lumen_limits
+    from lumen import transport_calls as lumen_transport
+
+    chat_id = 910019
+    state = {
+        "last_draw_prompt": "кот в шляпе",
+        "last_drawn_at": __import__("time").time(),
+        "last_drawn_user": -1001234567890,
+        "last_drawn_message_id": 11,
+    }
+    called = []
+
+    async def fake_lock(message, run):
+        await run()
+
+    async def fake_inline(message, prompt, *, reference=None):
+        called.append(prompt)
+
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    monkeypatch.setattr(lumen_message_core, "_run_under_chat_lock", fake_lock)
+    monkeypatch.setattr(lumen_commands, "inline_draw", fake_inline)
+    monkeypatch.setattr(lumen_transport, "_tg_call", AsyncMock())
+    monkeypatch.setattr(lumen_limits, "_check_and_register_rate_limit", lambda uid: False)
+
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type=bot.ChatType.SUPERGROUP),
+        message_id=11, edit_reply_markup=AsyncMock(),
+    )
+    query = SimpleNamespace(
+        data="draw:more", from_user=SimpleNamespace(id=42), message=msg,
+        answer=AsyncMock(),
+    )
+    asyncio.run(lumen_commands.handle_draw_more_callback(query))
+    assert called == ["кот в шляпе"]
