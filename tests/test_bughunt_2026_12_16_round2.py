@@ -830,3 +830,14 @@ def test_copy_consent_carries_mirror_only_optout():
                 lumen_quotas.GLOBAL_QUOTA.pop(key, None)
             else:
                 lumen_quotas.GLOBAL_QUOTA[key] = value
+
+
+def test_raw_telegram_breaker_classifies_payload_and_timeouts():
+    import asyncio as _asyncio
+    import aiohttp
+    from lumen.telegram_transport import _looks_like_proxy_garbage
+
+    assert _looks_like_proxy_garbage(
+        aiohttp.ClientPayloadError("Response payload is not completed")
+    ) is True
+    assert _looks_like_proxy_garbage(_asyncio.TimeoutError()) is True
