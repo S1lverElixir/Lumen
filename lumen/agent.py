@@ -717,7 +717,7 @@ async def run_search_turn(
             and _auto_read_enabled() and pages_left > 0
             and not lumen_streaming._stream_stop_requested(chat_id)):
         remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
-        if remaining is None or remaining > 12.0:
+        if remaining is None or remaining >= 12.0:
             from lumen.read_page import (
                 _read_pages_available, page_url_allowed_for_turn, read_page_timeout_sec,
             )

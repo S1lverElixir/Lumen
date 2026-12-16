@@ -667,8 +667,9 @@ def _history_user_text(user_text: str) -> str:
     end = user_text.find(_REFERENCE_END_MARK)
     if end != -1 and user_text.startswith(_REFERENCE_HEADER_START):
         tail = user_text[end + len(_REFERENCE_END_MARK):].lstrip("\n")
-        if tail:
+        if tail.strip():
             return _strip_turn_service_suffixes(tail)
+        return ""
     return _strip_turn_service_suffixes(user_text)
 
 
