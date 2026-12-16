@@ -136,3 +136,15 @@ def test_passive_album_records_media_in_message_order_when_caption_is_later(monk
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
         lumen_chat_state._dirty_chat_ids.discard(cid)
+
+def test_trailing_english_comparison_frame_splits_objects():
+    from lumen import search as lumen_search
+
+    assert lumen_search.comparison_objects("iPhone 15 and Galaxy S24 which is better") == [
+        "iPhone 15",
+        "Galaxy S24",
+    ]
+    assert lumen_search.comparison_objects("Sony WH-1000XM5 or Bose QC45 what is better") == [
+        "Sony WH-1000XM5",
+        "Bose QC45",
+    ]
