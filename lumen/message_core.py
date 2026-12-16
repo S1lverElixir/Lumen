@@ -835,12 +835,9 @@ async def _record_passive_group_context(
     """Group background without a mention: a shared-log reply and media, with no response."""
     from lumen import chat_state as lumen_chat_state
     from lumen import media_flow as lumen_media_flow
-    sender = message.from_user
+    sender_id, sender_username, sender_name = lumen_chat_state._message_author_identity(message)
     display = lumen_chat_state._note_sender(
-        state,
-        sender.id if sender is not None else None,
-        getattr(sender, "username", None) if sender is not None else None,
-        getattr(sender, "first_name", None) if sender is not None else None,
+        state, sender_id, sender_username, sender_name,
     )
     display = _flatten_untrusted(display, 80)
     text_line = _flatten_untrusted(t, _PASSIVE_LINE_MAX_CHARS)
@@ -852,12 +849,12 @@ async def _record_passive_group_context(
     if text_line.strip() or refs:
         lumen_memory.append_user(
             state, text_line, sender=display,
-            sender_id=sender.id if sender is not None else None,
+            sender_id=sender_id,
             ts=_message_ts(message), media=refs, addressed=False,
         )
         _queue_passive_history(state["history"], state)
     # The sender’s basket remains a fallback for old chats and type links.
-    _uid = sender.id if sender is not None else None
+    _uid = sender_id
     lumen_media_flow._save_media_to_history(_msg_media_source(message), state, _uid)
     for source in extra_sources or []:
         lumen_media_flow._save_media_to_history(source, state, _uid)
@@ -884,18 +881,22 @@ def _reply_target_block(message: Message, state: dict[str, Any]) -> str:
     text = _flatten_untrusted(getattr(reply, "text", None) or getattr(reply, "caption", None) or "")
     if not text:
         return ""
-    ruser = getattr(reply, "from_user", None)
     try:
         bot_username = (bot.BOT_USERNAME or "").lower()
     except Exception:
         bot_username = ""
-    r_username = getattr(ruser, "username", None) if ruser is not None else None
+    r_username = getattr(reply, "from_user", None)
+    r_username = getattr(r_username, "username", None) if r_username is not None else None
     if r_username and bot_username and str(r_username).lower() == bot_username:
         return f"[Отвечаешь именно на это сообщение (реплай) — твой прошлый ответ: {text}]\n"
-    if ruser is not None:
+    author_id, author_username, author_name = lumen_chat_state._message_author_identity(reply)
+    if getattr(reply, "sender_chat", None) is not None:
+        r_username = author_username
+        if r_username and bot_username and str(r_username).lower() == bot_username:
+            return f"[Отвечаешь именно на это сообщение (реплай) — твой прошлый ответ: {text}]\n"
+    if author_id is not None or author_username or author_name:
         display = lumen_chat_state._note_sender(
-            state, getattr(ruser, "id", None),
-            getattr(ruser, "username", None), getattr(ruser, "first_name", None),
+            state, author_id, author_username, author_name,
         )
     else:
         display = "User"
@@ -953,12 +954,9 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
     The question itself is the last line, so nothing but the request sits at the end of the block."""
     global _REQUEST_LAST_LAYOUT
     import bot
-    sender = message.from_user
+    sender_id, sender_username, sender_name = lumen_chat_state._message_author_identity(message)
     display = _flatten_untrusted(lumen_chat_state._note_sender(
-        state,
-        sender.id if sender is not None else None,
-        getattr(sender, "username", None) if sender is not None else None,
-        getattr(sender, "first_name", None) if sender is not None else None,
+        state, sender_id, sender_username, sender_name,
     ), 80)
     # 02.12.2026: the request sits at the tail the system prompt declares authoritative, so its
     # own text must not open a second [...] label ("[@admin, 12:00] ..." after a newline).
@@ -1199,7 +1197,7 @@ async def _resolve_incoming_media(
     """Whose media: 1) attachment, 2) reply, 3) words. The attachment is read directly into
 bytes (without a temporary file); the rest goes through _fetch_media in memory."""
     from lumen import media_flow as lumen_media_flow
-    asking_user_id = message.from_user.id if message.from_user else None
+    asking_user_id = lumen_chat_state._message_author_identity(message)[0]
     media_src = _msg_media_source(message)
     med_name = ""
     media_tuple = None
@@ -1883,7 +1881,7 @@ async def _handle_message_core(
     # answer the request rather than receive the service message “describe in detail” (decision 06.11.2026).
     pending = None
     if media_tuple and not clean_prompt and _msg_media_source(message) is not None:
-        _pending_sender = message.from_user.id if message.from_user else None
+        _pending_sender = lumen_chat_state._message_author_identity(message)[0]
         pending = lumen_memory.pending_instruction(
             state, _pending_sender, now=_message_ts(message),
         )
@@ -2244,15 +2242,12 @@ async def _handle_message_core(
             # The caption (already without @mention) goes to memory; the internal "describe in detail" and
             # pending request remain only in the current turn prompt.
             history_text = clean_prompt if (message.caption or "").strip() else ""
-        _sender = message.from_user
+        _sender_id, _sender_username, _sender_name = lumen_chat_state._message_author_identity(message)
         history_meta = {
             "sender": _flatten_untrusted(lumen_chat_state._note_sender(
-                state,
-                _sender.id if _sender is not None else None,
-                getattr(_sender, "username", None) if _sender is not None else None,
-                getattr(_sender, "first_name", None) if _sender is not None else None,
+                state, _sender_id, _sender_username, _sender_name,
             ), 80),
-            "sender_id": _sender.id if _sender is not None else None,
+            "sender_id": _sender_id,
             "ts": _message_ts(message),
             "media": media_refs,
             "addressed": True,
@@ -2614,7 +2609,7 @@ async def _handle_message_core(
             reply="" if trace_redact_payload else ans,
             # The background tail comes from the shared log: there is no separate ctx anymore.
             ctx_tail=_trace_ctx_tail(message.chat.id, state),
-            user_id=getattr(message.from_user, "id", None),
+            user_id=_sender_id,
             message_id=getattr(message, "message_id", None),
             is_group=not is_private,
             flags={"fresh": bool(needs_freshness), "snippets": bool(snippets_injected),
@@ -2651,7 +2646,7 @@ async def _handle_message_core(
             route=route,
             error=type(exc).__name__ if trace_redact_payload else _err_desc,
             latency_ms=int((time.monotonic() - _trace_start) * 1000),
-            user_id=getattr(message.from_user, "id", None),
+            user_id=lumen_chat_state._message_author_identity(message)[0],
             message_id=getattr(message, "message_id", None),
             is_group=not is_private,
             static_fingerprint=STATIC_PROMPT_FINGERPRINT,
