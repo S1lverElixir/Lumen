@@ -432,3 +432,52 @@ def test_guest_message_never_enters_draw_tts_or_pick_pipeline(rate_guard_setup, 
         finally:
             lumen_chat_state.chat_state.pop(123, None)
     assert called == []
+
+
+def test_gemini_planner_does_not_repeat_executed_query(monkeypatch):
+    from lumen import agent_gemini as lumen_agent_gemini
+    from lumen import route_execution as lumen_routes
+    from lumen.app_context import APP
+    from google.genai import types
+
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    replies = [
+        SimpleNamespace(
+            function_calls=[SimpleNamespace(args={"query": "курс доллара"})], text="",
+        ),
+        SimpleNamespace(
+            function_calls=[SimpleNamespace(args={"query": "  Курс   доллара "})], text="",
+        ),
+    ]
+    state = {"n": 0}
+
+    async def generate_content(*, model, contents, config):
+        reply = replies[state["n"]]
+        state["n"] += 1
+        return reply
+
+    async def build(chat_id, text, *extra_parts, history_meta=None):
+        return [types.Content(role="user", parts=[types.Part.from_text(text=text)])]
+
+    fetched = []
+
+    async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
+        fetched.append(text)
+        return [{"title": "T", "url": "https://e.com/x", "snippet": "s",
+                 "publisher": "e.com", "date": "2026-11-16"}]
+
+    monkeypatch.setattr(APP, "client", SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)),
+    ))
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
+    monkeypatch.setattr(lumen_agent_gemini, "fetch_web_snippets", fetch)
+    monkeypatch.setattr(lumen_routes, "_usage_from_gemini_response", lambda r: (0, 0, 0))
+    monkeypatch.setattr(lumen_routes, "_log_llm_usage", lambda **kwargs: None)
+
+    result = asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="курс", clean_prompt="курс доллара",
+        model_id="gemini-3.8-flash", effort="medium", max_searches=2,
+    ))
+    assert fetched == ["курс доллара"]
+    assert result.searches == 1
+    assert result.failed is False

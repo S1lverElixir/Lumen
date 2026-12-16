@@ -17,6 +17,7 @@ from lumen.agent import (
     _MIN_STEP_BUDGET_SEC,
     _STEP_CALL_MAX_SEC,
     _clean_preamble,
+    _norm_query,
     _parse_arguments,
     _safe_query_text,
 )
@@ -100,6 +101,7 @@ async def run_search_turn(
     config = None
     searches_left = max_searches
     empty_retries_left = 2
+    by_query: dict[str, list[dict]] = {}
     while result.steps < _MAX_STEPS and searches_left > 0:
         if lumen_streaming._stream_stop_requested(chat_id):
             log.info("[agent-gemini] stopped by the user during the evidence phase")
@@ -185,6 +187,7 @@ async def run_search_turn(
                         result.searched = True
                     if marker_query not in result.queries:
                         result.queries.append(marker_query)
+                    by_query[_norm_query(marker_query)] = items
                     diag = getattr(items, "diagnostics", None)
                     if isinstance(diag, dict):
                         for name, count in diag.items():
@@ -201,18 +204,23 @@ async def run_search_turn(
             if getattr(call, "name", None) in (None, "web_search")
         ]
         planned = [(call, query) for call, query in planned if query]
-        seen_queries: set[str] = set()
+        if not planned:
+            result.failed = True
+            break
+        seen_queries: set[str] = set(by_query)
         deduped: list = []
         for call, query in planned:
-            if query in seen_queries:
+            normalized = _norm_query(query)
+            if normalized in seen_queries:
                 continue
-            seen_queries.add(query)
+            seen_queries.add(normalized)
             deduped.append((call, query))
         # A slice after deduplication: identical calls do not consume the budget
         # the next unique request (RG-03, audit 26.11.2026).
         planned = deduped[:searches_left]
         if not planned:
-            result.failed = True
+            # Every requested query was already executed: another planning call
+            # cannot add evidence, so close the loop without marking a failure.
             break
         if status is not None:
             shown = _safe_query_text(planned[0][1])
@@ -254,6 +262,7 @@ async def run_search_turn(
         for (_call, query), snippets in zip(planned, [
             found if isinstance(found, list) else [] for found in got
         ], strict=True):
+            by_query[_norm_query(query)] = snippets
             if query not in result.queries:
                 result.queries.append(query)
             diag = getattr(snippets, "diagnostics", None)
