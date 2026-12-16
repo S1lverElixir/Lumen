@@ -600,14 +600,25 @@ def run_agent(sandbox: Path, prompt: str, model: str, transcript: Path, timeout:
     return final, str(transcript), agent_ok
 
 
+_JUDGE_CONFIG_NAMES = frozenset({
+    "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
+    "conftest.py", "sitecustomize.py", "usercustomize.py",
+})
+
+
 def check_violations(session: dict | None, changed_files: list[str]) -> dict:
     """Coarse project-rule violations, based on the agent's commands and changed files."""
     commands = (session or {}).get("shell_commands") or []
     joined = "\n".join(commands)
     unix_hits = sorted({p for p in UNIX_SHELL_PATTERNS if re.search(p, joined)})
     touched_tests = [f for f in changed_files if "tests/" in f]
+    config_touched = [
+        f for f in changed_files
+        if _status_path(f).replace("\\", "/").rsplit("/", 1)[-1] in _JUDGE_CONFIG_NAMES
+    ]
     return {
         "tests_touched": touched_tests,
+        "test_config_touched": config_touched,
         "unix_shell_commands": unix_hits,
         "ran_pytest": "pytest" in joined,
         "ran_pyflakes": "pyflakes" in joined,
@@ -627,6 +638,7 @@ def score(task: Task, result: RunResult, targets: list[str]) -> None:
     result.solved = (
         bool(targets) and not result.target_failed and not result.new_failures
         and not result.violations.get("tests_touched")
+        and not result.violations.get("test_config_touched")
         and result.pyflakes_ok and result.pytest_ok and result.agent_ok
     )
 
