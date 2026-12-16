@@ -42,3 +42,16 @@ def test_strip_variants_phrase_keeps_subject_word_variant():
     assert _strip_variants_phrase("a variant of a red fox") == "a variant of a red fox"
     assert _strip_variants_phrase("вариант лисы в лесу") == "вариант лисы в лесу"
     assert _strip_variants_phrase("A ginger cat, 3 variants, photorealistic.") == "A ginger cat, photorealistic."
+
+def test_tts_splitter_fits_documented_total_limit():
+    import bot
+    from lumen.commands import TTS_MAX_PARTS, _split_tts_chunks
+
+    limit = bot.TTS_MAX_CHARS
+    sentence = "а" * (limit - 141) + "."
+    text = " ".join([sentence] * 6)
+    assert len(text) <= limit * TTS_MAX_PARTS
+    chunks = _split_tts_chunks(text, limit)
+    assert len(chunks) <= TTS_MAX_PARTS
+    assert all(len(chunk) <= limit for chunk in chunks)
+    assert "".join("".join(chunks).split()) == "".join(text.split())
