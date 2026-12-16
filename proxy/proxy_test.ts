@@ -865,4 +865,3 @@ Deno.test("fetch: client abort cancels the upstream fetch signal", async () => {
   assert(status === 502, "client abort must end the upstream fetch, got " + status);
   assert(upstreamAborted, "upstream fetch signal must be aborted");
 });
-

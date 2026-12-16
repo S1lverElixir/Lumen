@@ -5162,4 +5162,3 @@ def test_slideshow_probe_is_bounded_by_message_budget(monkeypatch):
         lumen_chat_state.chat_state.pop(999812, None)
     assert probe_started
     assert elapsed["sec"] < 1.0, elapsed
-
