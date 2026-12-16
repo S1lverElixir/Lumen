@@ -2077,7 +2077,7 @@ def _restore_pending_replacement_chats() -> set[int]:
         _recreated_chat_ids.add(cid)
         _deleting_chat_ids.add(cid)
         try:
-            raw = _storage_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
+            raw = _startup_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
             if raw is None:
                 interrupted_deletions.add(cid)
                 log.info("[state] Journaled chat %s has no snapshot; finalizing interrupted deletion.", cid)
@@ -2276,7 +2276,7 @@ def _load_state_from_disk() -> None:
                 # Only the durable pending set proves that legacy is authoritative.
                 # Other missing keys may be deletions and must stay quarantined.
                 try:
-                    legacy_raw = _storage_read_text("lumen:chat_state", STATE_FILE_PATH)
+                    legacy_raw = _startup_read_text("lumen:chat_state", STATE_FILE_PATH)
                 except Exception as exc:
                     legacy_raw = None
                     log.warning('[state] Failed to read legacy fallback for missing snapshots: %s', exc)
@@ -2318,7 +2318,7 @@ def _load_state_from_disk() -> None:
     # mark them dirty: the very first flush will rewrite them. The old key
     # do not delete — do not touch other people's data during migration.
     try:
-        raw = _storage_read_text("lumen:chat_state", STATE_FILE_PATH)
+        raw = _startup_read_text("lumen:chat_state", STATE_FILE_PATH)
         if not raw:
             if index_raw is not None:
                 # The index existed but could not be parsed, and there is no legacy: deleted per-chat

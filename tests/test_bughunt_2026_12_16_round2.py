@@ -617,3 +617,90 @@ def test_quota_recovery_counts_unweighted_image_entry_with_neurons():
     finally:
         lumen_quotas.GLOBAL_QUOTA.clear()
         lumen_quotas.GLOBAL_QUOTA.update(saved)
+
+
+def _cleanup_startup_chat(cid):
+    lumen_chat_state.chat_state.pop(cid, None)
+    lumen_chat_state._chat_snapshot_unloaded.discard(cid)
+    lumen_chat_state._chat_snapshot_missing.discard(cid)
+    lumen_chat_state._index_extra_ids.discard(cid)
+    lumen_chat_state._recreated_chat_ids.discard(cid)
+    lumen_chat_state._deleting_chat_ids.discard(cid)
+    lumen_chat_state._dirty_chat_ids.discard(cid)
+    lumen_chat_state._replacement_publication_dirty.discard(cid)
+    lumen_chat_state._replacement_generations.pop(cid, None)
+    lumen_chat_state._state_load_failed = False
+
+
+def test_startup_retry_covers_replacement_snapshot_read(monkeypatch):
+    import json
+    from unittest.mock import patch
+    from lumen import state_storage as lss
+
+    cid = 910031
+    generation = "b" * 32
+    snapshot = json.loads(json.dumps(lss._serialize_chat_state({
+        "history": [{"role": "user", "content": "hi"}], "lang": "ru",
+    })))
+    snapshot["replacement_generation"] = generation
+    calls = {}
+
+    def fake_read(key, path):
+        name = str(key)
+        calls[name] = calls.get(name, 0) + 1
+        if name == lumen_chat_state.CHAT_REPLACEMENTS_KEY:
+            return json.dumps({
+                "schema_version": lumen_chat_state.CHAT_REPLACEMENT_SCHEMA_VERSION,
+                "pending": {str(cid): generation},
+            })
+        if name == lumen_chat_state._chat_storage_key(cid):
+            if calls[name] == 1:
+                raise RuntimeError("upstash 429")
+            return json.dumps(snapshot)
+        if name == lumen_chat_state.CHAT_INDEX_KEY:
+            return json.dumps([])
+        return None
+
+    monkeypatch.setattr(lumen_chat_state, "_startup_retry_sleep", lambda s: None)
+    try:
+        with patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
+            lumen_chat_state.load_state_from_disk()
+        assert calls[lumen_chat_state._chat_storage_key(cid)] == 2
+        assert cid in lumen_chat_state.chat_state
+        assert cid not in lumen_chat_state._chat_snapshot_unloaded
+    finally:
+        _cleanup_startup_chat(cid)
+
+
+def test_startup_retry_covers_legacy_blob_read(monkeypatch):
+    import json
+    from unittest.mock import patch
+    from lumen import state_storage as lss
+
+    cid = 910032
+    calls = {}
+
+    def fake_read(key, path):
+        name = str(key)
+        calls[name] = calls.get(name, 0) + 1
+        if name == lumen_chat_state.CHAT_INDEX_KEY:
+            return None
+        if name == "lumen:chat_state":
+            if calls[name] == 1:
+                raise RuntimeError("upstash 429")
+            return json.dumps({
+                str(cid): lss._serialize_chat_state({
+                    "history": [{"role": "user", "content": "hi"}], "lang": "ru",
+                }),
+            })
+        return None
+
+    monkeypatch.setattr(lumen_chat_state, "_startup_retry_sleep", lambda s: None)
+    try:
+        with patch("lumen.chat_state._storage_read_text", side_effect=fake_read):
+            lumen_chat_state.load_state_from_disk()
+        assert calls["lumen:chat_state"] == 2
+        assert cid in lumen_chat_state.chat_state
+        assert lumen_chat_state._state_load_failed is False
+    finally:
+        _cleanup_startup_chat(cid)
