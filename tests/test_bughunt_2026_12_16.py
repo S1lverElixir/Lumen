@@ -302,3 +302,39 @@ def test_gemini_finish_reason_enum_becomes_length():
         resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None, out=out,
     ))
     assert out["finish_reason"] == "length"
+
+
+
+def test_telegram_api_call_malformed_ok_is_node_failure(monkeypatch):
+    from lumen import transport_calls as lumen_transport_calls
+
+    class _Resp:
+        status = 200
+        async def json(self, content_type=None):
+            return {}
+
+    class _PostCtx:
+        async def __aenter__(self):
+            return _Resp()
+        async def __aexit__(self, *args):
+            return False
+
+    class _Session:
+        def post(self, *args, **kwargs):
+            return _PostCtx()
+
+    async def fake_get_session():
+        return _Session()
+
+    failures = []
+    async def fake_failure(context):
+        failures.append(context)
+
+    monkeypatch.setattr(lumen_transport_calls, "_get_telegram_session", fake_get_session)
+    monkeypatch.setattr(lumen_transport_calls, "_handle_proxy_failure", fake_failure)
+
+    try:
+        asyncio.run(lumen_transport_calls.telegram_api_call("getMe", {}))
+    except RuntimeError:
+        pass
+    assert failures, "a body without a boolean ok must count as a broken relay answer"

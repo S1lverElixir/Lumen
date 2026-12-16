@@ -835,7 +835,19 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
             await _handle_proxy_failure(f"вызове {method}")
         # Preserve the chain with from exc: Sentry must see the root cause, not just the wrapper.
         raise RuntimeError(f"Network error in telegram_api_call for {method}: {exc_str}") from exc
-    if not isinstance(data, dict) or not data.get("ok"):
+    if not isinstance(data, dict) or not isinstance(data.get("ok"), bool):
+        # A relay/worker answer without Telegram's boolean ok is a malformed node
+        # response, not a genuine API rejection: it must reach the breaker and log
+        # with the same sanitized shape as the ok:true-without-result branch.
+        await _handle_proxy_failure(f"ответе {method}")
+        _malformed = RuntimeError(
+            f"Telegram API {method} returned a malformed response: HTTP {http_status} "
+            "(описание узла скрыто: может содержать текст чужого сообщения/осколок токена)"
+        )
+        if isinstance(http_status, int) and 100 <= http_status <= 599:
+            _malformed._lumen_http_status = http_status
+        raise _malformed
+    if not data["ok"]:
         # The proxy completed the round trip and returned valid JSON. Telegram's "ok: false"
         # is an API-level rejection, not a proxy-link failure, so count the breaker as success.
         _tg_proxy_breaker.note_success()
