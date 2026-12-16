@@ -174,7 +174,12 @@ def test_restore_drops_lone_surrogates_so_later_saves_can_encode():
     })
     lcs._restore_single_chat(cid, snapshot)
     try:
-        assert lcs.chat_state[cid]["history"][0]["content"] == "bad"
+        restored = lcs.chat_state[cid]["history"][0]["content"]
+        # The lone surrogate is gone; the surrounding whitespace is kept, like in
+        # every other clean record (audit 16.12.2026: the restore must not rewrite
+        # a record that needs no repair).
+        assert restored == "bad "
+        assert not any(0xD800 <= ord(char) <= 0xDFFF for char in restored)
         json.dumps(lss._serialize_chat_state(lcs.chat_state[cid]), ensure_ascii=False).encode("utf-8")
     finally:
         lcs.chat_state.pop(cid, None)

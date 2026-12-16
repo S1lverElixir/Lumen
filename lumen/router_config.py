@@ -996,8 +996,10 @@ _CLASS_NEAR_NAME_RE = re.compile(rf"(?i:\b(?:{_EVENT_CLASS}))\s+(?:\d+\s+)?\b(?:
 # Questions about the bot's own model and version: the answer is not from the web, and search would push
 # it to talk about the model (owner requirement 11.11.2026). Only the new structural rules suppress it.
 _SELF_MODEL_RE = re.compile(
-    r"\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|у\s+тебя|у\s+вас|ваш|ваша|вашу)\b[^.?!,;]{0,30}\b(?:верси|модел|движк|нейросет)\w*"
-    r"|\b(?:верси|модел|нейросет)\w*[^.?!,;]{0,30}\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|у\s+тебя|у\s+вас|ваш|ваша|вашу|работаешь)\b"
+    # The instrumental forms ("твоей модели", "вашей модели") were missing: the
+    # suppression did not fire and the answer was searched on the web (audit 16.12.2026).
+    r"\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|твоей|твоих|у\s+тебя|у\s+вас|ваш|ваша|вашу|вашей|ваших)\b[^.?!,;]{0,30}\b(?:верси|модел|движк|нейросет)\w*"
+    r"|\b(?:верси|модел|нейросет)\w*[^.?!,;]{0,30}\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|твоей|твоих|у\s+тебя|у\s+вас|ваш|ваша|вашу|вашей|ваших|работаешь)\b"
     r"|\b(?:what|which)\b[^.?]{0,30}\b(?:model|version)\b[^.?]{0,30}\b(?:you|your|running|using)\b"
     r"|\b(?:your|you)\b[^.?]{0,30}\b(?:model|version)\b"
     r"|\b(?:model|version)\b[^.?]{0,30}\b(?:your|you)\b",
