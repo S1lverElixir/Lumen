@@ -511,3 +511,36 @@ test("malformed resolver answers are rejected fail-closed", async () => {
   assert.equal(rejected.ok, false);
   if (!rejected.ok) assert.equal(rejected.status, 403);
 });
+
+test("fetch: client abort cancels the upstream fetch signal", async () => {
+  const ac = new AbortController();
+  const req = new Request("https://proxy/fetch/api.telegram.org/bot123/getMe", {
+    headers: { [PROXY_AUTH_HEADER]: SECRET },
+    signal: ac.signal,
+  });
+  let upstreamAborted = false;
+  const pending = handleRequest(
+    req,
+    ((_url: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        const onAbort = () => {
+          upstreamAborted = true;
+          reject(new DOMException("aborted", "AbortError"));
+        };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    }) as typeof fetch,
+    SECRET,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  ac.abort();
+  const status = await Promise.race([
+    pending.then((response) => response.status),
+    new Promise<number>((resolve) => setTimeout(() => resolve(-1), 300)),
+  ]);
+  assert.equal(status, 502);
+  assert.equal(upstreamAborted, true);
+});
+

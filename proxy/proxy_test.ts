@@ -832,3 +832,37 @@ Deno.test("read: DoH SERVFAIL status is a resolver failure, not NODATA", async (
   }
   assert(threw, "SERVFAIL must throw instead of returning an empty answer");
 });
+
+Deno.test("fetch: client abort cancels the upstream fetch signal", async () => {
+  const ac = new AbortController();
+  const req = new Request("https://proxy.example/fetch/api.telegram.org/bot123/getMe", {
+    method: "GET",
+    headers: AUTH_HEADERS,
+    signal: ac.signal,
+  });
+  let upstreamAborted = false;
+  const pending = handleRequest(
+    req,
+    ((_url: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        const onAbort = () => {
+          upstreamAborted = true;
+          reject(new DOMException("aborted", "AbortError"));
+        };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    }) as typeof fetch,
+    TEST_SECRET,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  ac.abort();
+  const status = await Promise.race([
+    pending.then((response) => response.status),
+    new Promise<number>((resolve) => setTimeout(() => resolve(-1), 300)),
+  ]);
+  assert(status === 502, "client abort must end the upstream fetch, got " + status);
+  assert(upstreamAborted, "upstream fetch signal must be aborted");
+});
+
