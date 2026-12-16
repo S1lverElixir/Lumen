@@ -535,6 +535,8 @@ def _tg_is_post_response_garbage(exc: Exception) -> bool:
     if isinstance(nested, (UnicodeDecodeError, asyncio.IncompleteReadError)):
         return True
     exc = _tg_relay_original(exc) or exc
+    if isinstance(exc, asyncio.TimeoutError):
+        return False
     if isinstance(exc, (UnicodeDecodeError, aiohttp.ContentTypeError, aiohttp.ClientPayloadError)):
         return True
     if _tg_is_response_parse_garbage(exc):

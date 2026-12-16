@@ -2507,15 +2507,17 @@ def _chat_consent_mirror(
     except Exception:
         optout = 0.0
     try:
-        clean = _trusted_consent_stamp(_trace_clean_after_map().get(key))
+        clean = _consent_stamp(_trace_clean_after_map().get(key))
     except Exception:
         clean = 0.0
     if isinstance(state, dict):
         optout = max(optout, _consent_stamp(state.get("trace_optout")))
-        clean = max(clean, _trusted_consent_stamp(state.get("trace_clean_after")))
-    if clean and optout and optout < clean:
+        clean = max(clean, _consent_stamp(state.get("trace_clean_after")))
+    if (clean and optout and optout < clean
+            and clean <= time.time() + _CONSENT_CLOCK_SKEW_SEC):
         # The last effective choice is "on": a stale opt-out would read as a contradiction
-        # in the snapshot, and the merge would skip it anyway.
+        # in the snapshot, and the merge would skip it anyway. A future stamp is kept in
+        # the mirror but not trusted to lift the opt-out.
         optout = 0.0
     return (optout or None, clean or None)
 

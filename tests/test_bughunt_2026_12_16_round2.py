@@ -755,7 +755,7 @@ def test_future_live_clean_stamp_does_not_lift_optout():
         lumen_chat_state._merge_chat_consent_from_snapshot(cid, {"trace_optout": 100.0})
         assert lumen_chat_state._collection_enabled(cid) is False
         assert lumen_chat_state._trace_clean_after(cid) is None
-        assert lumen_chat_state.chat_state[cid].get("trace_clean_after") is None
+        assert lumen_chat_state.chat_state[cid].get("trace_optout") == 100.0
     finally:
         lumen_chat_state.chat_state.pop(cid, None)
         for key, value in (
