@@ -18,7 +18,7 @@ from aiogram.types import InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 from google.genai import types
 
 from lumen.errors import _is_empty_like
-from lumen.formatting import _split_text_chunks, _strip_provider_artifacts
+from lumen.formatting import _split_text_chunks, _strip_markdown, _strip_provider_artifacts
 from lumen.lang import DEFAULT_LANG
 from lumen.media import _is_gemini_supported_mime
 from lumen.message_parse import _clean_history_entry, _history_user_text
@@ -1267,7 +1267,7 @@ async def _run_route(
                         reused = edited is not None
                         if not reused:
                             edited = await lumen_transport._tg_call(
-                                reusable_placeholder.edit_text, plain_text,
+                                reusable_placeholder.edit_text, _strip_markdown(plain_text),
                                 parse_mode=None, call_timeout=15.0,
                                 link_preview_options=NO_LINK_PREVIEW,
                             )
