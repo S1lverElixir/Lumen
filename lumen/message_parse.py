@@ -133,9 +133,12 @@ _VARIANTS_DESCRIPTOR_RE = re.compile(
 _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "четыре": 4, "two": 2, "three": 3, "four": 4}
 
 
-def _strip_of_after_quantity(text: str) -> str:
-    cleaned = re.sub(r"(^|\s)of\s+", lambda m: " " if m.group(1) else "", text, count=1, flags=re.IGNORECASE)
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
+def _strip_of_after_quantity(tail: str) -> str:
+    """Drop an "of" that sat directly after the removed quantity phrase
+    ("2 pictures of a cat" -> "a cat"). Text that follows the phrase is passed
+    here as the tail: an "of" anywhere else in the prompt ("a bird of prey")
+    is part of the request and must stay (audit 16.12.2026)."""
+    return re.sub(r"^\s*,?\s*of\s+", "", tail, count=1, flags=re.IGNORECASE)
 
 
 def _split_image_variants(text: str) -> tuple[int, str]:
@@ -146,8 +149,8 @@ def _split_image_variants(text: str) -> tuple[int, str]:
     source = text or ""
     m = _VARIANTS_RE.search(source)
     if m:
-        cleaned = (source[:m.start()] + " " + source[m.end():]).strip()
-        cleaned = _strip_of_after_quantity(re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-"))
+        cleaned = (source[:m.start()] + " " + _strip_of_after_quantity(source[m.end():])).strip()
+        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
         return int(m.group(1)), cleaned
     m = _VARIANTS_DESCRIPTOR_RE.search(source)
     if m:
@@ -160,8 +163,8 @@ def _split_image_variants(text: str) -> tuple[int, str]:
             source, re.IGNORECASE,
         )
         if mm:
-            cleaned = (source[:mm.start()] + " " + source[mm.end():]).strip()
-            cleaned = _strip_of_after_quantity(re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-"))
+            cleaned = (source[:mm.start()] + " " + _strip_of_after_quantity(source[mm.end():])).strip()
+            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
             return num, cleaned
         mm = re.search(
             r"(?<!\w)" + word
@@ -241,7 +244,11 @@ def strip_group_wake_word(text: str, words: tuple[str, ...] = ("люмен", "lu
         if not w or not low.startswith(w):
             continue
         after = rest[len(w):]
-        if after[:1] and (after[0].isalnum() or after[0] in "_@"):
+        if after[:1] and (after[0].isalnum() or after[0] in "_@'’"):
+            # A possessive ("lumen's answer") continues the word, like a letter does.
+            continue
+        if after[:1] == "-" and after[1:2].isalnum():
+            # "lumen-bot is broken" is a compound name, not an address (audit 16.12.2026).
             continue
         after = after.lstrip().lstrip("\"'»”)")
         punct_delim = False

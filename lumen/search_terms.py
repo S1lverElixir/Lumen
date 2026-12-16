@@ -10,9 +10,17 @@ import re
 
 # Words are matched whole: «wind» must not match inside «Windows»,
 # «euro» — inside «neuro», while Cyrillic terms also matched inside unrelated
-# words without a Unicode boundary. Only scripts without spaces keep substring matching.
+# words without a Unicode boundary. Scripts that attach clitics or case
+# suffixes to the word keep substring matching: Arabic script writes the
+# article and prepositions inside the word («بالطقس»), Persian attaches the
+# ezafe («هوای»), Bengali/Devanagari attach case endings («আবহাওয়ার»); a
+# whole-word edge there silently lost real triggers (audit 16.12.2026).
 _WORD_EDGE = r"(?<!\w){0}(?!\w)"
-_NO_SPACE_SCRIPT_RE = re.compile(r"[\u0e00-\u0e7f\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
+_SUBSTRING_SCRIPT_RE = re.compile(
+    r"[\u0e00-\u0e7f\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+    r"\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff"
+    r"\u0900-\u0dff]"
+)
 
 INTENT_TERMS: dict[str, dict[str, tuple[str, ...]]] = {
     'ar': {
@@ -1142,7 +1150,7 @@ def _compile(group: str) -> re.Pattern[str]:
     for words in INTENT_TERMS.values():
         for word in words.get(group, ()):
             esc = re.escape(word)
-            parts.append(esc if _NO_SPACE_SCRIPT_RE.search(word) else _WORD_EDGE.format(esc))
+            parts.append(esc if _SUBSTRING_SCRIPT_RE.search(word) else _WORD_EDGE.format(esc))
     return re.compile("|".join(parts), re.IGNORECASE | re.UNICODE)
 
 

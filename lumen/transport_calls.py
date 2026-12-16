@@ -858,6 +858,18 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         if isinstance(code, int) and not isinstance(code, bool):
             _api_error._lumen_tg_error_code = code
         raise _api_error
+    if "result" not in data:
+        # ok:true without a result is a truncated or rewritten node answer, not a success:
+        # the broken node must reach the breaker (audit 16.12.2026), and callers get the
+        # same sanitized RuntimeError as for any other relay failure instead of KeyError.
+        await _handle_proxy_failure(f"ответе {method}")
+        _malformed = RuntimeError(
+            f"Telegram API {method} returned a malformed success body: HTTP {http_status} "
+            "(описание узла скрыто: может содержать текст чужого сообщения/осколок токена)"
+        )
+        if isinstance(http_status, int) and 100 <= http_status <= 599:
+            _malformed._lumen_http_status = http_status
+        raise _malformed
     _tg_proxy_breaker.note_success()
     return data["result"]
 

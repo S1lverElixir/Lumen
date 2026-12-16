@@ -204,6 +204,11 @@ def sandbox_config() -> dict:
 
 def prepare(task: Task, sandbox: Path, agents_md: Path | None, apply_fix: bool = False) -> Path:
     """Clones the repository at its pre-fix state and installs the tests from the fix commit."""
+    if not task.tests:
+        # "git checkout <fix> --" with an empty pathspec is a plain checkout: the
+        # sandbox would silently switch to the fixed commit and every candidate
+        # would measure zero targets (audit 16.12.2026).
+        raise ValueError(f"task {task.id}: no test paths to install from the fix commit")
     if sandbox.exists():
         for _ in range(5):
             shutil.rmtree(sandbox, ignore_errors=True)
