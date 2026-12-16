@@ -180,7 +180,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
 
 
 _VARIANTS_STRIP_RE = re.compile(
-    r"(?<!\d)(?:[2-4]\s*)?(?:вариант\w*|variants?)(?!\w)", re.IGNORECASE,
+    r"(?<!\d)[2-4]\s*(?:вариант\w*|variants?)(?!\w)", re.IGNORECASE,
 )
 _VARIANTS_WORD_RE = re.compile(
     r"(?<!\w)(?:два|две|три|четыре|two|three|four)\s+(?:вариант\w*|variants?)(?!\w)",

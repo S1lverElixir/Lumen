@@ -35,3 +35,10 @@ def test_continue_after_interrupt_does_not_resume_older_question_for_media_turn(
     assert prompt is not None
     assert "old question about Mars" not in prompt
     assert "Continue the interrupted answer" in prompt
+
+def test_strip_variants_phrase_keeps_subject_word_variant():
+    from lumen.message_parse import _strip_variants_phrase
+
+    assert _strip_variants_phrase("a variant of a red fox") == "a variant of a red fox"
+    assert _strip_variants_phrase("вариант лисы в лесу") == "вариант лисы в лесу"
+    assert _strip_variants_phrase("A ginger cat, 3 variants, photorealistic.") == "A ginger cat, photorealistic."
