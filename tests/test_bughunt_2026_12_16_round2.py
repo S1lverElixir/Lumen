@@ -489,3 +489,13 @@ def test_search_marker_state_accepts_filler_and_repeated_markers():
     for text in ("Hmm, [[SEARCH]]", "Хм, [[SEARCH]]", "[[SEARCH]][[SEARCH]]", "[[SEARCH]] [[SEARCH]]"):
         assert lumen_search.search_marker_requested(text) is True
         assert lumen_search.search_marker_state(text) == "requested"
+
+
+def test_composite_city_names_do_not_add_a_false_second_city():
+    from lumen import search as lumen_search
+
+    assert lumen_search._cities_in("weather in New York") == ["Нью-Йорк"]
+    assert lumen_search._cities_in("weather in Los Angeles") == ["Лос-Анджелес"]
+    assert lumen_search._cities_in("weather in New Delhi") == ["Дели"]
+    assert lumen_search._cities_in("weather in Saint Petersburg") == ["Санкт-Петербург"]
+    assert lumen_search._cities_in("weather in Atlantis") == ["Atlantis"]
