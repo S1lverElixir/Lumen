@@ -186,7 +186,7 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
     _last_quota_check_monotonic = now_mono
     today = lumen_state_storage._current_quota_day()
     try:
-        _quota_rollover_due_mono = now_mono + max(1.0, float(lumen_state_storage._quota_day_reset_in_sec()))
+        _quota_rollover_due_mono = now_mono + max(0.0, float(lumen_state_storage._quota_day_reset_in_sec()))
     except Exception:
         _quota_rollover_due_mono = now_mono + _QUOTA_CHECK_THROTTLE_SEC
     if GLOBAL_QUOTA.get("quota_day") == today:

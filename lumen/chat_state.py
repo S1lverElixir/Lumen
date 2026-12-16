@@ -930,8 +930,11 @@ def _restore_draw_versions(raw: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict) or not isinstance(item.get("file_id"), str):
             continue
         version = dict(item)
-        if isinstance(version.get("prompt"), str):
-            version["prompt"] = version["prompt"][:600]
+        if "prompt" in version:
+            if isinstance(version.get("prompt"), str):
+                version["prompt"] = version["prompt"][:600]
+            else:
+                version.pop("prompt", None)
         out.append(version)
     return out
 

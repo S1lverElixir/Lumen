@@ -47,12 +47,17 @@ def _search_declaration() -> types.FunctionDeclaration:
     )
 
 
-def _config(effort: str | None, model_id: str) -> types.GenerateContentConfig:
+def _config(effort: str | None, model_id: str, *, memory_summary: str = "") -> types.GenerateContentConfig:
+    from lumen import errors as lumen_errors
+    from lumen import memory as lumen_memory
     from lumen.router_config import gemini_thinking_for
 
     kwargs: dict[str, Any] = {
         "tools": [types.Tool(function_declarations=[_search_declaration()])],
         "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True),
+        "system_instruction": lumen_memory.system_prompt_with_memory(
+            lumen_errors.get_system_prompt(model_id), {"memory_summary": memory_summary},
+        ),
     }
     param, value = gemini_thinking_for(model_id, effort)
     if param == "thinking_level":
@@ -99,6 +104,8 @@ async def run_search_turn(
         return result
 
     config = None
+    from lumen import chat_state as lumen_chat_state
+    memory_summary = lumen_chat_state._prompt_memory_summary(lumen_chat_state.get_state(chat_id))
     searches_left = max_searches
     empty_retries_left = 2
     by_query: dict[str, list[dict]] = {}
@@ -115,7 +122,7 @@ async def run_search_turn(
         if remaining is not None and remaining < _MIN_STEP_BUDGET_SEC + net_reserve:
             result.failed = True
             break
-        config = config or _config(effort, model_id)
+        config = config or _config(effort, model_id, memory_summary=memory_summary)
         timeout = (_STEP_CALL_MAX_SEC if remaining is None
                    else min(_STEP_CALL_MAX_SEC, max(1.0, remaining - net_reserve)))
         started = time.monotonic()
