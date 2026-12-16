@@ -338,3 +338,50 @@ def test_telegram_api_call_malformed_ok_is_node_failure(monkeypatch):
     except RuntimeError:
         pass
     assert failures, "a body without a boolean ok must count as a broken relay answer"
+
+
+def test_frozen_legacy_pending_chat_stays_indexed_after_get_state():
+    import json
+    from unittest.mock import patch
+
+    index = {"ids": [991003], "legacy_pending": [991003]}
+
+    def fake_read(key, path):
+        if key == lumen_chat_state.CHAT_INDEX_KEY:
+            return json.dumps(index)
+        return None
+
+    patches = [
+        patch.dict(lumen_chat_state.chat_state, {}, clear=True),
+        patch.object(lumen_chat_state, "_dirty_chat_ids", set()),
+        patch.object(lumen_chat_state, "_unindexed_chat_ids", set()),
+        patch.object(lumen_chat_state, "_legacy_migration_pending_ids", set()),
+        patch.object(lumen_chat_state, "_index_extra_ids", set()),
+        patch.object(lumen_chat_state, "_chat_snapshot_unloaded", set()),
+        patch.object(lumen_chat_state, "_chat_snapshot_missing", set()),
+        patch.object(lumen_chat_state, "_recreated_chat_ids", set()),
+        patch.object(lumen_chat_state, "_replacement_generations", {}),
+        patch.object(lumen_chat_state, "_replacement_ambiguous_clears", {}),
+        patch.object(lumen_chat_state, "_replacement_publication_dirty", set()),
+        patch.object(lumen_chat_state, "_pending_chat_deletions", set()),
+        patch.object(lumen_chat_state, "_deleted_chat_ids", set()),
+        patch.object(lumen_chat_state, "_deleting_chat_ids", set()),
+        patch.object(lumen_chat_state, "_journal_deletion_ids", set()),
+        patch.object(lumen_chat_state, "_state_load_failed", False),
+        patch.object(lumen_chat_state, "_index_dirty", False),
+        patch.object(lumen_chat_state, "_index_generation", 0),
+        patch.object(lumen_chat_state, "_quota_dirty", False),
+        patch("lumen.chat_state._storage_read_text", side_effect=fake_read),
+    ]
+    for ctx in patches[:-1]:
+        ctx.start()
+    patches[-1].start()
+    try:
+        lumen_chat_state.load_state_from_disk()
+        lumen_chat_state.get_state(991003)
+        assert 991003 not in lumen_chat_state._recreated_chat_ids
+        assert 991003 in lumen_chat_state._index_ids()
+        assert 991003 in lumen_chat_state._index_document()["ids"]
+    finally:
+        for ctx in reversed(patches):
+            ctx.stop()
