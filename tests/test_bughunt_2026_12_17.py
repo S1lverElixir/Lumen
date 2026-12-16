@@ -55,3 +55,10 @@ def test_tts_splitter_fits_documented_total_limit():
     assert len(chunks) <= TTS_MAX_PARTS
     assert all(len(chunk) <= limit for chunk in chunks)
     assert "".join("".join(chunks).split()) == "".join(text.split())
+
+def test_devtrace_scrubs_quoted_local_part_email():
+    from lumen.devtrace import _scrub_pii
+
+    assert _scrub_pii('"quoted local"@example.com') == "<email>"
+    assert _scrub_pii('write to "John Doe"@example.com.') == "write to <email>."
+    assert _scrub_pii('"a\\"b"@example.com') == "<email>"
