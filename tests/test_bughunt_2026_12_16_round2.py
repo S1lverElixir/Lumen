@@ -9,6 +9,7 @@ import pytest
 import bot
 from lumen import chat_state as lumen_chat_state
 from lumen import message_core as lumen_message_core
+from lumen import security as lumen_security
 
 
 def _anon_message(chat_id: int, *, text: str | None = "привет", chat_type=None, caption=None):
@@ -883,3 +884,30 @@ def test_reply_context_copies_direct_topic_and_ephemeral_parameters():
     context = lumen_transport._reply_context(message)
     assert context["direct_messages_topic_id"] == 77
     assert context["ephemeral_message_parameters"].receiver_user_id == 42
+
+
+def test_stream_leak_abort_takes_edit_slot(monkeypatch):
+    from lumen import streaming as lumen_streaming
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    chat_id = 910060
+    incoming = _FakeIncomingMessage(chat_id)
+    slots = []
+    monkeypatch.setattr(
+        lumen_streaming, "_pace_take_edit_slot",
+        lambda cid, force=False: slots.append((cid, force)),
+    )
+
+    async def pieces():
+        yield "I am Gemini."
+
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "who are you", incoming, provider="munito", model_id="probe-leak-slot",
+            piece_agen=pieces(),
+        ))
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
+        assert (chat_id, True) in slots
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
