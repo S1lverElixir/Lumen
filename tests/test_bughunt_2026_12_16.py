@@ -459,3 +459,67 @@ def test_stream_reveal_html_fallback_is_partial_safe():
     code = lumen_streaming._stream_reveal_html("prefix `" + "x" * 100, 20)
     assert "`" not in code, code
     assert lumen_streaming._tg_len(code) <= 20
+
+
+def test_edits_dead_does_not_skip_earlier_unconfirmed_chunk(monkeypatch):
+    from lumen import streaming as lumen_streaming
+    from lumen.app_context import APP
+    from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+
+    chat_id = 910008
+    sent_remainders = []
+    state = {}
+
+    async def fake_safe_reply(message, text, **kwargs):
+        sent_remainders.append(text)
+
+    class _FlakyMessage(_FakeSentMessage):
+        def __init__(self):
+            super().__init__()
+            self._state = state
+
+        async def edit_text(self, text, **kwargs):
+            if len(text) > 2000:
+                n = state.get("finalizations", 0) + 1
+                state["finalizations"] = n
+                if n == 1:
+                    return None
+                if n >= 3:
+                    return None
+            return await super().edit_text(text, **kwargs)
+
+    text = "".join(
+        f"МЕТКА{page:02d} " + ("б" * 4200) + "\n"
+        for page in range(1, 8)
+    )
+
+    async def pieces():
+        for i in range(0, len(text), 700):
+            yield text[i:i + 700]
+
+    class _Bot:
+        async def send_message(self, **kwargs):
+            return _FlakyMessage()
+
+    class _Incoming(_FakeIncomingMessage):
+        async def reply(self, text, **kwargs):
+            msg = _FlakyMessage()
+            self.sent.append(msg)
+            return msg
+
+    incoming = _Incoming(chat_id)
+    old_bot = APP.bot
+    APP.bot = _Bot()
+    monkeypatch.setattr(lumen_streaming.lumen_rich, "_safe_reply", fake_safe_reply)
+    try:
+        asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "q", incoming, provider="munito", model_id="probe",
+            piece_agen=pieces(),
+        ))
+    finally:
+        APP.bot = old_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)
+    assert state.get("finalizations", 0) >= 5
+    assert sent_remainders, "the remainder must be delivered"
+    remainder = sent_remainders[0]
+    assert "МЕТКА01" in remainder, "the chunk whose finalization failed first must not be skipped"
