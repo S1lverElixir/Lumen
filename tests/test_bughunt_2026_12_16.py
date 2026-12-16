@@ -393,3 +393,55 @@ def test_devtrace_scrubs_punycode_tld_and_decomposed_local_part():
     assert devtrace._scrub_pii("user@xn--80asehdb.xn--p1ai") == "<email>"
     assert devtrace._scrub_pii("mail q\u0301@example.com.") == "mail <email>."
     assert devtrace._scrub_pii("rep a@b.com-foo") == "rep <email>-foo"
+
+
+def test_route_placeholder_plain_fallback_strips_markdown(monkeypatch):
+    from lumen import route_execution as lumen_routes
+
+    chat_id = 910007
+    calls = []
+
+    class _Placeholder:
+        reply_markup = None
+        deleted = False
+
+        async def edit_reply_markup(self, **kwargs):
+            return self
+
+        async def edit_text(self, text, **kwargs):
+            calls.append((text, kwargs.get("parse_mode")))
+            if kwargs.get("parse_mode") is not None:
+                return None
+            return self
+
+    placeholder = _Placeholder()
+
+    class _Status:
+        message = placeholder
+        reply_markup = None
+        has_stop_keyboard = False
+
+        async def finish(self):
+            pass
+
+        async def delete(self):
+            pass
+
+        def compose_answer(self, ans):
+            return "<b>body</b>", "Thought for 1 s\n\n" + ans
+
+    async def fake_ask(*args, **kwargs):
+        return "**жирный** текст"
+
+    monkeypatch.setattr(lumen_routes, "ask_munito_text", fake_ask)
+    route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017")]
+    try:
+        ans, sent = asyncio.run(lumen_routes._run_route(
+            chat_id, "q", route, message=None, allow_stream=False, status=_Status(),
+        ))
+        assert ans == "**жирный** текст" and sent is True
+        assert calls[-1][1] is None
+        assert "**" not in calls[-1][0]
+        assert "жирный" in calls[-1][0]
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
