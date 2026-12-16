@@ -692,7 +692,8 @@ _COMPARE_FRAME_RE = re.compile(
     re.IGNORECASE,
 )
 _COMPARE_TRAIL_RE = re.compile(
-    r"\b(?:что\s+(?:брать|взять|выбрать|лучше)|посоветуй\s+что\s+(?:брать|взять|выбрать))\b[\s?!.,]*$",
+    r"\b(?:что\s+(?:брать|взять|выбрать|лучше)|посоветуй\s+что\s+(?:брать|взять|выбрать)"
+    r"|which\s+is\s+better|what\s+is\s+better)\b[\s?!.,]*$",
     re.IGNORECASE,
 )
 _COMPARE_DECISION_RE = re.compile(
@@ -746,7 +747,9 @@ def comparison_objects(text: str) -> list[str]:
         if _COMPARE_FRAME_RE.search(prefix.strip()):
             body = rest
             frame_leads = True
-    body = _COMPARE_TRAIL_RE.sub("", body).strip(" ,:;-")
+    if _COMPARE_TRAIL_RE.search(body):
+        body = _COMPARE_TRAIL_RE.sub("", body).strip(" ,:;-")
+        frame_leads = True
     for _ in range(2):
         cleaned = _COMPARE_NOISE_RE.sub("", body).strip(" ,:;-")
         if cleaned == body:
