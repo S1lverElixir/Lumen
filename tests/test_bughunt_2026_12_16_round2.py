@@ -231,3 +231,20 @@ def test_tagged_moderation_refusal_is_an_expected_provider_outcome():
 
 
 
+
+
+def test_continue_after_empty_stop_does_not_resume_an_older_answer():
+    state = {
+        "interrupted": True,
+        "history": [
+            {"role": "user", "content": "old question", "addressed": True},
+            {"role": "assistant", "content": "old answer"},
+            {"role": "user", "content": "new question", "addressed": True},
+        ],
+    }
+    assert lumen_message_core._continue_after_interrupt(state, "продолжи") is None
+
+    state["history"].append({"role": "assistant", "content": "partial new answer"})
+    resumed = lumen_message_core._continue_after_interrupt(state, "продолжи")
+    assert resumed is not None
+    assert resumed.startswith("new question")
