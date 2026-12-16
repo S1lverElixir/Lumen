@@ -558,3 +558,24 @@ def test_explicit_standard_https_port_is_readable():
     assert lumen_search.url_host_is_public("https://example.com:443/x") is True
     assert lumen_search.url_host_is_public("https://example.com:8443/x") is False
     assert lumen_read_page.url_is_readable("https://example.com:443/x") is True
+
+
+def test_guest_relay_accounting_uses_caller_identity():
+    from lumen import quotas as lumen_quotas
+
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(id=910020, type=bot.ChatType.GROUP),
+        from_user=SimpleNamespace(id=880001, username="guestbot", first_name="GuestBot"),
+        sender_chat=None,
+        guest_bot_caller_user=SimpleNamespace(id=555005, username="caller", first_name="Caller"),
+        guest_bot_caller_chat=None,
+    )
+    assert lumen_chat_state._message_author_identity(msg)[0] == 555005
+    assert lumen_quotas._user_key_for_message(msg) == 555005
+    assert lumen_message_core._rate_limit_key_for_message(msg) == 555005
+
+    msg.guest_bot_caller_user = None
+    msg.guest_bot_caller_chat = SimpleNamespace(id=-100555005, title="Caller Chat")
+    assert lumen_chat_state._message_author_identity(msg)[0] == -100555005
+    assert lumen_quotas._user_key_for_message(msg) == -100555005
+    assert lumen_message_core._rate_limit_key_for_message(msg) == -100555005
