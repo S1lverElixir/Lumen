@@ -136,3 +136,17 @@ def test_inbound_trace_uses_sender_chat_author(monkeypatch):
     assert result == "handled"
     assert recorded
     assert recorded[0][1] == -1001234567890
+
+
+def test_public_log_formatter_hashes_bare_id_before_period():
+    import logging
+
+    record = logging.LogRecord(
+        "bot", logging.INFO, __file__, 1,
+        "from 123456789. value 123456.78", None, None,
+    )
+    text = bot._PublicLogFormatter("%(message)s").format(record)
+    assert "123456789." not in text
+    assert "#" in text
+    assert "123456.78" in text
+

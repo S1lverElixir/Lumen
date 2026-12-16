@@ -181,7 +181,7 @@ class _PublicLogFormatter(logging.Formatter):
     # caught; # stays in the lookbehind so our own #tags are never re-masked,
     # and the lookahead still guards trailing word/dot chars and unit suffixes.
     _BARE_ID_RE = re.compile(
-        r"(?<![=\w.#:])(-?\d{5,})(?![=\w.@:#-])"
+        r"(?<![=\w.#:])(-?\d{5,})(?![=\w@:#-]|\.\d)"
         r"(?!\s*(?:bytes?|kb|mb|gb|ms|s|tokens?)\b)",
         re.IGNORECASE,
     )
