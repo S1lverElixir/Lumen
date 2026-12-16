@@ -523,3 +523,50 @@ def test_edits_dead_does_not_skip_earlier_unconfirmed_chunk(monkeypatch):
     assert sent_remainders, "the remainder must be delivered"
     remainder = sent_remainders[0]
     assert "МЕТКА01" in remainder, "the chunk whose finalization failed first must not be skipped"
+
+
+def test_stream_sanitizes_leading_artifacts_before_freezing_chunks(monkeypatch):
+    from lumen import streaming as lumen_streaming
+    from lumen.app_context import APP
+    from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+
+    chat_id = 910009
+    bubbles = []
+
+    class _Msg(_FakeSentMessage):
+        def __init__(self, initial=""):
+            super().__init__()
+            self.initial = initial
+            bubbles.append(self)
+
+    class _Bot:
+        async def send_message(self, **kwargs):
+            return _Msg(kwargs.get("text", ""))
+
+    class _Incoming(_FakeIncomingMessage):
+        async def reply(self, text, **kwargs):
+            msg = _Msg(text)
+            self.sent.append(msg)
+            return msg
+
+    answer = "a" * 5000
+    text = "\n\n[Lumen to @x, 21:33]\n\n" + answer
+
+    async def pieces():
+        yield text
+
+    incoming = _Incoming(chat_id)
+    old_bot = APP.bot
+    APP.bot = _Bot()
+    try:
+        result, _placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "q", incoming, provider="munito", model_id="probe",
+            piece_agen=pieces(),
+        ))
+    finally:
+        APP.bot = old_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)
+    assert result == answer
+    shown = "".join(m.edits[-1][0] for m in bubbles if m.edits)
+    assert "Lumen to" not in shown and "[" not in shown
+    assert shown == answer, (len(shown), shown[:80], shown[-80:])
