@@ -1278,8 +1278,15 @@ def url_host_is_public(url: str) -> bool:
         return False
     if port is not None and not (port == 443 and parts.scheme.lower() == "https"):
         return False
+    def _public(addr: object) -> bool:
+        return bool(
+            addr.is_global and not (
+                addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_multicast or addr.is_reserved or addr.is_unspecified
+            )
+        )
     try:
-        return ipaddress.ip_address(host).is_global
+        return _public(ipaddress.ip_address(host))
     except ValueError:
         pass
     # The ipaddress module does not understand abbreviated and octal IPv4
@@ -1287,7 +1294,7 @@ def url_host_is_public(url: str) -> bool:
     # but inet_aton understands them and rejects them as non-public (review 17.11.2026).
     if re.fullmatch(r"[0-9a-fx.]+", host):
         try:
-            return ipaddress.ip_address(socket.inet_aton(host)).is_global
+            return _public(ipaddress.ip_address(socket.inet_aton(host)))
         except (OSError, ValueError):
             pass
     # Domain: it must contain a dot and must not be a service suffix or a

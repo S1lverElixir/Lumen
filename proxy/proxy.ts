@@ -381,6 +381,7 @@ export function isPrivateAddress(ip: string): boolean {
     // IPv4-mapped ::ffff:a.b.c.d and compatible ::a.b.c.d
     return isPrivateV4(lowV4 >>> 24, (lowV4 >>> 16) & 255);
   }
+  if (top96 === 0xffff0000n) return true; // IPv4-translatable ::ffff:0:0:0/96
   if (top96 === 0x64ff9b0000000000000000n) return true; // 64:ff9b::/96 NAT64
   if ((n >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48 local-use NAT64 (RFC 8215)
   if ((n >> 96n) === 0x20010000n) return true; // Teredo 2001::/32
@@ -392,6 +393,7 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits (01.12.2026, round 33)
   // R6-05: special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
   // they passed as public and bypassed the /read SSRF check.
+  if ((n >> 105n) === 0x100080n) return true; // 2001::/23 IETF special-purpose
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((n >> 80n) === 0x200100020000n) return true; // 2001:2::/48 benchmarking
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
