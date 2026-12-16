@@ -232,6 +232,18 @@ def prepare(task: Task, sandbox: Path, agents_md: Path | None, apply_fix: bool =
         source_files = source_files_of(task)
         if source_files:
             git(sandbox, "checkout", task.fix, "--", *source_files)
+    # Keep only the base history reachable: the fix commit itself must not be
+    # discoverable through refs, reflogs or loose objects in the sandbox.
+    refs = git(
+        sandbox, "for-each-ref", "--format=%(refname)",
+        "refs/heads", "refs/tags", "refs/remotes",
+    ).splitlines()
+    for ref in refs:
+        name = ref.strip()
+        if name:
+            git(sandbox, "update-ref", "-d", name)
+    git(sandbox, "reflog", "expire", "--expire=now", "--all")
+    git(sandbox, "gc", "--prune=now", "--quiet")
     (sandbox / "opencode.json").write_text(
         json.dumps(sandbox_config(), ensure_ascii=False, indent=2), encoding="utf-8"
     )

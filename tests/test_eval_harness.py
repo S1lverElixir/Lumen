@@ -627,3 +627,66 @@ def test_pytest_state_keeps_parameterized_ids_with_spaces(monkeypatch, tmp_path)
         'tests/test_x.py::test_param[case one]',
         'tests/test_x.py::test_plain',
     }
+
+
+def test_prepare_removes_solution_commits_from_sandbox_history(monkeypatch, tmp_path):
+    import shutil
+
+    git_exe = shutil.which("git")
+    if not git_exe:
+        pytest.skip("git is not installed")
+    import os
+    real_path = os.environ.get("PATH", "")
+    harness_eval = _load_harness(monkeypatch)
+    monkeypatch.setenv("PATH", real_path)
+    real_run_cmd = harness_eval.run_cmd
+
+    def run_cmd_with_git(args, **kwargs):
+        if args and args[0] == "git":
+            args = [git_exe, *args[1:]]
+        return real_run_cmd(args, **kwargs)
+
+    monkeypatch.setattr(harness_eval, "run_cmd", run_cmd_with_git)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def g(*args):
+        return subprocess.run(
+            [git_exe, "-C", str(repo), *args],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    g("init", "-b", "main")
+    g("config", "user.email", "t@example.com")
+    g("config", "user.name", "t")
+    g("config", "commit.gpgsign", "false")
+    (repo / "AGENTS.md").write_text("agents", encoding="utf-8")
+    (repo / "source.py").write_text("VALUE = 0\n", encoding="utf-8")
+    tests_dir = repo / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_task.py").write_text("def test_x():\n    assert False\n", encoding="utf-8")
+    g("add", ".")
+    g("commit", "-m", "base")
+    base = g("rev-parse", "HEAD")
+    (repo / "source.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (tests_dir / "test_task.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+    g("add", ".")
+    g("commit", "-m", "SOLUTION_MARKER")
+    fix = g("rev-parse", "HEAD")
+    monkeypatch.setattr(harness_eval, "REPO", repo)
+    task = harness_eval.Task(
+        id="t", fix=fix, tests=["tests/test_task.py"], subject="subject", base=base,
+    )
+    sandbox = harness_eval.prepare(task, tmp_path / "sandbox", None)
+    assert (sandbox / "source.py").read_text(encoding="utf-8") == "VALUE = 0\n"
+    assert (sandbox / "tests" / "test_task.py").read_text(encoding="utf-8") == (
+        "def test_x():\n    assert True\n"
+    )
+    log = harness_eval.git(sandbox, "log", "--all", "--oneline")
+    assert "SOLUTION_MARKER" not in log
+    assert len(log.splitlines()) == 1
+    has_fix = subprocess.run(
+        [git_exe, "-C", str(sandbox), "cat-file", "-e", fix],
+        capture_output=True,
+    )
+    assert has_fix.returncode != 0
