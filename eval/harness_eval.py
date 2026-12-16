@@ -354,7 +354,7 @@ def pytest_state(sandbox: Path) -> tuple[set[str], str, bool]:
     )
     failed = set()
     for line in proc.stdout.splitlines():
-        match = re.match(r"^(FAILED|ERROR)\s+(\S+)", line.strip())
+        match = re.match(r"^(FAILED|ERROR)\s+([^\[\s]+(?:\[[^\]]*\])?)", line.strip())
         if match:
             failed.add(match.group(2))
     return failed, proc.stdout[-4000:], proc.returncode == 0
