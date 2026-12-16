@@ -2389,12 +2389,14 @@ def get_state(chat_id: int) -> dict[str, Any]:
     if chat_id not in chat_state:
         if chat_id in _pending_chat_deletions or chat_id in _deleted_chat_ids:
             _cancel_chat_deletion(chat_id)
-        if chat_id in _chat_snapshot_unloaded and chat_id not in _chat_snapshot_missing:
-            # The remote snapshot exists but was not restored (a failed read at
-            # startup): it stays authoritative and must stay discoverable. The
-            # replacement barrier would hide the chat from the index, and it is
-            # never released because the writes stay frozen — the chat and its
-            # history would be lost after the next restart (audit 16.12.2026).
+        if chat_id in _chat_snapshot_unloaded:
+            # The remote snapshot exists (or is pending in the durable legacy
+            # migration journal) but was not restored: it stays authoritative and
+            # must stay discoverable. The replacement barrier would hide the chat
+            # from the index, and it is never released because the writes stay
+            # frozen - the chat and its history would be lost after the next
+            # restart (audit 16.12.2026). _chat_snapshot_missing only covers a
+            # missing key without legacy authority and never sets unloaded.
             _keep_frozen_chat_indexed(chat_id)
         else:
             # Barrier before insertion: when the journal cap is full, a new ID must not
