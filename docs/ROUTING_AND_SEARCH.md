@@ -23,7 +23,7 @@ The reason for one primary plus one reserve: Munito's free tier answers `503 no 
 | Video or audio attachment | Gemini heavy or search chain; a voice note is transcribed first and then follows the text route |
 | Website or YouTube link | Gemini link chain (search variant when freshness is needed) — nothing to escalate to |
 | Document or PDF | Gemini heavy or search chain (Gemini reads PDFs natively) |
-| Sticker | Falls under the image row: Munito vision first, Gemini heavy as the reserve |
+| Sticker | Falls under the image row: Munito vision first, Gemini heavy as the reserve. A video sticker goes to the video row; an animated Lottie (`.tgs`) sticker carries no analyzable media and is skipped instead of failing the turn |
 | Album (`media_group_id`) | Buffered and answered once under the chat lock; each photo follows the image row |
 | Edited message | No handler: an edit never starts a new answer |
 | Group message without a mention | Passive background, recorded for context; a TikTok link still downloads unless `TIKTOK_GROUP_REQUIRE_MENTION=1` |

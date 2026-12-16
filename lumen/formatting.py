@@ -423,7 +423,13 @@ def _scrub_latex(text: str, *, force_scripts: bool = False) -> str:
     # (live group answer 02.12.2026).
     text = re.sub(r"\{\\?,\}", ",", text)
     if "\\" not in text and "$" not in text:
-        return _scrub_math_scripts(text) if force_scripts else text
+        if not force_scripts:
+            return text
+        # The forced path runs for every cell of a table that has LaTeX anywhere:
+        # without the mention mask, "@The_6JluH4ik" in such a cell became a subscript
+        # handle (audit 16.12.2026).
+        text, held_mentions = _mask_telegram_mentions(text)
+        return _restore_telegram_mentions(_scrub_math_scripts(text), held_mentions)
     # A handle is not a formula: the subscript rule below turned @The_6JluH4ik into
     # "The₆JluH4ik", and the person could not tell who was meant (group, 02.12.2026).
     text, _held_mentions = _mask_telegram_mentions(text)

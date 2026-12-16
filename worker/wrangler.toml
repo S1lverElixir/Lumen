@@ -3,7 +3,8 @@ main = "worker.ts"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
-# Request logs are visible in the Cloudflare dashboard; the LUMEN_PROXY_SECRET secret is set
-# with `wrangler secret put` from the workflow, it is not in the file.
+# Request logs are visible in the Cloudflare dashboard. LUMEN_PROXY_SECRET is set by the
+# owner with `wrangler secret put` before the first deploy; no repository workflow deploys
+# the Worker, so it never leaves this file or the Cloudflare secret store.
 [observability]
 enabled = true
