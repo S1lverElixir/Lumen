@@ -982,3 +982,39 @@ def test_quota_rollover_not_delayed_by_reset_in_floor(monkeypatch):
         lumen_quotas._reset_quota_if_new_day()
         lumen_quotas._reset_quota_if_new_day()
         assert lumen_quotas.GLOBAL_QUOTA["quota_day"] == "2026-12-15"
+
+
+def test_auto_read_allows_exactly_twelve_seconds_remaining(monkeypatch):
+    from lumen import agent as lumen_agent
+    from tests.test_lumen_agent import _install, _tool_calls_message, _text_message
+
+    _install(monkeypatch, [_tool_calls_message("характеристики shure sm58"), _text_message("")])
+    reads = []
+
+    async def fake_read(url, *, timeout=None):
+        reads.append(url)
+        return "Full page text."
+
+    monkeypatch.setattr(lumen_agent, "_auto_read_enabled", lambda: True)
+    monkeypatch.setattr("lumen.read_page._read_pages_available", lambda: True)
+    monkeypatch.setattr("lumen.read_page.read_page", fake_read)
+    monkeypatch.setattr(lumen_agent, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    result = asyncio.run(lumen_agent.run_search_turn(
+        chat_id=1, user_prompt="характеристики shure sm58",
+        clean_prompt="характеристики shure sm58", model_id="m-1",
+        effort="medium", max_searches=1, deadline=1012.0,
+    ))
+    assert result.reads == 1
+    assert reads
+
+
+def test_history_user_text_does_not_store_reference_block_without_request():
+    from lumen import message_parse as lumen_message_parse
+
+    composed = (
+        lumen_message_parse._REFERENCE_HEADER_START
+        + " third-party text]\n\n"
+        + lumen_message_parse._REFERENCE_END_MARK
+        + "\n\n"
+    )
+    assert lumen_message_parse._history_user_text(composed) == ""
