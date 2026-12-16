@@ -14,6 +14,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+# Animated Telegram stickers are Lottie: gzip data with a JSON animation, not an
+# image. It cannot be analyzed by any model, and attaching it ends the turn with
+# an "unsupported attachment" reply (audit 16.12.2026).
+TGSTICKER_MIME = "application/x-tgsticker"
+
 def _is_gemini_supported_mime(mime: str) -> bool:
     m = mime.lower()
     if m in ("image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/gif"):
@@ -121,7 +126,7 @@ def _media_file_id_and_mime(source: Any) -> tuple[str, str, str]:
                 mime = "video/webm"
             elif is_animated:
                 # Lottie .tgs is gzip, not an image; do not pass it to vision as image/webp.
-                mime = "application/x-tgsticker"
+                mime = TGSTICKER_MIME
             else:
                 mime = "image/webp"
         elif class_name == "Voice":

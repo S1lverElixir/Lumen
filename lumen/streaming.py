@@ -642,6 +642,10 @@ async def _run_streaming_reply(
     tail_updated_len = 0
     edit_fail_streak = 0
     edits_dead = False
+    # Index of the last chunk whose finalization edit was confirmed: the dead-edits
+    # fallback re-sends from the first unconfirmed chunk, never from the head of
+    # an answer whose earlier bubbles are already complete (audit 16.12.2026).
+    last_finalized_idx = -1
     delivery_unknown = False
     # last_painted_plain is the markdown slice actually visible in the growing
     # message; last_painted_html is the sent HTML for the same frame: equality
@@ -1046,6 +1050,7 @@ async def _run_streaming_reply(
                 if not edits_dead:
                     # Finalization requires an edit: the boundary was frozen, but the text
                     # must catch up with it immediately (force takes the slot).
+                    _pace_take_edit_slot(chat_id, force=True)
                     edit_ok = await lumen_transport._tg_call(
                         _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
                         _final_chunk_html(chunk_text, idx),
@@ -1056,6 +1061,8 @@ async def _run_streaming_reply(
                     # stop editing after this point; send the remaining answer as a new message at the end.
                     edit_fail_streak = 0 if edit_ok is not None else edit_fail_streak + 1
                     edits_dead = edit_fail_streak >= 3
+                    if edit_ok is not None:
+                        last_finalized_idx = idx
                 sent_messages.append(new_msg)
                 if len(sent_messages) > 1:
                     await _clear_group_markup(sent_messages[-2])
@@ -1121,6 +1128,7 @@ async def _run_streaming_reply(
             # the tail. Send the missing messages (audit 28.10.2026).
             while len(final_chunks) > len(sent_messages):
                 idx = len(sent_messages) - 1
+                _pace_take_edit_slot(chat_id, force=True)
                 edit_ok = await lumen_transport._tg_call(
                     _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
                     _final_chunk_html(final_chunks[idx], idx),
@@ -1135,6 +1143,8 @@ async def _run_streaming_reply(
                 # a success, it does not join the failure streak (point 7, review 11.11.2026).
                 edit_fail_streak = 0 if edit_ok is not None else edit_fail_streak + 1
                 edits_dead = edit_fail_streak >= 3
+                if edit_ok is not None:
+                    last_finalized_idx = idx
                 if edits_dead:
                     break
                 next_chunk = final_chunks[idx + 1]
@@ -1200,10 +1210,23 @@ async def _run_streaming_reply(
         final_text = final_chunks[-1]
         if edits_dead and not delivery_unknown:
             # Edits died to a series of network failures: the message was removed in the middle of
-            # stream: send the entire remainder as a new message (_send_text inside
-            # splits it into parts itself), otherwise the user will not see it.
-            await lumen_rich._safe_reply(message, full_text.strip())
+            # stream: send the remainder as a new message (_send_text inside splits it into parts
+            # itself), otherwise the user will not see it. The remainder starts at the last
+            # bubble's chunk, not at the first character: earlier bubbles stay visible, and
+            # re-sending the whole answer duplicated it (audit 16.12.2026).
+            if frozen:
+                # Re-send from the first chunk whose finalization was not confirmed:
+                # a chunk whose edit succeeded is fully on screen, while a chunk that
+                # only got its preview would be lost (audit 16.12.2026).
+                start = min(last_finalized_idx + 1, len(final_chunks) - 1)
+                remainder = "".join(final_chunks[start:])
+            else:
+                remainder = full_text.strip()
+            await lumen_rich._safe_reply(message, remainder)
         elif len(final_chunks) == 1 and status is not None:
+            # The final composition is a mandatory edit: it takes the shared per-chat
+            # slot so a concurrent status tick does not race it into a 429 (audit 16.12.2026).
+            _pace_take_edit_slot(chat_id, force=True)
             # The activity block remains only where there were real stages
             # (search/media/link). Claude currently shows a simple answer without it.
             compose_with_reason = getattr(status, "compose_answer_with_reason", None)
@@ -1257,6 +1280,7 @@ async def _run_streaming_reply(
                 # would receive "not modified" and strip links/markup (audit 28.10.2026).
                 # An unknown continuation is not in sent_messages; editing its predecessor
                 # with final_text would overwrite the first chunk with the tail.
+                _pace_take_edit_slot(chat_id, force=True)
                 body = final_text
                 if header_md and len(final_chunks) == 1:
                     body = header_md + "\n\n" + final_text
@@ -1287,6 +1311,7 @@ async def _run_streaming_reply(
                     stop_covered_len = _polished_prefix_len(raw_stopped, min(covered_len, len(raw_stopped)), source=stop_source)
                 tail_text = full_text[stop_covered_len:] if frozen or covered_len else full_text
                 note = lumen_chat_state._t(message.chat.id, "stream_note_stopped")
+                _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),
@@ -1361,6 +1386,7 @@ async def _run_streaming_reply(
                 # displayed).
                 tail_text = full_text[covered_len:] if frozen or covered_len else full_text
                 note = lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
+                _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _append_note_fit(tail_text, note, lumen_limits.TG_MAX_LEN),

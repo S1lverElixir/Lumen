@@ -2736,7 +2736,9 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
                 session, _code_search_query(text) or main_query, deadline, limit)))
         official_targets = official_search_targets(text)
         official_domains_all: list[str] = []
-        for index, (official_form, official_domains) in enumerate(official_targets[:2], start=1):
+        # official_search_targets already caps the list at three objects; the slice
+        # here silently dropped the third comparison object's official page (audit 16.12.2026).
+        for index, (official_form, official_domains) in enumerate(official_targets, start=1):
             for domain in official_domains:
                 if domain not in official_domains_all:
                     official_domains_all.append(domain)
