@@ -445,7 +445,7 @@ def web_search_agent_max_results() -> int:
         value = int(raw) if raw else _AGENT_MAX_RESULTS
     except (TypeError, ValueError):
         return _AGENT_MAX_RESULTS
-    return max(_DEFAULT_MAX_RESULTS, value)
+    return max(1, value)
 
 
 def fact_apis_enabled() -> bool:

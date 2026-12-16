@@ -519,3 +519,10 @@ def test_clean_preamble_strips_bidi_and_invisible_characters():
     from lumen import agent as lumen_agent
 
     assert lumen_agent._clean_preamble("Ищу\u202eданные") == "Ищу данные"
+
+
+def test_agent_search_max_results_honors_small_env_value(monkeypatch):
+    from lumen import search as lumen_search
+
+    monkeypatch.setenv("WEB_SEARCH_AGENT_MAX_RESULTS", "2")
+    assert lumen_search.web_search_agent_max_results() == 2
