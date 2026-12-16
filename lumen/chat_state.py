@@ -2461,6 +2461,15 @@ def _consent_stamp(value: Any) -> float:
     return stamp if stamp > 0 else 0.0
 
 
+def _trusted_consent_stamp(value: Any, *, now: float | None = None) -> float:
+    """A clean-after stamp dated in the future is ignored: a skewed clock cannot lift an opt-out."""
+    stamp = _consent_stamp(value)
+    if not stamp:
+        return 0.0
+    current = time.time() if now is None else now
+    return stamp if stamp <= current + _CONSENT_CLOCK_SKEW_SEC else 0.0
+
+
 def _trim_consent_map(mapping: dict[str, Any]) -> None:
     """Keep the quota snapshot inside its node budget: preserve the newest opt-outs."""
     if len(mapping) <= MAX_TRACE_CONSENT_ENTRIES:
@@ -2493,17 +2502,15 @@ def _chat_consent_mirror(
     except Exception:
         optout = 0.0
     try:
-        clean = _consent_stamp(_trace_clean_after_map().get(key))
+        clean = _trusted_consent_stamp(_trace_clean_after_map().get(key))
     except Exception:
         clean = 0.0
     if isinstance(state, dict):
         optout = max(optout, _consent_stamp(state.get("trace_optout")))
-        clean = max(clean, _consent_stamp(state.get("trace_clean_after")))
-    if (clean and optout and optout < clean
-            and clean <= time.time() + _CONSENT_CLOCK_SKEW_SEC):
+        clean = max(clean, _trusted_consent_stamp(state.get("trace_clean_after")))
+    if clean and optout and optout < clean:
         # The last effective choice is "on": a stale opt-out would read as a contradiction
-        # in the snapshot, and the merge would skip it anyway. A future stamp is not
-        # trusted here: the merge ignores it and must still see the opt-out.
+        # in the snapshot, and the merge would skip it anyway.
         optout = 0.0
     return (optout or None, clean or None)
 
@@ -2513,9 +2520,7 @@ def _sync_chat_consent_state(chat_id: int) -> None:
     state = chat_state.get(chat_id)
     if state is None:
         return
-    key = str(chat_id)
-    optout = _consent_stamp(_trace_optout_map().get(key))
-    clean = _consent_stamp(_trace_clean_after_map().get(key))
+    optout, clean = _chat_consent_mirror(chat_id, state)
     if optout:
         state["trace_optout"] = optout
     else:
@@ -2535,19 +2540,19 @@ def _merge_chat_consent_from_snapshot(chat_id: int, snapshot: dict[str, Any]) ->
     must not lift a real opt-out and turn collection back on."""
     try:
         optout = _consent_stamp(snapshot.get("trace_optout"))
-        clean = _consent_stamp(snapshot.get("trace_clean_after"))
-        if clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
-            clean = 0.0
+        clean = _trusted_consent_stamp(snapshot.get("trace_clean_after"))
         if optout or clean:
             key = str(chat_id)
             changed = False
-            live_clean = _consent_stamp(_trace_clean_after_map().get(key))
+            live_clean = _trusted_consent_stamp(_trace_clean_after_map().get(key))
             if clean > live_clean:
                 _trace_clean_after_map(create=True)[key] = clean
                 live_clean = clean
                 changed = True
             live_optout = _consent_stamp(_trace_optout_map().get(key))
+            keep_optout = False
             if optout and optout >= live_clean:
+                keep_optout = True
                 if optout > live_optout:
                     _trace_optout_map(create=True)[key] = optout
                     changed = True
@@ -2563,6 +2568,11 @@ def _merge_chat_consent_from_snapshot(chat_id: int, snapshot: dict[str, Any]) ->
                 _trim_consent_map(_trace_optout_map(create=True))
                 _trim_consent_map(_trace_clean_after_map(create=True))
                 mark_quota_dirty()
+            state = chat_state.get(chat_id)
+            if keep_optout and isinstance(state, dict):
+                state["trace_optout"] = max(
+                    _consent_stamp(state.get("trace_optout")), optout, live_optout,
+                )
         _sync_chat_consent_state(chat_id)
     except Exception as exc:
         log.warning('[state] Restoring consent for chat %s failed: %s', chat_id, exc)
@@ -2598,10 +2608,8 @@ def _collection_enabled(chat_id: int | None) -> bool:
             mirrored_optout = _consent_stamp(state.get("trace_optout"))
             # A newer opt-in recorded in the live quota map beats the snapshot mirror;
             # a future stamp is not trusted here, exactly as in the restore merge.
-            live_clean = _consent_stamp(clean_map.get(key))
-            if live_clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
-                live_clean = 0.0
-            mirrored_clean = max(_consent_stamp(state.get("trace_clean_after")), live_clean)
+            live_clean = _trusted_consent_stamp(clean_map.get(key))
+            mirrored_clean = max(_trusted_consent_stamp(state.get("trace_clean_after")), live_clean)
             if mirrored_optout and mirrored_optout >= mirrored_clean:
                 return False
         return True
@@ -2614,12 +2622,10 @@ def _trace_clean_after(chat_id: int | None) -> float | None:
     if chat_id is None:
         return None
     try:
-        value = _trace_clean_after_map().get(str(chat_id))
+        value = _trusted_consent_stamp(_trace_clean_after_map().get(str(chat_id)))
     except Exception:
         return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-        return float(value)
-    return None
+    return value or None
 
 
 def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
@@ -2819,8 +2825,8 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
             if isinstance(state, dict):
                 mirror_optout = _consent_stamp(state.get("trace_optout"))
                 mirror_clean = max(
-                    _consent_stamp(state.get("trace_clean_after")),
-                    _consent_stamp(_trace_clean_after_map().get(key)),
+                    _trusted_consent_stamp(state.get("trace_clean_after")),
+                    _trusted_consent_stamp(_trace_clean_after_map().get(key)),
                 )
                 mirror_off = bool(mirror_optout and mirror_optout >= mirror_clean)
             if key in optout:
@@ -2831,6 +2837,7 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
             # can be the only remaining copy of an opt-out evicted from the capped map.
             if changed or mirror_off:
                 _trace_clean_after_map(create=True)[key] = time.time()
+                changed = True
         elif key not in optout:
             optout[key] = time.time()
             changed = True

@@ -704,3 +704,91 @@ def test_startup_retry_covers_legacy_blob_read(monkeypatch):
         assert lumen_chat_state._state_load_failed is False
     finally:
         _cleanup_startup_chat(cid)
+
+
+def test_restored_optout_survives_consent_map_trim(monkeypatch):
+    from lumen import quotas as lumen_quotas
+    cid = 910040
+    monkeypatch.setattr(lumen_chat_state, "MAX_TRACE_CONSENT_ENTRIES", 2)
+    saved_opt = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_OPTOUT_KEY)
+    saved_clean = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_CLEAN_AFTER_KEY)
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] = {
+        "900001": 1000.0, "900002": 1001.0,
+    }
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] = {}
+    lumen_chat_state.chat_state[cid] = {}
+    try:
+        lumen_chat_state._merge_chat_consent_from_snapshot(cid, {"trace_optout": 100.0})
+        assert lumen_chat_state._collection_enabled(cid) is False
+        assert lumen_chat_state.chat_state[cid].get("trace_optout") == 100.0
+    finally:
+        lumen_chat_state.chat_state.pop(cid, None)
+        for key, value in (
+            (lumen_chat_state.TRACE_OPTOUT_KEY, saved_opt),
+            (lumen_chat_state.TRACE_CLEAN_AFTER_KEY, saved_clean),
+        ):
+            if value is None:
+                lumen_quotas.GLOBAL_QUOTA.pop(key, None)
+            else:
+                lumen_quotas.GLOBAL_QUOTA[key] = value
+
+
+def test_future_live_clean_stamp_does_not_lift_optout():
+    import time
+    from lumen import quotas as lumen_quotas
+    cid = 910041
+    saved_opt = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_OPTOUT_KEY)
+    saved_clean = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_CLEAN_AFTER_KEY)
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] = {}
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] = {
+        str(cid): time.time() + 3600.0,
+    }
+    lumen_chat_state.chat_state[cid] = {}
+    try:
+        lumen_chat_state._merge_chat_consent_from_snapshot(cid, {"trace_optout": 100.0})
+        assert lumen_chat_state._collection_enabled(cid) is False
+        assert lumen_chat_state._trace_clean_after(cid) is None
+        assert lumen_chat_state.chat_state[cid].get("trace_clean_after") is None
+    finally:
+        lumen_chat_state.chat_state.pop(cid, None)
+        for key, value in (
+            (lumen_chat_state.TRACE_OPTOUT_KEY, saved_opt),
+            (lumen_chat_state.TRACE_CLEAN_AFTER_KEY, saved_clean),
+        ):
+            if value is None:
+                lumen_quotas.GLOBAL_QUOTA.pop(key, None)
+            else:
+                lumen_quotas.GLOBAL_QUOTA[key] = value
+
+
+def test_set_collection_enabled_without_force_persists_mirror_only_optin(monkeypatch):
+    from lumen import quotas as lumen_quotas
+    cid = 910042
+    saved_opt = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_OPTOUT_KEY)
+    saved_clean = lumen_quotas.GLOBAL_QUOTA.get(lumen_chat_state.TRACE_CLEAN_AFTER_KEY)
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY] = {}
+    lumen_quotas.GLOBAL_QUOTA[lumen_chat_state.TRACE_CLEAN_AFTER_KEY] = {}
+    lumen_chat_state.chat_state[cid] = {"trace_optout": 100.0}
+    saved_calls = []
+
+    async def fake_save():
+        saved_calls.append(1)
+        return True
+
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", fake_save)
+    monkeypatch.setattr(lumen_chat_state, "_collection_settings_available", lambda: True)
+    try:
+        assert asyncio.run(lumen_chat_state._set_collection_enabled(cid, True)) is True
+        assert saved_calls == [1]
+        assert "trace_optout" not in lumen_chat_state.chat_state[cid]
+    finally:
+        lumen_chat_state.chat_state.pop(cid, None)
+        lumen_chat_state._dirty_chat_ids.discard(cid)
+        for key, value in (
+            (lumen_chat_state.TRACE_OPTOUT_KEY, saved_opt),
+            (lumen_chat_state.TRACE_CLEAN_AFTER_KEY, saved_clean),
+        ):
+            if value is None:
+                lumen_quotas.GLOBAL_QUOTA.pop(key, None)
+            else:
+                lumen_quotas.GLOBAL_QUOTA[key] = value
