@@ -229,6 +229,29 @@ def _roll_search_api_day() -> None:
             pass
 
 
+def _sync_search_month_usage_from_quota() -> None:
+    """Re-read the merged monthly counter after quota recovery.
+
+    During a load outage the in-memory counter starts from zero while the remote
+    snapshot still has the month's earlier usage; the recovery merge keeps the
+    larger value in GLOBAL_QUOTA, so the cache must follow it or the next keyed
+    call both bypasses the monthly cap and overwrites the recovered count."""
+    from lumen import quotas as lumen_quotas
+    from lumen import state_storage as lumen_state_storage
+    global _search_api_month, _search_api_month_calls
+    today = lumen_state_storage._current_quota_day() or ""
+    month = today[:7]
+    _search_api_month = month
+    usage = lumen_quotas.GLOBAL_QUOTA.get(lumen_quotas.SEARCH_USAGE_KEY)
+    if isinstance(usage, dict) and str(usage.get("month") or "") == month:
+        try:
+            _search_api_month_calls = max(0, int(usage.get("calls") or 0))
+        except (TypeError, ValueError, OverflowError):
+            _search_api_month_calls = 0
+    else:
+        _search_api_month_calls = 0
+
+
 def _persist_search_month() -> None:
     try:
         from lumen import chat_state as lumen_chat_state
