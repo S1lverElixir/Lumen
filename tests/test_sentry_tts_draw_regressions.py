@@ -617,9 +617,9 @@ def test_inline_tts_over_limit_text_is_refused_before_any_spend(monkeypatch):
         _daily_cleanup(uid, chat_id, saved_day)
 
 
-def test_inline_tts_unknown_middle_chunk_stops_chain_and_reports_cut(monkeypatch):
+def test_inline_tts_unknown_middle_chunk_stops_chain_and_stays_silent(monkeypatch):
     # Chunk 2 may already be in the chat: it stays charged, chunk 3 is not sent, and the
-    # user gets an honest "only the beginning" notice instead of more torn audio.
+    # unknown outcome stays silent instead of making a false "time limit" claim (INVARIANTS).
     uid, chat_id = 777504, 999904
     incoming, saved_day = _daily_case(monkeypatch, uid, chat_id, 12363)
     lumen_chat_state.get_state(chat_id)["lang"] = "ru"
@@ -629,7 +629,7 @@ def test_inline_tts_unknown_middle_chunk_stops_chain_and_reports_cut(monkeypatch
         entry = lumen_quotas._user_daily_peek(uid) or {}
         assert (entry.get("total"), entry.get("tts")) == (2, 2)
         assert fake_bot.calls == 2
-        assert notices == [lumen_chat_state._t(chat_id, "tts_shortened")]
+        assert notices == []
     finally:
         _daily_cleanup(uid, chat_id, saved_day)
 

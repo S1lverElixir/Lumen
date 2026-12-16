@@ -216,6 +216,12 @@ def _is_rate_limit_outcome(exc: Exception, txt: str) -> bool:
 
 
 def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
+    # Typed outcomes carry the provider's HTTP status tag (400/403/500 for moderation),
+    # so they must be classified before the generic status gate.
+    if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
+        return True
+    if isinstance(exc, (TtsNoAudioError, TtsContainerUnusableError)):
+        return True
     status = _provider_error_status(exc, txt)
     # Explicit HTTP failures other than quota/billing statuses are real service
     # errors even when their body mentions quota or rate limits.
@@ -223,13 +229,9 @@ def _expected_single_provider_outcome(exc: Exception, txt: str) -> bool:
         return status in {402, 429}
     if _is_network_error(exc):
         return True
-    if isinstance(exc, (ImageRateLimitedError, ImageBudgetExhaustedError, ImageModerationError)):
-        return True
     # Empty 200 and unconvertible container are terminal provider outcomes: there is
     # already a warning with the model name for them, while Sentry-ERROR spawns a separate event per
     # voiceover (review 30.11.2026, round 10, TTS panel).
-    if isinstance(exc, (TtsNoAudioError, TtsContainerUnusableError)):
-        return True
     if _is_rate_limit_outcome(exc, txt):
         return True
     low = txt.lower()
@@ -1751,8 +1753,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         state = lumen_chat_state.get_state(chat.id)
         user_id = query.from_user.id if query.from_user else None
         owner = state.get("last_drawn_user")
+        chat_owned = isinstance(owner, int) and not isinstance(owner, bool) and owner < 0
         lang = lumen_chat_state._chat_lang(chat.id)
-        if owner is not None and user_id is not None and owner != user_id:
+        if owner is not None and user_id is not None and owner != user_id and not chat_owned:
             log.info("[draw] More tap refused: not the author (chat=%s, uid=%s, owner=%s).", chat.id, user_id, owner)
             await _answer_callback(_lang_t(lang, "pick_not_yours"), show_alert=True)
             return
@@ -1765,7 +1768,9 @@ async def handle_draw_more_callback(query: CallbackQuery) -> None:
         if (
             _stale_button
             or not isinstance(last_prompt, str) or not last_prompt.strip()
-            or not lumen_media_flow._fresh_generation_ref(state, user_id)
+            or not lumen_media_flow._fresh_generation_ref(
+                state, None if chat_owned else user_id,
+            )
         ):
             # Buttons from old messages must not generate from yesterday's description.
             log.info(
@@ -2302,10 +2307,10 @@ async def inline_tts(message: Message, text: str) -> None:
             _refund_tts_left(uid, _tts_reservation, delivered)
             # Do not leave the user without a message: the status has already been removed.
             # Part of the voiceover is already in the chat — it is more honest to mention truncation than refusal.
-            # Unknown outcome of the last chunk: all the text was sent for synthesis, but
-            # it may or may not have been delivered. Announcing «усечение» here would be a lie,
-            # so we stay silent, as before the fix (review 30.11.2026).
-            if (send_failed or delivered < len(voices) or shortened) and not any(
+            # Unknown outcome stays charged and silent (INVARIANTS): a definite send failure
+            # or deadline truncation gets the refusal/truncation notice, but a possibly delivered
+            # voice chunk must not be followed by a false "time limit" claim.
+            if not _tts_unknown and (send_failed or delivered < len(voices) or shortened) and not any(
                 lumen_chat_state._is_banned(_bid) for _bid in lumen_chat_state._moderation_author_ids(message)
             ):
                 await lumen_rich._safe_reply(
@@ -4334,9 +4339,16 @@ async def _send_pick_question(message: Message, scenario: str, original_text: st
     _enforce_pending_picks_cap(pending_add=1)
     token = secrets.token_hex(8)
     lang = lumen_chat_state._chat_lang(message.chat.id)
+    sender_chat = getattr(message, "sender_chat", None)
+    from_user = getattr(message, "from_user", None)
     lumen_limits._pending_picks[token] = {
         "chat_id": message.chat.id,
-        "user_id": message.from_user.id if message.from_user else None,
+        # Anonymous/channel authors are chat-owned: the fake shared from_user must not
+        # lock out the real person pressing the button.
+        "user_id": (
+            None if lumen_chat_state._valid_id(sender_chat) is not None
+            else lumen_chat_state._valid_id(from_user)
+        ),
         "scenario": scenario,
         "original": original_text,
         "expires": time.monotonic() + PICK_TTL_SEC,

@@ -181,7 +181,7 @@ class _PublicLogFormatter(logging.Formatter):
     # caught; # stays in the lookbehind so our own #tags are never re-masked,
     # and the lookahead still guards trailing word/dot chars and unit suffixes.
     _BARE_ID_RE = re.compile(
-        r"(?<![=\w.#:])(-?\d{5,})(?![=\w.@:#-])"
+        r"(?<![=\w.#:])(-?\d{5,})(?![=\w@:#-]|\.\d)"
         r"(?!\s*(?:bytes?|kb|mb|gb|ms|s|tokens?)\b)",
         re.IGNORECASE,
     )
@@ -1203,11 +1203,11 @@ async def _trace_inbound_message(handler, event, data):
                 if mgid:
                     lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
             if (text or media) and not is_foreign:
-                author = getattr(msg, "from_user", None) or getattr(msg, "sender_chat", None)
+                author_id = lumen_chat_state._message_author_identity(msg)[0]
                 await asyncio.to_thread(
                     lumen_devtrace.record_inbound,
                     chat.id,
-                    getattr(author, "id", None) if author is not None else None,
+                    author_id,
                     text,
                     message_id=getattr(msg, "message_id", None),
                     is_group=getattr(chat, "type", None) != ChatType.PRIVATE,
@@ -1470,7 +1470,8 @@ async def handle_message(message: Message) -> None:
     # The chat marker on every handling line (see _LOG_CHAT); reset in finally —
     # otherwise the value would leak into the next update in the same process.
     token = lumen_log_context._LOG_CHAT.set(f"chat={message.chat.id if message.chat else 0}")
-    utoken = lumen_log_context._LOG_USER.set(f"user={message.from_user.id if getattr(message, 'from_user', None) else 0}")
+    _author_id = lumen_chat_state._message_author_identity(message)[0]
+    utoken = lumen_log_context._LOG_USER.set(f"user={_author_id if _author_id is not None else 0}")
     # The message ceiling is set here: album tasks inherit the context.
     dtoken = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + MESSAGE_TOTAL_BUDGET_SEC)
     # Reset on entry: the value must not leak into the next update.

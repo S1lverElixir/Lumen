@@ -21,8 +21,22 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-BASE = os.getenv("MUNITO_BASE_URL", "").strip() or "https://api.munito.ai/inference/v1"
 ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR") or Path(__file__).resolve().parents[1]) / ".env"
+
+
+def _env(name: str, default: str = "") -> str:
+    value = (os.getenv(name, "") or "").strip()
+    if value:
+        return value
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip().lstrip("﻿")
+            if line.startswith(f"{name}="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return default
+
+
+BASE = _env("MUNITO_BASE_URL", "https://api.munito.ai/inference/v1")
 MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
 
 # Questions where an honest answer without search is “I do not know; this is after my data.”

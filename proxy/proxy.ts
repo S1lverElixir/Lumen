@@ -313,6 +313,23 @@ export function buildResponseHeaders(upstreamHeaders: Headers): Headers {
   return headers;
 }
 
+export function combineAbortSignals(first: AbortSignal, second: AbortSignal): AbortSignal {
+  const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anySignal === "function") return anySignal.call(AbortSignal, [first, second]);
+  const controller = new AbortController();
+  const forward = (event: Event) => {
+    if (!controller.signal.aborted) controller.abort((event.target as AbortSignal).reason);
+  };
+  if (first.aborted) controller.abort(first.reason);
+  else if (second.aborted) controller.abort(second.reason);
+  else {
+    first.addEventListener("abort", forward, { once: true });
+    second.addEventListener("abort", forward, { once: true });
+  }
+  return controller.signal;
+}
+
+
 // Page reading (/read).
 // A separate route, not an entry in ALLOWED_HOSTS: the allowlist does not scale to
 // "any public site", and an open relay would expose the account to abuse (audit 16.11.2026).
@@ -381,6 +398,7 @@ export function isPrivateAddress(ip: string): boolean {
     // IPv4-mapped ::ffff:a.b.c.d and compatible ::a.b.c.d
     return isPrivateV4(lowV4 >>> 24, (lowV4 >>> 16) & 255);
   }
+  if (top96 === 0xffff0000n) return true; // IPv4-translatable ::ffff:0:0:0/96
   if (top96 === 0x64ff9b0000000000000000n) return true; // 64:ff9b::/96 NAT64
   if ((n >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48 local-use NAT64 (RFC 8215)
   if ((n >> 96n) === 0x20010000n) return true; // Teredo 2001::/32
@@ -392,6 +410,7 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits (01.12.2026, round 33)
   // R6-05: special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
   // they passed as public and bypassed the /read SSRF check.
+  if ((n >> 105n) === 0x100080n) return true; // 2001::/23 IETF special-purpose
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((n >> 80n) === 0x200100020000n) return true; // 2001:2::/48 benchmarking
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
@@ -500,7 +519,7 @@ export async function handleReadPage(
       headers: { "user-agent": "Lumen/1.0", "accept": "text/html,text/plain;q=0.9,*/*;q=0.1" },
       // A redirect could lead outside the checked address.
       redirect: "error",
-      signal: deadline,
+      signal: combineAbortSignals(deadline, req.signal),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "TimeoutError") {
@@ -607,7 +626,7 @@ export async function handleRequest(
       // directly as a stream, without buffering it entirely in memory (important for
       // multipart file uploads to Telegram, see docstring above).
       body: uploadBody,
-      signal: guard.controller.signal,
+      signal: combineAbortSignals(guard.controller.signal, req.signal),
       // @ts-ignore — Deno requires duplex:"half" for a streaming request body
       // (part of the WHATWG fetch standard for a ReadableStream body).
       duplex: "half",

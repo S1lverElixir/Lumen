@@ -412,7 +412,7 @@ def _munito_model_supports(model_id: str | None, param: str) -> bool:
 def _effort_auto_on() -> bool:
     """EFFORT_AUTO=0/off restores the previous flat mode: the level is taken only
     from MUNITO_REASONING_EFFORT, as it was before 12.11.2026."""
-    return (os.getenv("EFFORT_AUTO", "") or "").strip().lower() not in ("0", "false", "off")
+    return (os.getenv("EFFORT_AUTO", "") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 # An explicit request to think properly or a review of the previous error: in this
@@ -1139,7 +1139,7 @@ _COMPARISON_TRIGGER_RE = re.compile(
 # programming languages is knowledge and must not spend a search. A digit is a
 # version or a model number and also counts as a product signal.
 _COMPARE_DATA_RE = re.compile(
-    r"цен\w*|стоит|стоимост\w*|характеристик\w*|обзор\w*|купить|выбрать|лучше"
+    r"цен\w*|стоит|стоимост\w*|характеристик\w*|обзор\w*|купить"
     r"|верси\w*|модел\w*|процессор\w*|видеокарт\w*|наушник\w*|гарнитур\w*|микрофон\w*"
     r"|телефон\w*|смартфон\w*|ноутбук\w*|планшет\w*|камер\w*|монитор\w*|клавиатур\w*"
     r"|мыш\w*|игр\w*|консол\w*|колонк\w*|часы|наушники",

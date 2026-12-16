@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -929,8 +930,11 @@ def _restore_draw_versions(raw: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict) or not isinstance(item.get("file_id"), str):
             continue
         version = dict(item)
-        if isinstance(version.get("prompt"), str):
-            version["prompt"] = version["prompt"][:600]
+        if "prompt" in version:
+            if isinstance(version.get("prompt"), str):
+                version["prompt"] = version["prompt"][:600]
+            else:
+                version.pop("prompt", None)
         out.append(version)
     return out
 
@@ -949,8 +953,12 @@ def _restore_int_field(s: dict[str, Any], key: str) -> int | None:
     """An integer from the snapshot: bool is also an int in Python, and garbage in the id field
     turned every "Show another option" tap into a permanent refusal (review 10.11.2026)."""
     raw = s.get(key)
-    if isinstance(raw, int) and not isinstance(raw, bool):
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
         return raw
+    if isinstance(raw, float) and math.isfinite(raw) and raw.is_integer():
+        return int(raw)
     return None
 
 
@@ -2077,7 +2085,7 @@ def _restore_pending_replacement_chats() -> set[int]:
         _recreated_chat_ids.add(cid)
         _deleting_chat_ids.add(cid)
         try:
-            raw = _storage_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
+            raw = _startup_read_text(_chat_storage_key(cid), _chat_storage_path(cid))
             if raw is None:
                 interrupted_deletions.add(cid)
                 log.info("[state] Journaled chat %s has no snapshot; finalizing interrupted deletion.", cid)
@@ -2276,7 +2284,7 @@ def _load_state_from_disk() -> None:
                 # Only the durable pending set proves that legacy is authoritative.
                 # Other missing keys may be deletions and must stay quarantined.
                 try:
-                    legacy_raw = _storage_read_text("lumen:chat_state", STATE_FILE_PATH)
+                    legacy_raw = _startup_read_text("lumen:chat_state", STATE_FILE_PATH)
                 except Exception as exc:
                     legacy_raw = None
                     log.warning('[state] Failed to read legacy fallback for missing snapshots: %s', exc)
@@ -2318,7 +2326,7 @@ def _load_state_from_disk() -> None:
     # mark them dirty: the very first flush will rewrite them. The old key
     # do not delete — do not touch other people's data during migration.
     try:
-        raw = _storage_read_text("lumen:chat_state", STATE_FILE_PATH)
+        raw = _startup_read_text("lumen:chat_state", STATE_FILE_PATH)
         if not raw:
             if index_raw is not None:
                 # The index existed but could not be parsed, and there is no legacy: deleted per-chat
@@ -2461,6 +2469,15 @@ def _consent_stamp(value: Any) -> float:
     return stamp if stamp > 0 else 0.0
 
 
+def _trusted_consent_stamp(value: Any, *, now: float | None = None) -> float:
+    """A clean-after stamp dated in the future is ignored: a skewed clock cannot lift an opt-out."""
+    stamp = _consent_stamp(value)
+    if not stamp:
+        return 0.0
+    current = time.time() if now is None else now
+    return stamp if stamp <= current + _CONSENT_CLOCK_SKEW_SEC else 0.0
+
+
 def _trim_consent_map(mapping: dict[str, Any]) -> None:
     """Keep the quota snapshot inside its node budget: preserve the newest opt-outs."""
     if len(mapping) <= MAX_TRACE_CONSENT_ENTRIES:
@@ -2502,8 +2519,8 @@ def _chat_consent_mirror(
     if (clean and optout and optout < clean
             and clean <= time.time() + _CONSENT_CLOCK_SKEW_SEC):
         # The last effective choice is "on": a stale opt-out would read as a contradiction
-        # in the snapshot, and the merge would skip it anyway. A future stamp is not
-        # trusted here: the merge ignores it and must still see the opt-out.
+        # in the snapshot, and the merge would skip it anyway. A future stamp is kept in
+        # the mirror but not trusted to lift the opt-out.
         optout = 0.0
     return (optout or None, clean or None)
 
@@ -2513,9 +2530,7 @@ def _sync_chat_consent_state(chat_id: int) -> None:
     state = chat_state.get(chat_id)
     if state is None:
         return
-    key = str(chat_id)
-    optout = _consent_stamp(_trace_optout_map().get(key))
-    clean = _consent_stamp(_trace_clean_after_map().get(key))
+    optout, clean = _chat_consent_mirror(chat_id, state)
     if optout:
         state["trace_optout"] = optout
     else:
@@ -2535,19 +2550,19 @@ def _merge_chat_consent_from_snapshot(chat_id: int, snapshot: dict[str, Any]) ->
     must not lift a real opt-out and turn collection back on."""
     try:
         optout = _consent_stamp(snapshot.get("trace_optout"))
-        clean = _consent_stamp(snapshot.get("trace_clean_after"))
-        if clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
-            clean = 0.0
+        clean = _trusted_consent_stamp(snapshot.get("trace_clean_after"))
         if optout or clean:
             key = str(chat_id)
             changed = False
-            live_clean = _consent_stamp(_trace_clean_after_map().get(key))
+            live_clean = _trusted_consent_stamp(_trace_clean_after_map().get(key))
             if clean > live_clean:
                 _trace_clean_after_map(create=True)[key] = clean
                 live_clean = clean
                 changed = True
             live_optout = _consent_stamp(_trace_optout_map().get(key))
+            keep_optout = False
             if optout and optout >= live_clean:
+                keep_optout = True
                 if optout > live_optout:
                     _trace_optout_map(create=True)[key] = optout
                     changed = True
@@ -2563,6 +2578,11 @@ def _merge_chat_consent_from_snapshot(chat_id: int, snapshot: dict[str, Any]) ->
                 _trim_consent_map(_trace_optout_map(create=True))
                 _trim_consent_map(_trace_clean_after_map(create=True))
                 mark_quota_dirty()
+            state = chat_state.get(chat_id)
+            if keep_optout and isinstance(state, dict):
+                state["trace_optout"] = max(
+                    _consent_stamp(state.get("trace_optout")), optout, live_optout,
+                )
         _sync_chat_consent_state(chat_id)
     except Exception as exc:
         log.warning('[state] Restoring consent for chat %s failed: %s', chat_id, exc)
@@ -2598,10 +2618,8 @@ def _collection_enabled(chat_id: int | None) -> bool:
             mirrored_optout = _consent_stamp(state.get("trace_optout"))
             # A newer opt-in recorded in the live quota map beats the snapshot mirror;
             # a future stamp is not trusted here, exactly as in the restore merge.
-            live_clean = _consent_stamp(clean_map.get(key))
-            if live_clean > time.time() + _CONSENT_CLOCK_SKEW_SEC:
-                live_clean = 0.0
-            mirrored_clean = max(_consent_stamp(state.get("trace_clean_after")), live_clean)
+            live_clean = _trusted_consent_stamp(clean_map.get(key))
+            mirrored_clean = max(_trusted_consent_stamp(state.get("trace_clean_after")), live_clean)
             if mirrored_optout and mirrored_optout >= mirrored_clean:
                 return False
         return True
@@ -2614,24 +2632,42 @@ def _trace_clean_after(chat_id: int | None) -> float | None:
     if chat_id is None:
         return None
     try:
-        value = _trace_clean_after_map().get(str(chat_id))
+        value = _trusted_consent_stamp(_trace_clean_after_map().get(str(chat_id)))
     except Exception:
         return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-        return float(value)
-    return None
+    return value or None
 
 
 def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
     old_key, new_key = str(old_chat_id), str(new_chat_id)
     changed = False
     optout = _trace_optout_map(create=True)
-    if old_key in optout and new_key not in optout:
-        optout[new_key] = optout[old_key]
-        changed = True
     clean = _trace_clean_after_map(create=True)
-    if old_key in clean:
-        merged = max(_consent_stamp(clean.get(new_key)), _consent_stamp(clean[old_key]))
+    old_state = chat_state.get(old_chat_id)
+    mirror: tuple[float | None, float | None] | None = None
+
+    def _old_mirror() -> tuple[float | None, float | None]:
+        nonlocal mirror
+        if mirror is None:
+            mirror = _chat_consent_mirror(old_chat_id, old_state)
+        return mirror
+
+    if old_key in optout:
+        if new_key not in optout:
+            optout[new_key] = optout[old_key]
+            changed = True
+    elif new_key not in optout:
+        old_optout, _old_clean = _old_mirror()
+        if old_optout:
+            new_clean = _trusted_consent_stamp(clean.get(new_key))
+            if old_optout >= new_clean:
+                optout[new_key] = old_optout
+                changed = True
+    old_clean_value = clean[old_key] if old_key in clean else None
+    if old_clean_value is None and old_key not in clean:
+        _old_optout, old_clean_value = _old_mirror()
+    if old_clean_value is not None:
+        merged = max(_consent_stamp(clean.get(new_key)), _consent_stamp(old_clean_value))
         if _consent_stamp(clean.get(new_key)) != merged:
             clean[new_key] = merged
             changed = True
@@ -2819,8 +2855,8 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
             if isinstance(state, dict):
                 mirror_optout = _consent_stamp(state.get("trace_optout"))
                 mirror_clean = max(
-                    _consent_stamp(state.get("trace_clean_after")),
-                    _consent_stamp(_trace_clean_after_map().get(key)),
+                    _trusted_consent_stamp(state.get("trace_clean_after")),
+                    _trusted_consent_stamp(_trace_clean_after_map().get(key)),
                 )
                 mirror_off = bool(mirror_optout and mirror_optout >= mirror_clean)
             if key in optout:
@@ -2831,6 +2867,7 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
             # can be the only remaining copy of an opt-out evicted from the capped map.
             if changed or mirror_off:
                 _trace_clean_after_map(create=True)[key] = time.time()
+                changed = True
         elif key not in optout:
             optout[key] = time.time()
             changed = True
@@ -3174,7 +3211,19 @@ def _message_author_identity(message: Any) -> tuple[int | None, str | None, str 
 
     A message sent on behalf of a chat (channel post, anonymous group admin) is
     authored by that chat in history and media baskets too, never by Telegram's
-    shared fake from_user."""
+    shared fake from_user. A guest relay posts with the guest bot's own account,
+    so its caller is the author for accounting and attribution."""
+    for attr in ("guest_bot_caller_user", "guest_bot_caller_chat"):
+        caller = getattr(message, attr, None)
+        caller_id = _valid_id(caller)
+        if caller_id is not None:
+            username = getattr(caller, "username", None)
+            name = getattr(caller, "title", None) or getattr(caller, "first_name", None)
+            return (
+                caller_id,
+                username if isinstance(username, str) else None,
+                name if isinstance(name, str) else None,
+            )
     sender_chat = getattr(message, "sender_chat", None)
     if sender_chat is not None:
         chat_id = _valid_id(sender_chat)

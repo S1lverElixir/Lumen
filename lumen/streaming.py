@@ -95,22 +95,26 @@ FIRST_PAINT_MIN_CHARS = 36
 # edits stable from frame to frame.
 _PARTIAL_LINK_URL_RE = re.compile(r"\[([^\[\]\n]+)\]\([^)\n]*\Z")
 _PARTIAL_LINK_LABEL_RE = re.compile(r"\[([^\[\]\n]*)\Z")
-_PARTIAL_TRAILING_MARKERS_RE = re.compile(r"(?:[*_~]+|`+)\s*\Z")
+_PARTIAL_TRAILING_MARKERS_RE = re.compile(r"(?:[*_~]+|(?<!`)`(?!`))\s*\Z")
 
 
 def _close_partial_markdown(text: str) -> str:
-    if text.count("```") % 2:
+    fence_markers = list(re.finditer(r"(?m)^[ \t]*```", text))
+    if len(fence_markers) % 2:
         # Unclosed code block: if the language/body has not arrived yet, cut the marker
         # itself,
         # otherwise, close them afterward: hanging ``` would be visible raw.
-        head, _sep, tail = text.rpartition("```")
+        last = fence_markers[-1]
+        head = text[:last.start()]
+        tail = text[last.end():]
         if "\n" not in tail:
             return head.rstrip("` \n")
         return (text + "```") if text.endswith("\n") else (text + "\n```")
     # A dangling lone backtick: show the content of unclosed inline code
     # without a marker (the marker is OPENING, the last of those remaining).
-    if text.count("`") % 2:
-        i = text.rfind("`")
+    single_ticks = [m.start() for m in re.finditer(r"(?<!`)`(?!`)", text)]
+    if len(single_ticks) % 2:
+        i = single_ticks[-1]
         text = text[:i] + text[i + 1:]
     text = _PARTIAL_LINK_URL_RE.sub(r"\1", text)
     text = _PARTIAL_LINK_LABEL_RE.sub(r"\1", text)
@@ -975,6 +979,8 @@ async def _run_streaming_reply(
                     with contextlib.suppress(Exception):
                         await aclose()
                 final_answer = _IDENTITY_LEAK_FALLBACK if leak_kind == "identity" else _INJECTED_PAYLOAD_ECHO_FALLBACK
+                await _await_paint()
+                _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     final_answer, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
@@ -1321,7 +1327,7 @@ async def _run_streaming_reply(
                 # Stop can arrive before a sentence boundary, so the incremental
                 # gate has not scanned the tail yet. Never paint it unsanitized.
                 stop_source = f"{provider}_stream_stop:{model_id}"
-                raw_stopped = full_text.strip()
+                raw_stopped = _strip_provider_artifacts(full_text)
                 full_text = _polish_answer(raw_stopped, source=stop_source)
                 stop_covered_len = covered_len
                 if len(full_text) != len(raw_stopped):
@@ -1401,7 +1407,9 @@ async def _run_streaming_reply(
                 # shift boundaries and move displayed text between bubbles
                 # (item 5; previously the tail of the recomputed split overwrote what was
                 # displayed).
-                tail_text = full_text[covered_len:] if frozen or covered_len else full_text
+                tail_visible = _strip_provider_artifacts(full_text)
+                tail_text = tail_visible[covered_len:] if frozen or covered_len else tail_visible
+                full_text = tail_visible
                 note = lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
                 _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(

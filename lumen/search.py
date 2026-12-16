@@ -445,7 +445,7 @@ def web_search_agent_max_results() -> int:
         value = int(raw) if raw else _AGENT_MAX_RESULTS
     except (TypeError, ValueError):
         return _AGENT_MAX_RESULTS
-    return max(_DEFAULT_MAX_RESULTS, value)
+    return max(1, value)
 
 
 def fact_apis_enabled() -> bool:
@@ -559,9 +559,10 @@ The previous version compared the exact string with lowercase brackets: '[[searc
 in quotes or asterisks would have reached the chat as service text
 (review 11.11.2026). Pending stays narrow: brackets plus the start of the word search,
 otherwise an English answer to 'S...' would remain pending until the second chunk."""
+    if search_marker_requested(text):
+        return "requested"
     if has_leading_search_marker(text):
-        rest = _SEARCH_MARKER_LEADING_RE.sub("", text or "", count=1)
-        return "requested" if not rest.strip(_MARKER_TAIL_PUNCT) else ""
+        return ""
     return "pending" if _could_grow_into_marker(_marker_head(text)) else ""
 
 
@@ -660,6 +661,7 @@ def keyword_form(text: str) -> str:
 _ANAPHORA_RE = re.compile(
     r"\b(?:а\s+(?:он|она|оно|они|оно|у\s+него|у\s+неё|у\s+нее|до\s+него|до\s+неё|до\s+нее)"
     r"|кто\s+(?:был|было|была)?\s*(?:до|ранее|раньше)"
+    r"|who\s+(?:was|were|came|is|are)?\s*(?:before|after)\s+(?:him|her|them|it|us|me)\b"
     r"|что\s+по\s+(?:нему|ней|ним)|а\s+(?:как|сколько)\s+(?:он|она|оно|они)"
     r"|the\s+former|and\s+(?:him|her|them|it)\b|what\s+about\s+(?:him|her|it|that|them)"
     r"|previous(?:ly)?|earlier|\b(?:у|до|к|над|про)\s+(?:него|нея|ней|нее|них)\b)\b",
@@ -1137,12 +1139,29 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
     word after a preposition cannot be assumed to be a city."""
     low = (text or "").lower()
     found: list[str] = []
+    known_spans: list[tuple[int, int]] = []
     for canonical, forms in _CITY_FORMS.items():
-        if any(_alias_present(form, low) for form in forms) and canonical not in found:
+        matched_forms = [
+            form for form in forms
+            if (pattern := re.compile(
+                r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
+                re.IGNORECASE,
+            )).search(low)
+        ]
+        if matched_forms and canonical not in found:
             found.append(canonical)
+        for form in matched_forms:
+            pattern = re.compile(
+                r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
+                re.IGNORECASE,
+            )
+            known_spans.extend(m.span() for m in pattern.finditer(low))
     for match in _CITY_TOKEN_RE.finditer(text or ""):
         token = match.group(1)
         token_low = token.lower()
+        tok_start, tok_end = match.span(1)
+        if any(start < tok_end and end > tok_start for start, end in known_spans):
+            continue
         if token_low in _CITY_STOPWORDS or token_low in _KNOWN_CITY_FORMS:
             continue
         if strict and token[0].islower():
@@ -1255,10 +1274,19 @@ def url_host_is_public(url: str) -> bool:
     except ValueError:
         return False
     host = (parts.hostname or "").strip(".").lower()
-    if not host or parts.username or parts.password or port is not None:
+    if not host or parts.username or parts.password:
         return False
+    if port is not None and not (port == 443 and parts.scheme.lower() == "https"):
+        return False
+    def _public(addr: object) -> bool:
+        return bool(
+            addr.is_global and not (
+                addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_multicast or addr.is_reserved or addr.is_unspecified
+            )
+        )
     try:
-        return ipaddress.ip_address(host).is_global
+        return _public(ipaddress.ip_address(host))
     except ValueError:
         pass
     # The ipaddress module does not understand abbreviated and octal IPv4
@@ -1266,7 +1294,7 @@ def url_host_is_public(url: str) -> bool:
     # but inet_aton understands them and rejects them as non-public (review 17.11.2026).
     if re.fullmatch(r"[0-9a-fx.]+", host):
         try:
-            return ipaddress.ip_address(socket.inet_aton(host)).is_global
+            return _public(ipaddress.ip_address(socket.inet_aton(host)))
         except (OSError, ValueError):
             pass
     # Domain: it must contain a dot and must not be a service suffix or a

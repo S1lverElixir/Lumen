@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import socket
 import time
@@ -11,7 +13,9 @@ from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 import aiohttp
+from aiohttp.http_exceptions import HttpProcessingError
 from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.exceptions import ClientDecodeError
 
 # Use the shared "bot" logger (not __name__) — the same approach as in lumen/router_config.py/
 # in lumen/security.py, so caplog.at_level(..., logger="bot") in tests and real logs
@@ -96,6 +100,18 @@ def _looks_like_proxy_garbage(exc: Exception) -> bool:
     except BaseException:
         low = ""
     cls = exc.__class__.__name__.lower()
+    if isinstance(exc, (
+        aiohttp.ClientPayloadError,
+        aiohttp.ContentTypeError,
+        UnicodeDecodeError,
+        asyncio.IncompleteReadError,
+        asyncio.TimeoutError,
+    )):
+        return True
+    if isinstance(exc, aiohttp.ClientResponseError) and isinstance(
+        getattr(exc, "__cause__", None), HttpProcessingError,
+    ):
+        return True
     if "jsondecodeerror" in cls or "jsondecodeerror" in low:
         return True
     if "failed to decode" in low or "usage_exceeded" in low:
@@ -244,6 +260,24 @@ class IPv4AiohttpSession(AiohttpSession):
                 middlewares=self._proxy_middlewares,
             )
         return self._session
+
+    def check_response(self, bot, method, status_code, content):
+        # aiogram's Response coerces ok and allows a missing result: a malformed relay
+        # envelope then looked like a successful call (and reset the breaker).
+        try:
+            loader = self.json_loads or json.loads
+            parsed = loader(content)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            ok = parsed.get("ok")
+            if not isinstance(ok, bool) or (ok and "result" not in parsed):
+                raise ClientDecodeError(
+                    "Failed to deserialize object",
+                    ValueError("malformed Telegram response envelope"),
+                    content,
+                )
+        return super().check_response(bot, method, status_code, content)
 
 
 _telegram_session: aiohttp.ClientSession | None = None

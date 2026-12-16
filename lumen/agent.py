@@ -239,7 +239,7 @@ def evidence_phase_budget_sec(max_searches: int) -> float:
 def agent_turn_enabled() -> bool:
     """AGENT_TURN_ENABLED=0/false/off restores the previous single external keyword search based on
     the person's wording. It is an off switch, not an on switch: the loop runs by default."""
-    return (os.getenv("AGENT_TURN_ENABLED", "") or "").strip().lower() not in ("0", "false", "off")
+    return (os.getenv("AGENT_TURN_ENABLED", "") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _norm_query(query: str) -> str:
@@ -275,7 +275,9 @@ def _clean_preamble(text: str) -> str:
 
     from lumen.search import strip_search_marker
 
-    line = " ".join(strip_search_marker(" ".join((text or "").split())).split())
+    line = " ".join(strip_search_marker(
+        " ".join(_INVISIBLE_RE.sub(" ", text or "").split())
+    ).split())
     if not line:
         return ""
     # Without contextlib.suppress: it hid an AttributeError caused by a wrong filter name, and
@@ -312,7 +314,7 @@ def _read_pages_per_turn() -> int:
 
 def _auto_read_enabled() -> bool:
     """Read one top result automatically when snippets are too thin (READ_PAGE_AUTO, default 1)."""
-    return (os.getenv("READ_PAGE_AUTO", "1") or "").strip().lower() not in ("0", "false", "off")
+    return (os.getenv("READ_PAGE_AUTO", "1") or "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _tools_for_turn() -> list[dict]:
@@ -715,7 +717,7 @@ async def run_search_turn(
             and _auto_read_enabled() and pages_left > 0
             and not lumen_streaming._stream_stop_requested(chat_id)):
         remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
-        if remaining is None or remaining > 12.0:
+        if remaining is None or remaining >= 12.0:
             from lumen.read_page import (
                 _read_pages_available, page_url_allowed_for_turn, read_page_timeout_sec,
             )

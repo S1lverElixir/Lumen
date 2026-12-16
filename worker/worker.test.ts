@@ -32,7 +32,7 @@ test("target resolution keeps the allowlist and path rules", () => {
 
 test("private addresses cover the usual ranges", () => {
   // R6-05: special-purpose inside 2000::/3 from IANA registry.
-  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1", "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1"]) {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1", "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1", "2001:1::3", "2001:1::4", "::ffff:0:7f00:1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
   assert.equal(isPrivateAddress("93.184.216.34"), false);
@@ -510,4 +510,36 @@ test("malformed resolver answers are rejected fail-closed", async () => {
   const rejected = await resolveReadTarget("https://example.com/", badDns);
   assert.equal(rejected.ok, false);
   if (!rejected.ok) assert.equal(rejected.status, 403);
+});
+
+test("fetch: client abort cancels the upstream fetch signal", async () => {
+  const ac = new AbortController();
+  const req = new Request("https://proxy/fetch/api.telegram.org/bot123/getMe", {
+    headers: { [PROXY_AUTH_HEADER]: SECRET },
+    signal: ac.signal,
+  });
+  let upstreamAborted = false;
+  const pending = handleRequest(
+    req,
+    ((_url: string | URL | Request, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        const onAbort = () => {
+          upstreamAborted = true;
+          reject(new DOMException("aborted", "AbortError"));
+        };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    }) as typeof fetch,
+    SECRET,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  ac.abort();
+  const status = await Promise.race([
+    pending.then((response) => response.status),
+    new Promise<number>((resolve) => setTimeout(() => resolve(-1), 300)),
+  ]);
+  assert.equal(status, 502);
+  assert.equal(upstreamAborted, true);
 });
