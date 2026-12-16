@@ -707,7 +707,17 @@ async def _run_streaming_reply(
         # The header lives on the first bubble and must survive its finalization,
         # otherwise it will disappear along with the last edit of chunk 0 (item 8).
         head = _header_html()
-        return (head + "\n\n" + _md_to_html(chunk_text)) if (idx == 0 and head) else _md_to_html(chunk_text)
+        body = _md_to_html(chunk_text)
+        if idx != 0 or not head:
+            return body
+        # The header must fit: a chunk that already fills the 4096 limit plus the
+        # header was rejected by Telegram with 400, and the tail of the first chunk
+        # was lost with it. The header is dropped at the boundary, the answer is not
+        # (the same rule the composed answer uses, audit 16.12.2026): the chunk
+        # alone always fits, because the splitter guarantees it.
+        if _tg_len(head) + 2 + _tg_len(body) > lumen_limits.TG_MAX_LEN:
+            return body
+        return head + "\n\n" + body
 
     def _reveal_len(target: str, min_reveal: int) -> int:
         now = time.monotonic()
