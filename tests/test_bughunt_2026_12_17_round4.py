@@ -164,3 +164,14 @@ def test_truncated_code_fence_content_stays_literal():
     for convert in (_md_to_html, _md_to_rich_html):
         html = convert("\u0060\u0060\u0060python\nx = <b>a</b> ** b")
         assert "&lt;b&gt;a&lt;/b&gt; ** b" in html
+
+
+def test_nested_code_placeholder_is_restored():
+    # A <pre> pair around inline code saves the inner code first and the wrapping
+    # fence second: restoring in insertion order left the inner \x00CB0\x00 in the HTML.
+    from lumen.formatting import _md_to_html, _md_to_rich_html
+
+    for convert in (_md_to_html, _md_to_rich_html):
+        html = convert("<pre>\n\u0060x\u0060\n</pre>")
+        assert "\x00" not in html
+        assert "<code>x</code>" in html

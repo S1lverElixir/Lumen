@@ -876,7 +876,9 @@ def _md_to_html(text: str) -> str:
         label = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         url = url.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
         text = text.replace(key, f'<a href="{url}">{label}</a>')
-    for key, orig in _saved.items():
+    # Reversed: a later placeholder can wrap an earlier one (a fence created from
+    # <pre> around already-extracted inline code), so restore the outer one first.
+    for key, orig in reversed(list(_saved.items())):
         if orig.startswith("["):
             continue
         if orig.startswith("http"):
@@ -1144,7 +1146,8 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
         text = text.replace(key, f'<a href="{url}">{label}</a>')
     for key, orig in _bare.items():
         text = text.replace(key, orig.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-    for key, orig in _code.items():
+    # Reversed for the same nesting reason as in _md_to_html.
+    for key, orig in reversed(list(_code.items())):
         if orig.lstrip().startswith("```"):
             m = _FENCE_UNWRAP_RE.match(orig)
             lang, inner = (m.group(1), m.group(2)) if m else ("", orig.lstrip()[3:-3])
