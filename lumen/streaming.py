@@ -23,7 +23,7 @@ from aiogram.types import (
 )
 
 from lumen.errors import _error_status, _is_empty_like
-from lumen.formatting import _md_to_html, _sanitize_text, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
+from lumen.formatting import _hold_back_open_tool_span, _md_to_html, _sanitize_text, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
 from lumen.lang import t as _lang_t
 from lumen.message_parse import _history_user_text
 from lumen import memory as lumen_memory
@@ -995,7 +995,7 @@ async def _run_streaming_reply(
             # the finalizer uses: freezing raw text shifts the covered offset once
             # the final scrub drops leading lines/spaces (audit 16.12.2026).
             visible_text = _strip_provider_artifacts(
-                full_text[:leak_scan.safe_length(len(full_text))]
+                _hold_back_open_tool_span(full_text[:leak_scan.safe_length(len(full_text))])
             )
             visible_tail = visible_text[covered_len:]
             if (
