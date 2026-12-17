@@ -1165,7 +1165,24 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
         tok_start, tok_end = match.span(1)
         if any(start < tok_end and end > tok_start for start, end in known_spans):
             continue
-        if token_low in _CITY_STOPWORDS or token_low in _KNOWN_CITY_FORMS:
+        if token_low in _CITY_STOPWORDS:
+            continue
+        # A case ending the table does not list ("Могилёве") still names the city:
+        # take the longest known form that starts the token, so the geocoder and the
+        # same-city filter see the canonical name instead of an unknown token.
+        best_form = ""
+        best_canonical = None
+        for canonical, forms in _CITY_FORMS.items():
+            for form in forms:
+                if len(form) >= 4 and token_low.startswith(form) and len(form) > len(best_form):
+                    best_form, best_canonical = form, canonical
+        if best_canonical is not None:
+            if best_canonical not in found:
+                found.append(best_canonical)
+            if len(found) >= 2:
+                break
+            continue
+        if token_low in _KNOWN_CITY_FORMS:
             continue
         if strict and token[0].islower():
             continue

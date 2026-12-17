@@ -288,6 +288,17 @@ def test_english_astronomy_questions_count_as_fresh():
     assert _wants_web_search("a beautiful sunset over the sea") is False
 
 
+def test_city_case_form_matches_its_known_city():
+    # "Могилёве" is not in the city form table, so it used to stay an unknown token:
+    # the geocoder got the inflected form and the same-city filter dropped the
+    # correct Могилёв snippet as "another city".
+    from lumen.search import _cities_in, _filter_other_city
+
+    assert _cities_in("погода в Могилёве") == ["Могилёв"]
+    items = [{"title": "Могилёв: прогноз", "snippet": "Погода", "kind": "web", "url": "https://b"}]
+    assert _filter_other_city(items, "погода в Могилёве") == items
+
+
 def test_stream_strips_search_marker_from_text():
     import asyncio
     from types import SimpleNamespace
