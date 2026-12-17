@@ -1358,6 +1358,11 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
     text = _sanitize_text(text)
     if not text:
         return [text]
+    # A truncated answer can end inside a fence. The final HTML conversion closes it,
+    # but the splitter recognized only complete fences: every later chunk lost the
+    # fence head and its code was rendered as markdown (asterisks eaten, no <pre>).
+    if _has_unclosed_fence(text):
+        text = text.rstrip() + "\n```"
     pieces: list[tuple[bool, str]] = []
     pos = 0
     for m in _FENCE_BLOCK_RE.finditer(text):
