@@ -461,7 +461,10 @@ def _export_snapshot_incomplete_reason() -> str | None:
         return "pending_chat_deletions"
     if lcs._deleting_chat_ids:
         return "chat_deletion_in_flight"
-    if lcs._index_extra_ids - set(lumen_chat_state.chat_state):
+    # A provably missing per-chat key has no remote copy to lose: it is not an
+    # unloaded chat, and counting it blocked /export_state (and the daily backup
+    # workflow) until that chat wrote again.
+    if lcs._index_extra_ids - set(lumen_chat_state.chat_state) - lcs._chat_snapshot_missing:
         return "indexed_chats_not_loaded"
     return None
 
