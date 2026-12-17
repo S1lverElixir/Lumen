@@ -879,6 +879,9 @@ _FRESHNESS_QUERY_RE = re.compile(
     # from memory — Q6 failure, the route was built as plain text without search).
     r"|рассвет|закат|восход|лунн\w*|фаз\w*\s+луны"
     r"|цена\w*|стоимост\w*|сколько\s+стоит"
+    # English astronomy words: the docs promise sunrise/sunset/moon triggers, and the
+    # scene guard already knew the English sunrise/sunset while the trigger did not.
+    r"|\b(?:sunrise|sunset|moonrise|moonset|moon)\b"
     # Buying advice (prod 17.09.2026): prices and availability go stale, memory answers lie.
     r"|лучше\s+(всего\s+)?(брать|взять|купить|выбрать)"
     r"|(брать|взять|купить|выбрать)\s+лучше"
@@ -1105,12 +1108,12 @@ def _looks_like_office_or_state_query(text: str) -> bool:
 # corpus 06.12.2026). Moon phases and eclipses are astronomical questions by
 # themselves and are not guarded here.
 _SKY_SCENE_RE = re.compile(
-    r"рассвет|закат|восход|sunrise|sunset",
+    r"рассвет|закат|восход|sunrise|sunset|moonrise|moonset|\bmoon\b",
     re.IGNORECASE,
 )
 _SKY_CONTEXT_RE = re.compile(
     r"во\s+сколько|\bкогда\b|сегодня|завтра|вчера|(?-i:\bв\s+[A-ZА-ЯЁ])|(?-i:\bin\s+[A-Z])"
-    r"|\btime\b|\bwhen\b|today|tomorrow|yesterday",
+    r"|\btime\b|\bwhen\b|today|tomorrow|yesterday|tonight|\b(?:phase|rise|set|eclipse)\b",
     re.IGNORECASE,
 )
 # "Сегодня самый обычный день" starts with a freshness word but is a statement.

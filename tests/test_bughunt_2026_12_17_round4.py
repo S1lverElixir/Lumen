@@ -275,6 +275,19 @@ def test_self_model_question_suppresses_search_for_all_possessives():
         assert _wants_web_search(text) is False, text
 
 
+def test_english_astronomy_questions_count_as_fresh():
+    # The docs promise date-dependent astronomy (sunrise, sunset, moon) as freshness
+    # triggers, but only the Russian words were in the trigger set.
+    from lumen.message_core import _wants_web_search
+
+    assert _wants_web_search("sunrise in Moscow") is True
+    assert _wants_web_search("what time is sunset") is True
+    assert _wants_web_search("moon phase") is True
+    assert _wants_web_search("full moon tonight") is True
+    # A scene description is not a freshness question.
+    assert _wants_web_search("a beautiful sunset over the sea") is False
+
+
 def test_stream_strips_search_marker_from_text():
     import asyncio
     from types import SimpleNamespace
