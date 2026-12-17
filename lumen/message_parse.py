@@ -12,12 +12,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from lumen.errors import _is_empty_like
+from lumen.limits import _env_switch
 
 # Group wake word (owner request 18.11.2026): “Lumen, ...” works as a mention. The
 # constants live next to strip_group_wake_word so the /start hint reads the same switch
 # that decides whether the bot answers. bot.py re-exports them as `bot.GROUP_WAKE_*`,
 # which `group_wake_request` and the tests read; a runtime toggle must update both copies.
-GROUP_WAKE_ENABLED = os.getenv("GROUP_WAKE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+GROUP_WAKE_ENABLED = _env_switch("GROUP_WAKE_ENABLED", True)
 GROUP_WAKE_WORDS = tuple(
     w.strip() for w in os.getenv("GROUP_WAKE_WORDS", "люмен,lumen").split(",") if w.strip()
 ) or ("люмен", "lumen")
@@ -133,6 +134,13 @@ _VARIANTS_DESCRIPTOR_RE = re.compile(
 _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "четыре": 4, "two": 2, "three": 3, "four": 4}
 
 
+def _tidy_variant_prompt(text: str) -> str:
+    """Collapse spaces and drop only separators left by the removed quantity phrase:
+    a leading "." or "-" belongs to the subject (".NET", "-5 degrees")."""
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text.lstrip(" ,").rstrip(" ,.-")
+
+
 def _strip_of_after_quantity(tail: str) -> str:
     """Drop an "of" that sat directly after the removed quantity phrase
     ("2 pictures of a cat" -> "a cat"). Text that follows the phrase is passed
@@ -150,12 +158,11 @@ def _split_image_variants(text: str) -> tuple[int, str]:
     m = _VARIANTS_RE.search(source)
     if m:
         cleaned = (source[:m.start()] + " " + _strip_of_after_quantity(source[m.end():])).strip()
-        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
-        return int(m.group(1)), cleaned
+        return int(m.group(1)), _tidy_variant_prompt(cleaned)
     m = _VARIANTS_DESCRIPTOR_RE.search(source)
     if m:
         cleaned = (source[:m.start()] + " " + m.group(2) + " " + source[m.end():]).strip()
-        return int(m.group(1)), re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
+        return int(m.group(1)), _tidy_variant_prompt(cleaned)
     for word, num in _VARIANTS_WORDS.items():
         mm = re.search(
             r"(?<!\w)" + word
@@ -164,8 +171,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
         )
         if mm:
             cleaned = (source[:mm.start()] + " " + _strip_of_after_quantity(source[mm.end():])).strip()
-            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
-            return num, cleaned
+            return num, _tidy_variant_prompt(cleaned)
         mm = re.search(
             r"(?<!\w)" + word
             + r"\s+(?P<desc>(?:[^\W\d_][\w-]*\s+){1,2})"
@@ -175,7 +181,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
         if mm:
             desc = mm.group("desc").strip()
             cleaned = (source[:mm.start()] + " " + desc + " " + source[mm.end():]).strip()
-            return num, re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
+            return num, _tidy_variant_prompt(cleaned)
     return 1, text
 
 

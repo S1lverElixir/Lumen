@@ -23,7 +23,7 @@ from aiogram.types import (
 )
 
 from lumen.errors import _error_status, _is_empty_like
-from lumen.formatting import _md_to_html, _sanitize_text, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
+from lumen.formatting import _hold_back_open_tool_span, _md_to_html, _sanitize_text, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
 from lumen.lang import t as _lang_t
 from lumen.message_parse import _history_user_text
 from lumen import memory as lumen_memory
@@ -36,7 +36,6 @@ from lumen.router_config import GEMINI_MODELS
 from lumen.search import (
     _SearchRequested,
     search_marker_state,
-    search_marker_requested,
     strip_search_marker,
 )
 from lumen.security import (
@@ -962,9 +961,11 @@ async def _run_streaming_reply(
                 # with the marker, the bubble stays alive for the snippet pass.
                 log.info('[stream] %s/%s asked for a web search instead of answering', provider, model_id)
                 raise _SearchRequested(sent_messages[-1] if sent_messages else None)
-            if search_marker_requested(full_text):
-                # Marker plus text: do not show the service line; keep the answer.
-                full_text = strip_search_marker(full_text)
+            # Marker plus text: do not show the service line; keep the answer.
+            # (A bare marker was handled above; without a marker this is a no-op.)
+            # The old guard on search_marker_requested was already false here, so the
+            # marker was painted and saved to history, unlike the non-streaming path.
+            full_text = strip_search_marker(full_text)
 
             leak_kind = leak_scan.feed(piece)
 
@@ -995,7 +996,7 @@ async def _run_streaming_reply(
             # the finalizer uses: freezing raw text shifts the covered offset once
             # the final scrub drops leading lines/spaces (audit 16.12.2026).
             visible_text = _strip_provider_artifacts(
-                full_text[:leak_scan.safe_length(len(full_text))]
+                _hold_back_open_tool_span(full_text[:leak_scan.safe_length(len(full_text))])
             )
             visible_tail = visible_text[covered_len:]
             if (

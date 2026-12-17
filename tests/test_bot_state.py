@@ -7280,7 +7280,7 @@ def test_album_extras_exclude_main_message_not_position():
     main = _album_message(999982, file_id="fid-b")
     third = _album_message(999983, file_id="fid-c")
     extras = lumen_message_core._album_extra_sources([first, main, third], main)
-    assert [fid for fid, _, _ in extras] == ["fid-a", "fid-c"]
+    assert [fid for fid, _, _, _ in extras] == ["fid-a", "fid-c"]
 
 
 def test_mg_evict_if_full_bounds_buffers():
