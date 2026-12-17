@@ -1,0 +1,21 @@
+{
+  "name": "draw_cloudflare",
+  "description": "The /draw command prepares a prompt through Munito, generates an image through the fake Cloudflare endpoint and sends a photo.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {"mode": "text", "text": "A simple red circle centered on a plain white background, flat vector style."}
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "/draw a red circle"},
+    {"action": "wait_idle", "timeout_sec": 20}
+  ],
+  "assertions": [
+    {"type": "telegram_call_exists", "method": "sendPhoto"},
+    {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "provider_call_count", "provider": "cloudflare", "min": 1},
+    {"type": "log_contains", "text": "[draw]"}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "voice_transcription",
+  "description": "A voice note is downloaded, transcribed through the fake Groq endpoint and answered as text.",
+  "providers": {
+    "groq": {
+      "responses": [{"mode": "text", "text": "hello from voice"}]
+    },
+    "munito": {
+      "responses": [
+        {"mode": "stream", "chunks": ["Voice", " answer."], "delay_sec": 0.02, "finish_reason": "stop"}
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "voice": true, "voice_file_id": "voice1"},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "Voice answer."},
+    {"type": "telegram_call_exists", "method": "getFile"},
+    {"type": "provider_call_count", "provider": "groq", "min": 1},
+    {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "devtrace_latest_field", "field": "provider", "equals": "munito"}
+  ]
+}

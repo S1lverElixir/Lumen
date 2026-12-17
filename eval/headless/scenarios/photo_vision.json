@@ -1,0 +1,21 @@
+{
+  "name": "photo_vision",
+  "description": "A photo with a caption is downloaded from the fake Bot API and answered through Munito vision.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {"mode": "text", "text": "A tiny transparent test image."}
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "photo": true, "photo_file_id": "photo1", "caption": "What is in this photo?"},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "A tiny transparent test image."},
+    {"type": "telegram_call_exists", "method": "getFile"},
+    {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "devtrace_latest_field", "field": "provider", "equals": "munito"}
+  ]
+}

@@ -41,9 +41,11 @@ Question corpora: [persona_questions.json](persona_questions.json),
 ## Headless scenarios
 
 [headless/runner.py](headless/runner.py) runs the real bot code in a subprocess against loopback fakes:
-a fake Telegram Bot API, a fake Munito SSE endpoint and an injected fake Gemini client. No live
-network, tokens, Docker or VM are involved; the bot server binds `127.0.0.1` and refuses to start
-when `SPACE_ID` or `SPACE_HOST` is set.
+a fake Telegram Bot API, a fake Munito SSE endpoint, a fake Gemini REST endpoint used through the
+real Google GenAI SDK, plus fake Groq, Cloudflare, Pollinations and search endpoints. The headless
+HTTP session resolves loopback only, so a missing fixture cannot reach the live network. No tokens,
+Docker or VM are involved; the bot server binds `127.0.0.1` and refuses to start when `SPACE_ID` or
+`SPACE_HOST` is set.
 
 ```bash
 python eval/headless/runner.py --list
@@ -51,12 +53,15 @@ python eval/headless/runner.py --scenario plain_stream
 python eval/headless/runner.py --all
 ```
 
-A scenario JSON describes scripted provider responses, incoming updates and assertions. Each run
-writes `transcript.json`, a readable `transcript.md` preview, `trace.json`, `state.json` and the
-bot logs under the output directory (default: `%TEMP%/lumen-headless`, override with `--out`).
-Set `HEADLESS_KEEP_RUN_DIR=1` to keep the temporary state directory. Bundled scenarios cover a
-plain stream, Munito-to-Gemini failover, automatic continuation after a broken stream, `/stop`
-mid-stream and duplicate update deduplication.
+A scenario JSON describes scripted provider responses, incoming updates (text, photo, voice,
+caption), optional `env` overrides, Telegram fault injection (`telegram_faults`), per-message edit
+rate limiting (`telegram_limits`), search fixtures (`search`) and assertions. Each run writes
+`transcript.json`, a readable `transcript.md` preview, `trace.json`, `state.json` and the bot logs
+under the output directory (default: `%TEMP%/lumen-headless`, override with `--out`). Set
+`HEADLESS_KEEP_RUN_DIR=1` to keep the temporary state directory. Bundled scenarios cover a plain
+stream, Munito-to-Gemini failover, automatic continuation after a broken stream, `/stop` mid-stream,
+duplicate update deduplication, photo vision, voice transcription, search snippets, `/draw` through
+Cloudflare and a Telegram 429 retry.
 
 ## Agent-harness experiment
 

@@ -154,19 +154,20 @@ def _base_env(server: FakeServer, run_dir: Path, bot_port: int) -> dict[str, str
         "MUNITO_API_KEY": "headless-munito-key",
         "MUNITO_ENABLED": "1",
         "GEMINI_API_KEY": "headless-gemini-key",
-        "GROQ_API_KEY": "",
+        "GROQ_API_KEY": "headless-groq-key",
         "LUMEN_PROXY_SECRET": "",
         "UPSTASH_REDIS_REST_URL": "",
         "UPSTASH_REDIS_REST_TOKEN": "",
         "SENTRY_DSN": "",
-        "CLOUDFLARE_API_TOKEN": "",
-        "CLOUDFLARE_ACCOUNT_ID": "",
+        "CLOUDFLARE_API_TOKEN": "headless-cloudflare-token",
+        "CLOUDFLARE_ACCOUNT_ID": "headless-account",
         "TAVILY_API_KEY": "",
         "BRAVE_API_KEY": "",
         "EXA_API_KEY": "",
         "YOUTUBE_API_KEY": "",
         "WEB_SEARCH_ENABLED": "0",
         "READ_PAGE_ENABLED": "0",
+        "READ_PAGE_AUTO": "0",
         "AGENT_TURN_ENABLED": "0",
         "GEMINI_AGENT_TURN_ENABLED": "0",
         "EFFORT_AUTO": "0",
@@ -283,17 +284,35 @@ def _make_update(step: dict, update_id: int, message_id: int) -> dict:
         chat = {"id": chat_id, "type": "private", "first_name": first_name, "username": username}
     else:
         chat = {"id": chat_id, "type": chat_type, "title": str(step.get("title") or "Headless Group")}
-    text = str(step.get("text") or "")
-    return {
-        "update_id": update_id,
-        "message": {
-            "message_id": message_id,
-            "date": int(time.time()),
-            "chat": chat,
-            "from": {"id": user_id, "is_bot": False, "first_name": first_name, "username": username},
-            "text": text,
-        },
+    message: dict[str, object] = {
+        "message_id": message_id,
+        "date": int(time.time()),
+        "chat": chat,
+        "from": {"id": user_id, "is_bot": False, "first_name": first_name, "username": username},
     }
+    if step.get("photo"):
+        message["photo"] = [{
+            "file_id": str(step.get("photo_file_id") or "photo1"),
+            "file_unique_id": "photo_unique_1",
+            "width": 1, "height": 1, "file_size": 68,
+        }]
+    if step.get("voice"):
+        message["voice"] = {
+            "file_id": str(step.get("voice_file_id") or "voice1"),
+            "file_unique_id": "voice_unique_1",
+            "duration": 1, "mime_type": "audio/ogg", "file_size": 120,
+        }
+    if step.get("document"):
+        message["document"] = {
+            "file_id": str(step.get("document_file_id") or "document1"),
+            "file_unique_id": "document_unique_1",
+            "file_name": "notes.txt", "mime_type": "text/plain", "file_size": 64,
+        }
+    if step.get("caption") is not None:
+        message["caption"] = str(step.get("caption"))
+    else:
+        message["text"] = str(step.get("text") or "")
+    return {"update_id": update_id, "message": message}
 
 
 def _send_webhook(bot_url: str, update: dict) -> dict:
@@ -349,7 +368,8 @@ def _read_trace_log(path: Path, limit: int = 300) -> list[str]:
     if not path.exists():
         return []
     tags = ("[router]", "[stream]", "[stop]", "[gemini]", "[munito]", "[webhook]", "[setup]",
-            "[telegram]", "[update]", "[chat]", "[search]", "[webhook]")
+            "[telegram]", "[update]", "[chat]", "[search]", "[web-search]", "[draw]", "[media]",
+            "[groq]", "[cloudflare]")
     lines = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if any(tag in line for tag in tags):
@@ -490,6 +510,8 @@ def run_scenario(path: Path, out_root: Path) -> bool:
     backend = FakeBackend()
     backend.configure(scenario.get("providers") or {})
     backend.telegram_faults = list(scenario.get("telegram_faults") or [])
+    backend.limits = dict(scenario.get("telegram_limits") or {})
+    backend.search_fixture = dict(scenario.get("search") or {})
     server = FakeServer(backend)
     server.start()
     bot_port = free_port()
@@ -499,6 +521,8 @@ def run_scenario(path: Path, out_root: Path) -> bool:
     subprocess_log = run_dir / "subprocess.log"
     try:
         env = _base_env(server, run_dir, bot_port)
+        for key, value in (scenario.get("env") or {}).items():
+            env[str(key)] = str(value)
         with open(subprocess_log, "wb") as log_handle:
             process = subprocess.Popen(
                 [sys.executable, "-u", str(_HERE / "bot_entry.py")],
