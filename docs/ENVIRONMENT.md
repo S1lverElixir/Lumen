@@ -8,6 +8,10 @@ new variables are `<SUBSYSTEM>_<THING>` (`TELEGRAM_*`, `TIKWM_*`, `UPSTASH_*`,
 `STREAM_*`, `ROUTE_*`). Secrets hold only tokens/keys/passwords; plain numbers,
 URLs and hostnames are Variables.
 
+On/off switches share one grammar (`lumen.limits._env_switch`): `1`/`true`/`yes`/`on`
+enable, `0`/`false`/`no`/`off` disable, and an empty or unrecognized value keeps the
+documented default.
+
 ## Required
 
 | Variable | Purpose |

@@ -1197,6 +1197,27 @@ def test_startup_loads_state_off_loop(monkeypatch):
     assert seen["thread"] is not threading.main_thread()
 
 
+def test_startup_drops_only_the_pre_start_backlog(monkeypatch):
+    # Updates arriving during startup get a 503 retry, and setWebhook used to drop exactly
+    # those retries. The backlog is dropped once at the start; registration keeps the rest.
+    events = []
+
+    def loader():
+        events.append("load")
+
+    async def tg(method, payload=None, *args, **kwargs):
+        events.append((method, (payload or {}).get("drop_pending_updates")))
+        return {"username": "testbot"} if method == "getMe" else {}
+
+    monkeypatch.setattr(bot.asyncio, "sleep", _sleep_then_cancel(0))
+    _patch_startup(monkeypatch, tg, loader=loader)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(bot._webhook_startup())
+    assert events.index(("deleteWebhook", True)) < events.index("load")
+    assert ("setWebhook", False) in events
+    assert ("deleteWebhook", False) not in events
+
+
 def test_startup_logs_commands_failure_honestly(monkeypatch, caplog):
     # A1-4: failure of every language used to be logged as success (for-else without break).
     async def _fake_tg_fail_commands(method, *args, **kwargs):

@@ -15,6 +15,7 @@ from typing import Any
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
 from lumen import quotas as lumen_quotas
+from lumen.limits import _env_switch
 
 # Logger bot, not __name__: warnings are caught by the same tests and log filters.
 log = logging.getLogger("bot")
@@ -295,7 +296,7 @@ _MUNITO_ORDER: list[str] = [
 # An off switch, not an on switch: Munito is active while the key is set and the variable is not
 # set to 0/false/off. Removing the secret from Space by itself returns the route to
 # the Gemini chains; no code changes are needed for that.
-_MUNITO_DISABLED = (os.getenv("MUNITO_ENABLED", "") or "").strip().lower() in ("0", "false", "off")
+_MUNITO_DISABLED = not _env_switch("MUNITO_ENABLED", True)
 
 
 def _munito_active() -> bool:
@@ -412,7 +413,8 @@ def _munito_model_supports(model_id: str | None, param: str) -> bool:
 def _effort_auto_on() -> bool:
     """EFFORT_AUTO=0/off restores the previous flat mode: the level is taken only
     from MUNITO_REASONING_EFFORT, as it was before 12.11.2026."""
-    return (os.getenv("EFFORT_AUTO", "") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("EFFORT_AUTO", True)
 
 
 # An explicit request to think properly or a review of the previous error: in this
@@ -879,6 +881,9 @@ _FRESHNESS_QUERY_RE = re.compile(
     # from memory — Q6 failure, the route was built as plain text without search).
     r"|рассвет|закат|восход|лунн\w*|фаз\w*\s+луны"
     r"|цена\w*|стоимост\w*|сколько\s+стоит"
+    # English astronomy words: the docs promise sunrise/sunset/moon triggers, and the
+    # scene guard already knew the English sunrise/sunset while the trigger did not.
+    r"|\b(?:sunrise|sunset|moonrise|moonset|moon)\b"
     # Buying advice (prod 17.09.2026): prices and availability go stale, memory answers lie.
     r"|лучше\s+(всего\s+)?(брать|взять|купить|выбрать)"
     r"|(брать|взять|купить|выбрать)\s+лучше"
@@ -998,8 +1003,8 @@ _CLASS_NEAR_NAME_RE = re.compile(rf"(?i:\b(?:{_EVENT_CLASS}))\s+(?:\d+\s+)?\b(?:
 _SELF_MODEL_RE = re.compile(
     # The instrumental forms ("твоей модели", "вашей модели") were missing: the
     # suppression did not fire and the answer was searched on the web (audit 16.12.2026).
-    r"\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|твоей|твоих|у\s+тебя|у\s+вас|ваш|ваша|вашу|вашей|ваших)\b[^.?!,;]{0,30}\b(?:верси|модел|движк|нейросет)\w*"
-    r"|\b(?:верси|модел|нейросет)\w*[^.?!,;]{0,30}\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твои|твоей|твоих|у\s+тебя|у\s+вас|ваш|ваша|вашу|вашей|ваших|работаешь)\b"
+    r"\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твое|твои|твоей|твоих|твоего|твоему|твоим|твоими|твоем|твоём|у\s+тебя|у\s+вас|ваш|ваша|вашу|вашей|ваших|ваше|ваши|вашего|вашему|вашим|вашими|вашем)\b[^.?!,;]{0,30}\b(?:верси|модел|движк|нейросет)\w*"
+    r"|\b(?:верси|модел|нейросет)\w*[^.?!,;]{0,30}\b(?:ты|тебя|тебе|твой|твоя|твою|твоё|твое|твои|твоей|твоих|твоего|твоему|твоим|твоими|твоем|твоём|у\s+тебя|у\s+вас|ваш|ваша|вашу|вашей|ваших|ваше|ваши|вашего|вашему|вашим|вашими|вашем|работаешь)\b"
     r"|\b(?:what|which)\b[^.?]{0,30}\b(?:model|version)\b[^.?]{0,30}\b(?:you|your|running|using)\b"
     r"|\b(?:your|you)\b[^.?]{0,30}\b(?:model|version)\b"
     r"|\b(?:model|version)\b[^.?]{0,30}\b(?:your|you)\b",
@@ -1105,12 +1110,12 @@ def _looks_like_office_or_state_query(text: str) -> bool:
 # corpus 06.12.2026). Moon phases and eclipses are astronomical questions by
 # themselves and are not guarded here.
 _SKY_SCENE_RE = re.compile(
-    r"рассвет|закат|восход|sunrise|sunset",
+    r"рассвет|закат|восход|sunrise|sunset|moonrise|moonset|\bmoon\b",
     re.IGNORECASE,
 )
 _SKY_CONTEXT_RE = re.compile(
     r"во\s+сколько|\bкогда\b|сегодня|завтра|вчера|(?-i:\bв\s+[A-ZА-ЯЁ])|(?-i:\bin\s+[A-Z])"
-    r"|\btime\b|\bwhen\b|today|tomorrow|yesterday",
+    r"|\btime\b|\bwhen\b|today|tomorrow|yesterday|tonight|\b(?:phase|rise|set|eclipse)\b",
     re.IGNORECASE,
 )
 # "Сегодня самый обычный день" starts with a freshness word but is a statement.

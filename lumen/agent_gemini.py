@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import time
 from typing import Any
 
@@ -30,7 +29,8 @@ log = logging.getLogger("bot")
 
 def gemini_agent_enabled() -> bool:
     """Disabled by default: the function-calling shape is confirmed by the SDK, but no live run has been done on the reserve head. Enabled by a Space variable."""
-    return (os.getenv("GEMINI_AGENT_TURN_ENABLED", "0") or "").strip().lower() in ("1", "true", "on")
+    from lumen.limits import _env_switch
+    return _env_switch("GEMINI_AGENT_TURN_ENABLED", False)
 
 
 def _search_declaration() -> types.FunctionDeclaration:

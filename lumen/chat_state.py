@@ -2175,8 +2175,16 @@ def _load_state_from_disk() -> None:
     # silently re-enabled trace collection for such a chat until the next restart.
     quota_loaded = lumen_quotas.load_global_quota()
     interrupted_deletions = _restore_pending_replacement_chats()
-    if quota_loaded:
-        _drain_consent_migrations()
+
+    def _finish_load() -> None:
+        # The consent-migration journal drains only after chat snapshots are restored:
+        # an opt-out that survived only in a chat mirror (the capped quota map can
+        # evict it) used to be consumed by the early drain while chat_state was empty.
+        if quota_loaded:
+            _drain_consent_migrations()
+        _fail_closed_if_consent_missing(quota_loaded)
+        _finish_interrupted_chat_deletions(interrupted_deletions)
+
     if replacement_journal_failed:
         # Without the pending set, an old snapshot cannot be distinguished from a
         # replacement. Load nothing and keep every persistence write blocked, but apply the
@@ -2315,8 +2323,7 @@ def _load_state_from_disk() -> None:
                     log.warning('[state] Legacy fallback unavailable; keeping pending chats quarantined.')
             log.info("[state] Restored states for %d chats (per-chat storage, %d parallel reads).",
                      loaded_count, workers)
-            _fail_closed_if_consent_missing(quota_loaded)
-            _finish_interrupted_chat_deletions(interrupted_deletions)
+            _finish_load()
             return
         # The index is corrupt, but per-chat files may be intact; try the legacy blob:
         # better to keep old data than empty chats (found by an external audit).
@@ -2333,8 +2340,7 @@ def _load_state_from_disk() -> None:
                 # data is newer than empty memory; the next flush would overwrite it.
                 _state_load_failed = True
                 log.warning("[state] Chat index unreadable and no legacy blob, keeping remote data intact.")
-            _fail_closed_if_consent_missing(quota_loaded)
-            _finish_interrupted_chat_deletions(interrupted_deletions)
+            _finish_load()
             return
         loaded = json.loads(raw)
         for chat_id_str, s in loaded.items():
@@ -2390,8 +2396,7 @@ def _load_state_from_disk() -> None:
     except Exception as exc:
         _state_load_failed = True
         log.warning("[state] Restoring states failed: %s", exc)
-    _fail_closed_if_consent_missing(quota_loaded)
-    _finish_interrupted_chat_deletions(interrupted_deletions)
+    _finish_load()
 
 def get_state(chat_id: int) -> dict[str, Any]:
     if chat_id not in chat_state:

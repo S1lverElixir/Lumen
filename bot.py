@@ -320,7 +320,7 @@ GROUP_WAKE_ENABLED = lumen_message_parse.GROUP_WAKE_ENABLED
 GROUP_WAKE_WORDS = lumen_message_parse.GROUP_WAKE_WORDS
 # Order inside one turn prompt: with 1 the request is the last text the model reads and the
 # search/date blocks go before it; 0 restores the old order (group anchoring, 02.12.2026).
-PROMPT_REQUEST_LAST = os.getenv("PROMPT_REQUEST_LAST", "1").strip().lower() not in {"0", "false", "no", "off"}
+PROMPT_REQUEST_LAST = lumen_limits._env_switch("PROMPT_REQUEST_LAST", True)
 
 def group_wake_request(text: str) -> tuple[bool, str]:
     """(whether it was addressed by a word, text without a name). Switch — GROUP_WAKE_ENABLED."""
@@ -969,7 +969,7 @@ TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT"
 TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
 # TIKTOK_GROUP_REQUIRE_MENTION=1 — TikTok links in groups without addressing the bot
 # only written in the background, not downloaded (audit H2, 10.2026). Disabled by default.
-TIKTOK_GROUP_REQUIRE_MENTION = os.getenv("TIKTOK_GROUP_REQUIRE_MENTION", "0") == "1"
+TIKTOK_GROUP_REQUIRE_MENTION = lumen_limits._env_switch("TIKTOK_GROUP_REQUIRE_MENTION", False)
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
 STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
 # "Live typing" pattern during streaming (see lumen/typing_pace.py)
@@ -1010,7 +1010,7 @@ FIRST_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("FIRST_CHUNK_TIMEOUT_SEC", 5,
 # Upper limit 59: the chat lock cannot be held longer; the default 55 leaves headroom.
 STREAM_ROUTE_MAX_SEC = lumen_limits._env_number("STREAM_ROUTE_MAX_SEC", 55, min_value=10, max_value=59)
 # Stopping a response with /stop: a feature switch, like the other new layers.
-STOP_COMMAND_ENABLED = (os.getenv("STOP_COMMAND_ENABLED", "1") or "").strip().lower() not in ("0", "false", "off")
+STOP_COMMAND_ENABLED = lumen_limits._env_switch("STOP_COMMAND_ENABLED", True)
 # The Stop control is always enabled: a separate reply button does not inflate edits
 # the answer and remains available even for a long message.
 STOP_BUTTON_ENABLED = True
@@ -1419,7 +1419,7 @@ dp.callback_query.register(lumen_commands.handle_pick_callback, F.data.startswit
 # A question with buttons instead of model guesswork for taste requests without details
 # ("recommend a movie"). Options are defined in code (PICK_TABLE in lumen/lang.py); the model
 # does not generate options — weak verbs mangle them. No emoji in buttons.
-PICK_BUTTONS_ENABLED = os.getenv("PICK_BUTTONS_ENABLED", "1") == "1"
+PICK_BUTTONS_ENABLED = lumen_limits._env_switch("PICK_BUTTONS_ENABLED", True)
 # PICK_TTL_SEC/MAX_PENDING_PICKS/_pending_picks/_purge/_enforce are in lumen/limits.py,
 # imported above next to rate limit (P2); they are used directly here.
 
@@ -1747,6 +1747,24 @@ async def _recover_quota_before_serving() -> None:
 
 async def _webhook_startup() -> None:
     global _state_ready
+    # Drop the backlog left from downtime BEFORE loading state and only here. /webhook
+    # answers 503 with retry while state loads, and a later setWebhook with
+    # drop_pending_updates=True discarded exactly those retries: a person writing
+    # during a restart got no answer at all. The owner decision (27.09.2026) to drop
+    # the stale backlog stays, but it applies to what was pending before this start.
+    # A failed early delete is not fatal: the later setWebhook without dropping then
+    # keeps the backlog instead of losing it.
+    try:
+        await asyncio.wait_for(
+            lumen_transport_calls.telegram_api_call(
+                "deleteWebhook", {"drop_pending_updates": True}, request_timeout=15.0,
+            ),
+            timeout=18.0,
+        )
+        log.info("[webhook] Old webhook/polling cleared with its backlog.")
+    except Exception as exc:
+        log.warning("[webhook] Early deleteWebhook failed (backlog may be delivered): %s",
+                    lumen_errors._exc_struct_label(exc))
     # Synchronous disk read in a thread: otherwise startup blocks /webhook reception.
     await asyncio.to_thread(lumen_chat_state.load_state_from_disk)
     # Before the webhook starts accepting updates, not after the first periodic flush.
@@ -1823,15 +1841,6 @@ async def _webhook_startup() -> None:
             # wrapper the body bytes live), so startup logs contain only class names.
             log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, lumen_errors._exc_struct_label(exc))
 
-        try:
-            await asyncio.wait_for(
-                lumen_transport_calls.telegram_api_call("deleteWebhook", {"drop_pending_updates": False}, request_timeout=15.0),
-                timeout=18.0
-            )
-            log.info("[webhook] Old webhook/polling cleared.")
-        except Exception as exc:
-            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", lumen_errors._exc_struct_label(exc))
-
         # setWebhook uses retries with exponential backoff: without them, a failure left
         # a silent, dead bot (audit D4, 30.09.2026). After exhaustion, propagate RuntimeError
         # so main stops the server and exits with code 1; the platform then restarts the
@@ -1844,10 +1853,10 @@ async def _webhook_startup() -> None:
                     lumen_transport_calls.telegram_api_call("setWebhook", {
                         "url": webhook_url,
                         "secret_token": lumen_config.WEBHOOK_SECRET,
-                        # drop_pending_updates=True — the owner's decision (27.09.2026): after
-                        # downtime from replying in a burst to old messages. The cost is messages,
-                        # updates that arrived while the bot was down are lost.
-                        "drop_pending_updates": True,
+                        # False: the pre-start backlog was already dropped by the early
+                        # deleteWebhook above. Dropping here would also discard updates that
+                        # arrived during this startup and were asked to retry (503).
+                        "drop_pending_updates": False,
                         "allowed_updates": ALLOWED_UPDATES,
                     }, request_timeout=15.0),
                     timeout=18.0

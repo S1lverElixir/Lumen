@@ -1053,8 +1053,9 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
         # On the first chunk the boundary was further left — otherwise the test checks nothing.
         frozen_boundary = _split_text_chunks(base, lumen_limits.TG_MAX_LEN)
         assert len(frozen_boundary) > 1, "первое разбиение обязано дать >1 куска"
-        # The completed tail changes the final split, but not an already shown chunk.
-        assert len(frozen_boundary[0]) < len(final[0])
+        # A truncated fence now splits the same way before and after its close arrives,
+        # so the frozen boundary equals the final one; the old code moved it.
+        assert frozen_boundary[0] == final[0]
         shown_first = incoming.sent[0].edits[-1][0]
         # The first bubble remained at a frozen boundary: the old code would move
         # it to the final (shifted) boundary.

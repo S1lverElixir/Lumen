@@ -20,6 +20,20 @@ _TOOL_CALL_SPAN_RE = re.compile(
     r"(?:.*?<\|[^|>\n]{0,40}(?:tool|im_start|im_end|endoftext)[^|>\n]{0,40}\|>)?",
     re.DOTALL | re.IGNORECASE,
 )
+_TOOL_CALL_MARK_RE = re.compile(
+    r"<\|[^|>\n]{0,40}(?:tool|im_start|im_end|endoftext)[^|>\n]{0,40}\|>",
+    re.IGNORECASE,
+)
+
+
+def _hold_back_open_tool_span(text: str) -> str:
+    """Cut at an unterminated tool-call span: text after an opening marker is not shown
+    until its closing marker arrives (the pair is then removed whole anyway). Without
+    this, the payload was painted first and the later removal shifted every boundary."""
+    open_at = None
+    for mark in _TOOL_CALL_MARK_RE.finditer(text):
+        open_at = mark.start() if open_at is None else None
+    return text[:open_at] if open_at is not None else text
 # The group-turn labels are internal to the prompt, but a model that sees a
 # "[Lumen to @x, 21:33]" line in its own history can open the reply with that label, and the
 # person reads a marker instead of an answer (group, 02.12.2026). A line must begin with one of
@@ -736,6 +750,12 @@ def _md_to_html(text: str) -> str:
         return ""
     text = _sanitize_text(text)
 
+    # A truncated answer can end inside a fence. Close it BEFORE extracting code:
+    # otherwise its content is treated as prose (raw HTML rewritten, inline code
+    # extracted first and then nested inside the fence placeholder).
+    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
+        text = text.rstrip() + "\n```"
+
     # Phase 1 code extraction first, so Phase 0 raw-HTML rewriting cannot touch code examples.
     _saved: dict[str, str] = {}
     _counter = [0]
@@ -779,12 +799,8 @@ def _md_to_html(text: str) -> str:
     )
     text = _replace_tag_pairs(text, ("<code>",), ("</code>",), lambda s: f"`{s}`")
 
-    # The model leaves an unclosed ``` in a truncated answer; streaming cuts the tail
-    # closed it further, and the final assembly showed the user a literal fence
-    # (external audit 16.11.2026).
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
-    # Extract code created by Phase 0 (<pre>/<code>) as well.
+    # Extract code created by Phase 0 (<pre>/<code>) as well; an unclosed fence was
+    # already closed before the first extraction.
     text = _extract_code(text)
     # Extract links as code: "_" in a URL breaks italic/bold. Markdown inside label is not supported.
     # Parentheses in a URL form one balanced pair (wiki titles such as "X_(1993)"); double
@@ -874,7 +890,9 @@ def _md_to_html(text: str) -> str:
         label = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         url = url.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
         text = text.replace(key, f'<a href="{url}">{label}</a>')
-    for key, orig in _saved.items():
+    # Reversed: a later placeholder can wrap an earlier one (a fence created from
+    # <pre> around already-extracted inline code), so restore the outer one first.
+    for key, orig in reversed(list(_saved.items())):
         if orig.startswith("["):
             continue
         if orig.startswith("http"):
@@ -982,6 +1000,11 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
         return ""
     text = _sanitize_text(text)
 
+    # A truncated answer can end inside a fence. Close it BEFORE extracting code:
+    # otherwise its content is treated as prose and the inner placeholder is nested.
+    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
+        text = text.rstrip() + "\n```"
+
     _code: dict[str, str] = {}
     _links: dict[str, str] = {}
     _bare: dict[str, str] = {}
@@ -1018,10 +1041,8 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     )
     text = _replace_tag_pairs(text, ("<code>",), ("</code>",), lambda s: f"`{s}`")
 
-    # Close an unclosed fence in the rich path too: otherwise the final message
-    # showed "```python" literally (external audit 16.11.2026).
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
+    # Extract code created by Phase 0 (<pre>/<code>) as well; an unclosed fence was
+    # already closed before the first extraction.
     text = _extract_code(text)
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", lambda m: _take(_links, "CB", m.group(0)), text)
     # Hide bare URLs in the rich path too: "__b__" in a path is an address, not bold.
@@ -1139,7 +1160,8 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
         text = text.replace(key, f'<a href="{url}">{label}</a>')
     for key, orig in _bare.items():
         text = text.replace(key, orig.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
-    for key, orig in _code.items():
+    # Reversed for the same nesting reason as in _md_to_html.
+    for key, orig in reversed(list(_code.items())):
         if orig.lstrip().startswith("```"):
             m = _FENCE_UNWRAP_RE.match(orig)
             lang, inner = (m.group(1), m.group(2)) if m else ("", orig.lstrip()[3:-3])
@@ -1243,6 +1265,18 @@ def _has_unclosed_fence(text: str) -> bool:
     """True only when a fence opened at line start was never closed."""
     rest = _FENCE_BLOCK_RE.sub("", text)
     return bool(re.search(r"(?m)^[ \t]*```", rest))
+
+
+def _mask_inline_code(text: str) -> tuple[str, dict[str, str]]:
+    """Hide inline code spans from the prose pre-splitters (list separation)."""
+    saved: dict[str, str] = {}
+
+    def _save(m: re.Match) -> str:
+        key = f"\x00IC{len(saved)}\x00"
+        saved[key] = m.group(0)
+        return key
+
+    return re.sub(r"`[^`\n\x00]+`", _save, text), saved
 # Do not split below this floor: pathological syntax could theoretically inflate
 # HTML without end; an endless bisect is worse than one oversized chunk with a fallback.
 _SPLIT_FLOOR_UNITS = 64
@@ -1350,6 +1384,11 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
     text = _sanitize_text(text)
     if not text:
         return [text]
+    # A truncated answer can end inside a fence. The final HTML conversion closes it,
+    # but the splitter recognized only complete fences: every later chunk lost the
+    # fence head and its code was rendered as markdown (asterisks eaten, no <pre>).
+    if _has_unclosed_fence(text):
+        text = text.rstrip() + "\n```"
     pieces: list[tuple[bool, str]] = []
     pos = 0
     for m in _FENCE_BLOCK_RE.finditer(text):
@@ -1368,7 +1407,13 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
         else:
             # Separate stuck-together bullets BEFORE splitting: otherwise the chunker tears the list
             # by “. ” and chunks with one marker miss the splitter threshold (production 07.10.2026).
+            # Inline code is hidden meanwhile: a numbered list or bullets INSIDE a code span
+            # must not be torn by inserted line breaks (_md_to_html extracts code before
+            # the same splitters for exactly this reason).
+            seg, _inline_code = _mask_inline_code(seg)
             seg = _split_inline_numbered(_split_inline_bullets(seg))
+            for _key, _orig in _inline_code.items():
+                seg = seg.replace(_key, _orig)
             md_chunks.extend(_chunk_plain(seg, max_len))
     out: list[str] = []
     for chunk in md_chunks:
