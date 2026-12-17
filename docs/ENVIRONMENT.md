@@ -243,6 +243,19 @@ These ceilings are fixed in code; change them only with a code edit:
 
 Sentry setup: create a free Python project at [sentry.io](https://sentry.io) (Developer tier: 5,000 events/month as of 06.10.2026), copy the DSN from the project settings, and add it as a Space secret.
 
+## Headless dev server
+
+Dev-only server used by [eval/headless](../eval/headless/runner.py). It never runs on a Space: with `SPACE_ID` or `SPACE_HOST` set, startup raises instead of binding.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LUMEN_HEADLESS` | off | Enables the loopback-only server for a headless scenario. Uses the normal bot code with scripted local fakes instead of the webhook startup. |
+| `LUMEN_HEADLESS_HOST` | `127.0.0.1` | Bind address for the headless server; only `127.0.0.1`, `localhost` and `::1` are accepted. |
+| `LUMEN_HEADLESS_PORT` | `7860` | Bind port for the headless server. |
+| `HEADLESS_SERVER_URL` | — | Loopback base URL of the fake server, read by `eval/headless/bot_entry.py` to route the injected fake Gemini client. Not read by production code. |
+
+`HEADLESS_KEEP_RUN_DIR` (read by the scenario runner, not the bot) keeps the temporary state directory after a run for inspection.
+
 ## Hugging Face Space identity
 
 | Variable | Default | Purpose |

@@ -1,0 +1,35 @@
+{
+  "name": "stream_interrupted_continue",
+  "description": "A stream breaks after more than 200 characters; the bot continues once automatically.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream_error",
+          "chunks": [
+            "This is a deliberately long first part of the answer that crosses the two hundred character threshold so the automatic continuation path is exercised by the real bot logic instead of a unit test. It keeps going with a few more words to be safely above the threshold."
+          ],
+          "delay_sec": 0.01,
+          "error": {"message": "stream interrupted by fake provider", "code": 500}
+        },
+        {
+          "mode": "stream",
+          "chunks": [" And here is the rest of the answer."],
+          "delay_sec": 0.01,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "Say hello in a few words."},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "the rest of the answer."},
+    {"type": "active_message_count", "min": 2},
+    {"type": "provider_call_count", "provider": "munito", "min": 2},
+    {"type": "log_contains", "text": "Answer cut mid-stream, continuing once"},
+    {"type": "log_contains", "text": "failed after partially showing"}
+  ]
+}

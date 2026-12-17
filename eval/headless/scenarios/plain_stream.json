@@ -1,0 +1,28 @@
+{
+  "name": "plain_stream",
+  "description": "A plain private-chat message streams through Munito and finalizes in one message.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": ["Hello", " from", " headless", " Lumen."],
+          "delay_sec": 0.03,
+          "finish_reason": "stop",
+          "usage": {"prompt_tokens": 12, "completion_tokens": 5, "total_tokens": 17}
+        }
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "Say hello in a few words."},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "Hello from headless Lumen."},
+    {"type": "active_message_count", "equals": 1},
+    {"type": "provider_call_count", "provider": "munito", "min": 1, "max": 1},
+    {"type": "telegram_call_exists", "method": "editMessageText"},
+    {"type": "devtrace_latest_field", "field": "provider", "equals": "munito"}
+  ]
+}
