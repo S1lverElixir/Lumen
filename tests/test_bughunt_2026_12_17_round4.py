@@ -175,3 +175,14 @@ def test_nested_code_placeholder_is_restored():
         html = convert("<pre>\n\u0060x\u0060\n</pre>")
         assert "\x00" not in html
         assert "<code>x</code>" in html
+
+
+def test_split_text_chunks_reopens_a_truncated_code_fence():
+    from lumen.formatting import _md_to_html, _split_text_chunks
+
+    chunks = _split_text_chunks("\u0060\u0060\u0060python\n" + "result = a ** b\n" * 400)
+    assert len(chunks) > 1
+    for chunk in chunks[1:]:
+        html = _md_to_html(chunk)
+        assert "<pre>" in html
+        assert "<b>" not in html
