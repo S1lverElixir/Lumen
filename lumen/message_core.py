@@ -731,7 +731,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
 
     try:
         fetched_list = list(await asyncio.gather(
-            *(_fetch_one_bounded(fid, mime) for fid, mime, _ in targets),
+            *(_fetch_one_bounded(fid, mime) for fid, mime, _src, _pos in targets),
             return_exceptions=True,
         ))
     except Exception:
@@ -745,7 +745,10 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     too_big = 0
     extra_bytes = 0
     kept_sources: list = []
-    for (fid, mime, src), fetched in zip(targets, fetched_list):
+    before_media: list[tuple[bytes, str]] = []
+    before_sources: list = []
+    main_index = messages.index(main_msg)
+    for (fid, mime, src, album_index), fetched in zip(targets, fetched_list):
         if isinstance(fetched, lumen_media_flow._MediaTooLargeError):
             too_big += 1
             continue
@@ -756,8 +759,14 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
             skipped += 1
             continue
         extra_bytes += len(fetched[0])
-        extra_media.append(fetched)
-        kept_sources.append(src)
+        if album_index < main_index:
+            # Sent before the captioned message: the model must see it before the caption's
+            # own attachment, exactly as in the album.
+            before_media.append(fetched)
+            before_sources.append(src)
+        else:
+            extra_media.append(fetched)
+            kept_sources.append(src)
         # Album files go into recent_media_ids, otherwise later questions will not find them.
         lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
     if skipped:
@@ -779,6 +788,9 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         # Downloaded slides only: history must not reference media
         # which the model had not seen (review 17.11.2026).
         extra_media_sources=kept_sources or None,
+        # Files sent before the captioned message keep their place before it.
+        media_before_main=before_media or None,
+        media_sources_before_main=before_sources or None,
     )
 
 
@@ -786,11 +798,12 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
 _MAX_ALBUM_EXTRA = 9
 
 
-def _album_extra_sources(messages: list, main_msg: Any) -> list[tuple[str, str, Any]]:
-    """Album files other than the main one: the caption may not be on the first
-photo (audit 27.10.2026)."""
-    sources: list[tuple[str, str, Any]] = []
-    for m in messages:
+def _album_extra_sources(messages: list, main_msg: Any) -> list[tuple[str, str, Any, int]]:
+    """Album files other than the main one, with their position in the album: the
+caption may not be on the first photo (audit 27.10.2026), and the model must still
+see the files in the order the person sent them."""
+    sources: list[tuple[str, str, Any, int]] = []
+    for index, m in enumerate(messages):
         if m is main_msg:
             continue
         if len(sources) >= _MAX_ALBUM_EXTRA:
@@ -801,7 +814,7 @@ photo (audit 27.10.2026)."""
         fid, mime, _ = _media_file_id_and_mime(src)
         if not fid:
             continue
-        sources.append((fid, mime, src))
+        sources.append((fid, mime, src, index))
     return sources
 
 
@@ -1392,9 +1405,24 @@ def _trace_user_text(chat_id: int, current_text: str, clean_prompt: str, continu
     return clean_prompt
 
 
+def _ordered_media_list(
+    media_before_main: list[tuple[bytes, str]] | None,
+    media_tuple: tuple[bytes, str] | None,
+    extra_media: list[tuple[bytes, str]] | None,
+) -> list[tuple[bytes, str]]:
+    """Album media in message order: the captioned message is not necessarily first."""
+    return (
+        list(media_before_main or [])
+        + ([media_tuple] if media_tuple else [])
+        + list(extra_media or [])
+    )
+
+
 async def _handle_message_core(
     message: Message, extra_media: list[tuple[bytes, str]] | None = None, *,
     skip_rate_limit: bool = False, extra_media_sources: list[Any] | None = None,
+    media_before_main: list[tuple[bytes, str]] | None = None,
+    media_sources_before_main: list[Any] | None = None,
 ) -> None:
     from lumen import tiktok_flow as lumen_tiktok_flow
     from lumen import router_config as lumen_router_config
@@ -1931,8 +1959,8 @@ async def _handle_message_core(
     media_mime = media_tuple[1] if media_tuple else None
     # A mixed album (photos + video slides): one video is enough for the entire set to be sent
     # to the Gemini branch; otherwise video slides were silently lost (branch review: only media[0] was inspected).
-    if media_mime and media_mime.startswith("image/") and extra_media:
-        for _, extra_mime in extra_media:
+    if media_mime and media_mime.startswith("image/"):
+        for _, extra_mime in _ordered_media_list(media_before_main, media_tuple, extra_media):
             if not (extra_mime or "").startswith("image/"):
                 media_mime = extra_mime
                 break
@@ -2228,7 +2256,7 @@ async def _handle_message_core(
         ):
             # Production case 17.09.2026: without a file, the model invented a photo. Append _NO_MEDIA_NOTE; do not trim history.
             turn_reference += _NO_MEDIA_NOTE
-        gemini_media_list = ([media_tuple] if media_tuple else []) + list(extra_media or [])
+        gemini_media_list = _ordered_media_list(media_before_main, media_tuple, extra_media)
         gemini_media_list = gemini_media_list or None
         # What to write to the shared log: a caption instead of the service prompt, media links
         # and the "attach previous photos" flag. Bytes do not enter memory, only file_id.
@@ -2237,7 +2265,8 @@ async def _handle_message_core(
         media_refs = [
             ref for ref in (
                 lumen_memory.media_ref(src)
-                for src in ([direct_source] if direct_source is not None else [])
+                for src in list(media_sources_before_main or [])
+                + ([direct_source] if direct_source is not None else [])
                 + list(extra_media_sources or [])
             ) if ref
         ]
