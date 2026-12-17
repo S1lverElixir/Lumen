@@ -69,3 +69,19 @@ def test_empty_telegram_base_url_means_default():
     normalize = lumen_transport_calls._normalize_telegram_base_url
     assert normalize("") == "https://api.telegram.org"
     assert normalize("   ") == "https://api.telegram.org"
+
+
+def test_export_reason_ignores_provably_missing_chat_snapshot(monkeypatch):
+    # An index id whose per-chat key is provably absent has nothing to back up.
+    # Counting it as "not loaded" blocked /export_state forever, stopping the
+    # daily backup workflow.
+    from lumen import admin as lumen_admin
+
+    monkeypatch.setattr(lumen_chat_state, "_chat_snapshot_unloaded", set())
+    monkeypatch.setattr(lumen_chat_state, "_legacy_migration_pending_ids", set())
+    monkeypatch.setattr(lumen_chat_state, "_pending_chat_deletions", set())
+    monkeypatch.setattr(lumen_chat_state, "_deleting_chat_ids", set())
+    monkeypatch.setattr(lumen_chat_state, "_index_extra_ids", {42})
+    monkeypatch.setattr(lumen_chat_state, "_chat_snapshot_missing", {42})
+    with patch.dict(lumen_chat_state.chat_state, {}, clear=True):
+        assert lumen_admin._export_snapshot_incomplete_reason() is None
