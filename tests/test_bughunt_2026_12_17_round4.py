@@ -186,3 +186,12 @@ def test_split_text_chunks_reopens_a_truncated_code_fence():
         html = _md_to_html(chunk)
         assert "<pre>" in html
         assert "<b>" not in html
+
+
+def test_split_text_chunks_does_not_break_inline_code_lists():
+    from lumen.formatting import _md_to_html, _split_text_chunks
+
+    text = "\u00601. one two three 2. four five six 3. seven eight nine\u0060"
+    chunks = _split_text_chunks(text)
+    assert chunks == [text]
+    assert "<code>" in _md_to_html(chunks[0])

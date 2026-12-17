@@ -1251,6 +1251,18 @@ def _has_unclosed_fence(text: str) -> bool:
     """True only when a fence opened at line start was never closed."""
     rest = _FENCE_BLOCK_RE.sub("", text)
     return bool(re.search(r"(?m)^[ \t]*```", rest))
+
+
+def _mask_inline_code(text: str) -> tuple[str, dict[str, str]]:
+    """Hide inline code spans from the prose pre-splitters (list separation)."""
+    saved: dict[str, str] = {}
+
+    def _save(m: re.Match) -> str:
+        key = f"\x00IC{len(saved)}\x00"
+        saved[key] = m.group(0)
+        return key
+
+    return re.sub(r"`[^`\n\x00]+`", _save, text), saved
 # Do not split below this floor: pathological syntax could theoretically inflate
 # HTML without end; an endless bisect is worse than one oversized chunk with a fallback.
 _SPLIT_FLOOR_UNITS = 64
@@ -1381,7 +1393,13 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
         else:
             # Separate stuck-together bullets BEFORE splitting: otherwise the chunker tears the list
             # by “. ” and chunks with one marker miss the splitter threshold (production 07.10.2026).
+            # Inline code is hidden meanwhile: a numbered list or bullets INSIDE a code span
+            # must not be torn by inserted line breaks (_md_to_html extracts code before
+            # the same splitters for exactly this reason).
+            seg, _inline_code = _mask_inline_code(seg)
             seg = _split_inline_numbered(_split_inline_bullets(seg))
+            for _key, _orig in _inline_code.items():
+                seg = seg.replace(_key, _orig)
             md_chunks.extend(_chunk_plain(seg, max_len))
     out: list[str] = []
     for chunk in md_chunks:
