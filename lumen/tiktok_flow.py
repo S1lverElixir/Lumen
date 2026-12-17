@@ -993,9 +993,16 @@ async def _send_tiktok_single_video(
                         # Specify duration/dimensions explicitly: Telegram does not always parse a
                         # TikTok container itself (otherwise the "file" shows 0:00).
                         # Shared ffprobe/ffmpeg cap: single videos respect it too (audit 28.10.2026).
-                        async with bot._tiktok_probe_semaphore:
-                             duration, width, height = await lumen_tiktok._probe_video_dimensions(raw_path)
-                             thumb_bytes = await lumen_tiktok._generate_video_thumbnail(raw_path, duration)
+                        # The semaphore wait and both subprocesses are bounded by the message
+                        # budget like the slideshow probe: after /stop or the deadline the chat
+                        # lock must not wait for another video probe.
+                        async def _probe_under_semaphore() -> tuple[int, int, int, bytes | None]:
+                             async with bot._tiktok_probe_semaphore:
+                                  _duration, _width, _height = await lumen_tiktok._probe_video_dimensions(raw_path)
+                                  return _duration, _width, _height, await lumen_tiktok._generate_video_thumbnail(raw_path, _duration)
+                        duration, width, height, thumb_bytes = await _await_with_message_budget(_probe_under_semaphore())
+              except asyncio.TimeoutError:
+                   log.warning("[tiktok] Video metadata probe exceeded the message budget")
               except Exception as probe_exc:
                    log.warning("[tiktok] Video metadata probe failed, sending without (error=%s)", type(probe_exc).__name__)
 
