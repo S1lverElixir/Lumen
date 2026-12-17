@@ -273,3 +273,51 @@ def test_self_model_question_suppresses_search_for_all_possessives():
         "в вашей модели",
     ):
         assert _wants_web_search(text) is False, text
+
+
+def test_stream_strips_search_marker_from_text():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from lumen import router_config as lumen_router_config
+    from lumen import streaming as lumen_streaming
+    from lumen.app_context import APP
+    from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+
+    class _RecordingBot:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, **kwargs):
+            message = _FakeSentMessage()
+            self.sent.append((kwargs, message))
+            return message
+
+    chat_id = 999332
+    pieces = ["[[SEARCH]] Hello world. ", "tail text. " * 20]
+
+    async def _stream(*, model, contents, config=None):
+        async def gen():
+            for piece in pieces:
+                yield SimpleNamespace(text=piece)
+        return gen()
+
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content_stream = _stream
+    incoming = _FakeIncomingMessage(chat_id)
+    original_client, original_bot = APP.client, APP.bot
+    APP.client = fake_client
+    APP.bot = _RecordingBot()
+    try:
+        answer, _ = asyncio.run(lumen_streaming._try_gemini_streaming(
+            chat_id, "question", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
+        blob = "\n".join(edit[0] for m in incoming.sent for edit in m.edits)
+        assert "[[SEARCH]]" not in blob
+        assert "Hello world" in blob
+        assert "[[SEARCH]]" not in (answer or "")
+        history = "\n".join(str(item.get("content", "")) for item in lumen_chat_state.chat_state[chat_id]["history"])
+        assert "[[SEARCH]]" not in history
+    finally:
+        APP.client, APP.bot = original_client, original_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)

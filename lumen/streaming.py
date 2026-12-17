@@ -962,9 +962,11 @@ async def _run_streaming_reply(
                 # with the marker, the bubble stays alive for the snippet pass.
                 log.info('[stream] %s/%s asked for a web search instead of answering', provider, model_id)
                 raise _SearchRequested(sent_messages[-1] if sent_messages else None)
-            if search_marker_requested(full_text):
-                # Marker plus text: do not show the service line; keep the answer.
-                full_text = strip_search_marker(full_text)
+            # Marker plus text: do not show the service line; keep the answer.
+            # (A bare marker was handled above; without a marker this is a no-op.)
+            # The old guard on search_marker_requested was already false here, so the
+            # marker was painted and saved to history, unlike the non-streaming path.
+            full_text = strip_search_marker(full_text)
 
             leak_kind = leak_scan.feed(piece)
 
