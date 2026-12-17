@@ -70,7 +70,8 @@ def _user_reads_left() -> bool:
 
 
 def read_page_enabled() -> bool:
-    return (os.getenv("READ_PAGE_ENABLED", "1") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("READ_PAGE_ENABLED", True)
 
 
 def read_page_max_chars() -> int:

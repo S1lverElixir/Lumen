@@ -357,6 +357,32 @@ def test_active_album_keeps_message_order_around_the_caption(monkeypatch):
         lumen_chat_state._dirty_chat_ids.discard(chat_id)
 
 
+def test_env_switch_accepts_both_spellings(monkeypatch):
+    # Before this, each switch parsed its own way: RICH_MESSAGES_ENABLED compared to
+    # "1", so "true" silently disabled rich messages, and TIKTOK_GROUP_REQUIRE_MENTION
+    # ignored "true" entirely.
+    import inspect
+
+    import bot
+    from lumen import limits as lumen_limits
+
+    for value in ("1", "true", "YES", "on"):
+        monkeypatch.setenv("LUMEN_TEST_SWITCH", value)
+        assert lumen_limits._env_switch("LUMEN_TEST_SWITCH", False) is True, value
+    for value in ("0", "false", "No", "off"):
+        monkeypatch.setenv("LUMEN_TEST_SWITCH", value)
+        assert lumen_limits._env_switch("LUMEN_TEST_SWITCH", True) is False, value
+    monkeypatch.setenv("LUMEN_TEST_SWITCH", "typo")
+    assert lumen_limits._env_switch("LUMEN_TEST_SWITCH", True) is True
+    monkeypatch.delenv("LUMEN_TEST_SWITCH")
+    assert lumen_limits._env_switch("LUMEN_TEST_SWITCH", False) is False
+    # The switches that used to accept only the literal "1" go through the shared grammar.
+    assert "_env_switch(\"RICH_MESSAGES_ENABLED\", True)" in inspect.getsource(lumen_limits)
+    bot_source = inspect.getsource(bot)
+    assert "_env_switch(\"PICK_BUTTONS_ENABLED\", True)" in bot_source
+    assert "_env_switch(\"TIKTOK_GROUP_REQUIRE_MENTION\", False)" in bot_source
+
+
 def test_stream_strips_search_marker_from_text():
     import asyncio
     from types import SimpleNamespace

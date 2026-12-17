@@ -15,6 +15,7 @@ from typing import Any
 from lumen import config as lumen_config
 from lumen import log_context as lumen_log_context
 from lumen import quotas as lumen_quotas
+from lumen.limits import _env_switch
 
 # Logger bot, not __name__: warnings are caught by the same tests and log filters.
 log = logging.getLogger("bot")
@@ -295,7 +296,7 @@ _MUNITO_ORDER: list[str] = [
 # An off switch, not an on switch: Munito is active while the key is set and the variable is not
 # set to 0/false/off. Removing the secret from Space by itself returns the route to
 # the Gemini chains; no code changes are needed for that.
-_MUNITO_DISABLED = (os.getenv("MUNITO_ENABLED", "") or "").strip().lower() in ("0", "false", "off")
+_MUNITO_DISABLED = not _env_switch("MUNITO_ENABLED", True)
 
 
 def _munito_active() -> bool:
@@ -412,7 +413,8 @@ def _munito_model_supports(model_id: str | None, param: str) -> bool:
 def _effort_auto_on() -> bool:
     """EFFORT_AUTO=0/off restores the previous flat mode: the level is taken only
     from MUNITO_REASONING_EFFORT, as it was before 12.11.2026."""
-    return (os.getenv("EFFORT_AUTO", "") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("EFFORT_AUTO", True)
 
 
 # An explicit request to think properly or a review of the previous error: in this
