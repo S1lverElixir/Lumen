@@ -1,0 +1,25 @@
+{
+  "name": "failover_gemini",
+  "description": "Munito answers 503 on every model; the route falls back to Gemini and the answer streams.",
+  "providers": {
+    "munito": {
+      "default": {"mode": "error", "status": 503, "message": "no free capacity"}
+    },
+    "gemini": {
+      "responses": [
+        {"mode": "stream", "chunks": ["Reserve", " answer."], "delay_sec": 0.03, "finish_reason": "STOP"}
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "Say hello in a few words."},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "Reserve answer."},
+    {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "provider_call_count", "provider": "gemini", "min": 1},
+    {"type": "devtrace_latest_field", "field": "provider", "equals": "gemini"},
+    {"type": "log_contains", "text": "response received via streaming (gemini:"}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "duplicate_update",
+  "description": "A repeated update_id is ignored: one answer, one provider call, one active message.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {"mode": "stream", "chunks": ["One", " answer."], "delay_sec": 0.03, "finish_reason": "stop"}
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "update_id": 50, "message_id": 100, "text": "Say hello in a few words."},
+    {"action": "message", "user_id": 1001, "update_id": 50, "message_id": 100, "text": "Say hello in a few words."},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "One answer."},
+    {"type": "active_message_count", "equals": 1},
+    {"type": "provider_call_count", "provider": "munito", "min": 1, "max": 1},
+    {"type": "log_contains", "text": "Duplicate update_id 50 ignored"}
+  ]
+}

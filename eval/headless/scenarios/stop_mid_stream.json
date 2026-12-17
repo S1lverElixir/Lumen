@@ -1,0 +1,36 @@
+{
+  "name": "stop_mid_stream",
+  "description": "A slow stream is interrupted by /stop from the same user; the partial answer stays with the stop note.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Part one. ",
+            "Part two is still arriving. ",
+            "Part three should never be shown. ",
+            "Part four should never be shown. ",
+            "Part five should never be shown."
+          ],
+          "delay_sec": 0.6,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "Say hello in a few words."},
+    {"action": "wait_for", "condition": {"type": "message_text_contains", "text": "Part one."}, "timeout_sec": 10},
+    {"action": "message", "user_id": 1001, "text": "/stop"},
+    {"action": "wait_idle", "timeout_sec": 15}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "Part one."},
+    {"type": "final_text_contains", "text": "Stopped."},
+    {"type": "final_text_not_contains", "text": "Part five"},
+    {"type": "provider_call_count", "provider": "munito", "min": 1, "max": 1},
+    {"type": "active_message_count", "equals": 1},
+    {"type": "log_contains", "text": "[stop]"}
+  ]
+}

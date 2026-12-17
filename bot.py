@@ -1745,6 +1745,29 @@ async def _recover_quota_before_serving() -> None:
         )
 
 
+def _headless_endpoint() -> tuple[str, int] | None:
+    """Loopback-only dev server for eval/headless; never allowed on a Space."""
+    if not lumen_limits._env_switch("LUMEN_HEADLESS", False):
+        return None
+    if os.getenv("SPACE_ID", "").strip() or os.getenv("SPACE_HOST", "").strip():
+        raise RuntimeError("LUMEN_HEADLESS is not allowed in production (SPACE_ID/SPACE_HOST is set)")
+    host = (os.getenv("LUMEN_HEADLESS_HOST", "") or "127.0.0.1").strip()
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError("LUMEN_HEADLESS_HOST must be a loopback address")
+    port = int(lumen_limits._env_number("LUMEN_HEADLESS_PORT", 7860, cast=int, min_value=1, max_value=65535))
+    return host, port
+
+
+async def _headless_startup() -> None:
+    global _state_ready
+    await asyncio.to_thread(lumen_chat_state.load_state_from_disk)
+    await _recover_quota_before_serving()
+    _state_ready = True
+    log.info("Bot startup: headless mode.")
+    while True:
+        await asyncio.sleep(3600)
+
+
 async def _webhook_startup() -> None:
     global _state_ready
     # Drop the backlog left from downtime BEFORE loading state and only here. /webhook
@@ -2011,10 +2034,14 @@ async def main() -> None:
     global _state_ready
 
     _require_bot_token()
+    headless = _headless_endpoint()
 
     # A session with forced IPv4 and timeouts for HF Space. The aiogram head —
     # only a healthy relay without a body limit (otherwise the video fails at 4.5 MB).
-    lumen_transport_calls._media_base_url = await lumen_transport_calls._choose_telegram_media_base() or lumen_transport_calls.TELEGRAM_API_BASE_URL
+    if headless is not None:
+        lumen_transport_calls._media_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
+    else:
+        lumen_transport_calls._media_base_url = await lumen_transport_calls._choose_telegram_media_base() or lumen_transport_calls.TELEGRAM_API_BASE_URL
     log.info("[telegram] Media relay in use: %s", lumen_transport_calls._proxy_host(lumen_transport_calls._media_base_url) or "direct")
     if lumen_transport_calls._media_base_url != "https://api.telegram.org":
         api_server = TelegramAPIServer.from_base(lumen_transport_calls._media_base_url)
@@ -2040,18 +2067,22 @@ async def main() -> None:
 
     async def _startup_task() -> None:
         try:
-            await _webhook_startup()
+            if headless is not None:
+                await _headless_startup()
+            else:
+                await _webhook_startup()
         except SystemExit as exc:
             raise RuntimeError(f"Webhook startup exited with code {exc.code}") from exc
 
     startup_task = asyncio.create_task(_startup_task(), name="webhook_startup")
     flush_task = asyncio.create_task(lumen_chat_state._flush_dirty_state(), name="state_flush")
     media_watchdog = asyncio.create_task(lumen_transport_calls._telegram_media_relay_watchdog(), name="media_relay_watchdog")
+    bind_host, bind_port = headless if headless is not None else ("0.0.0.0", 7860)
     srv_config = uvicorn.Config(
         # log_level=None: uvicorn itself enables uvicorn.access at any level
         # back to INFO and overrides suppression in _setup_logging — health-check
         # GET / was logged once a minute (production 27.10.2026).
-        app=lumen_admin.app, host="0.0.0.0", port=7860, log_level=None, loop="asyncio", log_config=None,
+        app=lumen_admin.app, host=bind_host, port=bind_port, log_level=None, loop="asyncio", log_config=None,
     )
     server = uvicorn.Server(srv_config)
     # Do not let uvicorn re-raise SIGTERM after serve(): otherwise the final
