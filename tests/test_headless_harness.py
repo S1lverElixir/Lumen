@@ -87,6 +87,24 @@ def test_fake_telegram_records_message_lifecycle():
         server.stop()
 
 
+def test_fake_telegram_edit_rate_limit_returns_429():
+    backend = FakeBackend()
+    backend.limits = {"edit_min_interval_sec": 10}
+    status, sent = backend.handle_telegram("sendMessage", {"chat_id": 1001, "text": "Hello"})
+    assert status == 200
+    message_id = sent["result"]["message_id"]
+    status, edited = backend.handle_telegram(
+        "editMessageText", {"chat_id": 1001, "message_id": message_id, "text": "One"},
+    )
+    assert status == 200 and edited["ok"] is True
+    status, limited = backend.handle_telegram(
+        "editMessageText", {"chat_id": 1001, "message_id": message_id, "text": "Two"},
+    )
+    assert status == 429
+    assert limited["error_code"] == 429
+    assert limited["parameters"]["retry_after"] >= 1
+
+
 def test_fake_provider_streams_scripted_chunks():
     backend = FakeBackend()
     backend.configure({
@@ -120,6 +138,15 @@ def test_headless_runner_runs_plain_stream_scenario(tmp_path):
     assert active[0]["plain"] == "Hello from headless Lumen."
     assert transcript["provider_calls"][0]["provider"] == "munito"
     assert transcript["assertions"] and all(item["ok"] for item in transcript["assertions"])
+
+
+def test_headless_runner_runs_gemini_failover_through_real_sdk(tmp_path):
+    scenario = _REPO_ROOT / "eval" / "headless" / "scenarios" / "failover_gemini.json"
+    assert runner.run_scenario(scenario, tmp_path) is True
+    transcript = json.loads((tmp_path / "failover_gemini" / "transcript.json").read_text(encoding="utf-8"))
+    providers = [call["provider"] for call in transcript["provider_calls"]]
+    assert "gemini" in providers
+    assert transcript["devtrace"][-1]["provider"] == "gemini"
 
 
 def test_headless_endpoint_refuses_production_and_non_loopback(monkeypatch):

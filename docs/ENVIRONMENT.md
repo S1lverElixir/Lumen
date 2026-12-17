@@ -252,7 +252,7 @@ Dev-only server used by [eval/headless](../eval/headless/runner.py). It never ru
 | `LUMEN_HEADLESS` | off | Enables the loopback-only server for a headless scenario. Uses the normal bot code with scripted local fakes instead of the webhook startup. |
 | `LUMEN_HEADLESS_HOST` | `127.0.0.1` | Bind address for the headless server; only `127.0.0.1`, `localhost` and `::1` are accepted. |
 | `LUMEN_HEADLESS_PORT` | `7860` | Bind port for the headless server. |
-| `HEADLESS_SERVER_URL` | — | Loopback base URL of the fake server, read by `eval/headless/bot_entry.py` to route the injected fake Gemini client. Not read by production code. |
+| `HEADLESS_SERVER_URL` | — | Loopback base URL of the fake server, read by `eval/headless/bot_entry.py` to point the real Gemini SDK (`base_url`), Groq, Cloudflare, Pollinations and search clients at loopback fixtures. Not read by production code. |
 
 `HEADLESS_KEEP_RUN_DIR` (read by the scenario runner, not the bot) keeps the temporary state directory after a run for inspection.
 

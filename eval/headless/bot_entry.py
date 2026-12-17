@@ -2,96 +2,18 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
+import socket
 import sys
-import urllib.request
 from pathlib import Path
-from types import SimpleNamespace
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 
-class _FakeProviderError(RuntimeError):
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-
-
-class _FakeGeminiModels:
-    def __init__(self, server_url: str) -> None:
-        self._server_url = server_url.rstrip("/")
-
-    def _request(self, model: str, stream: bool) -> dict:
-        payload = json.dumps({"model": model, "stream": stream, "mode": "stream" if stream else "text"}).encode("utf-8")
-        req = urllib.request.Request(
-            self._server_url + "/gemini/request",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        if not isinstance(data, dict):
-            raise _FakeProviderError("fake gemini returned a non-object response", 500)
-        if str(data.get("mode") or "") == "error":
-            status = data.get("status")
-            raise _FakeProviderError(str(data.get("message") or "fake gemini error"), int(status) if status else None)
-        return data
-
-    @staticmethod
-    def _usage(data: dict) -> SimpleNamespace | None:
-        usage = data.get("usage")
-        if not isinstance(usage, dict):
-            return None
-        return SimpleNamespace(
-            prompt_token_count=usage.get("prompt_tokens", usage.get("prompt_token_count")),
-            candidates_token_count=usage.get("completion_tokens", usage.get("candidates_token_count")),
-            total_token_count=usage.get("total_tokens", usage.get("total_token_count")),
-        )
-
-    async def generate_content(self, *, model: str, contents=None, config=None, **kwargs):
-        data = await asyncio.to_thread(self._request, model, False)
-        text = str(data.get("text") or "".join(str(p) for p in (data.get("chunks") or [])))
-        return SimpleNamespace(
-            text=text,
-            candidates=[SimpleNamespace(finish_reason=str(data.get("finish_reason") or "STOP"))],
-            usage_metadata=self._usage(data),
-        )
-
-    async def generate_content_stream(self, *, model: str, contents=None, config=None, **kwargs):
-        data = await asyncio.to_thread(self._request, model, True)
-        chunks = [str(p) for p in (data.get("chunks") or [])]
-        delay = float(data.get("delay_sec") or 0.0)
-        finish_reason = str(data.get("finish_reason") or "STOP")
-        usage = self._usage(data)
-
-        async def _pieces():
-            for piece in chunks:
-                if delay > 0:
-                    await asyncio.sleep(delay)
-                yield SimpleNamespace(
-                    text=piece,
-                    candidates=[SimpleNamespace(finish_reason=None)],
-                    usage_metadata=None,
-                )
-            yield SimpleNamespace(
-                text="",
-                candidates=[SimpleNamespace(finish_reason=finish_reason)],
-                usage_metadata=usage,
-            )
-
-        return _pieces()
-
-
-class _FakeGeminiClient:
-    def __init__(self, server_url: str) -> None:
-        self.aio = SimpleNamespace(models=_FakeGeminiModels(server_url))
-
-
 def _patch_loopback_resolver() -> None:
+    """Headless runs may only resolve loopback hosts through the shared HTTP session."""
     from lumen import tiktok
 
     class _LoopbackResolver(tiktok._PublicOnlyResolver):
@@ -102,9 +24,32 @@ def _patch_loopback_resolver() -> None:
                 if self._inner is None:
                     self._inner = aiohttp.resolver.DefaultResolver()
                 return await self._inner.resolve(host, port=port, family=family)
-            return await super().resolve(host, port=port, family=family)
+            raise socket.gaierror(f"headless run refuses non-loopback host {host!r}")
 
     tiktok._PublicOnlyResolver = _LoopbackResolver
+
+
+def _patch_headless_endpoints(server_url: str) -> None:
+    """Point provider, search and image URLs at the loopback fake server."""
+    from lumen import config, images, search
+
+    config.GROQ_BASE_URL = server_url + "/groq/openai/v1"
+    images.CLOUDFLARE_AI_BASE_URL = server_url + "/cloudflare/client/v4/accounts"
+    images.POLLINATIONS_IMAGE_URL = server_url + "/pollinations/prompt"
+    search._DDG_LITE_URL = server_url + "/search/ddg"
+    search._BING_SEARCH_URL = server_url + "/search/bing"
+    search._BING_NEWS_URL = server_url + "/search/bing_news"
+    search._GOOGLE_NEWS_URL = server_url + "/search/google_news"
+    search._WIKI_API = server_url + "/search/wiki/{lang}/api"
+    search._GEOCODE_URL = server_url + "/search/geocode"
+    search._WEATHER_URL = server_url + "/search/weather"
+    search._COINGECKO_URL = server_url + "/search/coingecko"
+    search._FX_URL = server_url + "/search/fx/{base}"
+    search._YOUTUBE_SEARCH_URL = server_url + "/search/youtube"
+    search._STEAM_STORE_SEARCH_URL = server_url + "/search/steam"
+    search._STACKEXCHANGE_SEARCH_URL = server_url + "/search/stackexchange"
+    search._WD_API_URL = server_url + "/search/wikidata/api"
+    search._WD_ENTITY_URL = server_url + "/search/wikidata/entity/{qid}.json"
 
 
 def main() -> None:
@@ -114,10 +59,19 @@ def main() -> None:
     _patch_loopback_resolver()
     import bot
 
-    def _fake_client(**kwargs):
-        return _FakeGeminiClient(server_url)
+    _patch_headless_endpoints(server_url)
+    real_client = bot.genai.Client
 
-    bot.genai.Client = _fake_client
+    def _client_with_loopback_base(**kwargs):
+        http_options = kwargs.get("http_options")
+        if http_options is not None and hasattr(http_options, "model_copy"):
+            http_options = http_options.model_copy(update={"base_url": server_url})
+        else:
+            http_options = bot.types.HttpOptions(api_version="v1beta", base_url=server_url)
+        kwargs["http_options"] = http_options
+        return real_client(**kwargs)
+
+    bot.genai.Client = _client_with_loopback_base
     asyncio.run(bot.main())
 
 

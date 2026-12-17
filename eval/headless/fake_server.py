@@ -1,6 +1,7 @@
 """Loopback fake Telegram Bot API and provider endpoints for headless scenarios."""
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -9,7 +10,12 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+OGG_FAKE = b"OggS\x00\x02" + b"\x00" * 64
 
 BOT_USER = {
     "id": 999000,
@@ -142,6 +148,8 @@ class FakeBackend:
         self.next_message_id = 1000
         self.scripts: dict[str, dict[str, object]] = {}
         self.telegram_faults: list[dict[str, object]] = []
+        self.limits: dict[str, object] = {}
+        self.search_fixture: dict[str, object] = {}
         self.seq = 0
 
     def elapsed(self) -> float:
@@ -157,6 +165,19 @@ class FakeBackend:
                 "default": script.get("default"),
                 "index": 0,
             }
+
+    def record_provider_call(self, provider: str, payload: dict[str, object],
+                             response: dict[str, object]) -> None:
+        with self.lock:
+            self.provider_calls.append({
+                "at": self.elapsed(),
+                "provider": provider,
+                "model": payload.get("model") or payload.get("model_id") or "",
+                "stream": bool(payload.get("stream")),
+                "kind": response.get("mode") or "text",
+                "status": response.get("status"),
+                "chunks": len(response.get("chunks") or []) if isinstance(response.get("chunks"), list) else 0,
+            })
 
     def next_provider_response(self, provider: str, payload: dict[str, object]) -> dict[str, object]:
         with self.lock:
@@ -222,24 +243,43 @@ class FakeBackend:
                 "reply_markup": params.get("reply_markup"),
                 "deleted": False,
                 "edits": [],
+                "last_edit_at": None,
             }
             self.messages[(chat_id, message_id)] = record
             return record
 
-    def _message_json(self, record: dict[str, object]) -> dict[str, object]:
+    def _message_json(self, record: dict[str, object], extra: dict[str, object] | None = None) -> dict[str, object]:
         chat_id = int(record["chat_id"])
         chat_type = str(record.get("chat_type") or "private")
         if chat_type == "private":
             chat = {"id": chat_id, "type": "private", "first_name": "Tester", "username": "tester"}
         else:
             chat = {"id": chat_id, "type": chat_type, "title": "Headless Group"}
-        return {
+        payload = {
             "message_id": int(record["message_id"]),
             "date": int(time.time()),
             "chat": chat,
             "from": BOT_USER,
             "text": str(record.get("plain") or ""),
         }
+        if extra:
+            payload.update(extra)
+        return payload
+
+    def _media_extra(self, method: str, message_id: int) -> dict[str, object]:
+        if method == "sendPhoto":
+            return {"photo": [{"file_id": f"sent_photo_{message_id}", "file_unique_id": f"sp{message_id}",
+                               "width": 1, "height": 1, "file_size": len(PNG_1X1)}]}
+        if method == "sendDocument":
+            return {"document": {"file_id": f"sent_doc_{message_id}", "file_unique_id": f"sd{message_id}",
+                                 "file_name": "file.bin", "mime_type": "application/octet-stream"}}
+        if method == "sendVoice":
+            return {"voice": {"file_id": f"sent_voice_{message_id}", "file_unique_id": f"sv{message_id}",
+                              "duration": 1, "mime_type": "audio/ogg"}}
+        if method == "sendVideo":
+            return {"video": {"file_id": f"sent_video_{message_id}", "file_unique_id": f"svid{message_id}",
+                              "width": 1, "height": 1, "duration": 1}}
+        return {}
 
     def handle_telegram(self, method: str, params: dict[str, object]) -> tuple[int, dict[str, object]]:
         self.record_telegram_call(method, params)
@@ -259,9 +299,11 @@ class FakeBackend:
             return 200, {"ok": True, "result": BOT_USER}
         if method == "getFile":
             file_id = str(params.get("file_id") or "file")
+            safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", file_id) or "file"
+            size = len(PNG_1X1) if "photo" in safe_id.lower() or "image" in safe_id.lower() else len(OGG_FAKE)
             return 200, {"ok": True, "result": {
-                "file_id": file_id, "file_unique_id": "u" + file_id[:8],
-                "file_size": 1, "file_path": "fake/file",
+                "file_id": file_id, "file_unique_id": "u" + safe_id[:8],
+                "file_size": size, "file_path": "fake/" + safe_id,
             }}
         if method in ("sendMessage", "sendRichMessage"):
             chat_id = _as_int(params.get("chat_id"))
@@ -287,14 +329,32 @@ class FakeBackend:
             if not text:
                 text = plain = f"[{method}]"
             record = self._new_message(chat_id, str(params.get("chat_type") or "private"), text, plain, params)
-            return 200, {"ok": True, "result": self._message_json(record)}
-        if method == "editMessageText":
+            extra = self._media_extra(method, int(record["message_id"]))
+            return 200, {"ok": True, "result": self._message_json(record, extra)}
+        if method in ("editMessageText", "editMessageReplyMarkup"):
             chat_id = _as_int(params.get("chat_id")) or 0
             message_id = _as_int(params.get("message_id")) or 0
             with self.lock:
                 record = self.messages.get((chat_id, message_id))
             if record is None:
                 return 400, {"ok": False, "error_code": 400, "description": "message to edit not found"}
+            min_interval = self.limits.get("edit_min_interval_sec")
+            if isinstance(min_interval, (int, float)) and min_interval > 0:
+                with self.lock:
+                    last = record.get("last_edit_at")
+                    now = time.monotonic()
+                    if isinstance(last, float) and now - last < float(min_interval):
+                        retry_after = max(1, int(float(min_interval) - (now - last) + 0.999))
+                        return 429, {
+                            "ok": False, "error_code": 429,
+                            "description": f"Too Many Requests: retry after {retry_after}",
+                            "parameters": {"retry_after": retry_after},
+                        }
+                    record["last_edit_at"] = now
+            if method == "editMessageReplyMarkup":
+                with self.lock:
+                    record["reply_markup"] = params.get("reply_markup")
+                return 200, {"ok": True, "result": self._message_json(record)}
             text, plain = _message_text(params)
             if text == record.get("text"):
                 return 400, {"ok": False, "error_code": 400, "description": "message is not modified"}
@@ -307,16 +367,6 @@ class FakeBackend:
                 edits = record["edits"]
                 if isinstance(edits, list):
                     edits.append({"at": self.elapsed(), "text": text, "plain": plain})
-            return 200, {"ok": True, "result": self._message_json(record)}
-        if method == "editMessageReplyMarkup":
-            chat_id = _as_int(params.get("chat_id")) or 0
-            message_id = _as_int(params.get("message_id")) or 0
-            with self.lock:
-                record = self.messages.get((chat_id, message_id))
-                if record is not None:
-                    record["reply_markup"] = params.get("reply_markup")
-            if record is None:
-                return 400, {"ok": False, "error_code": 400, "description": "message to edit not found"}
             return 200, {"ok": True, "result": self._message_json(record)}
         if method == "deleteMessage":
             chat_id = _as_int(params.get("chat_id")) or 0
@@ -375,6 +425,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def _read_body(self) -> bytes:
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            chunks = []
+            while True:
+                line = self.rfile.readline(64)
+                if not line:
+                    break
+                size_text = line.split(b";", 1)[0].strip()
+                try:
+                    size = int(size_text, 16)
+                except ValueError:
+                    break
+                if size == 0:
+                    self.rfile.readline(2)
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline(2)
+            return b"".join(chunks)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -456,9 +523,156 @@ class _Handler(BaseHTTPRequestHandler):
         if self._write(("data: " + json.dumps(final, ensure_ascii=False) + "\n\n").encode("utf-8")):
             self._write(b"data: [DONE]\n\n")
 
-    def _serve_gemini(self, params: dict[str, object]) -> None:
-        response = self.backend.next_provider_response("gemini", params)
-        self._send_json(200, response)
+    @staticmethod
+    def _gemini_finish_reason(value: object) -> str:
+        text = str(value or "STOP").strip().lower()
+        if text == "length":
+            return "MAX_TOKENS"
+        if text == "stop":
+            return "STOP"
+        return text.upper()
+
+    @staticmethod
+    def _gemini_usage(response: dict[str, object], chunks: list[object]) -> dict[str, object]:
+        usage = response.get("usage")
+        if not isinstance(usage, dict):
+            usage = {"prompt_tokens": 1, "completion_tokens": len(chunks), "total_tokens": 1 + len(chunks)}
+        return {
+            "promptTokenCount": usage.get("prompt_tokens", usage.get("promptTokenCount", 1)),
+            "candidatesTokenCount": usage.get("completion_tokens", usage.get("candidatesTokenCount", len(chunks))),
+            "totalTokenCount": usage.get("total_tokens", usage.get("totalTokenCount", 1 + len(chunks))),
+        }
+
+    def _serve_gemini_http(self, path: str, params: dict[str, object]) -> bool:
+        match = re.search(r"/models/([^/:]+):(generateContent|streamGenerateContent)", path)
+        if not match:
+            return False
+        model = unquote(match.group(1))
+        stream = match.group(2) == "streamGenerateContent"
+        payload = dict(params)
+        payload["model"] = model
+        payload["stream"] = stream
+        response = self.backend.next_provider_response("gemini", payload)
+        mode = str(response.get("mode") or "text")
+        if mode == "error":
+            status = int(response.get("status") or 500)
+            error_status = "UNAVAILABLE" if status >= 500 else "INVALID_ARGUMENT"
+            self._send_json(status, {"error": {
+                "code": status,
+                "message": str(response.get("message") or "fake gemini error"),
+                "status": error_status,
+            }})
+            return True
+        chunks = list(response.get("chunks") or [])
+        text = str(response.get("text") or "".join(str(piece) for piece in chunks))
+        finish_reason = self._gemini_finish_reason(response.get("finish_reason"))
+        usage = self._gemini_usage(response, chunks)
+        if not stream:
+            self._send_json(200, {
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": text}]},
+                    "finishReason": finish_reason,
+                }],
+                "usageMetadata": usage,
+            })
+            return True
+        delay = float(response.get("delay_sec") or 0.02)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        for piece in chunks:
+            frame = {"candidates": [{
+                "content": {"role": "model", "parts": [{"text": str(piece)}]},
+            }]}
+            if not self._write(("data: " + json.dumps(frame, ensure_ascii=False) + "\n\n").encode("utf-8")):
+                return True
+            if delay > 0:
+                time.sleep(delay)
+        if mode == "stream_error":
+            error = response.get("error") or {"message": "stream interrupted", "code": 500}
+            if not isinstance(error, dict):
+                error = {"message": str(error), "code": 500}
+            self._write(("data: " + json.dumps({"error": error}, ensure_ascii=False) + "\n\n").encode("utf-8"))
+            return True
+        final = {
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": ""}]},
+                "finishReason": finish_reason,
+            }],
+            "usageMetadata": usage,
+        }
+        self._write(("data: " + json.dumps(final, ensure_ascii=False) + "\n\n").encode("utf-8"))
+        return True
+
+    def _serve_groq(self, params: dict[str, object]) -> None:
+        payload = {"model": params.get("model") or "whisper-large-v3-turbo", "stream": False}
+        response = self.backend.next_provider_response("groq", payload)
+        if str(response.get("mode") or "text") == "error":
+            status = int(response.get("status") or 500)
+            self._send_json(status, {"error": {"message": str(response.get("message") or "groq error")}})
+            return
+        self._send_json(200, {"text": str(response.get("text") or "")})
+
+    def _serve_cloudflare(self, params: dict[str, object]) -> None:
+        payload = {"model": params.get("model") or "cloudflare-image", "stream": False}
+        if "cloudflare" in self.backend.scripts:
+            response = self.backend.next_provider_response("cloudflare", payload)
+        else:
+            response = {"mode": "image"}
+            self.backend.record_provider_call("cloudflare", payload, response)
+        if str(response.get("mode") or "image") == "error":
+            status = int(response.get("status") or 500)
+            self._send_json(status, {"success": False, "errors": [{"message": str(response.get("message") or "cloudflare error")}]})
+            return
+        self._send_json(200, {"success": True, "result": {"image": base64.b64encode(PNG_1X1).decode("ascii")}})
+
+    def _serve_search(self, path: str, params: dict[str, object]) -> None:
+        endpoint = path[len("/search/"):].split("/", 1)[0] if path.startswith("/search/") else "search"
+        self.backend.record_provider_call("search", {"model": endpoint, "stream": False}, {"mode": "text"})
+        fixture = self.backend.search_fixture
+        if endpoint == "ddg":
+            body = fixture.get("ddg_html")
+            if body is None:
+                body = (
+                    '<a rel="nofollow" href="https://example.com/cats">Cats news</a>'
+                    "<td class='result-snippet'>Cats are popular pets in the latest report.</td>"
+                )
+            data = str(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if endpoint in ("bing", "bing_news", "google_news"):
+            key = "rss" if endpoint != "google_news" else "google_rss"
+            body = fixture.get(key)
+            if body is None:
+                body = '<rss version="2.0"><channel></channel></rss>'
+            data = str(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/rss+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if endpoint == "wiki":
+            self._send_json(200, {"query": {"pages": {}}})
+            return
+        if endpoint == "wikidata":
+            if "/entity/" in path:
+                self._send_json(200, {})
+            else:
+                self._send_json(200, {"search": []})
+            return
+        if endpoint in ("coingecko", "fx", "weather", "geocode"):
+            self._send_json(200, {})
+            return
+        if endpoint in ("youtube", "steam", "stackexchange"):
+            self._send_json(200, {"items": []})
+            return
+        self._send_json(200, {})
 
     def _serve_telegram(self, path: str, params: dict[str, object]) -> None:
         parts = path.strip("/").split("/")
@@ -475,9 +689,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
         if parsed.path.startswith("/file/"):
-            data = b"fake-file"
+            low = parsed.path.lower()
+            if "voice" in low or "ogg" in low or "audio" in low:
+                data, content_type = OGG_FAKE, "audio/ogg"
+            elif "photo" in low or "image" in low or "png" in low:
+                data, content_type = PNG_1X1, "image/png"
+            else:
+                data, content_type = b"fake-file", "application/octet-stream"
             self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -487,6 +707,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if parsed.path.startswith("/munito/"):
             self._serve_munito(self._params())
+            return
+        if parsed.path.startswith("/search/"):
+            self._serve_search(parsed.path, self._params())
+            return
+        if parsed.path.startswith("/pollinations/"):
+            self.backend.record_provider_call("pollinations", {"model": "pollinations", "stream": False}, {"mode": "image"})
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(PNG_1X1)))
+            self.end_headers()
+            self.wfile.write(PNG_1X1)
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 
@@ -499,8 +730,17 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/munito/"):
             self._serve_munito(params)
             return
-        if parsed.path == "/gemini/request":
-            self._serve_gemini(params)
+        if ":generateContent" in parsed.path or ":streamGenerateContent" in parsed.path:
+            if self._serve_gemini_http(parsed.path, params):
+                return
+        if parsed.path.startswith("/groq/"):
+            self._serve_groq(params)
+            return
+        if parsed.path.startswith("/cloudflare/"):
+            self._serve_cloudflare(params)
+            return
+        if parsed.path.startswith("/search/"):
+            self._serve_search(parsed.path, params)
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 

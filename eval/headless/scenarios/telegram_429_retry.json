@@ -1,0 +1,23 @@
+{
+  "name": "telegram_429_retry",
+  "description": "Telegram answers 429 once on an edit; the bot retries and still delivers the final answer.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {"mode": "stream", "chunks": ["Retry", " survived."], "delay_sec": 0.02, "finish_reason": "stop"}
+      ]
+    }
+  },
+  "telegram_faults": [
+    {"method": "editMessageText", "status": 429, "retry_after": 0, "description": "Too Many Requests"}
+  ],
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "Say hello in a few words."},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "Retry survived."},
+    {"type": "telegram_call_count", "method": "editMessageText", "min": 2},
+    {"type": "active_message_count", "equals": 1}
+  ]
+}

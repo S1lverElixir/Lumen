@@ -1,0 +1,23 @@
+{
+  "name": "search_fresh_answer",
+  "description": "A freshness question fetches a fake DuckDuckGo snippet and streams an answer with the snippet injected.",
+  "env": {"WEB_SEARCH_ENABLED": "1"},
+  "providers": {
+    "munito": {
+      "responses": [
+        {"mode": "stream", "chunks": ["Cats", " are popular pets."], "delay_sec": 0.02, "finish_reason": "stop"}
+      ]
+    }
+  },
+  "steps": [
+    {"action": "message", "user_id": 1001, "text": "latest news about cats"},
+    {"action": "wait_idle"}
+  ],
+  "assertions": [
+    {"type": "final_text_contains", "text": "Cats are popular pets."},
+    {"type": "provider_call_count", "provider": "search", "min": 1},
+    {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "devtrace_flag", "flag": "snippets", "equals": true},
+    {"type": "log_contains", "text": "[web-search]"}
+  ]
+}
