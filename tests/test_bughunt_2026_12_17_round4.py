@@ -85,3 +85,72 @@ def test_export_reason_ignores_provably_missing_chat_snapshot(monkeypatch):
     monkeypatch.setattr(lumen_chat_state, "_chat_snapshot_missing", {42})
     with patch.dict(lumen_chat_state.chat_state, {}, clear=True):
         assert lumen_admin._export_snapshot_incomplete_reason() is None
+
+
+def test_single_video_probe_wait_is_bounded_by_the_message_budget(monkeypatch):
+    # The single-video path waited for the shared ffprobe/ffmpeg semaphore and ran both
+    # subprocesses without the message budget, unlike the slideshow path: after /stop or
+    # the deadline it kept the chat lock for up to 30 more seconds.
+    import asyncio
+    import contextlib
+    from types import SimpleNamespace
+
+    import pytest
+
+    import bot
+    from lumen import app_context, streaming
+    from lumen import tiktok as lumen_tiktok
+    from lumen import tiktok_flow
+    from lumen import transport_calls as lumen_transport_calls
+
+    async def scenario():
+        semaphore = bot._tiktok_probe_semaphore
+        permits = max(1, int(getattr(semaphore, "_value", 1)))
+        for _ in range(permits):
+            await semaphore.acquire()
+
+        async def _release_later():
+            await asyncio.sleep(1.0)
+            for _ in range(permits):
+                semaphore.release()
+
+        release = asyncio.create_task(_release_later())
+        monkeypatch.setattr(
+            tiktok_flow, "_tiktok_video_candidates",
+            lambda media: [{"key": "play", "label": "normal", "url": "https://cdn.example/v.mp4", "size": 0}],
+        )
+
+        async def _fake_download(*args, **kwargs):
+            return b"video"
+
+        async def _fake_probe(path):
+            return 7, 640, 360
+
+        async def _fake_thumb(path, duration):
+            return None
+
+        async def _fake_tg_call(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(lumen_tiktok, "_download_url_bin", _fake_download)
+        monkeypatch.setattr(lumen_tiktok, "_probe_video_dimensions", _fake_probe)
+        monkeypatch.setattr(lumen_tiktok, "_generate_video_thumbnail", _fake_thumb)
+        monkeypatch.setattr(lumen_transport_calls, "_tg_call", _fake_tg_call)
+        monkeypatch.setattr(app_context.APP, "bot", SimpleNamespace(send_video=lambda **kwargs: None))
+        message = SimpleNamespace(chat=SimpleNamespace(id=-555), message_id=1)
+        token = streaming._MSG_DEADLINE.set(time.monotonic() + 0.2)
+        started = time.monotonic()
+        try:
+            with pytest.raises(Exception):
+                await tiktok_flow._send_tiktok_single_video(
+                    object(), {}, message, None, "author", {},
+                )
+        finally:
+            elapsed = time.monotonic() - started
+            streaming._MSG_DEADLINE.reset(token)
+            release.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await release
+        assert elapsed < 0.7, elapsed
+
+    asyncio.run(scenario())
