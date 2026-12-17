@@ -20,6 +20,20 @@ _TOOL_CALL_SPAN_RE = re.compile(
     r"(?:.*?<\|[^|>\n]{0,40}(?:tool|im_start|im_end|endoftext)[^|>\n]{0,40}\|>)?",
     re.DOTALL | re.IGNORECASE,
 )
+_TOOL_CALL_MARK_RE = re.compile(
+    r"<\|[^|>\n]{0,40}(?:tool|im_start|im_end|endoftext)[^|>\n]{0,40}\|>",
+    re.IGNORECASE,
+)
+
+
+def _hold_back_open_tool_span(text: str) -> str:
+    """Cut at an unterminated tool-call span: text after an opening marker is not shown
+    until its closing marker arrives (the pair is then removed whole anyway). Without
+    this, the payload was painted first and the later removal shifted every boundary."""
+    open_at = None
+    for mark in _TOOL_CALL_MARK_RE.finditer(text):
+        open_at = mark.start() if open_at is None else None
+    return text[:open_at] if open_at is not None else text
 # The group-turn labels are internal to the prompt, but a model that sees a
 # "[Lumen to @x, 21:33]" line in its own history can open the reply with that label, and the
 # person reads a marker instead of an answer (group, 02.12.2026). A line must begin with one of

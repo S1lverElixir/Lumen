@@ -203,3 +203,60 @@ def test_split_image_variants_keeps_meaningful_leading_punctuation():
     assert _split_image_variants("2 pictures -5 degrees") == (2, "-5 degrees")
     assert _split_image_variants("3 versions of .NET 8 logo") == (3, ".NET 8 logo")
     assert _split_image_variants("2 options, cat") == (2, "cat")
+
+
+def test_stream_holds_back_unterminated_tool_call_span():
+    # An opening tool-call marker used to be stripped while its payload stayed visible;
+    # when the closing marker arrived the visible text shrank below the frozen boundary
+    # and the rest of the answer was never shown. The span is held back instead.
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from lumen import router_config as lumen_router_config
+    from lumen import streaming as lumen_streaming
+    from lumen.app_context import APP
+    from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+
+    class _RecordingBot:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, **kwargs):
+            message = _FakeSentMessage()
+            self.sent.append((kwargs, message))
+            return message
+
+    chat_id = 999331
+    pieces = [
+        "Intro sentence. ",
+        "<|tool_call_start|>",
+        "payload with dots. " * 400,
+        "<|tool_call_end|> TAILMARKER ",
+        "final answer text. " * 200,
+    ]
+
+    async def _stream(*, model, contents, config=None):
+        async def gen():
+            for piece in pieces:
+                yield SimpleNamespace(text=piece)
+        return gen()
+
+    fake_client = MagicMock()
+    fake_client.aio.models.generate_content_stream = _stream
+    incoming = _FakeIncomingMessage(chat_id)
+    original_client, original_bot = APP.client, APP.bot
+    APP.client = fake_client
+    APP.bot = _RecordingBot()
+    try:
+        asyncio.run(lumen_streaming._try_gemini_streaming(
+            chat_id, "question", incoming, lumen_router_config.DEFAULT_GEMINI_MODEL))
+        displayed = [edit[0] for m in incoming.sent for edit in m.edits]
+        displayed += [str(kw.get("text", "")) for kw, _m in APP.bot.sent]
+        displayed += [edit[0] for _kw, m in APP.bot.sent for edit in m.edits]
+        blob = "\n".join(displayed)
+        assert "payload with dots" not in blob
+        assert "TAILMARKER" in blob
+    finally:
+        APP.client, APP.bot = original_client, original_bot
+        lumen_chat_state.chat_state.pop(chat_id, None)
