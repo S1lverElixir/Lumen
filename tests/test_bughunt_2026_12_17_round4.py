@@ -154,3 +154,13 @@ def test_single_video_probe_wait_is_bounded_by_the_message_budget(monkeypatch):
         assert elapsed < 0.7, elapsed
 
     asyncio.run(scenario())
+
+
+def test_truncated_code_fence_content_stays_literal():
+    # The unclosed fence was closed only after its content had gone through the
+    # markdown/HTML phases: raw HTML inside truncated code was rewritten.
+    from lumen.formatting import _md_to_html, _md_to_rich_html
+
+    for convert in (_md_to_html, _md_to_rich_html):
+        html = convert("\u0060\u0060\u0060python\nx = <b>a</b> ** b")
+        assert "&lt;b&gt;a&lt;/b&gt; ** b" in html
