@@ -320,7 +320,7 @@ GROUP_WAKE_ENABLED = lumen_message_parse.GROUP_WAKE_ENABLED
 GROUP_WAKE_WORDS = lumen_message_parse.GROUP_WAKE_WORDS
 # Order inside one turn prompt: with 1 the request is the last text the model reads and the
 # search/date blocks go before it; 0 restores the old order (group anchoring, 02.12.2026).
-PROMPT_REQUEST_LAST = os.getenv("PROMPT_REQUEST_LAST", "1").strip().lower() not in {"0", "false", "no", "off"}
+PROMPT_REQUEST_LAST = lumen_limits._env_switch("PROMPT_REQUEST_LAST", True)
 
 def group_wake_request(text: str) -> tuple[bool, str]:
     """(whether it was addressed by a word, text without a name). Switch — GROUP_WAKE_ENABLED."""
@@ -969,7 +969,7 @@ TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT"
 TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
 # TIKTOK_GROUP_REQUIRE_MENTION=1 — TikTok links in groups without addressing the bot
 # only written in the background, not downloaded (audit H2, 10.2026). Disabled by default.
-TIKTOK_GROUP_REQUIRE_MENTION = os.getenv("TIKTOK_GROUP_REQUIRE_MENTION", "0") == "1"
+TIKTOK_GROUP_REQUIRE_MENTION = lumen_limits._env_switch("TIKTOK_GROUP_REQUIRE_MENTION", False)
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
 STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
 # "Live typing" pattern during streaming (see lumen/typing_pace.py)
@@ -1010,7 +1010,7 @@ FIRST_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("FIRST_CHUNK_TIMEOUT_SEC", 5,
 # Upper limit 59: the chat lock cannot be held longer; the default 55 leaves headroom.
 STREAM_ROUTE_MAX_SEC = lumen_limits._env_number("STREAM_ROUTE_MAX_SEC", 55, min_value=10, max_value=59)
 # Stopping a response with /stop: a feature switch, like the other new layers.
-STOP_COMMAND_ENABLED = (os.getenv("STOP_COMMAND_ENABLED", "1") or "").strip().lower() not in ("0", "false", "off")
+STOP_COMMAND_ENABLED = lumen_limits._env_switch("STOP_COMMAND_ENABLED", True)
 # The Stop control is always enabled: a separate reply button does not inflate edits
 # the answer and remains available even for a long message.
 STOP_BUTTON_ENABLED = True
@@ -1419,7 +1419,7 @@ dp.callback_query.register(lumen_commands.handle_pick_callback, F.data.startswit
 # A question with buttons instead of model guesswork for taste requests without details
 # ("recommend a movie"). Options are defined in code (PICK_TABLE in lumen/lang.py); the model
 # does not generate options — weak verbs mangle them. No emoji in buttons.
-PICK_BUTTONS_ENABLED = os.getenv("PICK_BUTTONS_ENABLED", "1") == "1"
+PICK_BUTTONS_ENABLED = lumen_limits._env_switch("PICK_BUTTONS_ENABLED", True)
 # PICK_TTL_SEC/MAX_PENDING_PICKS/_pending_picks/_purge/_enforce are in lumen/limits.py,
 # imported above next to rate limit (P2); they are used directly here.
 

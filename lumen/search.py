@@ -83,7 +83,8 @@ def web_search_is_enabled() -> bool:
     repository (READ_PAGE_ENABLED, message_parse). The literal "1" test disabled
     the whole search layer for an operator who wrote "true" (audit 16.12.2026).
     """
-    return (os.getenv("WEB_SEARCH_ENABLED", "1") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("WEB_SEARCH_ENABLED", True)
 
 
 def web_search_timeout_sec() -> float:
@@ -453,7 +454,8 @@ def fact_apis_enabled() -> bool:
 
     Disabled by 0/false/no/off, like the other on-switches (audit 16.12.2026).
     """
-    return (os.getenv("WEB_SEARCH_FACT_APIS", "1") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("WEB_SEARCH_FACT_APIS", True)
 
 
 def route_has_live_search(route: list[tuple[str, str]]) -> bool:

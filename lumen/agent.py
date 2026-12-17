@@ -5,7 +5,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import re
 import time
 from typing import Any
@@ -239,7 +238,8 @@ def evidence_phase_budget_sec(max_searches: int) -> float:
 def agent_turn_enabled() -> bool:
     """AGENT_TURN_ENABLED=0/false/off restores the previous single external keyword search based on
     the person's wording. It is an off switch, not an on switch: the loop runs by default."""
-    return (os.getenv("AGENT_TURN_ENABLED", "") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("AGENT_TURN_ENABLED", True)
 
 
 def _norm_query(query: str) -> str:
@@ -314,7 +314,8 @@ def _read_pages_per_turn() -> int:
 
 def _auto_read_enabled() -> bool:
     """Read one top result automatically when snippets are too thin (READ_PAGE_AUTO, default 1)."""
-    return (os.getenv("READ_PAGE_AUTO", "1") or "").strip().lower() not in ("0", "false", "no", "off")
+    from lumen.limits import _env_switch
+    return _env_switch("READ_PAGE_AUTO", True)
 
 
 def _tools_for_turn() -> list[dict]:

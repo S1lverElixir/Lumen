@@ -41,6 +41,21 @@ def _env_number(name: str, default: float | int, *, cast: type = float,
         return cast(default)
     return value
 
+def _env_switch(name: str, default: bool = True) -> bool:
+    """One grammar for every on/off switch: 1/true/yes/on and 0/false/no/off.
+
+    An empty or unrecognized value keeps the default, so a typo never flips a
+    kill switch. Before this, each switch parsed its own way: RICH_MESSAGES_ENABLED
+    compared to "1", so an operator writing "true" silently DISABLED rich messages.
+    """
+    raw = (os.getenv(name) or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
 RATE_LIMIT_MAX_REQUESTS = _env_number("RATE_LIMIT_MAX_REQUESTS", 5, cast=int, min_value=1)
 RATE_LIMIT_WINDOW_SEC = _env_number("RATE_LIMIT_WINDOW_SEC", 30, min_value=1)
 MAX_RATE_LIMIT_KEYS = _env_number("MAX_RATE_LIMIT_KEYS", 20000, cast=int, min_value=100)
@@ -153,4 +168,4 @@ DRAW_TOTAL_BUDGET_SEC = _env_number("DRAW_TOTAL_BUDGET_SEC", 120, min_value=1)
 # Kill switch for rendering problems on old clients: 0 — revert
 # to the ordinary HTML path without redeploying code (restart only). Streaming changes always
 # use regular HTML (transient); rich formatting applies only to final texts.
-RICH_MESSAGES_ENABLED = os.getenv("RICH_MESSAGES_ENABLED", "1") == "1"
+RICH_MESSAGES_ENABLED = _env_switch("RICH_MESSAGES_ENABLED", True)
