@@ -36,7 +36,6 @@ from lumen.router_config import GEMINI_MODELS
 from lumen.search import (
     _SearchRequested,
     search_marker_state,
-    search_marker_requested,
     strip_search_marker,
 )
 from lumen.security import (
