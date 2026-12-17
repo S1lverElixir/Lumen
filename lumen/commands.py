@@ -349,7 +349,7 @@ leave the drawing module."""
             lines.append(_flatten_untrusted(text, 400))
         if sum(len(x) for x in lines) > limit:
             break
-    return "\n".join(reversed(lines[-8:]))[-limit:]
+    return "\n".join(reversed(lines[:8]))[-limit:]
 
 
 async def resolve_draw_request(message, request: str, state: dict, deadline: float) -> str:
@@ -1907,6 +1907,41 @@ TTS_MAX_PARTS = 5
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…\n])\s+")
 
+
+def _repack_tts_chunks(text: str, limit: int, max_parts: int) -> list[str]:
+    """Split text that fits max_parts * limit into at most max_parts balanced parts.
+
+    Sentence-greedy packing leaves unused space in every chunk, so a text well
+    under the documented total limit could exceed the five-part cap when its
+    sentences are individually large. This fallback keeps the hard per-chunk
+    limit and splits near a word boundary only when the remainder still fits.
+    """
+    total = len(text)
+    target_parts = max(1, (total + limit - 1) // limit)
+    if target_parts > max_parts:
+        return []
+    out: list[str] = []
+    start = 0
+    while start < total:
+        parts_left = target_parts - len(out)
+        remaining = total - start
+        if parts_left <= 1:
+            chunk = text[start:].strip()
+            if chunk:
+                out.append(chunk)
+            break
+        size = min(limit, max(1, (remaining + parts_left - 1) // parts_left))
+        cut = min(total, start + size)
+        if cut < total:
+            boundary = max(text.rfind("\n", start, cut), text.rfind(" ", start, cut))
+            if boundary > start and total - (boundary + 1) <= limit * (parts_left - 1):
+                cut = boundary + 1
+        chunk = text[start:cut].strip()
+        if chunk:
+            out.append(chunk)
+        start = cut
+    return out if len(out) <= max_parts else []
+
 def _split_tts_chunks(text: str, limit: int) -> list[str]:
     """Splits text into chunks of at most limit at sentence boundaries; a single sentence longer than the limit is cut hard. Empty input produces an empty list."""
     text = (text or "").strip()
@@ -1934,6 +1969,10 @@ def _split_tts_chunks(text: str, limit: int) -> list[str]:
             cur = piece
     if cur:
         chunks.append(cur)
+    if len(chunks) > TTS_MAX_PARTS and len(text) <= limit * TTS_MAX_PARTS:
+        repacked = _repack_tts_chunks(text, limit, TTS_MAX_PARTS)
+        if repacked:
+            return repacked
     return chunks or [text[:limit]]
 
 

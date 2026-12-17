@@ -111,6 +111,32 @@ def _normalize_scrub_text(text: str) -> str:
     return unicodedata.normalize("NFKC", (text or "").translate(_SCRUB_TRANSLATE))
 
 
+def _quoted_email_local_start(text: str, at: int) -> int | None:
+    """Start index of a quoted local part ending right before @, else None."""
+    if at < 3 or text[at - 1] != '"':
+        return None
+    k = at - 2
+    slashes = 0
+    while k >= 0 and text[k] == "\\":
+        slashes += 1
+        k -= 1
+    if slashes % 2:
+        return None
+    floor = max(0, at - 258)
+    j = at - 2
+    while j >= floor:
+        if text[j] == '"':
+            bs = 0
+            k = j - 1
+            while k >= 0 and text[k] == "\\":
+                bs += 1
+                k -= 1
+            if bs % 2 == 0:
+                return j if j < at - 2 else None
+        j -= 1
+    return None
+
+
 def _fold_emails(text: str) -> str:
     # Linear scan instead of a regex: the email pattern backtracks
     # quadratically on long dotted runs (with or without "@"), while a
@@ -125,9 +151,11 @@ def _fold_emails(text: str) -> str:
         if at < 0:
             out.append(text[i:])
             break
-        lo = at
-        while lo > 0 and _is_email_local_char(text[lo - 1]):
-            lo -= 1
+        lo = _quoted_email_local_start(text, at)
+        if lo is None:
+            lo = at
+            while lo > 0 and _is_email_local_char(text[lo - 1]):
+                lo -= 1
         hi = at + 1
         while hi < n and _is_email_domain_char(text[hi]):
             hi += 1
