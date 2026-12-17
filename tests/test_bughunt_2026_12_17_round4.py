@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from lumen import chat_state as lumen_chat_state
 from lumen import quotas as lq
+from lumen import transport_calls as lumen_transport_calls
 
 
 def test_merge_consent_maps_keeps_newer_local_optout():
@@ -60,3 +61,11 @@ def test_startup_consent_migration_sees_chat_mirror(monkeypatch, tmp_path):
     with patch.dict(lumen_chat_state.chat_state, {}, clear=True):
         lumen_chat_state._load_state_from_disk()
         assert str(new_id) in lumen_chat_state._trace_optout_map()
+
+
+def test_empty_telegram_base_url_means_default():
+    # TELEGRAM_API_BASE_URL= in .env used to become a relative aiogram base
+    # "/bot{token}/{method}", so every Telegram call failed.
+    normalize = lumen_transport_calls._normalize_telegram_base_url
+    assert normalize("") == "https://api.telegram.org"
+    assert normalize("   ") == "https://api.telegram.org"
