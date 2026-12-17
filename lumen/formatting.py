@@ -736,6 +736,12 @@ def _md_to_html(text: str) -> str:
         return ""
     text = _sanitize_text(text)
 
+    # A truncated answer can end inside a fence. Close it BEFORE extracting code:
+    # otherwise its content is treated as prose (raw HTML rewritten, inline code
+    # extracted first and then nested inside the fence placeholder).
+    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
+        text = text.rstrip() + "\n```"
+
     # Phase 1 code extraction first, so Phase 0 raw-HTML rewriting cannot touch code examples.
     _saved: dict[str, str] = {}
     _counter = [0]
@@ -779,12 +785,8 @@ def _md_to_html(text: str) -> str:
     )
     text = _replace_tag_pairs(text, ("<code>",), ("</code>",), lambda s: f"`{s}`")
 
-    # The model leaves an unclosed ``` in a truncated answer; streaming cuts the tail
-    # closed it further, and the final assembly showed the user a literal fence
-    # (external audit 16.11.2026).
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
-    # Extract code created by Phase 0 (<pre>/<code>) as well.
+    # Extract code created by Phase 0 (<pre>/<code>) as well; an unclosed fence was
+    # already closed before the first extraction.
     text = _extract_code(text)
     # Extract links as code: "_" in a URL breaks italic/bold. Markdown inside label is not supported.
     # Parentheses in a URL form one balanced pair (wiki titles such as "X_(1993)"); double
@@ -982,6 +984,11 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
         return ""
     text = _sanitize_text(text)
 
+    # A truncated answer can end inside a fence. Close it BEFORE extracting code:
+    # otherwise its content is treated as prose and the inner placeholder is nested.
+    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
+        text = text.rstrip() + "\n```"
+
     _code: dict[str, str] = {}
     _links: dict[str, str] = {}
     _bare: dict[str, str] = {}
@@ -1018,10 +1025,8 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     )
     text = _replace_tag_pairs(text, ("<code>",), ("</code>",), lambda s: f"`{s}`")
 
-    # Close an unclosed fence in the rich path too: otherwise the final message
-    # showed "```python" literally (external audit 16.11.2026).
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
+    # Extract code created by Phase 0 (<pre>/<code>) as well; an unclosed fence was
+    # already closed before the first extraction.
     text = _extract_code(text)
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", lambda m: _take(_links, "CB", m.group(0)), text)
     # Hide bare URLs in the rich path too: "__b__" in a path is an address, not bold.
