@@ -463,7 +463,16 @@ def _merge_consent_maps(local: dict[str, Any]) -> None:
                     continue
             else:
                 # An opt-out always wins; a missing local entry does not re-enable anything.
-                remote.setdefault(chat_id, stamp)
+                # The newest opt-out has to win too: setdefault kept an older remote stamp,
+                # and the clean-after pass below then lifted the newer local opt-out.
+                try:
+                    remote_ts = float(remote.get(chat_id) or 0.0)
+                    local_ts = float(stamp)
+                except (TypeError, ValueError, OverflowError):
+                    remote.setdefault(chat_id, stamp)
+                else:
+                    if local_ts > remote_ts:
+                        remote[chat_id] = stamp
         lcs._trim_consent_map(remote)
     optout = GLOBAL_QUOTA.get(lcs.TRACE_OPTOUT_KEY)
     clean_after = GLOBAL_QUOTA.get(lcs.TRACE_CLEAN_AFTER_KEY)
