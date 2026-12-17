@@ -23,3 +23,40 @@ def test_merge_consent_maps_keeps_newer_local_optout():
     }, clear=True):
         lq._merge_consent_maps(local)
         assert lq.GLOBAL_QUOTA[lumen_chat_state.TRACE_OPTOUT_KEY].get("42") == now
+
+
+def test_startup_consent_migration_sees_chat_mirror(monkeypatch, tmp_path):
+    # The pending-migration journal is drained at startup. It used to run before
+    # chat snapshots were restored, so an opt-out that survived only in the chat
+    # mirror was copied to nowhere and the journal line was dropped.
+    import json
+
+    old_id, new_id = -100900, -100901
+    mirror_ts = 1_700_000_000.0
+    journal = tmp_path / "migrations.jsonl"
+    journal.write_text(json.dumps({"old": old_id, "new": new_id}) + "\n", encoding="utf-8")
+    snapshot = lumen_chat_state._serialize_chat_state(
+        {"history": [], "recent_media_ids": {}}, trace_optout=mirror_ts,
+    )
+
+    def _read(key, path):
+        if key == lumen_chat_state.CHAT_INDEX_KEY:
+            return json.dumps([old_id])
+        if key == lumen_chat_state._chat_storage_key(old_id):
+            return json.dumps(snapshot)
+        return None
+
+    def _load_quota():
+        lq.GLOBAL_QUOTA.clear()
+        return True
+
+    monkeypatch.setattr(lumen_chat_state, "_PENDING_MIGRATIONS_FILE", journal)
+    monkeypatch.setattr(lumen_chat_state, "_load_replacement_journal", lambda: True)
+    monkeypatch.setattr(lumen_chat_state, "_restore_pending_replacement_chats", lambda: set())
+    monkeypatch.setattr(lumen_chat_state, "_startup_read_text", _read)
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_payload", lambda *a, **k: True)
+    monkeypatch.setattr(lumen_chat_state, "_finish_interrupted_chat_deletions", lambda pending: set())
+    monkeypatch.setattr(lq, "load_global_quota", _load_quota)
+    with patch.dict(lumen_chat_state.chat_state, {}, clear=True):
+        lumen_chat_state._load_state_from_disk()
+        assert str(new_id) in lumen_chat_state._trace_optout_map()
