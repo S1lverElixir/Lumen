@@ -2634,7 +2634,11 @@ def _trace_clean_after(chat_id: int | None) -> float | None:
     try:
         value = _trusted_consent_stamp(_trace_clean_after_map().get(str(chat_id)))
     except Exception:
-        return None
+        value = 0.0
+    state = chat_state.get(chat_id)
+    if isinstance(state, dict):
+        # The capped quota map can evict an older stamp while the chat snapshot keeps it.
+        value = max(value, _trusted_consent_stamp(state.get("trace_clean_after")))
     return value or None
 
 

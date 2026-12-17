@@ -691,15 +691,13 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         # Files 2..10 of a passive album also enter the general log: otherwise
         # "what is in the second photo" will not find them (order matches the album).
         _passive_state = lumen_chat_state.get_state(main_msg.chat.id)
-        # Files 2..10 of a passive album also enter the general log: otherwise
-        # "what is in the second photo" will not find them (order matches the album).
-        _extra_sources = [
-            src for m in messages if m is not main_msg
+        _album_sources = [
+            src for m in messages
             for src in [_msg_media_source(m)] if src is not None
         ]
         await _record_passive_group_context(
             main_msg, _passive_state, t_text,
-            extra_sources=_extra_sources,
+            ordered_sources=_album_sources,
         )
         return
     # The limit is BEFORE downloading: previously the entire album loaded even for a rejected
@@ -837,6 +835,7 @@ def _queue_passive_history(history: list[dict[str, Any]], state: dict[str, Any])
 
 async def _record_passive_group_context(
     message: Message, state: dict[str, Any], t: str, extra_sources: list[Any] | None = None,
+    *, ordered_sources: list[Any] | None = None,
 ) -> None:
     """Group background without a mention: a shared-log reply and media, with no response."""
     from lumen import chat_state as lumen_chat_state
@@ -847,8 +846,13 @@ async def _record_passive_group_context(
     )
     display = _flatten_untrusted(display, 80)
     text_line = _flatten_untrusted(t, _PASSIVE_LINE_MAX_CHARS)
+    sources = (
+        list(ordered_sources)
+        if ordered_sources is not None
+        else [_msg_media_source(message), *(extra_sources or [])]
+    )
     refs = []
-    for source in [_msg_media_source(message), *(extra_sources or [])]:
+    for source in sources:
         ref = lumen_memory.media_ref(source)
         if ref:
             refs.append(ref)
@@ -861,8 +865,7 @@ async def _record_passive_group_context(
         _queue_passive_history(state["history"], state)
     # The sender’s basket remains a fallback for old chats and type links.
     _uid = sender_id
-    lumen_media_flow._save_media_to_history(_msg_media_source(message), state, _uid)
-    for source in extra_sources or []:
+    for source in sources:
         lumen_media_flow._save_media_to_history(source, state, _uid)
     lumen_chat_state.mark_state_dirty(message.chat.id)
 
@@ -1126,11 +1129,12 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
             continue
         if entry.get("addressed") is False:
             continue
-        text = lumen_memory.entry_plain_text(entry)
-        if text:
-            question_idx = idx
-            question_text = text
-            break
+        # The newest addressed turn owns the interruption even when it was
+        # media-only and has no text question; falling back to an older text
+        # question would silently continue the wrong turn.
+        question_idx = idx
+        question_text = lumen_memory.entry_plain_text(entry)
+        break
     if question_idx is None:
         return None
     for idx in range(len(hist) - 1, question_idx, -1):
@@ -1139,7 +1143,7 @@ def _continue_after_interrupt(state: dict, clean_prompt: str) -> str | None:
             continue
         if not lumen_memory.entry_plain_text(entry):
             continue
-        return question_text + _CONTINUE_INSTRUCTION
+        return question_text + _CONTINUE_INSTRUCTION if question_text else _CONTINUE_INSTRUCTION
     return None
 
 
