@@ -195,3 +195,11 @@ def test_split_text_chunks_does_not_break_inline_code_lists():
     chunks = _split_text_chunks(text)
     assert chunks == [text]
     assert "<code>" in _md_to_html(chunks[0])
+
+
+def test_split_image_variants_keeps_meaningful_leading_punctuation():
+    from lumen.message_parse import _split_image_variants
+
+    assert _split_image_variants("2 pictures -5 degrees") == (2, "-5 degrees")
+    assert _split_image_variants("3 versions of .NET 8 logo") == (3, ".NET 8 logo")
+    assert _split_image_variants("2 options, cat") == (2, "cat")

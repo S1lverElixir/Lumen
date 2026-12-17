@@ -133,6 +133,13 @@ _VARIANTS_DESCRIPTOR_RE = re.compile(
 _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "четыре": 4, "two": 2, "three": 3, "four": 4}
 
 
+def _tidy_variant_prompt(text: str) -> str:
+    """Collapse spaces and drop only separators left by the removed quantity phrase:
+    a leading "." or "-" belongs to the subject (".NET", "-5 degrees")."""
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text.lstrip(" ,").rstrip(" ,.-")
+
+
 def _strip_of_after_quantity(tail: str) -> str:
     """Drop an "of" that sat directly after the removed quantity phrase
     ("2 pictures of a cat" -> "a cat"). Text that follows the phrase is passed
@@ -150,12 +157,11 @@ def _split_image_variants(text: str) -> tuple[int, str]:
     m = _VARIANTS_RE.search(source)
     if m:
         cleaned = (source[:m.start()] + " " + _strip_of_after_quantity(source[m.end():])).strip()
-        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
-        return int(m.group(1)), cleaned
+        return int(m.group(1)), _tidy_variant_prompt(cleaned)
     m = _VARIANTS_DESCRIPTOR_RE.search(source)
     if m:
         cleaned = (source[:m.start()] + " " + m.group(2) + " " + source[m.end():]).strip()
-        return int(m.group(1)), re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
+        return int(m.group(1)), _tidy_variant_prompt(cleaned)
     for word, num in _VARIANTS_WORDS.items():
         mm = re.search(
             r"(?<!\w)" + word
@@ -164,8 +170,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
         )
         if mm:
             cleaned = (source[:mm.start()] + " " + _strip_of_after_quantity(source[mm.end():])).strip()
-            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
-            return num, cleaned
+            return num, _tidy_variant_prompt(cleaned)
         mm = re.search(
             r"(?<!\w)" + word
             + r"\s+(?P<desc>(?:[^\W\d_][\w-]*\s+){1,2})"
@@ -175,7 +180,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
         if mm:
             desc = mm.group("desc").strip()
             cleaned = (source[:mm.start()] + " " + desc + " " + source[mm.end():]).strip()
-            return num, re.sub(r"\s{2,}", " ", cleaned).strip(" ,.-")
+            return num, _tidy_variant_prompt(cleaned)
     return 1, text
 
 
