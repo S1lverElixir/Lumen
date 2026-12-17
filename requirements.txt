@@ -26,6 +26,9 @@
 # pip-audit в CI из-за них краснел. Патч-версия: тесты на 3.14.4 зелёные
 # (999 passed), но после деплоя нужен ручной смок /diag + основные команды.
 aiohttp==3.14.5
+# bot.py imports yarl directly (URL normalization scope of the proxy base). It was always
+# installed transitively via aiohttp; the explicit pin keeps a direct import honest.
+yarl==1.25.1
 aiogram==3.34.0
 fastapi==0.168.0
 google-genai==3.9.0
