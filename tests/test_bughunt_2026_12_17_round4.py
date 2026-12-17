@@ -260,3 +260,16 @@ def test_stream_holds_back_unterminated_tool_call_span():
     finally:
         APP.client, APP.bot = original_client, original_bot
         lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_self_model_question_suppresses_search_for_all_possessives():
+    from lumen.message_core import _wants_web_search
+
+    for text in (
+        "что нового в твоем движке",
+        "какая последняя версия у твоего движка",
+        "что нового в вашем движке",
+        "в твоей модели",
+        "в вашей модели",
+    ):
+        assert _wants_web_search(text) is False, text
