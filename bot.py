@@ -1747,6 +1747,24 @@ async def _recover_quota_before_serving() -> None:
 
 async def _webhook_startup() -> None:
     global _state_ready
+    # Drop the backlog left from downtime BEFORE loading state and only here. /webhook
+    # answers 503 with retry while state loads, and a later setWebhook with
+    # drop_pending_updates=True discarded exactly those retries: a person writing
+    # during a restart got no answer at all. The owner decision (27.09.2026) to drop
+    # the stale backlog stays, but it applies to what was pending before this start.
+    # A failed early delete is not fatal: the later setWebhook without dropping then
+    # keeps the backlog instead of losing it.
+    try:
+        await asyncio.wait_for(
+            lumen_transport_calls.telegram_api_call(
+                "deleteWebhook", {"drop_pending_updates": True}, request_timeout=15.0,
+            ),
+            timeout=18.0,
+        )
+        log.info("[webhook] Old webhook/polling cleared with its backlog.")
+    except Exception as exc:
+        log.warning("[webhook] Early deleteWebhook failed (backlog may be delivered): %s",
+                    lumen_errors._exc_struct_label(exc))
     # Synchronous disk read in a thread: otherwise startup blocks /webhook reception.
     await asyncio.to_thread(lumen_chat_state.load_state_from_disk)
     # Before the webhook starts accepting updates, not after the first periodic flush.
@@ -1823,15 +1841,6 @@ async def _webhook_startup() -> None:
             # wrapper the body bytes live), so startup logs contain only class names.
             log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, lumen_errors._exc_struct_label(exc))
 
-        try:
-            await asyncio.wait_for(
-                lumen_transport_calls.telegram_api_call("deleteWebhook", {"drop_pending_updates": False}, request_timeout=15.0),
-                timeout=18.0
-            )
-            log.info("[webhook] Old webhook/polling cleared.")
-        except Exception as exc:
-            log.warning("[webhook] deleteWebhook failed (will need manual setup): %s", lumen_errors._exc_struct_label(exc))
-
         # setWebhook uses retries with exponential backoff: without them, a failure left
         # a silent, dead bot (audit D4, 30.09.2026). After exhaustion, propagate RuntimeError
         # so main stops the server and exits with code 1; the platform then restarts the
@@ -1844,10 +1853,10 @@ async def _webhook_startup() -> None:
                     lumen_transport_calls.telegram_api_call("setWebhook", {
                         "url": webhook_url,
                         "secret_token": lumen_config.WEBHOOK_SECRET,
-                        # drop_pending_updates=True — the owner's decision (27.09.2026): after
-                        # downtime from replying in a burst to old messages. The cost is messages,
-                        # updates that arrived while the bot was down are lost.
-                        "drop_pending_updates": True,
+                        # False: the pre-start backlog was already dropped by the early
+                        # deleteWebhook above. Dropping here would also discard updates that
+                        # arrived during this startup and were asked to retry (503).
+                        "drop_pending_updates": False,
                         "allowed_updates": ALLOWED_UPDATES,
                     }, request_timeout=15.0),
                     timeout=18.0
