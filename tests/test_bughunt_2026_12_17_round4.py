@@ -299,6 +299,64 @@ def test_city_case_form_matches_its_known_city():
     assert _filter_other_city(items, "погода в Могилёве") == items
 
 
+def test_active_album_keeps_message_order_around_the_caption(monkeypatch):
+    # The caption may be on the second photo, but the model must see the album in
+    # message order: the file sent before the caption used to be appended after it.
+    import asyncio
+    from types import SimpleNamespace
+
+    import bot
+    from lumen import chat_state as lumen_chat_state
+    from lumen import media_flow as lumen_media_flow
+    from lumen import message_core as lumen_message_core
+    from tests.bot_test_helpers import _FakeChat
+
+    def album_message(file_id, caption=None):
+        msg = SimpleNamespace(
+            chat=_FakeChat(999985, bot.ChatType.PRIVATE),
+            text=None, caption=caption,
+            from_user=SimpleNamespace(id=777), reply_to_message=None, message_id=999985,
+        )
+        if file_id is not None:
+            msg.photo = [SimpleNamespace(file_id=file_id, mime_type="image/jpeg")]
+        return msg
+
+    async def fake_fetch(file_id, mime):
+        return (file_id.encode(), mime)
+
+    async def allow_all(message):
+        return False
+
+    seen = {}
+
+    async def fake_core(message, extra_media=None, **kwargs):
+        seen["extra"] = extra_media
+        seen["before"] = kwargs.get("media_before_main")
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", allow_all)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    chat_id = 999985
+    try:
+        asyncio.run(lumen_message_core._process_media_group_buffers_locked([
+            album_message("f1"),
+            album_message("f2", caption="опиши"),
+            album_message("f3"),
+        ]))
+        assert seen["before"] == [(b"f1", "image/jpeg")]
+        assert seen["extra"] == [(b"f3", "image/jpeg")]
+        assert lumen_message_core._ordered_media_list(
+            seen["before"], (b"f2", "image/jpeg"), seen["extra"],
+        ) == [
+            (b"f1", "image/jpeg"),
+            (b"f2", "image/jpeg"),
+            (b"f3", "image/jpeg"),
+        ]
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
 def test_stream_strips_search_marker_from_text():
     import asyncio
     from types import SimpleNamespace
