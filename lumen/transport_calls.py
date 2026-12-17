@@ -914,7 +914,11 @@ def _safe_proxy_host(url: str) -> str:
 def _normalize_telegram_base_url(url: str) -> str:
     """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error.
     Remote plaintext http is upgraded to https: the shared proxy secret rides on this origin."""
-    url = url.strip().rstrip("/")
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        # An empty env value is "not set": aiogram would otherwise build relative
+        # "/bot<token>/<method>" URLs and every Telegram call would fail.
+        return "https://api.telegram.org"
     if url and not url.lower().startswith(("http://", "https://")):
         # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
         # aiohttp failed with a vague "Network error" on every call. Silently fix
