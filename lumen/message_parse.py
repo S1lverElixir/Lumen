@@ -124,11 +124,11 @@ REDO_TRIGGER_PREFIXES = [
 # "Draw 2 options" as in ChatGPT: the option count comes from the prompt, 2-4.
 # Search only near the word option/picture/image, not for any number.
 _VARIANTS_RE = re.compile(
-    r"(?<!\d)([2-4])\s*(?:вариант\w*|картинк\w*|изображени\w*|верси\w*|versions?|variants?|options?|pictures?|images?)(?!\w)",
+    r"(?<!\d)(?<!\d[-–—])([2-4])\s*(?:вариант\w*|картинк\w*|изображени\w*|верси\w*|versions?|variants?|options?|pictures?|images?)(?!\w)",
     re.IGNORECASE,
 )
 _VARIANTS_DESCRIPTOR_RE = re.compile(
-    r"(?<!\d)([2-4])\s+((?:[^\W\d_][\w-]*)(?:\s+[^\W\d_][\w-]*)?)\s+"
+    r"(?<!\d)(?<!\d[-–—])([2-4])\s+((?:[^\W\d_][\w-]*)(?:\s+[^\W\d_][\w-]*)?)\s+"
     r"(?i:options?|pictures?|images?|versions?|variants?)(?!\w)"
 )
 _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "четыре": 4, "two": 2, "three": 3, "four": 4}
@@ -186,7 +186,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
 
 
 _VARIANTS_STRIP_RE = re.compile(
-    r"(?<!\d)[2-4]\s*(?:вариант\w*|variants?)(?!\w)", re.IGNORECASE,
+    r"(?<!\d)(?<!\d[-–—])[2-4]\s*(?:вариант\w*|variants?)(?!\w)", re.IGNORECASE,
 )
 _VARIANTS_WORD_RE = re.compile(
     r"(?<!\w)(?:два|две|три|четыре|two|three|four)\s+(?:вариант\w*|variants?)(?!\w)",
