@@ -2505,7 +2505,9 @@ async def _handle_message_core(
                 # The second text pass yielded nothing: no empty message is sent to the chat.
                 kept_answer_with_evidence = False
                 ans = lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id))
-        if needs_freshness and not search_requested and not snippets_injected and not answered_grounded and not reply_already_sent and not no_search_note:
+        _can_retry_after_send = not reply_already_sent or (status is not None and not allow_stream)
+        if (needs_freshness and not search_requested and not snippets_injected and not answered_grounded
+                and _can_retry_after_send and not no_search_note):
             # Search before routing found nothing, and the model answered without live
             # search: try again and one retry with snippets; if that fails —
             # an honest marker.
@@ -2549,7 +2551,7 @@ async def _handle_message_core(
                         message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                         media=gemini_media_list,
                         youtube_url=youtube_url_to_analyze, allow_stream=False,
-                        deadline=route_deadline, provenance=provenance,
+                        deadline=route_deadline, provenance=provenance, status=status,
                         history_text=history_text, history_meta=history_meta, effort=effort,
                         preserve_grounded_head=needs_freshness,
                     )

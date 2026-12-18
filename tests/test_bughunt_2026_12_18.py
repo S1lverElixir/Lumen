@@ -227,3 +227,48 @@ def test_post_hoc_retry_does_not_duplicate_history(rate_guard_setup, monkeypatch
     finally:
         lumen_chat_state.chat_state.pop(123, None)
         lumen_chat_state._dirty_chat_ids.discard(123)
+
+
+def test_post_hoc_retry_runs_after_reusing_status_bubble(rate_guard_setup, monkeypatch):
+    from lumen import route_execution as lumen_routes
+    from tests.bot_test_helpers import _FakeStatus
+
+    message = rate_guard_setup()
+    message.text = "какой сейчас курс доллара?"
+    state = _continuation_state()
+    state.pop("interrupted", None)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    fake_status = _FakeStatus()
+    fake_status.compose_answer = lambda ans: ("<b>" + ans + "</b>", ans)
+    fake_status.message = SimpleNamespace(edit_text=AsyncMock())
+
+    async def fake_start(reply_to, lang, key, *, timed=False):
+        return fake_status
+
+    async def empty_gather(**kwargs):
+        return [], [], False, {}
+
+    async def snippets(query, **kwargs):
+        return [{"title": "Курс", "url": "https://example.com/kurs", "snippet": "90"}]
+
+    calls = []
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return "Ответ без поиска.", True
+        return "Ответ со свежими данными.", True
+
+    monkeypatch.setattr(lumen_message_core, "StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_message_core, "route_has_live_search", lambda route: False)
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", empty_gather)
+    monkeypatch.setattr(lumen_message_core, "fetch_web_snippets", snippets)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert len(calls) == 2
+        assert calls[1].get("status") is fake_status
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)
