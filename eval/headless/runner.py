@@ -755,16 +755,25 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
         elif kind == "devtrace_latest_field":
             answers = [record for record in devtrace if record.get("kind") == "answer"]
             field = str(item.get("field") or "")
-            value = answers[-1].get(field) if answers else None
-            ok = value == item.get("equals")
-            detail = f"latest answer {field}={value!r} expected={item.get('equals')!r}"
+            if not field or "equals" not in item:
+                ok = False
+                detail = f"{kind}: missing required field {'field' if not field else 'equals'}"
+            else:
+                value = answers[-1].get(field) if answers else None
+                ok = bool(answers) and field in answers[-1] and value == item.get("equals")
+                detail = f"latest answer {field}={value!r} expected={item.get('equals')!r}"
         elif kind == "devtrace_flag":
             answers = [record for record in devtrace if record.get("kind") == "answer"]
             flags = answers[-1].get("flags") if answers else {}
             flag = str(item.get("flag") or "")
-            value = flags.get(flag) if isinstance(flags, dict) else None
-            ok = value == item.get("equals")
-            detail = f"latest answer flags[{flag}]={value!r} expected={item.get('equals')!r}"
+            if not flag or "equals" not in item:
+                ok = False
+                detail = f"{kind}: missing required field {'flag' if not flag else 'equals'}"
+            else:
+                value = flags.get(flag) if isinstance(flags, dict) else None
+                ok = (bool(answers) and isinstance(flags, dict) and flag in flags
+                      and value == item.get("equals"))
+                detail = f"latest answer flags[{flag}]={value!r} expected={item.get('equals')!r}"
         elif kind == "telegram_retry_observed":
             method = str(item.get("method") or "")
             failed_status = int(item.get("failed_status", 429))
