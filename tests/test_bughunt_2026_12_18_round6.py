@@ -178,3 +178,43 @@ def test_evidence_trace_lists_every_executed_query():
     trace = lumen_agent.evidence_trace(queries)
     for query in queries:
         assert query in trace
+
+
+def test_tiktok_budget_wait_gives_up_on_stop(monkeypatch):
+    # The slideshow budget wait had no timeout: after /stop the handler held the
+    # chat lock until the other slides released their reservations.
+    import asyncio
+    from lumen import tiktok_flow
+
+    monkeypatch.setattr(tiktok_flow, "_tiktok_abort", lambda chat_id: "stop")
+
+    async def scenario():
+        condition = asyncio.Condition()
+        async with condition:
+            return await tiktok_flow._wait_for_budget_slot(condition, 123456789)
+
+    assert asyncio.run(scenario()) is False
+
+
+def test_tiktok_budget_wait_returns_when_the_budget_frees_up(monkeypatch):
+    import asyncio
+    from lumen import tiktok_flow
+
+    monkeypatch.setattr(tiktok_flow, "_tiktok_abort", lambda chat_id: None)
+
+    async def scenario():
+        condition = asyncio.Condition()
+
+        async def notifier():
+            await asyncio.sleep(0.05)
+            async with condition:
+                condition.notify_all()
+
+        async with condition:
+            task = asyncio.create_task(notifier())
+            try:
+                return await tiktok_flow._wait_for_budget_slot(condition, 123456789)
+            finally:
+                await task
+
+    assert asyncio.run(scenario()) is True
