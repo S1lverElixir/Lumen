@@ -488,3 +488,15 @@ def test_headless_idle_windows_match_bot_env_fallbacks():
     assert runner._idle_quiet_sec({"TELEGRAM_FLOOD_SLEEP_MAX_SEC": "40"}) == 40.5
     assert runner._idle_timeout({"MESSAGE_TOTAL_BUDGET_SEC": "5"}) >= 95.0
     assert runner._idle_timeout({"TELEGRAM_FLOOD_SLEEP_MAX_SEC": "40"}) >= 45.5
+
+
+def test_headless_devtrace_assertions_reject_missing_fields_and_records():
+    from eval.headless import runner
+
+    snapshot = {"messages": [], "telegram_calls": [], "provider_calls": []}
+    results = runner._evaluate_assertions([
+        {"type": "devtrace_flag", "flag": "snippets"},
+        {"type": "devtrace_latest_field", "field": "search_mode"},
+        {"type": "devtrace_flag", "flag": "snippets", "equals": True},
+    ], snapshot, [], [])
+    assert [item["ok"] for item in results] == [False, False, False]
