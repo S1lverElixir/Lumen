@@ -1,10 +1,12 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import bot
 from lumen import chat_state as lumen_chat_state
 from lumen import media_flow as lumen_media_flow
 from lumen import message_core as lumen_message_core
+from lumen import sending as lumen_rich
 from lumen.media import _msg_media_source
 from tests.bot_test_helpers import _FakeChat
 
@@ -89,6 +91,53 @@ def test_photo_with_only_bot_mention_caption_stores_no_service_prompt(rate_guard
     try:
         asyncio.run(lumen_message_core._handle_message_core(message))
         assert captured["history_text"] == ""
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)
+
+
+def _continuation_state():
+    return {
+        "history": [
+            {"role": "user", "content": "объясни фотосинтез"},
+            {"role": "assistant", "content": "Фотосинтез — это частично…"},
+        ],
+        "memory_summary": "", "memory_pending": [], "recent_media_ids": {},
+        "user_names": {}, "last_activity": 0,
+        "interrupted": True,
+    }
+
+
+def test_auto_continuation_keeps_media(rate_guard_setup, monkeypatch):
+    from lumen import route_execution as lumen_routes
+
+    message = rate_guard_setup()
+    message.caption = "разбери документ"
+    message.photo = [SimpleNamespace(file_id="p1", mime_type="image/jpeg")]
+    state = _continuation_state()
+    state.pop("interrupted", None)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+
+    async def fake_resolve(message, state, clean_prompt, *, is_private):
+        return "", (b"img", "image/jpeg")
+
+    calls = []
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(kwargs)
+        prov = kwargs.get("provenance")
+        if isinstance(prov, dict) and len(calls) == 1:
+            prov["finish_reason"] = "length"
+        return ("Длинный ответ. " * 30, True) if len(calls) == 1 else ("продолжение", True)
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert len(calls) == 2
+        assert calls[1].get("media") == [(b"img", "image/jpeg")]
     finally:
         lumen_chat_state.chat_state.pop(123, None)
         lumen_chat_state._dirty_chat_ids.discard(123)

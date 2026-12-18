@@ -2578,6 +2578,8 @@ async def _handle_message_core(
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, continued_prompt, route, message,
+                        media=gemini_media_list,
+                        youtube_url=youtube_url_to_analyze,
                         allow_stream=True, deadline=route_deadline,
                         provenance=provenance, history_text=continued_prompt,
                         history_meta=history_meta, effort=effort,
