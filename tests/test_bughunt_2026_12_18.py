@@ -330,3 +330,13 @@ def test_history_trim_respects_summary_retry_timer_when_over_cap(monkeypatch):
     assert called == []
     assert len(history) == cs.HISTORY_SUMMARIZE_KEEP
     assert any(e.get("content") == "pending old" for e in state["memory_pending"])
+
+
+def test_rate_limit_cleanup_respects_configured_window(monkeypatch):
+    import time
+    from lumen import limits as ll
+
+    monkeypatch.setattr(ll, "RATE_LIMIT_WINDOW_SEC", 7200.0)
+    bucket = {1: [time.time() - 3700.0]}
+    ll._cleanup_bucket(bucket, ll.RATE_LIMIT_WINDOW_SEC)
+    assert 1 in bucket
