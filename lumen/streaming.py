@@ -117,7 +117,13 @@ def _close_partial_markdown(text: str) -> str:
         text = text[:i] + text[i + 1:]
     text = _PARTIAL_LINK_URL_RE.sub(r"\1", text)
     text = _PARTIAL_LINK_LABEL_RE.sub(r"\1", text)
-    text = _PARTIAL_TRAILING_MARKERS_RE.sub("", text)
+    trailing = _PARTIAL_TRAILING_MARKERS_RE.search(text)
+    if trailing:
+        run = trailing.group(0).rstrip()
+        before = text[:trailing.start()]
+        # A marker that closes an earlier one is complete, not dangling.
+        if not run or run[0] not in before:
+            text = before
     # Close unclosed bold by appending a marker below it: the text beneath it remains bold,
     # as during live typing.
     if len(re.findall(r"\*\*", text)) % 2:
