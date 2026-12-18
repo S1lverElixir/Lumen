@@ -44,3 +44,22 @@ def test_tiktok_ssrf_guard_rejects_multicast_and_special_addresses():
     assert tt._host_resolves_to_public("93.184.216.34") is True
     assert tt._resolve_result_is_public({"host": "239.255.255.250"}) is False
     assert tt._resolve_result_is_public({"host": "93.184.216.34"}) is True
+
+
+def test_headless_scenario_without_assertions_is_not_a_pass(tmp_path):
+    # A scenario that lost its "assertions" key was reported as PASS, because
+    # all([]) is True: the regression gate stayed green while nothing was checked.
+    import json
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from eval.headless import runner
+
+    scenario = tmp_path / "no assertions.json"
+    scenario.write_text(json.dumps({"steps": []}), encoding="utf-8")
+    assert runner.run_scenario(scenario, tmp_path / "out") is False
+    error = (tmp_path / "out" / "scenario" / "error.txt").read_text(encoding="utf-8")
+    assert "no assertions" in error
