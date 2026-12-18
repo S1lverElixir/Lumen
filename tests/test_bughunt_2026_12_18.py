@@ -535,3 +535,16 @@ def test_headless_scenario_name_with_json_suffix_resolves_bundled_file():
     paths = runner._scenario_paths(["plain_stream.json"])
     assert paths == [runner.SCENARIOS_DIR / "plain_stream.json"]
     assert paths[0].exists()
+
+
+def test_variant_range_is_not_parsed_as_single_count():
+    from lumen.message_parse import _split_image_variants
+
+    assert _split_image_variants("2-3 варианта кота") == (1, "2-3 варианта кота")
+
+
+def test_public_ip_literal_is_not_a_public_source_host():
+    from lumen.search import url_host_is_public
+
+    assert url_host_is_public("https://8.8.8.8/") is False
+    assert url_host_is_public("https://example.com/") is True
