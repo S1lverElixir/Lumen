@@ -722,8 +722,21 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
                 detail = f"{kind}: missing required field 'text'"
                 results.append({"type": kind, "ok": False, "detail": detail, "spec": item})
                 continue
-            found = any(needle in str(m.get("plain") or "") or needle in str(m.get("text") or "")
-                        for m in _active_messages(snapshot, chat_id))
+            if kind == "final_text_not_contains":
+                haystacks = []
+                for m in snapshot.get("messages", []):
+                    if chat_id is not None and m.get("chat_id") != chat_id:
+                        continue
+                    haystacks.append(str(m.get("plain") or ""))
+                    haystacks.append(str(m.get("text") or ""))
+                    for edit in m.get("edits") or []:
+                        if isinstance(edit, dict):
+                            haystacks.append(str(edit.get("plain") or ""))
+                            haystacks.append(str(edit.get("text") or ""))
+                found = any(needle in text for text in haystacks)
+            else:
+                found = any(needle in str(m.get("plain") or "") or needle in str(m.get("text") or "")
+                            for m in _active_messages(snapshot, chat_id))
             ok = not found if kind == "final_text_not_contains" else found
             detail = (f"forbidding {needle!r} in active messages" if kind == "final_text_not_contains"
                       else f"looking for {needle!r} in active messages")
