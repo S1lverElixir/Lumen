@@ -1278,7 +1278,11 @@ def _scenario_paths(selected: list[str]) -> list[Path]:
     paths = []
     for item in selected:
         candidate = Path(item)
-        if candidate.exists() or candidate.suffix == ".json":
+        if candidate.exists():
+            paths.append(candidate)
+        elif candidate.suffix == ".json" and candidate.parent == Path(".") and (SCENARIOS_DIR / candidate.name).exists():
+            paths.append(SCENARIOS_DIR / candidate.name)
+        elif candidate.suffix == ".json":
             paths.append(candidate)
         else:
             paths.append(SCENARIOS_DIR / f"{item}.json")
