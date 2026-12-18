@@ -141,6 +141,29 @@ def _check_tiktok_send(chat_id: int) -> None:
         raise TikTokUserFacingError(lumen_chat_state._t(chat_id, "tiktok_generic_fail"))
 
 
+# How often a budget wait re-checks /stop and the message deadline.
+_BUDGET_WAIT_POLL_SEC = 0.25
+
+
+async def _wait_for_budget_slot(condition: asyncio.Condition, chat_id: int) -> bool:
+    """Wait until the slideshow budget frees up; False means /stop or an expired deadline.
+
+    The condition wait had no timeout: after /stop the handler kept the chat lock
+    until the other slides released their reservations, and the retry then started a
+    new download after the abort (docs/INVARIANTS.md: after /stop or an expired
+    deadline no new network work starts).
+    """
+    while True:
+        if _tiktok_abort(chat_id):
+            return False
+        try:
+            async with asyncio.timeout(_BUDGET_WAIT_POLL_SEC):
+                await condition.wait()
+            return True
+        except TimeoutError:
+            continue
+
+
 async def _await_with_message_budget(awaitable):
     """Bound one in-flight stage (resolution, metadata, download) by the message budget (N1).
 
@@ -667,7 +690,8 @@ async def _try_send_tiktok_slideshow(
                         # The budget is based on actual bytes — the remaining slides will not fit.
                         if post_budget[0] <= 0:
                              return None
-                        await _budget_cond.wait()
+                        if not await _wait_for_budget_slot(_budget_cond, message.chat.id):
+                             return None
 
          async def _release_budget(reservation: int, data: bytes | None) -> None:
               async with _budget_cond:
@@ -725,7 +749,8 @@ async def _try_send_tiktok_slideshow(
                              # (F1); waiting never picks a cap below the remaining budget.
                              async with _budget_cond:
                                   while _reserved[0] > 0 and post_budget[0] > 0:
-                                       await _budget_cond.wait()
+                                       if not await _wait_for_budget_slot(_budget_cond, message.chat.id):
+                                            break
                              if _tiktok_abort(message.chat.id):
                                   return None
                              retry_reservation = await _reserve_budget()
