@@ -436,3 +436,14 @@ def test_split_to_fit_does_not_cut_inside_fence_in_mixed_chunk():
     combined = "".join(chunks)
     for line in ("line = 1", "line = 2", "line = 3", "line = 4"):
         assert line in combined
+
+
+def test_long_inline_code_is_split_without_dangling_backticks():
+    from lumen import formatting as fm
+
+    chunks = fm._split_text_chunks("`" + "a" * 5000 + "`", 4096)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        html = fm._md_to_html(chunk)
+        assert "`" not in html, chunk[:80]
+        assert "<pre>" in html, chunk[:80]
