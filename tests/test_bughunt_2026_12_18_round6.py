@@ -218,3 +218,18 @@ def test_tiktok_budget_wait_returns_when_the_budget_frees_up(monkeypatch):
                 await task
 
     assert asyncio.run(scenario()) is True
+
+
+def test_crypto_layer_ignores_the_broadcast_phrase():
+    # The case-form match (added 18.12.2026) made "кто сегодня в эфире?" a crypto
+    # question: the CoinGecko layer fetched an Ethereum price and injected it into
+    # the prompt of a question about television.
+    from lumen import search as lumen_search
+
+    assert lumen_search._crypto_ids("\u043a\u0442\u043e \u0441\u0435\u0433\u043e\u0434\u043d\u044f \u0432 \u044d\u0444\u0438\u0440\u0435?") == []
+    assert lumen_search._CRYPTO_RE.search("\u043a\u0442\u043e \u0441\u0435\u0433\u043e\u0434\u043d\u044f \u0432 \u044d\u0444\u0438\u0440\u0435?") is None
+    # The currency itself is still recognized.
+    assert lumen_search._crypto_ids("\u0446\u0435\u043d\u0430 \u044d\u0444\u0438\u0440\u0430") == ["ethereum"]
+    assert lumen_search._crypto_ids("\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0441\u0442\u043e\u0438\u0442 \u044d\u0444\u0438\u0440\u0438\u0443\u043c") == ["ethereum"]
+    assert lumen_search._crypto_ids("\u0446\u0435\u043d\u0430 \u0431\u0438\u0442\u043a\u043e\u0438\u043d\u0430") == ["bitcoin"]
+    assert lumen_search._crypto_ids("\u0446\u0435\u043d\u0430 \u0442\u043e\u043d\u043a\u043e\u0438\u043d\u0430") == ["the-open-network"]
