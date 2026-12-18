@@ -726,3 +726,32 @@ def test_fake_telegram_outgoing_group_message_has_group_chat_type():
     status2, payload2 = backend.handle_telegram("sendMediaGroup", {"chat_id": -100123, "media": [{"type": "photo", "media": "x"}]})
     assert status2 == 200
     assert payload2["result"][0]["chat"]["type"] == "supergroup"
+
+
+def test_headless_cleanup_survives_stop_process_error(tmp_path, monkeypatch):
+    import json
+    from eval.headless import runner
+
+    scenario = tmp_path / "cleanup_case.json"
+    scenario.write_text(json.dumps({"name": "cleanup_case", "steps": []}), encoding="utf-8")
+    finalized = []
+    stopped = []
+
+    class _Server:
+        def __init__(self, backend):
+            self.backend = backend
+
+        def start(self):
+            raise RuntimeError("start failed")
+
+        def stop(self):
+            stopped.append(True)
+
+    def fake_stop_process(process):
+        raise RuntimeError("stop failed")
+
+    monkeypatch.setattr(runner, "FakeServer", _Server)
+    monkeypatch.setattr(runner, "_stop_process", fake_stop_process)
+    monkeypatch.setattr(runner, "_finalize_run_dir", lambda path: finalized.append(path))
+    assert runner.run_scenario(scenario, tmp_path / "out") is False
+    assert len(finalized) == 1
