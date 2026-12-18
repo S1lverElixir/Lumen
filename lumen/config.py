@@ -79,7 +79,11 @@ for env_name in ("OWNER_ID", "BOT_OWNER_ID", "ADMIN_ID", "TELEGRAM_OWNER_ID"):
     if not val:
         continue
     if val.isascii() and val.isdigit():
-        OWNER_ID = int(val)
+        try:
+            OWNER_ID = int(val)
+        except ValueError:
+            _log.warning("[setup] %s is not a numeric Telegram user id — ignoring it.", env_name)
+            continue
         break
     _log.warning("[setup] %s is not a numeric Telegram user id — ignoring it.", env_name)
 # ADMIN_SECRET_SEED — an independent salt for secrets (otherwise everything was derived from BOT_TOKEN and rotated only with it). An empty seed with an empty token means a random process secret, not a hardcoded string.

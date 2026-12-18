@@ -340,3 +340,18 @@ def test_rate_limit_cleanup_respects_configured_window(monkeypatch):
     bucket = {1: [time.time() - 3700.0]}
     ll._cleanup_bucket(bucket, ll.RATE_LIMIT_WINDOW_SEC)
     assert 1 in bucket
+
+
+def test_config_ignores_too_long_owner_id_without_crashing():
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ)
+    env["OWNER_ID"] = "9" * 5000
+    env["PYTHONPATH"] = os.path.abspath(".")
+    res = subprocess.run(
+        [sys.executable, "-c", "import lumen.config"],
+        capture_output=True, text=True, env=env, timeout=30,
+    )
+    assert res.returncode == 0, res.stderr
