@@ -3544,7 +3544,10 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
         return
     # A failed summary must not slow every subsequent response: retry on a timer.
     retry_at = state.get("memory_retry_at")
-    if pending and not over and isinstance(retry_at, (int, float)) and time.time() < retry_at:
+    retry_wait = bool(
+        pending and isinstance(retry_at, (int, float)) and time.time() < retry_at
+    )
+    if retry_wait and not over:
         return
     old: list[dict[str, Any]] = []
     if over:
@@ -3562,6 +3565,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     # Enqueue BEFORE the network call: a restart during summarization must not
     # lose facts.
     state["memory_pending"] = old[-MAX_MEMORY_PENDING:]
+    if retry_wait:
+        return
     epoch = state.get("memory_epoch")
     digest, consumed = summary_batch(state.get("memory_summary") or "", old)
     # Summarization runs under the chat lock: it must not exceed the message budget.
