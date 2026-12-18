@@ -137,6 +137,25 @@ def _quoted_email_local_start(text: str, at: int) -> int | None:
     return None
 
 
+def _is_idn_domain_label(label: str) -> bool:
+    """A single internationalized domain label (an IDN TLD in A- or U-form)."""
+    if not label or "." in label:
+        return False
+    if label.startswith("xn--"):
+        return (
+            len(label) > 4
+            and label[-1].isalnum()
+            and label[4:].replace("-", "").isalnum()
+        )
+    if label.isascii():
+        return False
+    try:
+        encoded = label.encode("idna")
+    except (UnicodeError, ValueError):
+        return False
+    return encoded.startswith(b"xn--")
+
+
 def _fold_emails(text: str) -> str:
     # Linear scan instead of a regex: the email pattern backtracks
     # quadratically on long dotted runs (with or without "@"), while a
@@ -190,6 +209,16 @@ def _fold_emails(text: str) -> str:
             if valid_tld and dot > at + 1:
                 fold_end = run_end
                 break
+        if fold_end is None:
+            # A domain without a dot is an IDN TLD in its single-label form
+            # ("user@xn--p1ai", "user@рф"): the dot search above never sees a
+            # separator, so the whole address reached the trace in clear text.
+            label = text[at + 1:hi]
+            trailing_dot = label.endswith(".")
+            if trailing_dot:
+                label = label[:-1]
+            if _is_idn_domain_label(label):
+                fold_end = hi - 1 if trailing_dot else hi
         if lo < at and fold_end is not None:
             if lo < i:
                 # A quoted local part can contain an earlier "@" that was already

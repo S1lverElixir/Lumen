@@ -708,6 +708,35 @@ def _bound_spec(item: dict) -> tuple[object, object] | None:
     return low, high
 
 
+def _step_wait_idle_timeout(step: dict, idle_quiet: float, idle_timeout: float) -> float:
+    """The ceiling of a wait_idle step.
+
+    It is never shorter than the final wait: a scenario with a bigger message budget
+    must not fail while the bot is still inside its own budget (audit 18.12.2026).
+    """
+    if "timeout_sec" in step:
+        return float(step["timeout_sec"])
+    quiet = float(step.get("quiet_sec", idle_quiet))
+    return max(idle_timeout, quiet + 5.0)
+
+
+def _assertions_ok(assertions: list[dict]) -> tuple[bool, str]:
+    """(ok, failure text) for a scenario verdict.
+
+    An empty assertion list is a failure, not a pass: all([]) is True, so a scenario
+    that lost its "assertions" key was reported as PASS and the regression gate
+    stayed green (audit 18.12.2026).
+    """
+    if not assertions:
+        return False, "assertion failed: the scenario has no assertions, nothing was checked"
+    failed = [check for check in assertions if not check.get("ok")]
+    if not failed:
+        return True, ""
+    return False, "assertion failed: " + "; ".join(
+        str(check.get("detail") or "") for check in failed
+    )
+
+
 def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[dict],
                          logs: list[str], state: object | None = None) -> list[dict]:
     results = []
@@ -1179,10 +1208,11 @@ def run_scenario(path: Path, out_root: Path) -> bool:
                 if not _wait_for(condition, backend, timeout):
                     raise RuntimeError(f"wait_for timed out: {condition!r}")
             elif action == "wait_idle":
+                step_quiet = float(step.get("quiet_sec", idle_quiet))
                 _wait_idle(
                     backend,
-                    quiet_sec=float(step.get("quiet_sec", idle_quiet)),
-                    timeout=float(step.get("timeout_sec", max(30.0, float(step.get("quiet_sec", idle_quiet)) + 5.0))),
+                    quiet_sec=step_quiet,
+                    timeout=_step_wait_idle_timeout(step, idle_quiet, idle_timeout),
                 )
             else:
                 raise RuntimeError(f"unknown scenario action {action!r}")
@@ -1210,12 +1240,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         assertions = _evaluate_assertions(
             list(scenario.get("assertions") or []), snapshot, devtrace, all_logs, state=state,
         )
-        ok = all(item["ok"] for item in assertions)
-        failure_text = ""
-        if not ok:
-            failure_text = "assertion failed: " + "; ".join(
-                check["detail"] for check in assertions if not check["ok"]
-            )
+        ok, failure_text = _assertions_ok(assertions)
         result = {
             "scenario": name,
             "description": scenario.get("description") or "",

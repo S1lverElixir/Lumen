@@ -745,6 +745,14 @@ def cmd_batch(args: argparse.Namespace) -> int:
     model = args.model or AGENT_MODEL
     log(f"batch: {len(tasks)} задач, вариант {args.variant}, потоков {args.jobs}")
 
+    # The manifest of the attempted tasks: a worker that crashes writes no result file,
+    # and without the manifest the report would count only the tasks that survived
+    # (eval/HARNESS_EVAL.md: a partial batch is never reported as a clean run).
+    (out_dir / f"attempted.{args.variant}.json").write_text(
+        json.dumps({"variant": args.variant, "tasks": list(tasks)}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
     failures: list[str] = []
     failures_lock = threading.Lock()
 
@@ -882,9 +890,26 @@ def cmd_report(args: argparse.Namespace) -> int:
         if "task" not in data or "variant" not in data:
             continue
         rows.append(data)
+    attempted: dict[str, set[str]] = {}
+    for manifest_file in sorted(out_dir.glob("attempted.*.json")):
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        variant = str(manifest.get("variant") or "")
+        if not variant:
+            continue
+        attempted.setdefault(variant, set()).update(
+            str(item) for item in (manifest.get("tasks") or [])
+        )
     by_task: dict[str, dict[str, dict]] = {}
     for row in rows:
         by_task.setdefault(row["task"], {})[row["variant"]] = row
+    # A task that was attempted but produced no result file (a crashed worker) counts
+    # in the denominator: without it the report shows a partial batch as a clean run.
+    for variant, task_ids in attempted.items():
+        for task_id in task_ids:
+            by_task.setdefault(task_id, {}).setdefault(variant, None)
     variants = sorted({v for task in by_task.values() for v in task})
 
     header = "| Задача | " + " | ".join(variants) + " |"
@@ -904,11 +929,15 @@ def cmd_report(args: argparse.Namespace) -> int:
     for task_id, task_variants in sorted(by_task.items()):
         cells = []
         for variant in variants:
-            data = task_variants.get(variant)
-            if not data:
+            if variant not in task_variants:
                 cells.append("-")
                 continue
+            data = task_variants[variant]
             variant_tasks[variant] += 1
+            if data is None:
+                # Attempted, but the worker left no result: the task counts as failed.
+                cells.append("ошибка")
+                continue
             ok = bool(data.get("solved"))
             totals[variant] += ok
             viol = data.get("violations") or {}

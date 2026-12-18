@@ -883,6 +883,13 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
             _api_error._lumen_http_status = http_status
         if isinstance(code, int) and not isinstance(code, bool):
             _api_error._lumen_tg_error_code = code
+        # The flood-wait length is a number from the response body: without it a 429 in
+        # the log does not say how long the pause is (lumen/errors.py prints it).
+        params = data.get("parameters")
+        retry_after = params.get("retry_after") if isinstance(params, dict) else None
+        if (isinstance(retry_after, int) and not isinstance(retry_after, bool)
+                and 0 <= retry_after <= 86400):
+            _api_error.retry_after = retry_after
         raise _api_error
     if "result" not in data:
         # ok:true without a result is a truncated or rewritten node answer, not a success:

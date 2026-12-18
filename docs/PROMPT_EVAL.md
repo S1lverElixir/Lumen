@@ -78,7 +78,9 @@ itself reduces assessment quality. A result counts only when the judge returns a
 an explicit integer `score` of 0, 1 or 2 (the exact strings `"0"`, `"1"` and `"2"` remain accepted).
 Missing scores, booleans, floats, arrays, malformed JSON and prose containing a rubric digit are
 recorded as evaluation errors with `score: null`; they never fabricate a zero or a passing score,
-and the command exits nonzero.
+and the command exits nonzero. The maximum in the report counts only the questions that were
+really judged (`2 * judged`), so a judge refusal does not turn into a lost point; the report
+prints the judge errors next to the table.
 
 Variables for the eval environment only (they do not exist in the bot runtime, so do not
 look for them in `ENVIRONMENT.md`):

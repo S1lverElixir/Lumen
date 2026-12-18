@@ -282,7 +282,22 @@ def _strip_tags_linear(raw: str) -> str:
         if gt == -1:
             out.append(raw[lt:])
             break
-        inner = raw[lt + 1:gt].strip().strip("/").strip()
+        span = raw[lt + 1:gt]
+        head = span[:1]
+        # A bare "<" in prose ("x < 10 and y > 2") is not markup: the span used to be
+        # deleted, so the page lost whole phrases and the model read wrong numbers
+        # ("price < 100 and free > 50" became "price 50").
+        is_tag = (
+            not span.strip()
+            or head in ("!", "?")
+            or (head == "/" or head.isalpha()) and "<" not in span
+        )
+        if not is_tag:
+            # Keep the bracket as text and look for the next tag.
+            out.append("<")
+            i = lt + 1
+            continue
+        inner = span.strip().strip("/").strip()
         parts_inner = inner.split(None, 1)
         # “<>” and “</>” produce an empty name: previously this was an IndexError, and the page
         # was not read at all, although the quota had already been charged (third audit pass 16.11.2026).
