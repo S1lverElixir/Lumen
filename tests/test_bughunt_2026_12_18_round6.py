@@ -14,3 +14,16 @@ def test_devtrace_scrubs_single_label_idn_email():
     assert devtrace._scrub_pii("mail user@xn--p1ai.") == "mail <email>."
     assert devtrace._scrub_pii("user@example.com") == "<email>"
     assert devtrace._scrub_pii("user@xn--80asehdb.xn--p1ai") == "<email>"
+
+
+def test_extract_text_keeps_prose_around_a_bare_angle_bracket():
+    # A bare "<" in prose is not markup: the span between "<" and ">" used to be
+    # deleted, so the page text lost whole phrases and the model read wrong numbers
+    # ("price < 100 and free > 50" became "price 50").
+    from lumen import read_page as rp
+
+    assert rp.extract_text("if x < 10 and y > 2 then done", 500) == "if x < 10 and y > 2 then done"
+    assert rp.extract_text("price < 100 and free > 50", 500) == "price < 100 and free > 50"
+    # Real markup is still removed.
+    assert rp.extract_text("<p>ok</p>", 500) == "ok"
+    assert rp.extract_text("<div>a</div><div>b</div>", 500) == "a\n\nb"
