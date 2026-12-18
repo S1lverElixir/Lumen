@@ -1336,6 +1336,10 @@ def _split_to_fit_html(chunk_md: str, max_len: int) -> list[str]:
     if _tg_len(_md_to_html(chunk_md)) <= max_len:
         return [chunk_md]
     m = _FENCE_UNWRAP_RE.match(chunk_md)
+    if m is None and _FENCE_BLOCK_RE.search(chunk_md):
+        # Prose joined with a fence (e.g. a moved heading): split by the normal
+        # fence-aware pipeline instead of slicing lines inside the code block.
+        return _split_text_chunks(chunk_md, max_len)
     wrap = (m.group(1), True) if m else None
     inner = (m.group(2) or "") if m else chunk_md
     if not inner.strip():
