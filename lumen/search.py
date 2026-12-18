@@ -826,14 +826,14 @@ articles six months old (verified 28.10.2026)."""
 # intent detection
 _CRYPTO_ALIASES = {
     "bitcoin": ("bitcoin", "биткоин", "btc"),
-    "ethereum": ("ethereum", "эфир", "eth"),
-    "solana": ("solana", "solana", "sol"),
-    "the-open-network": ("toncoin", "ton", "тон"),
+    "ethereum": ("ethereum", "эфир", "эфириум", "eth"),
+    "solana": ("solana", "солан", "sol"),
+    "the-open-network": ("toncoin", "тонкоин", "ton", "тон"),
     "ripple": ("ripple", "xrp"),
-    "dogecoin": ("dogecoin", "doge", "дог"),
+    "dogecoin": ("dogecoin", "догекоин", "doge", "дог"),
     "binancecoin": ("bnb",),
-    "litecoin": ("litecoin", "ltc"),
-    "cardano": ("cardano", "ada"),
+    "litecoin": ("litecoin", "лайткоин", "ltc"),
+    "cardano": ("cardano", "кардано", "ada"),
     "tron": ("tron", "trx"),
 }
 _CURRENCY_ALIASES = {
@@ -869,7 +869,7 @@ _SKY_ASK_RE = re.compile(
     re.IGNORECASE,
 )
 _FX_RE = re.compile(r"\bкурс\w*\s+(?:валют|доллара|евро|рубл\w*|юаня|лиры|тенге|гривн\w*)|сколько\s+стоит\s+(доллар|евро|юань|валюта)|обмен\w*\s+(валют|доллара)|exchange\s+rate|currency\s+rate", re.IGNORECASE)
-_CRYPTO_RE = re.compile(r"\b(?:биткоин|bitcoin|btc|эфир|ethereum|eth|крипт\w*|токен\w*|монета|solana|toncoin|xrp|doge|лайткоин|cardano|tron)\b", re.IGNORECASE)
+_CRYPTO_RE = re.compile(r"\b(?:биткоин\w*|bitcoin|btc|эфир\w*|ethereum|eth|крипт\w*|токен\w*|монет\w*|solana|солан\w*|toncoin|тонкоин\w*|xrp|doge\w*|догекоин\w*|лайткоин\w*|cardano|кардано|tron)\b", re.IGNORECASE)
 # "what to buy / best in 2026": the answer lives in fresh reviews, so this query
 # send to news feeds alongside the news.
 _ADVICE_RE = re.compile(
@@ -1967,10 +1967,26 @@ The loop fits within the remaining deadline and stops at the first success."""
     return result
 
 
+def _crypto_alias_present(alias: str, text: str) -> bool:
+    if _alias_present(alias, text):
+        return True
+    if len(alias) < 4 or not re.search(r"[а-яё]", alias, re.IGNORECASE):
+        return False
+    pattern = r"(?<![0-9a-zа-яё])" + re.escape(alias) + r"[а-яё]{0,4}(?![0-9a-zа-яё])"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def _crypto_ids(text: str) -> list[str]:
+    low = (text or "").lower()
+    return [
+        coin for coin, aliases in _CRYPTO_ALIASES.items()
+        if any(_crypto_alias_present(alias, low) for alias in aliases)
+    ]
+
+
 async def _crypto_snippets(session: aiohttp.ClientSession, text: str, deadline: float) -> list[dict]:
     """CoinGecko: live price with a timestamp. Scraping price pages returned 2022 articles instead of a number (measurement 11.11.2026 on the question \"how much does bitcoin cost\")."""
-    low = text.lower()
-    ids = [coin for coin, aliases in _CRYPTO_ALIASES.items() if any(_alias_present(a, low) for a in aliases)]
+    ids = _crypto_ids(text)
     if not ids:
         return []
     params = {"ids": ",".join(ids[:3]), "vs_currencies": "usd", "include_24hr_change": "true",

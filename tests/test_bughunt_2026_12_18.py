@@ -364,3 +364,15 @@ def test_wiki_page_score_accepts_single_content_word_queries():
     assert ls._wiki_page_score(
         "what is python", "Python (programming language)", "Python is a high-level programming language.",
     ) > 0
+
+
+def test_crypto_price_intent_and_ids_recognize_russian_cases():
+    from lumen import search as ls
+
+    for text, coin in (
+        ("курс биткоина", "bitcoin"),
+        ("цена эфира", "ethereum"),
+        ("цена соланы", "solana"),
+    ):
+        assert ls.detect_intents(text)["crypto"] is True
+        assert coin in ls._crypto_ids(text)
