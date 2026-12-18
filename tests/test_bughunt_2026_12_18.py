@@ -714,3 +714,15 @@ def test_english_product_comparison_without_version_is_freshness():
 
     assert rc._looks_like_freshness_query("compare iPhone and Samsung") is True
     assert rc._looks_like_freshness_query("how do I compare rent and rates") is False
+
+
+def test_fake_telegram_outgoing_group_message_has_group_chat_type():
+    from eval.headless.fake_server import FakeBackend
+
+    backend = FakeBackend()
+    status, payload = backend.handle_telegram("sendMessage", {"chat_id": -100123, "text": "hi"})
+    assert status == 200
+    assert payload["result"]["chat"]["type"] == "supergroup"
+    status2, payload2 = backend.handle_telegram("sendMediaGroup", {"chat_id": -100123, "media": [{"type": "photo", "media": "x"}]})
+    assert status2 == 200
+    assert payload2["result"][0]["chat"]["type"] == "supergroup"
