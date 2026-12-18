@@ -1601,7 +1601,9 @@ def _wiki_page_score(query: str, title: str, snippet: str) -> int:
     rare_stems = {w[:5] for w in need_words if len(w) >= 9}
     body_stems = _stems(title) | _stems(snippet)
     matched = need_stems & body_stems
-    if len(matched) < 2:
+    # A single-content-word query ("Пушкин", "what is python") can only match one stem.
+    required_matches = 1 if len(set(_content_need(query))) == 1 else 2
+    if len(matched) < required_matches:
         return 0
     rare_hit = matched & rare_stems if rare_stems else matched
     if rare_stems and not rare_hit:
