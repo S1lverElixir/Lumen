@@ -527,3 +527,11 @@ def test_headless_schema_rejects_fractional_status_and_non_list_chunks():
     ):
         with pytest.raises(ValueError):
             runner._validate_scenario({"providers": {"munito": script}})
+
+
+def test_headless_scenario_name_with_json_suffix_resolves_bundled_file():
+    from eval.headless import runner
+
+    paths = runner._scenario_paths(["plain_stream.json"])
+    assert paths == [runner.SCENARIOS_DIR / "plain_stream.json"]
+    assert paths[0].exists()
