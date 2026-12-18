@@ -762,10 +762,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             "total": total,
             "judged": judged,
             "errors": errors,
-            "max": 2 * len(questions),
+            # The denominator is the questions that were really judged: a judge refusal
+            # must not become a lost point (the contract in run_judge).
+            "max": 2 * judged,
             "items": items,
         }
-        log(f"  {target.label}: {total}/{2 * len(questions)} (оценено {judged}, ошибок судьи {errors})")
+        log(f"  {target.label}: {total}/{2 * judged} (оценено {judged}, ошибок судьи {errors})")
     (out_dir / "scores.json").write_text(
         json.dumps(scores, ensure_ascii=False, indent=2), encoding="utf-8"
     )

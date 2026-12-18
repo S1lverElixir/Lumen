@@ -63,3 +63,54 @@ def test_headless_scenario_without_assertions_is_not_a_pass(tmp_path):
     assert runner.run_scenario(scenario, tmp_path / "out") is False
     error = (tmp_path / "out" / "scenario" / "error.txt").read_text(encoding="utf-8")
     assert "no assertions" in error
+
+
+def test_persona_eval_max_counts_only_judged_questions(monkeypatch, tmp_path):
+    # A judge refusal is not zero points: the denominator must not count the
+    # question without a score, otherwise the model is reported as 46/50 instead
+    # of 46/48 and the comparison table ranks the wrong model.
+    import argparse
+    import json
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    sys.path.insert(0, str(repo_root / "eval"))
+    import persona_models
+
+    data = {"scale": {"2": "ok", "1": "partly", "0": "fail"},
+            "questions": [
+                {"id": 1, "lang": "ru", "turns": ["привет"], "expect": "ответ"},
+                {"id": 2, "lang": "ru", "turns": ["привет"], "expect": "ответ"},
+            ]}
+    monkeypatch.setattr(persona_models, "load_env", lambda: None)
+    monkeypatch.setattr(persona_models, "load_questions", lambda path=None: data)
+    monkeypatch.setattr(persona_models, "check_quota_budget", lambda *args: None)
+    monkeypatch.setattr(persona_models, "print_report", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        persona_models, "collect_answers",
+        lambda target, questions: {
+            "1": {"turns": ["привет"], "answer": "Привет!", "script_ok": True},
+            "2": {"turns": ["привет"], "answer": "Привет!", "script_ok": True},
+        },
+    )
+
+    def judge(target, question, answers, checks, data):
+        if str(question["id"]) == "2":
+            return {"error": "judge failed", "score": None}
+        return {"score": 2, "reason": "ok"}
+
+    monkeypatch.setattr(persona_models, "run_judge", judge)
+    args = argparse.Namespace(
+        questions=None, only=None, models="gemini:gemini-2.5-flash",
+        judge="gemini:gemini-2.5-flash", out=str(tmp_path), dry_run=False,
+    )
+    assert persona_models.cmd_run(args) == 1
+    scores = json.loads((tmp_path / "scores.json").read_text(encoding="utf-8"))
+    entry = scores["gemini:gemini-2.5-flash"]
+    assert entry["total"] == 2
+    assert entry["judged"] == 1
+    assert entry["errors"] == 1
+    assert entry["max"] == 2
