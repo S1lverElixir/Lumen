@@ -1395,6 +1395,14 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
     # fence head and its code was rendered as markdown (asterisks eaten, no <pre>).
     if _has_unclosed_fence(text):
         text = text.rstrip() + "\n```"
+    # An inline code span longer than one message cannot stay inline across chunks:
+    # promote it to a fence so the chunker reopens balanced blocks instead of
+    # leaving raw dangling backticks on both sides.
+    text = re.sub(
+        r"`([^`\n\x00]+)`",
+        lambda m: f"```\n{m.group(1)}\n```" if _tg_len(m.group(0)) > max_len else m.group(0),
+        text,
+    )
     pieces: list[tuple[bool, str]] = []
     pos = 0
     for m in _FENCE_BLOCK_RE.finditer(text):
