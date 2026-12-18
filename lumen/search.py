@@ -869,7 +869,7 @@ _SKY_ASK_RE = re.compile(
     re.IGNORECASE,
 )
 _FX_RE = re.compile(r"\bкурс\w*\s+(?:валют|доллара|евро|рубл\w*|юаня|лиры|тенге|гривн\w*)|сколько\s+стоит\s+(доллар|евро|юань|валюта)|обмен\w*\s+(валют|доллара)|exchange\s+rate|currency\s+rate", re.IGNORECASE)
-_CRYPTO_RE = re.compile(r"\b(?:биткоин\w*|bitcoin|btc|эфир\w*|ethereum|eth|крипт\w*|токен\w*|монет\w*|solana|солан\w*|toncoin|тонкоин\w*|xrp|doge\w*|догекоин\w*|лайткоин\w*|cardano|кардано|tron)\b", re.IGNORECASE)
+_CRYPTO_RE = re.compile(r"\b(?:биткоин\w*|bitcoin|btc|эфириум\w*|эфир(?!е)\w*|ethereum|eth|крипт\w*|токен\w*|монет\w*|solana|солан\w*|toncoin|тонкоин\w*|xrp|doge\w*|догекоин\w*|лайткоин\w*|cardano|кардано|tron)\b", re.IGNORECASE)
 # "what to buy / best in 2026": the answer lives in fresh reviews, so this query
 # send to news feeds alongside the news.
 _ADVICE_RE = re.compile(
@@ -1976,13 +1976,22 @@ The loop fits within the remaining deadline and stops at the first success."""
     return result
 
 
+# "в эфире" is the broadcast phrase, not the currency: the case-form match must not
+# fire there, or every "who is on air" question gets an Ethereum price.
+_CRYPTO_ALIAS_BLOCKED_SUFFIXES = {"эфир": ("е",)}
+
+
 def _crypto_alias_present(alias: str, text: str) -> bool:
     if _alias_present(alias, text):
         return True
     if len(alias) < 4 or not re.search(r"[а-яё]", alias, re.IGNORECASE):
         return False
-    pattern = r"(?<![0-9a-zа-яё])" + re.escape(alias) + r"[а-яё]{0,4}(?![0-9a-zа-яё])"
-    return re.search(pattern, text, re.IGNORECASE) is not None
+    pattern = r"(?<![0-9a-zа-яё])" + re.escape(alias) + r"([а-яё]{0,4})(?![0-9a-zа-яё])"
+    blocked = _CRYPTO_ALIAS_BLOCKED_SUFFIXES.get(alias.lower(), ())
+    for match in re.finditer(pattern, text, re.IGNORECASE):
+        if match.group(1).lower() not in blocked:
+            return True
+    return False
 
 
 def _crypto_ids(text: str) -> list[str]:
