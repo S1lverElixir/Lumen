@@ -329,11 +329,25 @@ def _provider_counts(snapshot: dict, provider: str) -> int:
     return sum(1 for call in snapshot.get("provider_calls", []) if call.get("provider") == provider)
 
 
+def _telegram_call_exists(item: dict, snapshot: dict) -> tuple[bool, str]:
+    method = str(item.get("method") or "")
+    if not method:
+        return False, "telegram_call_exists: missing 'method'"
+    count = _telegram_methods(snapshot).count(method)
+    if "min_count" in item:
+        low, high = item.get("min_count", 1), None
+    else:
+        bounds = _bound_spec(item)
+        low, high = bounds if bounds is not None else (1, None)
+    ok = count >= int(low or 0) and (high is None or count <= int(high))
+    return ok, f"{method} calls={count} min={low} max={high}"
+
+
 def _check_condition(condition: dict, snapshot: dict) -> bool:
     kind = str(condition.get("type") or "")
     chat_id = condition.get("chat_id")
     if kind == "telegram_call_exists":
-        return condition.get("method") in _telegram_methods(snapshot)
+        return _telegram_call_exists(condition, snapshot)[0]
     if kind == "telegram_call_count":
         count = _telegram_methods(snapshot).count(str(condition.get("method") or ""))
         return count >= int(condition.get("min", 1))
@@ -720,10 +734,7 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
                     ok = ok and count <= int(high)
                 detail = f"active messages={count} min={low} max={high}"
         elif kind == "telegram_call_exists":
-            method = str(item.get("method") or "")
-            count = _telegram_methods(snapshot).count(method)
-            ok = bool(method) and count >= int(item.get("min_count", 1))
-            detail = f"{method} calls={count}" if method else "telegram_call_exists: missing 'method'"
+            ok, detail = _telegram_call_exists(item, snapshot)
         elif kind == "telegram_call_count":
             method = str(item.get("method") or "")
             count = _telegram_methods(snapshot).count(method)
