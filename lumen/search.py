@@ -1308,7 +1308,9 @@ def url_host_is_public(url: str) -> bool:
             )
         )
     try:
-        return _public(ipaddress.ip_address(host))
+        ipaddress.ip_address(host)
+        # IP literals are service bait, not sources (the relay rejects them too).
+        return False
     except ValueError:
         pass
     # The ipaddress module does not understand abbreviated and octal IPv4
@@ -1316,7 +1318,8 @@ def url_host_is_public(url: str) -> bool:
     # but inet_aton understands them and rejects them as non-public (review 17.11.2026).
     if re.fullmatch(r"[0-9a-fx.]+", host):
         try:
-            return _public(ipaddress.ip_address(socket.inet_aton(host)))
+            ipaddress.ip_address(socket.inet_aton(host))
+            return False
         except (OSError, ValueError):
             pass
     # Domain: it must contain a dot and must not be a service suffix or a
