@@ -88,6 +88,7 @@ from lumen.search import (
 from lumen.security import _looks_like_injection_probe
 from lumen.system_prompt import PROMPT_VERSION, STATIC_PROMPT_FINGERPRINT
 from lumen.status import StatusMessage, discard_status_start
+from lumen.formatting import _tg_len
 from lumen.sending import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
@@ -2661,7 +2662,12 @@ async def _handle_message_core(
                 # The answer is already in the status bubble (streaming or reuse), so
                 # write the marker there too, together with the collapsed activity block.
                 html_text, plain_text = status.compose_answer(ans)
-                if html_text is not None:
+                if html_text is None and _tg_len(plain_text) > lumen_limits.TG_MAX_LEN:
+                    # A multi-bubble answer cannot be edited in place with the marker:
+                    # send the honest note separately (the answer itself is already out).
+                    with contextlib.suppress(Exception):
+                        await lumen_rich._safe_reply(message, note_text)
+                elif html_text is not None:
                     edited = await lumen_transport._tg_call(
                         status.message.edit_text, html_text,
                         parse_mode=ParseMode.HTML, call_timeout=15.0,
