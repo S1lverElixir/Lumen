@@ -707,3 +707,10 @@ def test_headless_pid_alive_sets_win_handle_types(monkeypatch):
     assert calls == [("open", 4321), ("close", 12345)]
     assert kernel.OpenProcess.restype is ctypes.c_void_p
     assert kernel.CloseHandle.argtypes == [ctypes.c_void_p]
+
+
+def test_english_product_comparison_without_version_is_freshness():
+    from lumen import router_config as rc
+
+    assert rc._looks_like_freshness_query("compare iPhone and Samsung") is True
+    assert rc._looks_like_freshness_query("how do I compare rent and rates") is False
