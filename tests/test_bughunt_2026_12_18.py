@@ -289,3 +289,20 @@ def test_summary_line_cannot_forge_another_author_via_newline():
     })
     assert "\n" not in line
     assert line.startswith("user (bob")
+
+
+def test_copy_consent_does_not_revive_older_optout_after_newer_optin():
+    from lumen import chat_state as cs
+
+    old_key, new_key = "-9001", "-9002"
+    optout = cs._trace_optout_map(create=True)
+    clean = cs._trace_clean_after_map(create=True)
+    optout[old_key] = 100.0
+    clean[new_key] = 200.0
+    try:
+        cs._copy_consent(int(old_key), int(new_key))
+        assert new_key not in optout
+    finally:
+        for key in (old_key, new_key):
+            optout.pop(key, None)
+            clean.pop(key, None)

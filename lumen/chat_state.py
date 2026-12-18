@@ -2661,17 +2661,14 @@ def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
             mirror = _chat_consent_mirror(old_chat_id, old_state)
         return mirror
 
-    if old_key in optout:
-        if new_key not in optout:
-            optout[new_key] = optout[old_key]
-            changed = True
-    elif new_key not in optout:
+    old_optout = _consent_stamp(optout.get(old_key)) if old_key in optout else 0.0
+    if not old_optout and new_key not in optout:
         old_optout, _old_clean = _old_mirror()
-        if old_optout:
-            new_clean = _trusted_consent_stamp(clean.get(new_key))
-            if old_optout >= new_clean:
-                optout[new_key] = old_optout
-                changed = True
+    if old_optout and new_key not in optout:
+        new_clean = _trusted_consent_stamp(clean.get(new_key))
+        if old_optout >= new_clean:
+            optout[new_key] = old_optout
+            changed = True
     old_clean_value = clean[old_key] if old_key in clean else None
     if old_clean_value is None and old_key not in clean:
         _old_optout, old_clean_value = _old_mirror()
