@@ -2,6 +2,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 import bot
 from lumen import chat_state as lumen_chat_state
 from lumen import media_flow as lumen_media_flow
@@ -512,3 +514,16 @@ def test_headless_telegram_call_exists_honors_min_and_check_condition():
     ok_spec = {"type": "telegram_call_exists", "method": "sendMessage", "min": 1}
     assert runner._evaluate_assertions([ok_spec], snapshot, [], [])[0]["ok"] is True
     assert runner._check_condition(ok_spec, snapshot) is True
+
+
+def test_headless_schema_rejects_fractional_status_and_non_list_chunks():
+    from eval.headless import runner
+
+    for script in (
+        {"responses": [{"mode": "error", "status": "500.5"}]},
+        {"responses": [{"mode": "stream", "chunks": 5}]},
+        {"responses": [{"mode": "stream", "chunks": "ab"}]},
+        {"responses": [{"mode": "mystery"}]},
+    ):
+        with pytest.raises(ValueError):
+            runner._validate_scenario({"providers": {"munito": script}})

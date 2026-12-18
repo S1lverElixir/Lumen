@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -989,6 +990,33 @@ def _validate_scenario(scenario: dict) -> None:
                         raise ValueError(
                             f"scenario providers.{name}.default.{numeric} must be a number",
                         ) from None
+        for index, item in enumerate([*script.get("responses", []), *( [default] if isinstance(default, dict) else [])]):
+            if not isinstance(item, dict):
+                continue
+            label = f"providers.{name}.default" if item is default else f"providers.{name}.responses[{index}]"
+            if "mode" in item and item["mode"] is not None:
+                if not isinstance(item["mode"], str) or item["mode"] not in {
+                    "text", "stream", "stream_error", "error", "image",
+                }:
+                    raise ValueError(f"scenario {label}.mode is unknown")
+            if "chunks" in item and item["chunks"] is not None:
+                chunks = item["chunks"]
+                if not isinstance(chunks, list) or not all(isinstance(piece, str) for piece in chunks):
+                    raise ValueError(f"scenario {label}.chunks must be a list of strings")
+            for numeric in ("delay_sec", "status"):
+                if numeric not in item or item[numeric] is None:
+                    continue
+                try:
+                    number = float(item[numeric])
+                except (TypeError, ValueError):
+                    raise ValueError(f"scenario {label}.{numeric} must be a number") from None
+                if not math.isfinite(number):
+                    raise ValueError(f"scenario {label}.{numeric} must be finite")
+                if numeric == "status":
+                    if number != int(number) or not 100 <= int(number) <= 599:
+                        raise ValueError(f"scenario {label}.{numeric} must be an integer HTTP status")
+                elif number < 0:
+                    raise ValueError(f"scenario {label}.{numeric} must be non-negative")
     for index, fault in enumerate(scenario.get("telegram_faults") or []):
         if not isinstance(fault, dict):
             raise ValueError(f"scenario telegram_faults[{index}] must be an object")
