@@ -548,3 +548,54 @@ def test_public_ip_literal_is_not_a_public_source_host():
 
     assert url_host_is_public("https://8.8.8.8/") is False
     assert url_host_is_public("https://example.com/") is True
+
+
+def test_stop_during_marker_evidence_skips_paid_retry(rate_guard_setup, monkeypatch):
+    from lumen import route_execution as lumen_routes
+    from lumen import streaming as st
+    from lumen.search import _SearchRequested
+    from tests.bot_test_helpers import _FakeStatus
+
+    message = rate_guard_setup()
+    message.text = "какой сейчас курс доллара?"
+    state = _continuation_state()
+    state.pop("interrupted", None)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    fake_status = _FakeStatus()
+    stop = {"on": False}
+    consumed = []
+    gather_calls = []
+
+    async def fake_start(reply_to, lang, key, *, timed=False):
+        return fake_status
+
+    async def fake_gather(**kwargs):
+        gather_calls.append(True)
+        if len(gather_calls) == 2:
+            stop["on"] = True
+            return [{"title": "T", "url": "https://example.com/t", "snippet": "S"}], ["q"], False, {}
+        return [], [], False, {}
+
+    route_calls = []
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        route_calls.append(ai_prompt)
+        if len(route_calls) == 1:
+            raise _SearchRequested()
+        return "should not run", False
+
+    monkeypatch.setattr(lumen_message_core, "StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_message_core, "route_has_live_search", lambda route: False)
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", fake_gather)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    monkeypatch.setattr(st, "_stream_stop_requested", lambda cid: stop["on"])
+    monkeypatch.setattr(st, "_consume_stream_stop", lambda cid: consumed.append(cid) or stop.update(on=False))
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert len(route_calls) == 1
+        assert consumed == [123]
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)
