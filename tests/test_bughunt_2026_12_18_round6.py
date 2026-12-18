@@ -27,3 +27,20 @@ def test_extract_text_keeps_prose_around_a_bare_angle_bracket():
     # Real markup is still removed.
     assert rp.extract_text("<p>ok</p>", 500) == "ok"
     assert rp.extract_text("<div>a</div><div>b</div>", 500) == "a\n\nb"
+
+
+def test_tiktok_ssrf_guard_rejects_multicast_and_special_addresses():
+    # is_global alone accepts 224.0.0.0/4 and ff00::/8, so a TikWM answer with a
+    # multicast "play" URL passed the guard while the search classifier and the
+    # relay reject the same ranges.
+    from lumen import tiktok as tt
+
+    assert tt._host_resolves_to_public("239.255.255.250") is False
+    assert tt._host_resolves_to_public("224.0.0.1") is False
+    assert tt._host_resolves_to_public("ff02::1") is False
+    assert tt._host_resolves_to_public("0.0.0.0") is False
+    assert tt._host_resolves_to_public("240.0.0.1") is False
+    assert tt._host_resolves_to_public("8.8.8.8") is True
+    assert tt._host_resolves_to_public("93.184.216.34") is True
+    assert tt._resolve_result_is_public({"host": "239.255.255.250"}) is False
+    assert tt._resolve_result_is_public({"host": "93.184.216.34"}) is True
