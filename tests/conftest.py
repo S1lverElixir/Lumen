@@ -88,7 +88,10 @@ for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN
                     "READ_PAGE_MAX_PER_TURN", "READ_PAGE_TIMEOUT_SEC", "WEB_SEARCH_ENABLED",
                     "WEB_SEARCH_MAX_RESULTS", "WEB_SEARCH_FACT_APIS", "WEB_SEARCH_TIMEOUT_SEC",
                     "AGENT_TURN_ENABLED", "GEMINI_AGENT_TURN_ENABLED", "AGENT_MAX_SEARCHES",
-                    "EFFORT_AUTO", "STOP_COMMAND_ENABLED", "ADMIN_SECRET_SEED", "LOG_LEVEL"):
+                    "EFFORT_AUTO", "STOP_COMMAND_ENABLED", "ADMIN_SECRET_SEED", "LOG_LEVEL",
+                    # Headless harness controls: the suite must not inherit a developer shell.
+                    "LUMEN_HEADLESS", "LUMEN_HEADLESS_HOST", "LUMEN_HEADLESS_PORT",
+                    "HEADLESS_SERVER_URL", "HEADLESS_RUNNER", "HEADLESS_KEEP_RUN_DIR"):
     os.environ.pop(_import_env, None)
 
 import copy

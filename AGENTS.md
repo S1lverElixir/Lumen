@@ -21,7 +21,7 @@ Project policy for AI coding agents. Plain Markdown, the single source of reposi
 - Proceed with local, reversible work inside the explicit task: small bug fixes, tests and documentation.
 - MUST get plan approval before editing protected files, even one line: `lumen/system_prompt.py`, `lumen/security.py`, `lumen/router_config.py`, `Dockerfile`, `.github/workflows/*`; before adding a dependency; before new public behavior or changing external contracts; before a major internal rewrite, even within one module, or cross-module restructuring; before changes to security/privacy/auth, streaming/transport/failover, or routing/provider/quota semantics. A plan states scope, affected paths and contracts, risks, verification and owner-only live checks; approval covers only that scope.
 - Changes to `opencode.json` or `.dockerignore` need plan approval because they alter enforcement or shipped files.
-- Unless an explicit owner request already named the action (see Authority and scope), MUST get separate confirmation before committing, pushing, merging, deploying, contacting the live bot, or making destructive or external-state changes. Do not start the bot locally; it needs live credentials and a webhook.
+- Unless an explicit owner request already named the action (see Authority and scope), MUST get separate confirmation before committing, pushing, merging, deploying, contacting the live bot, or making destructive or external-state changes. Do not start the production bot locally; it needs live credentials and a webhook. The headless harness in `eval/headless` runs the bot only against loopback fakes and is allowed.
 
 ## Git and shared worktrees
 

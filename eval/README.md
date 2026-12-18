@@ -1,8 +1,9 @@
 # Evaluation tooling
 
-Offline checks, live probes and the agent-harness experiment live here, outside the pytest
-gate. Offline checks run anywhere. Most live probes need provider keys from the environment
-or a local `.env` (values are never printed) and spend real quota, so they are run by hand;
+Offline checks, live probes and the agent-harness experiment live here. Offline checks run
+anywhere, and the headless harness has pytest coverage in `tests/test_headless_harness.py`.
+Most live probes need provider keys from the environment or a local `.env` (values are never
+printed) and spend real quota, so they are run by hand;
 `search_parity_probe.py` is keyless (public sources only), and `live_smoke_probe.py` needs
 `TEST_BOT_TOKEN` and a non-production `TEST_BOT_TARGET`.
 
@@ -54,11 +55,14 @@ python eval/headless/runner.py --all
 ```
 
 A scenario JSON describes scripted provider responses, incoming updates (text, photo, voice,
-caption), optional `env` overrides, Telegram fault injection (`telegram_faults`), per-message edit
-rate limiting (`telegram_limits`), search fixtures (`search`) and assertions. Each run writes
-`transcript.json`, a readable `transcript.md` preview, `trace.json`, `state.json` and the bot logs
-under the output directory (default: `%TEMP%/lumen-headless`, override with `--out`). Set
-`HEADLESS_KEEP_RUN_DIR=1` to keep the temporary state directory. Bundled scenarios cover a plain
+caption), optional safe `env` overrides (only non-transport tuning switches such as
+`WEB_SEARCH_ENABLED`), Telegram fault injection (`telegram_faults`), per-message edit rate limiting
+(`telegram_limits`), search fixtures (`search`, including `ddg_lite_html` and `ddg_full_html`) and
+assertions. Each run writes `transcript.json`, a readable `transcript.md` preview, `trace.json`,
+`state.json` and the bot logs under the output directory (default: `%TEMP%/lumen-headless/<pid>`,
+per process so concurrent runs do not overwrite each other; override with `--out`); failed runs
+write the same artifacts with `ok: false` plus `error.txt`.
+Set `HEADLESS_KEEP_RUN_DIR=1` to keep the temporary state directory. Bundled scenarios cover a plain
 stream, Munito-to-Gemini failover, automatic continuation after a broken stream, `/stop` mid-stream,
 duplicate update deduplication, photo vision, voice transcription, search snippets, `/draw` through
 Cloudflare and a Telegram 429 retry.

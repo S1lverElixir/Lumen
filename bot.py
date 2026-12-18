@@ -1745,14 +1745,42 @@ async def _recover_quota_before_serving() -> None:
         )
 
 
+_HEADLESS_ENDPOINTS_PATCHED = False
+
+
 def _headless_endpoint() -> tuple[str, int] | None:
     """Loopback-only dev server for eval/headless; never allowed on a Space."""
     if not lumen_limits._env_switch("LUMEN_HEADLESS", False):
         return None
     if os.getenv("SPACE_ID", "").strip() or os.getenv("SPACE_HOST", "").strip():
         raise RuntimeError("LUMEN_HEADLESS is not allowed in production (SPACE_ID/SPACE_HOST is set)")
+    from urllib.parse import urlsplit
+
+    loopback = ("127.0.0.1", "localhost")
+
+    def _loopback_url(url: str) -> bool:
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port
+        except ValueError:
+            return False
+        if port is None or not 1 <= port <= 65535:
+            return False
+        return parsed.scheme in ("http", "https") and (parsed.hostname or "").lower() in loopback
+
+    if not _HEADLESS_ENDPOINTS_PATCHED:
+        raise RuntimeError("LUMEN_HEADLESS must be started through eval/headless/bot_entry.py")
+    server_url = os.getenv("HEADLESS_SERVER_URL", "").strip()
+    if not _loopback_url(server_url):
+        raise RuntimeError("HEADLESS_SERVER_URL must be an http(s) loopback URL")
+    for name, url in (
+        ("TELEGRAM_API_BASE_URL", lumen_transport_calls.TELEGRAM_API_BASE_URL),
+        ("MUNITO_BASE_URL", lumen_config.MUNITO_BASE_URL),
+    ):
+        if not _loopback_url(url):
+            raise RuntimeError(f"LUMEN_HEADLESS requires an http(s) loopback {name}")
     host = (os.getenv("LUMEN_HEADLESS_HOST", "") or "127.0.0.1").strip()
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    if host not in loopback:
         raise RuntimeError("LUMEN_HEADLESS_HOST must be a loopback address")
     port = int(lumen_limits._env_number("LUMEN_HEADLESS_PORT", 7860, cast=int, min_value=1, max_value=65535))
     return host, port
@@ -2019,7 +2047,10 @@ def _capture_signals_gracefully(server: Any):
     def _stop(signum, frame):
         server.should_exit = True
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if _HEADLESS_ENDPOINTS_PATCHED and hasattr(signal, "SIGBREAK"):
+        signals.append(signal.SIGBREAK)
+    for sig in signals:
         with contextlib.suppress(Exception):
             original[sig] = signal.signal(sig, _stop)
     try:

@@ -16,6 +16,7 @@
     {"type": "final_text_contains", "text": "A tiny transparent test image."},
     {"type": "telegram_call_exists", "method": "getFile"},
     {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "provider_call_has_image", "provider": "munito", "min": 1},
     {"type": "devtrace_latest_field", "field": "provider", "equals": "munito"}
   ]
 }

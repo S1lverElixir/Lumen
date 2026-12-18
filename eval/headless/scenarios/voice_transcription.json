@@ -20,6 +20,7 @@
     {"type": "telegram_call_exists", "method": "getFile"},
     {"type": "provider_call_count", "provider": "groq", "min": 1},
     {"type": "provider_call_count", "provider": "munito", "min": 1},
+    {"type": "state_history_contains", "text": "hello from voice"},
     {"type": "devtrace_latest_field", "field": "provider", "equals": "munito"}
   ]
 }

@@ -18,6 +18,7 @@
     {"type": "provider_call_count", "provider": "search", "min": 1},
     {"type": "provider_call_count", "provider": "munito", "min": 1},
     {"type": "devtrace_flag", "flag": "snippets", "equals": true},
-    {"type": "log_contains", "text": "[web-search]"}
+    {"type": "log_contains", "text": "[web-search]"},
+    {"type": "log_not_contains", "text": "DuckDuckGo html failed"}
   ]
 }

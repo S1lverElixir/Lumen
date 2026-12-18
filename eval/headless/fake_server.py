@@ -30,7 +30,7 @@ BOT_USER = {
 _JSON_FIELDS = {
     "reply_markup", "link_preview_options", "rich_message", "reply_parameters",
     "allowed_updates", "commands", "permissions", "direct_messages_topic",
-    "reaction", "reactions",
+    "reaction", "reactions", "media",
 }
 
 
@@ -136,6 +136,30 @@ def _message_text(params: dict[str, object]) -> tuple[str, str]:
     return raw, _strip_html(raw)
 
 
+def _payload_has_image(value: object, depth: int = 0) -> bool:
+    """True when a provider payload carries an inline image part."""
+    if depth > 20:
+        return False
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key in ("image_url", "input_image", "image"):
+                return True
+            if key in ("inlineData", "inline_data"):
+                if isinstance(child, dict):
+                    mime = child.get("mime_type") or child.get("mimeType") or ""
+                    if isinstance(mime, str) and mime.lower().startswith("image/"):
+                        return True
+                continue
+            if _payload_has_image(child, depth + 1):
+                return True
+        return False
+    if isinstance(value, list):
+        return any(_payload_has_image(child, depth + 1) for child in value)
+    if isinstance(value, str):
+        return value.startswith("data:image/")
+    return False
+
+
 class FakeBackend:
     """Shared state of one headless run, served on a loopback port."""
 
@@ -150,7 +174,16 @@ class FakeBackend:
         self.telegram_faults: list[dict[str, object]] = []
         self.limits: dict[str, object] = {}
         self.search_fixture: dict[str, object] = {}
+        self.active_provider_requests = 0
         self.seq = 0
+
+    def begin_provider_request(self) -> None:
+        with self.lock:
+            self.active_provider_requests += 1
+
+    def end_provider_request(self) -> None:
+        with self.lock:
+            self.active_provider_requests = max(0, self.active_provider_requests - 1)
 
     def elapsed(self) -> float:
         return round(time.monotonic() - self.started_at, 3)
@@ -177,6 +210,7 @@ class FakeBackend:
                 "kind": response.get("mode") or "text",
                 "status": response.get("status"),
                 "chunks": len(response.get("chunks") or []) if isinstance(response.get("chunks"), list) else 0,
+                "has_image": _payload_has_image(payload),
             })
 
     def next_provider_response(self, provider: str, payload: dict[str, object]) -> dict[str, object]:
@@ -207,6 +241,7 @@ class FakeBackend:
                 "kind": response.get("mode") or "text",
                 "status": response.get("status"),
                 "chunks": len(response.get("chunks") or []) if isinstance(response.get("chunks"), list) else 0,
+                "has_image": _payload_has_image(payload),
             })
             return response
 
@@ -217,16 +252,17 @@ class FakeBackend:
                     return dict(self.telegram_faults.pop(index))
         return None
 
-    def record_telegram_call(self, method: str, params: dict[str, object]) -> int:
+    def record_telegram_call(self, method: str, params: dict[str, object]) -> dict[str, object]:
         with self.lock:
             self.seq += 1
-            self.telegram_calls.append({
+            call = {
                 "seq": self.seq,
                 "at": self.elapsed(),
                 "method": method,
                 "params": params,
-            })
-            return self.seq
+            }
+            self.telegram_calls.append(call)
+            return call
 
     def _new_message(self, chat_id: int, chat_type: str, text: str, plain: str, params: dict[str, object]) -> dict[str, object]:
         with self.lock:
@@ -282,7 +318,14 @@ class FakeBackend:
         return {}
 
     def handle_telegram(self, method: str, params: dict[str, object]) -> tuple[int, dict[str, object]]:
-        self.record_telegram_call(method, params)
+        call = self.record_telegram_call(method, params)
+        status, payload = self._handle_telegram(method, params)
+        with self.lock:
+            call["status"] = status
+            call["ok"] = bool(payload.get("ok"))
+        return status, payload
+
+    def _handle_telegram(self, method: str, params: dict[str, object]) -> tuple[int, dict[str, object]]:
         fault = self.pop_fault(method)
         if fault is not None:
             status = int(fault.get("status") or 500)
@@ -402,9 +445,10 @@ class FakeBackend:
                     "edits": list(record["edits"]) if isinstance(record["edits"], list) else [],
                 })
             return {
-                "telegram_calls": list(self.telegram_calls),
-                "provider_calls": list(self.provider_calls),
+                "telegram_calls": [dict(call) for call in self.telegram_calls],
+                "provider_calls": [dict(call) for call in self.provider_calls],
                 "messages": messages,
+                "active_provider_requests": self.active_provider_requests,
             }
 
 
@@ -627,16 +671,50 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json(200, {"success": True, "result": {"image": base64.b64encode(PNG_1X1).decode("ascii")}})
 
+    def _serve_pollinations(self, params: dict[str, object]) -> None:
+        payload = {"model": "pollinations", "stream": False}
+        if "pollinations" in self.backend.scripts:
+            response = self.backend.next_provider_response("pollinations", payload)
+        else:
+            response = {"mode": "image"}
+            self.backend.record_provider_call("pollinations", payload, response)
+        if str(response.get("mode") or "image") == "error":
+            status = int(response.get("status") or 500)
+            self._send_json(status, {"error": {
+                "code": status,
+                "message": str(response.get("message") or "pollinations error"),
+            }})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(PNG_1X1)))
+        self.end_headers()
+        self.wfile.write(PNG_1X1)
+
     def _serve_search(self, path: str, params: dict[str, object]) -> None:
         endpoint = path[len("/search/"):].split("/", 1)[0] if path.startswith("/search/") else "search"
         self.backend.record_provider_call("search", {"model": endpoint, "stream": False}, {"mode": "text"})
         fixture = self.backend.search_fixture
         if endpoint == "ddg":
-            body = fixture.get("ddg_html")
+            body = fixture.get("ddg_lite_html", fixture.get("ddg_html"))
             if body is None:
                 body = (
                     '<a rel="nofollow" href="https://example.com/cats">Cats news</a>'
                     "<td class='result-snippet'>Cats are popular pets in the latest report.</td>"
+                )
+            data = str(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if endpoint == "ddg_html":
+            body = fixture.get("ddg_full_html", fixture.get("ddg_html"))
+            if body is None:
+                body = (
+                    '<a class="result__a" href="https://example.com/cats">Cats news</a>'
+                    '<a class="result__snippet">Cats are popular pets in the latest report.</a>'
                 )
             data = str(body).encode("utf-8")
             self.send_response(200)
@@ -706,18 +784,25 @@ class _Handler(BaseHTTPRequestHandler):
             self._serve_telegram(parsed.path, self._params())
             return
         if parsed.path.startswith("/munito/"):
-            self._serve_munito(self._params())
+            self.backend.begin_provider_request()
+            try:
+                self._serve_munito(self._params())
+            finally:
+                self.backend.end_provider_request()
             return
         if parsed.path.startswith("/search/"):
-            self._serve_search(parsed.path, self._params())
+            self.backend.begin_provider_request()
+            try:
+                self._serve_search(parsed.path, self._params())
+            finally:
+                self.backend.end_provider_request()
             return
         if parsed.path.startswith("/pollinations/"):
-            self.backend.record_provider_call("pollinations", {"model": "pollinations", "stream": False}, {"mode": "image"})
-            self.send_response(200)
-            self.send_header("Content-Type", "image/png")
-            self.send_header("Content-Length", str(len(PNG_1X1)))
-            self.end_headers()
-            self.wfile.write(PNG_1X1)
+            self.backend.begin_provider_request()
+            try:
+                self._serve_pollinations(self._params())
+            finally:
+                self.backend.end_provider_request()
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 
@@ -728,19 +813,39 @@ class _Handler(BaseHTTPRequestHandler):
             self._serve_telegram(parsed.path, params)
             return
         if parsed.path.startswith("/munito/"):
-            self._serve_munito(params)
+            self.backend.begin_provider_request()
+            try:
+                self._serve_munito(params)
+            finally:
+                self.backend.end_provider_request()
             return
         if ":generateContent" in parsed.path or ":streamGenerateContent" in parsed.path:
-            if self._serve_gemini_http(parsed.path, params):
-                return
+            self.backend.begin_provider_request()
+            try:
+                if self._serve_gemini_http(parsed.path, params):
+                    return
+            finally:
+                self.backend.end_provider_request()
         if parsed.path.startswith("/groq/"):
-            self._serve_groq(params)
+            self.backend.begin_provider_request()
+            try:
+                self._serve_groq(params)
+            finally:
+                self.backend.end_provider_request()
             return
         if parsed.path.startswith("/cloudflare/"):
-            self._serve_cloudflare(params)
+            self.backend.begin_provider_request()
+            try:
+                self._serve_cloudflare(params)
+            finally:
+                self.backend.end_provider_request()
             return
         if parsed.path.startswith("/search/"):
-            self._serve_search(parsed.path, params)
+            self.backend.begin_provider_request()
+            try:
+                self._serve_search(parsed.path, params)
+            finally:
+                self.backend.end_provider_request()
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 
@@ -748,6 +853,7 @@ class _Handler(BaseHTTPRequestHandler):
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    block_on_close = False
 
     def handle_error(self, request, client_address) -> None:
         exc = sys.exc_info()[1]

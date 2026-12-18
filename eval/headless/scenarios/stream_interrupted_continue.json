@@ -27,8 +27,8 @@
   ],
   "assertions": [
     {"type": "final_text_contains", "text": "the rest of the answer."},
-    {"type": "active_message_count", "min": 2},
-    {"type": "provider_call_count", "provider": "munito", "min": 2},
+    {"type": "active_message_count", "min": 2, "max": 2},
+    {"type": "provider_call_count", "provider": "munito", "min": 2, "max": 2},
     {"type": "log_contains", "text": "Answer cut mid-stream, continuing once"},
     {"type": "log_contains", "text": "failed after partially showing"}
   ]
