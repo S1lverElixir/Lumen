@@ -174,3 +174,56 @@ def test_auto_continuation_cut_again_keeps_interrupted_flag(rate_guard_setup, mo
     finally:
         lumen_chat_state.chat_state.pop(123, None)
         lumen_chat_state._dirty_chat_ids.discard(123)
+
+
+def test_post_hoc_retry_does_not_duplicate_history(rate_guard_setup, monkeypatch):
+    from lumen import memory as lumen_memory
+    from lumen import route_execution as lumen_routes
+    from tests.bot_test_helpers import _FakeStatus
+
+    message = rate_guard_setup()
+    message.text = "какой сейчас курс доллара?"
+    state = _continuation_state()
+    state.pop("interrupted", None)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    fake_status = _FakeStatus()
+
+    async def fake_start(reply_to, lang, key, *, timed=False):
+        return fake_status
+
+    async def empty_gather(**kwargs):
+        return [], [], False, {}
+
+    async def snippets(query, **kwargs):
+        return [{"title": "Курс", "url": "https://example.com/kurs", "snippet": "90"}]
+
+    calls = []
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(ai_prompt)
+        answer = "Ответ без поиска." if len(calls) == 1 else "Ответ со свежими данными."
+        lumen_memory.append_user_from_meta(
+            state, kwargs.get("history_text") or "", kwargs.get("history_meta"),
+        )
+        lumen_memory.append_assistant(
+            state, answer, replied_to=lumen_memory.assistant_replied_to(kwargs.get("history_meta")),
+        )
+        return answer, False
+
+    monkeypatch.setattr(lumen_message_core, "StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", empty_gather)
+    monkeypatch.setattr(lumen_message_core, "fetch_web_snippets", snippets)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert len(calls) == 2
+        history = state["history"]
+        users = [e for e in history if e.get("role") == "user"]
+        assistants = [e for e in history if e.get("role") == "assistant"]
+        assert len(users) == 2 and len(assistants) == 2  # old pair + one new turn
+        assert assistants[-1]["content"].startswith("Ответ со свежими данными")
+        assert "Ответ без поиска" not in str(history)
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)

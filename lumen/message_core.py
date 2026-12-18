@@ -2536,6 +2536,14 @@ async def _handle_message_core(
                 if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                     status_failed = True
                     return
+                _history_before_retry = state.get("history")
+                _superseded_pair: list = []
+                if (isinstance(_history_before_retry, list) and len(_history_before_retry) >= 2
+                        and isinstance(_history_before_retry[-1], dict)
+                        and isinstance(_history_before_retry[-2], dict)
+                        and _history_before_retry[-1].get("role") == "assistant"
+                        and _history_before_retry[-2].get("role") == "user"):
+                    _superseded_pair = list(_history_before_retry[-2:])
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
@@ -2545,6 +2553,13 @@ async def _handle_message_core(
                         history_text=history_text, history_meta=history_meta, effort=effort,
                         preserve_grounded_head=needs_freshness,
                     )
+                    # The first answer's turn is superseded by the evidence-grounded retry.
+                    if _superseded_pair and isinstance(state.get("history"), list):
+                        for old_entry in _superseded_pair:
+                            for idx, entry in enumerate(state["history"]):
+                                if entry is old_entry:
+                                    del state["history"][idx]
+                                    break
                     # The retry already has found snippets: the "without search" marker
                     # would be a lie (audit 28.10.2026).
                     web_search_failed = False
