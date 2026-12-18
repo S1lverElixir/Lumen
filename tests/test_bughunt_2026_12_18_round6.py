@@ -233,3 +233,19 @@ def test_crypto_layer_ignores_the_broadcast_phrase():
     assert lumen_search._crypto_ids("\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0441\u0442\u043e\u0438\u0442 \u044d\u0444\u0438\u0440\u0438\u0443\u043c") == ["ethereum"]
     assert lumen_search._crypto_ids("\u0446\u0435\u043d\u0430 \u0431\u0438\u0442\u043a\u043e\u0438\u043d\u0430") == ["bitcoin"]
     assert lumen_search._crypto_ids("\u0446\u0435\u043d\u0430 \u0442\u043e\u043d\u043a\u043e\u0438\u043d\u0430") == ["the-open-network"]
+
+
+def test_image_daily_budget_429_is_recognised_beyond_the_detail_cap():
+    # The 429 branch looked for the daily-budget words in the 400-character cut,
+    # while the moderation branch in the same function uses the full text: a long
+    # provider body hid the keyword and the exhausted daily budget was treated as a
+    # one-minute rate limit.
+    from lumen import images as lumen_images
+
+    body = {"errors": [{"message": "x" * 500 + " daily allocation exceeded"}]}
+    try:
+        lumen_images._cloudflare_image_result(429, None, body)
+    except lumen_images.ImageBudgetExhaustedError:
+        pass
+    else:
+        raise AssertionError("the daily budget 429 was not recognised")

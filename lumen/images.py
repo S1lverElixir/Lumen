@@ -511,7 +511,9 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
         raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 402 {detail})"), status)
     if status == 429:
         # Cloudflare also returns the same 429s when the daily Neuron budget is exhausted.
-        if any(word in detail.lower() for word in ("allocation", "free tier", "daily")):
+        # The full text, like the moderation branch below: a keyword beyond the 400 cap
+        # would turn an exhausted daily budget into a one-minute pause.
+        if any(word in full_detail.lower() for word in ("allocation", "free tier", "daily")):
             raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 429 {detail})"), status)
         raise _tag(ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after), status)
     # Content filter (measurement 10.11.2026: code 3030 "Your output has been
