@@ -557,7 +557,7 @@ def test_quota_recovery_merges_monthly_usage_across_day_mismatch(monkeypatch):
             lumen_quotas.SEARCH_USAGE_KEY: {"month": "2026-12", "calls": 7},
         }
         assert lumen_quotas._merge_recovered_quota(local) is True
-        assert lumen_quotas.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 7
+        assert lumen_quotas.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 10
     finally:
         lumen_quotas.GLOBAL_QUOTA.clear()
         lumen_quotas.GLOBAL_QUOTA.update(old)

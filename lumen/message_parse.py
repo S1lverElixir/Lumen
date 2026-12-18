@@ -124,11 +124,11 @@ REDO_TRIGGER_PREFIXES = [
 # "Draw 2 options" as in ChatGPT: the option count comes from the prompt, 2-4.
 # Search only near the word option/picture/image, not for any number.
 _VARIANTS_RE = re.compile(
-    r"(?<!\d)([2-4])\s*(?:вариант\w*|картинк\w*|изображени\w*|верси\w*|versions?|variants?|options?|pictures?|images?)(?!\w)",
+    r"(?<!\d)(?<!\d[-–—])([2-4])\s*(?:вариант\w*|картинк\w*|изображени\w*|верси\w*|versions?|variants?|options?|pictures?|images?)(?!\w)",
     re.IGNORECASE,
 )
 _VARIANTS_DESCRIPTOR_RE = re.compile(
-    r"(?<!\d)([2-4])\s+((?:[^\W\d_][\w-]*)(?:\s+[^\W\d_][\w-]*)?)\s+"
+    r"(?<!\d)(?<!\d[-–—])([2-4])\s+((?:[^\W\d_][\w-]*)(?:\s+[^\W\d_][\w-]*)?)\s+"
     r"(?i:options?|pictures?|images?|versions?|variants?)(?!\w)"
 )
 _VARIANTS_WORDS: dict[str, int] = {"два": 2, "две": 2, "три": 3, "четыре": 4, "two": 2, "three": 3, "four": 4}
@@ -186,7 +186,7 @@ def _split_image_variants(text: str) -> tuple[int, str]:
 
 
 _VARIANTS_STRIP_RE = re.compile(
-    r"(?<!\d)[2-4]\s*(?:вариант\w*|variants?)(?!\w)", re.IGNORECASE,
+    r"(?<!\d)(?<!\d[-–—])[2-4]\s*(?:вариант\w*|variants?)(?!\w)", re.IGNORECASE,
 )
 _VARIANTS_WORD_RE = re.compile(
     r"(?<!\w)(?:два|две|три|четыре|two|three|four)\s+(?:вариант\w*|variants?)(?!\w)",
@@ -716,10 +716,10 @@ _MEDIA_REFERENCE_RE = re.compile(
     r"(?P<sticker>стикер\w*)|"
     # Negative tails: “graphics card,” “audiobook,” “photosynthesis,”
     # "documentation", "file system" — these are not attachments (audit 29.10.2026).
-    r"(?P<video>видео(?!карт|звон|игр|плеер|редактор|наблюден|курс|связ)\w*|видос\w*|ролик\w*|клип\w*|кружок\w*|gif\w*|гиф\w*)|"
-    r"(?P<audio>аудио(?!книг|плеер)\w*|голосов\w*|войс\w*)|"
+    r"(?P<video>видео(?!карт|звон|игр|плеер|редактор|наблюден|курс|связ)\w*|видос\w*|ролик\w*|клип(?!с)\w*|кружок\w*|gif\w*|гиф\w*)|"
+    r"(?P<audio>аудио(?!книг|плеер)\w*|голосов(?:ое|ые|ого|ому|ым|ом|ая|ой|ую|ых|ыми)\b|войс\w*)|"
     r"(?P<photo>фото(?!синтез|н\b|ны\b|аппарат|элемент|эффект)\w*|снимок\w*|изображени\w*|скрин\w*|скриншот\w*|картинк\w*)|"
-    r"(?P<document>документ(?!аци|овед|альн)\w*|pdf|пдф|файл(?!ов)\w*)"
+    r"(?P<document>документ(?!аци|овед|альн|ир)\w*|pdf|пдф|файл(?!ов)\w*)"
     r")\b",
     re.IGNORECASE,
 )

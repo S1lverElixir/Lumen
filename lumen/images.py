@@ -598,7 +598,10 @@ async def _cloudflare_edit_to_image(
     return _cloudflare_image_result(status, retry_after, data)
 
 
-async def _pollinations_text_to_image(session: aiohttp.ClientSession, prompt: str, *, timeout_sec: float | None = None) -> bytes:
+async def _pollinations_text_to_image(
+    session: aiohttp.ClientSession, prompt: str, *, timeout_sec: float | None = None,
+    width: int = 1024, height: int = 1024,
+) -> bytes:
     """The classic keyless endpoint is reserve only. Measured 09.11.2026: 1 image per
     45 seconds per IP (HTTP 402 FREE_LIMIT with Retry-After), model always sana, nologo
     ignored, so the watermark remains."""
@@ -612,7 +615,7 @@ async def _pollinations_text_to_image(session: aiohttp.ClientSession, prompt: st
     # and the bot is public.
     url = (
         f"{POLLINATIONS_IMAGE_URL}/{encoded}"
-        f"?width=1024&height=1024&model={urllib.parse.quote(POLLINATIONS_IMAGE_MODEL, safe='')}"
+        f"?width={int(width)}&height={int(height)}&model={urllib.parse.quote(POLLINATIONS_IMAGE_MODEL, safe='')}"
         f"&nologo=true&enhance=false&safe=true&seed={_random_seed()}"
         f"&referrer={urllib.parse.quote(IMAGE_APP_REFERRER, safe='')}"
     )

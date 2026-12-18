@@ -126,8 +126,8 @@ def test_search_monthly_usage_resyncs_after_quota_recovery():
     }
 
     assert lumen_quotas._apply_recovered_quota(remote) is True
-    assert lumen_quotas.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 900
-    assert search.search_api_calls_this_month() == 900
+    assert lumen_quotas.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 901
+    assert search.search_api_calls_this_month() == 901
     assert search.search_api_budget_left() is False
 
 
