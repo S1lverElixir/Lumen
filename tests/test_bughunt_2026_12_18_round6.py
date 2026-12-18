@@ -277,3 +277,44 @@ def test_resumed_status_ticker_survives_the_age_of_the_bubble(monkeypatch):
         await status._task
 
     asyncio.run(scenario())
+
+
+def test_telegram_api_call_keeps_the_flood_wait_length(monkeypatch):
+    # A 429 without retry_after in the log does not say how long the pause is; the
+    # number travels structurally, like the status and the error code.
+    import asyncio
+
+    from lumen import transport_calls as lumen_transport_calls
+
+    body = {"ok": False, "error_code": 429, "parameters": {"retry_after": 7},
+            "description": "Too Many Requests: retry after 7"}
+
+    class _Resp:
+        status = 429
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, content_type=None):
+            return body
+
+    class _Sess:
+        def post(self, *args, **kwargs):
+            return _Resp()
+
+    async def fake_session():
+        return _Sess()
+
+    monkeypatch.setattr(lumen_transport_calls, "_get_telegram_session", fake_session)
+    breaker = lumen_transport_calls._tg_proxy_breaker
+    saved = (breaker.consecutive_failures, breaker.down_until, breaker.down_logged_at)
+    try:
+        with pytest.raises(RuntimeError) as exc_info:
+            asyncio.run(lumen_transport_calls.telegram_api_call("sendMessage", {"chat_id": 1}))
+    finally:
+        (breaker.consecutive_failures, breaker.down_until, breaker.down_logged_at) = saved
+    assert getattr(exc_info.value, "retry_after", None) == 7
+    assert "Too Many Requests" not in str(exc_info.value)
