@@ -708,7 +708,7 @@ _COMPARE_VS_RE = re.compile(r"\bvs\.?\b", re.IGNORECASE)
 # "compare A and B" is a comparison request, while "how do I compare rent and
 # rates" is an ordinary question whose "and" must not become two search queries.
 _COMPARE_SPLIT_RE = re.compile(
-    r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+|\s+или\s+|\s+и\s+)\s*",
+    r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+)\s*",
     re.IGNORECASE,
 )
 _COMPARE_SPLIT_EN_RE = re.compile(

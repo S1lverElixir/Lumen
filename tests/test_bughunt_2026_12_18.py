@@ -679,3 +679,10 @@ def test_city_prefix_heuristic_does_not_match_ordinary_words():
     assert "Дели" not in ls._cities_in("погода в Деликатесе")
     assert "Дели" not in ls._cities_in("погода в Деликатесе", strict=True)
     assert ls._cities_in("погода в Могилёве") == ["Могилёв"]
+
+
+def test_non_leading_comparison_verb_does_not_split_russian_conjunction():
+    from lumen import search as ls
+
+    assert ls.comparison_objects("как сравнить аренду и ставки") == []
+    assert ls.comparison_objects("Сравни Shure SM58 и Rode PodMic") == ["Shure SM58", "Rode PodMic"]
