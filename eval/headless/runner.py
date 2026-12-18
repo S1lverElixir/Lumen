@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -329,11 +330,25 @@ def _provider_counts(snapshot: dict, provider: str) -> int:
     return sum(1 for call in snapshot.get("provider_calls", []) if call.get("provider") == provider)
 
 
+def _telegram_call_exists(item: dict, snapshot: dict) -> tuple[bool, str]:
+    method = str(item.get("method") or "")
+    if not method:
+        return False, "telegram_call_exists: missing 'method'"
+    count = _telegram_methods(snapshot).count(method)
+    if "min_count" in item:
+        low, high = item.get("min_count", 1), None
+    else:
+        bounds = _bound_spec(item)
+        low, high = bounds if bounds is not None else (1, None)
+    ok = count >= int(low or 0) and (high is None or count <= int(high))
+    return ok, f"{method} calls={count} min={low} max={high}"
+
+
 def _check_condition(condition: dict, snapshot: dict) -> bool:
     kind = str(condition.get("type") or "")
     chat_id = condition.get("chat_id")
     if kind == "telegram_call_exists":
-        return condition.get("method") in _telegram_methods(snapshot)
+        return _telegram_call_exists(condition, snapshot)[0]
     if kind == "telegram_call_count":
         count = _telegram_methods(snapshot).count(str(condition.get("method") or ""))
         return count >= int(condition.get("min", 1))
@@ -360,25 +375,39 @@ def _wait_for(condition: dict, backend: FakeBackend, timeout: float) -> bool:
     return False
 
 
+def _bot_env_number(env: dict[str, str], name: str, default: float, minimum: float) -> float:
+    raw = env.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    if value != value or value in (float("inf"), float("-inf")) or value < minimum:
+        return default
+    return value
+
+
 def _idle_quiet_sec(env: dict[str, str]) -> float:
     """Quiet window long enough to cover a Telegram flood-control retry sleep."""
-    try:
-        flood_max = float(env.get("TELEGRAM_FLOOD_SLEEP_MAX_SEC", "1"))
-    except (TypeError, ValueError):
-        flood_max = 10.0
-    if flood_max < 1:
-        # The bot's _env_number falls back to its 10s default below the minimum.
-        flood_max = 10.0
+    raw = env.get("TELEGRAM_FLOOD_SLEEP_MAX_SEC")
+    if raw is None:
+        flood_max = 1.0
+    else:
+        try:
+            flood_max = float(raw)
+        except (TypeError, ValueError):
+            flood_max = 10.0
+        if flood_max != flood_max or flood_max in (float("inf"), float("-inf")) or flood_max < 1:
+            # The bot's _env_number falls back to its 10s default below the minimum.
+            flood_max = 10.0
     return max(1.2, flood_max + 0.5)
 
 
 def _idle_timeout(env: dict[str, str]) -> float:
     """Final wait ceiling: never shorter than the bot's own message budget."""
-    try:
-        message_budget = float(env.get("MESSAGE_TOTAL_BUDGET_SEC", "90"))
-    except (TypeError, ValueError):
-        message_budget = 90.0
-    return max(30.0, message_budget + 5.0)
+    message_budget = _bot_env_number(env, "MESSAGE_TOTAL_BUDGET_SEC", 90.0, 10.0)
+    return max(30.0, message_budget + 5.0, _idle_quiet_sec(env) + 5.0)
 
 
 def _wait_idle(backend: FakeBackend, *, quiet_sec: float = 1.2, timeout: float = 30.0) -> None:
@@ -555,9 +584,15 @@ def _pid_alive(pid: int) -> bool:
         try:
             import ctypes
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            handle = kernel32.OpenProcess(0x1000, False, pid)
+            open_process = kernel32.OpenProcess
+            open_process.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+            open_process.restype = ctypes.c_void_p
+            close_handle = kernel32.CloseHandle
+            close_handle.argtypes = [ctypes.c_void_p]
+            close_handle.restype = ctypes.c_int
+            handle = open_process(0x1000, False, pid)
             if handle:
-                kernel32.CloseHandle(handle)
+                close_handle(handle)
                 return True
             return ctypes.get_last_error() == 5
         except Exception:
@@ -687,8 +722,21 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
                 detail = f"{kind}: missing required field 'text'"
                 results.append({"type": kind, "ok": False, "detail": detail, "spec": item})
                 continue
-            found = any(needle in str(m.get("plain") or "") or needle in str(m.get("text") or "")
-                        for m in _active_messages(snapshot, chat_id))
+            if kind == "final_text_not_contains":
+                haystacks = []
+                for m in snapshot.get("messages", []):
+                    if chat_id is not None and m.get("chat_id") != chat_id:
+                        continue
+                    haystacks.append(str(m.get("plain") or ""))
+                    haystacks.append(str(m.get("text") or ""))
+                    for edit in m.get("edits") or []:
+                        if isinstance(edit, dict):
+                            haystacks.append(str(edit.get("plain") or ""))
+                            haystacks.append(str(edit.get("text") or ""))
+                found = any(needle in text for text in haystacks)
+            else:
+                found = any(needle in str(m.get("plain") or "") or needle in str(m.get("text") or "")
+                            for m in _active_messages(snapshot, chat_id))
             ok = not found if kind == "final_text_not_contains" else found
             detail = (f"forbidding {needle!r} in active messages" if kind == "final_text_not_contains"
                       else f"looking for {needle!r} in active messages")
@@ -706,10 +754,7 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
                     ok = ok and count <= int(high)
                 detail = f"active messages={count} min={low} max={high}"
         elif kind == "telegram_call_exists":
-            method = str(item.get("method") or "")
-            count = _telegram_methods(snapshot).count(method)
-            ok = bool(method) and count >= int(item.get("min_count", 1))
-            detail = f"{method} calls={count}" if method else "telegram_call_exists: missing 'method'"
+            ok, detail = _telegram_call_exists(item, snapshot)
         elif kind == "telegram_call_count":
             method = str(item.get("method") or "")
             count = _telegram_methods(snapshot).count(method)
@@ -741,16 +786,25 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
         elif kind == "devtrace_latest_field":
             answers = [record for record in devtrace if record.get("kind") == "answer"]
             field = str(item.get("field") or "")
-            value = answers[-1].get(field) if answers else None
-            ok = value == item.get("equals")
-            detail = f"latest answer {field}={value!r} expected={item.get('equals')!r}"
+            if not field or "equals" not in item:
+                ok = False
+                detail = f"{kind}: missing required field {'field' if not field else 'equals'}"
+            else:
+                value = answers[-1].get(field) if answers else None
+                ok = bool(answers) and field in answers[-1] and value == item.get("equals")
+                detail = f"latest answer {field}={value!r} expected={item.get('equals')!r}"
         elif kind == "devtrace_flag":
             answers = [record for record in devtrace if record.get("kind") == "answer"]
             flags = answers[-1].get("flags") if answers else {}
             flag = str(item.get("flag") or "")
-            value = flags.get(flag) if isinstance(flags, dict) else None
-            ok = value == item.get("equals")
-            detail = f"latest answer flags[{flag}]={value!r} expected={item.get('equals')!r}"
+            if not flag or "equals" not in item:
+                ok = False
+                detail = f"{kind}: missing required field {'flag' if not flag else 'equals'}"
+            else:
+                value = flags.get(flag) if isinstance(flags, dict) else None
+                ok = (bool(answers) and isinstance(flags, dict) and flag in flags
+                      and value == item.get("equals"))
+                detail = f"latest answer flags[{flag}]={value!r} expected={item.get('equals')!r}"
         elif kind == "telegram_retry_observed":
             method = str(item.get("method") or "")
             failed_status = int(item.get("failed_status", 429))
@@ -955,6 +1009,33 @@ def _validate_scenario(scenario: dict) -> None:
                         raise ValueError(
                             f"scenario providers.{name}.default.{numeric} must be a number",
                         ) from None
+        for index, item in enumerate([*script.get("responses", []), *( [default] if isinstance(default, dict) else [])]):
+            if not isinstance(item, dict):
+                continue
+            label = f"providers.{name}.default" if item is default else f"providers.{name}.responses[{index}]"
+            if "mode" in item and item["mode"] is not None:
+                if not isinstance(item["mode"], str) or item["mode"] not in {
+                    "text", "stream", "stream_error", "error", "image",
+                }:
+                    raise ValueError(f"scenario {label}.mode is unknown")
+            if "chunks" in item and item["chunks"] is not None:
+                chunks = item["chunks"]
+                if not isinstance(chunks, list) or not all(isinstance(piece, str) for piece in chunks):
+                    raise ValueError(f"scenario {label}.chunks must be a list of strings")
+            for numeric in ("delay_sec", "status"):
+                if numeric not in item or item[numeric] is None:
+                    continue
+                try:
+                    number = float(item[numeric])
+                except (TypeError, ValueError):
+                    raise ValueError(f"scenario {label}.{numeric} must be a number") from None
+                if not math.isfinite(number):
+                    raise ValueError(f"scenario {label}.{numeric} must be finite")
+                if numeric == "status":
+                    if number != int(number) or not 100 <= int(number) <= 599:
+                        raise ValueError(f"scenario {label}.{numeric} must be an integer HTTP status")
+                elif number < 0:
+                    raise ValueError(f"scenario {label}.{numeric} must be non-negative")
     for index, fault in enumerate(scenario.get("telegram_faults") or []):
         if not isinstance(fault, dict):
             raise ValueError(f"scenario telegram_faults[{index}] must be an object")
@@ -1021,16 +1102,21 @@ def run_scenario(path: Path, out_root: Path) -> bool:
     backend.telegram_faults = list(scenario.get("telegram_faults") or [])
     backend.limits = dict(scenario.get("telegram_limits") or {})
     backend.search_fixture = dict(scenario.get("search") or {})
+    run_dir: Path | None = None
     try:
         run_dir = Path(tempfile.mkdtemp(prefix=f"lumen-headless-{os.getpid()}-{name}-"))
         (run_dir / _RUN_DIR_MARKER).write_text("", encoding="utf-8")
     except Exception as exc:
+        if run_dir is not None:
+            with contextlib.suppress(Exception):
+                _finalize_run_dir(run_dir)
         error_text = f"{type(exc).__name__}: {exc}"
         wrote = _write_early_failure(out_dir, name, str(scenario.get("description") or ""), error_text)
         _print_safe(f"[FAIL] {name}: {error_text}")
         if wrote:
             _print_safe(f"  see {out_dir / 'error.txt'}")
         return False
+    assert run_dir is not None
     try:
         bot_port = free_port()
         bot_url = f"http://127.0.0.1:{bot_port}"
@@ -1096,7 +1182,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
                 _wait_idle(
                     backend,
                     quiet_sec=float(step.get("quiet_sec", idle_quiet)),
-                    timeout=float(step.get("timeout_sec", 30.0)),
+                    timeout=float(step.get("timeout_sec", max(30.0, float(step.get("quiet_sec", idle_quiet)) + 5.0))),
                 )
             else:
                 raise RuntimeError(f"unknown scenario action {action!r}")
@@ -1198,25 +1284,34 @@ def run_scenario(path: Path, out_root: Path) -> bool:
             raise
         return False
     finally:
-        _stop_process(process)
-        if job_guard is not None:
-            job_guard.close()
-        if server_started:
-            server.stop()
-        if out_dir.exists():
-            for log_name in ("bot.log", "subprocess.log"):
-                source = run_dir / log_name
-                if source.exists():
-                    with contextlib.suppress(OSError):
-                        shutil.copyfile(source, out_dir / log_name)
-        _finalize_run_dir(run_dir)
+        with contextlib.suppress(Exception):
+            _stop_process(process)
+        with contextlib.suppress(Exception):
+            if job_guard is not None:
+                job_guard.close()
+        with contextlib.suppress(Exception):
+            if server_started:
+                server.stop()
+        with contextlib.suppress(Exception):
+            if out_dir.exists():
+                for log_name in ("bot.log", "subprocess.log"):
+                    source = run_dir / log_name
+                    if source.exists():
+                        with contextlib.suppress(OSError):
+                            shutil.copyfile(source, out_dir / log_name)
+        with contextlib.suppress(Exception):
+            _finalize_run_dir(run_dir)
 
 
 def _scenario_paths(selected: list[str]) -> list[Path]:
     paths = []
     for item in selected:
         candidate = Path(item)
-        if candidate.exists() or candidate.suffix == ".json":
+        if candidate.exists():
+            paths.append(candidate)
+        elif candidate.suffix == ".json" and candidate.parent == Path(".") and (SCENARIOS_DIR / candidate.name).exists():
+            paths.append(SCENARIOS_DIR / candidate.name)
+        elif candidate.suffix == ".json":
             paths.append(candidate)
         else:
             paths.append(SCENARIOS_DIR / f"{item}.json")

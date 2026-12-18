@@ -206,7 +206,7 @@ def test_merge_recovered_quota_handles_dirty_local_shapes_and_month_rules(monkey
     assert merged["groq"] == {"keep": {"used": 1}}
 
 
-def test_merge_recovered_quota_uses_max_calls_for_same_search_month(monkeypatch):
+def test_merge_recovered_quota_sums_calls_for_same_search_month(monkeypatch):
     monkeypatch.setattr(lq, "_merge_consent_maps", lambda local: None)
     remote = {
         "quota_day": DAY,
@@ -218,7 +218,7 @@ def test_merge_recovered_quota_uses_max_calls_for_same_search_month(monkeypatch)
     }
     with patch.dict(lq.GLOBAL_QUOTA, remote, clear=True):
         assert lq._merge_recovered_quota(local) is True
-        assert lq.GLOBAL_QUOTA[lq.SEARCH_USAGE_KEY] == {"month": "2026-12", "calls": 12}
+        assert lq.GLOBAL_QUOTA[lq.SEARCH_USAGE_KEY] == {"month": "2026-12", "calls": 17}
 
 
 def test_merge_recovered_quota_ignores_malformed_search_usage(monkeypatch):

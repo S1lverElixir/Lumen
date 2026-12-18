@@ -536,7 +536,9 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             if local_month > remote_month:
                 remote_usage["month"], remote_usage["calls"] = local_month, local_calls
             elif local_month == remote_month:
-                remote_usage["calls"] = max(int(remote_usage.get("calls") or 0), local_calls)
+                # Both sides count different periods of this month: the local snapshot
+                # only holds usage accumulated during the outage, so sum them.
+                remote_usage["calls"] = max(int(remote_usage.get("calls") or 0), 0) + local_calls
         except (TypeError, ValueError, OverflowError):
             pass
     if local.get("quota_day") != GLOBAL_QUOTA.get("quota_day"):

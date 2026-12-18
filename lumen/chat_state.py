@@ -2661,17 +2661,14 @@ def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
             mirror = _chat_consent_mirror(old_chat_id, old_state)
         return mirror
 
-    if old_key in optout:
-        if new_key not in optout:
-            optout[new_key] = optout[old_key]
-            changed = True
-    elif new_key not in optout:
+    old_optout = _consent_stamp(optout.get(old_key)) if old_key in optout else 0.0
+    if not old_optout and new_key not in optout:
         old_optout, _old_clean = _old_mirror()
-        if old_optout:
-            new_clean = _trusted_consent_stamp(clean.get(new_key))
-            if old_optout >= new_clean:
-                optout[new_key] = old_optout
-                changed = True
+    if old_optout and new_key not in optout:
+        new_clean = _trusted_consent_stamp(clean.get(new_key))
+        if old_optout >= new_clean:
+            optout[new_key] = old_optout
+            changed = True
     old_clean_value = clean[old_key] if old_key in clean else None
     if old_clean_value is None and old_key not in clean:
         _old_optout, old_clean_value = _old_mirror()
@@ -3547,7 +3544,10 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
         return
     # A failed summary must not slow every subsequent response: retry on a timer.
     retry_at = state.get("memory_retry_at")
-    if pending and not over and isinstance(retry_at, (int, float)) and time.time() < retry_at:
+    retry_wait = bool(
+        pending and isinstance(retry_at, (int, float)) and time.time() < retry_at
+    )
+    if retry_wait and not over:
         return
     old: list[dict[str, Any]] = []
     if over:
@@ -3565,6 +3565,8 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     # Enqueue BEFORE the network call: a restart during summarization must not
     # lose facts.
     state["memory_pending"] = old[-MAX_MEMORY_PENDING:]
+    if retry_wait:
+        return
     epoch = state.get("memory_epoch")
     digest, consumed = summary_batch(state.get("memory_summary") or "", old)
     # Summarization runs under the chat lock: it must not exceed the message budget.

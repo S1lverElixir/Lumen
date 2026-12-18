@@ -223,7 +223,7 @@ def proxy_origin() -> str:
     return base[:idx] if idx > 0 else ""
 
 
-def _strip_block_elements(raw: str) -> str:
+def _strip_block_elements(raw: str, *, truncated: bool = False) -> str:
     """Linear script/style/... removal: one pass over '<', with the tag name read by a bounded regex. No find over the entire remainder at every position; on 2 MB of '<script>' this took quadratic time (audit 16.11.2026)."""
     lower = raw.lower()
     if len(lower) != len(raw):
@@ -252,6 +252,9 @@ def _strip_block_elements(raw: str) -> str:
         tag = match.group(1)
         close = lower.find("</" + tag, lt)
         if close == -1:
+            if truncated:
+                # The closing tag may lie beyond the slice: everything left is block body.
+                break
             # No closing tag here or later: disable the tag, otherwise searching for its close
             # at every position becomes quadratic again (2 MB of "<script>").
             disabled.add(tag)
@@ -295,7 +298,9 @@ def extract_text(raw: str, limit: int) -> str:
     Scripts are removed linearly, block tags become line breaks, entities are
     expanded, whitespace is collapsed, and the result is truncated to limit.
     """
-    text = _strip_block_elements((raw or "")[:_RAW_MAX_CHARS])
+    raw_text = raw or ""
+    truncated = len(raw_text) > _RAW_MAX_CHARS
+    text = _strip_block_elements(raw_text[:_RAW_MAX_CHARS], truncated=truncated)
     text = _strip_tags_linear(text)
     text = _html.unescape(text)
     text = _WS_RE.sub(" ", text)
@@ -340,6 +345,9 @@ def _continues_url(text: str, pos: int) -> bool:
         nxt = text[pos + 1] if pos + 1 < len(text) else ""
         return bool(nxt) and (nxt.isalnum() or nxt in "_-/~")
     if ch in "?!,;:'\")[]-*~":
+        if ch in "?!*~]" and pos + 1 < len(text):
+            nxt = text[pos + 1]
+            return bool(nxt) and (nxt.isalnum() or nxt in "._~:/?#[]@$&%+=")
         return False
     return ch.isalnum() or ch in _URL_CHARS
 

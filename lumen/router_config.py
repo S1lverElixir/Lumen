@@ -1147,7 +1147,8 @@ _COMPARE_DATA_RE = re.compile(
     r"цен\w*|стоит|стоимост\w*|характеристик\w*|обзор\w*|купить"
     r"|верси\w*|модел\w*|процессор\w*|видеокарт\w*|наушник\w*|гарнитур\w*|микрофон\w*"
     r"|телефон\w*|смартфон\w*|ноутбук\w*|планшет\w*|камер\w*|монитор\w*|клавиатур\w*"
-    r"|мыш\w*|игр\w*|консол\w*|колонк\w*|часы|наушники",
+    r"|мыш\w*|игр\w*|консол\w*|колонк\w*|часы|наушники"
+    r"|\b(?:iphone|ipad|macbook|airpods|samsung|xiaomi|huawei|oneplus|thinkpad|playstation|xbox|nintendo|phone|smartphone|laptop|tablet|camera|monitor|keyboard|mouse|console|speakers?|headphones?|earbuds?|gpu|cpu|processor|graphics\s+card|microphone|prices?|specs?|reviews?)\b",
     re.IGNORECASE,
 )
 # Video and programming-error requests are explicit search intents even when no

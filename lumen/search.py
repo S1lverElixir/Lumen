@@ -234,9 +234,9 @@ def _sync_search_month_usage_from_quota() -> None:
     """Re-read the merged monthly counter after quota recovery.
 
     During a load outage the in-memory counter starts from zero while the remote
-    snapshot still has the month's earlier usage; the recovery merge keeps the
-    larger value in GLOBAL_QUOTA, so the cache must follow it or the next keyed
-    call both bypasses the monthly cap and overwrites the recovered count."""
+    snapshot still has the month's earlier usage; the recovery merge sums both
+    parts in GLOBAL_QUOTA, so the cache must follow it or the next keyed call both
+    bypasses the monthly cap and overwrites the recovered count."""
     from lumen import quotas as lumen_quotas
     from lumen import state_storage as lumen_state_storage
     global _search_api_month, _search_api_month_calls
@@ -708,7 +708,7 @@ _COMPARE_VS_RE = re.compile(r"\bvs\.?\b", re.IGNORECASE)
 # "compare A and B" is a comparison request, while "how do I compare rent and
 # rates" is an ordinary question whose "and" must not become two search queries.
 _COMPARE_SPLIT_RE = re.compile(
-    r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+|\s+или\s+|\s+и\s+)\s*",
+    r"\s*(?:,|;|\s+vs\.?\s+|\s+versus\s+)\s*",
     re.IGNORECASE,
 )
 _COMPARE_SPLIT_EN_RE = re.compile(
@@ -826,14 +826,14 @@ articles six months old (verified 28.10.2026)."""
 # intent detection
 _CRYPTO_ALIASES = {
     "bitcoin": ("bitcoin", "биткоин", "btc"),
-    "ethereum": ("ethereum", "эфир", "eth"),
-    "solana": ("solana", "solana", "sol"),
-    "the-open-network": ("toncoin", "ton", "тон"),
+    "ethereum": ("ethereum", "эфир", "эфириум", "eth"),
+    "solana": ("solana", "солан", "sol"),
+    "the-open-network": ("toncoin", "тонкоин", "ton", "тон"),
     "ripple": ("ripple", "xrp"),
-    "dogecoin": ("dogecoin", "doge", "дог"),
+    "dogecoin": ("dogecoin", "догекоин", "doge", "дог"),
     "binancecoin": ("bnb",),
-    "litecoin": ("litecoin", "ltc"),
-    "cardano": ("cardano", "ada"),
+    "litecoin": ("litecoin", "лайткоин", "ltc"),
+    "cardano": ("cardano", "кардано", "ada"),
     "tron": ("tron", "trx"),
 }
 _CURRENCY_ALIASES = {
@@ -869,7 +869,7 @@ _SKY_ASK_RE = re.compile(
     re.IGNORECASE,
 )
 _FX_RE = re.compile(r"\bкурс\w*\s+(?:валют|доллара|евро|рубл\w*|юаня|лиры|тенге|гривн\w*)|сколько\s+стоит\s+(доллар|евро|юань|валюта)|обмен\w*\s+(валют|доллара)|exchange\s+rate|currency\s+rate", re.IGNORECASE)
-_CRYPTO_RE = re.compile(r"\b(?:биткоин|bitcoin|btc|эфир|ethereum|eth|крипт\w*|токен\w*|монета|solana|toncoin|xrp|doge|лайткоин|cardano|tron)\b", re.IGNORECASE)
+_CRYPTO_RE = re.compile(r"\b(?:биткоин\w*|bitcoin|btc|эфир\w*|ethereum|eth|крипт\w*|токен\w*|монет\w*|solana|солан\w*|toncoin|тонкоин\w*|xrp|doge\w*|догекоин\w*|лайткоин\w*|cardano|кардано|tron)\b", re.IGNORECASE)
 # "what to buy / best in 2026": the answer lives in fresh reviews, so this query
 # send to news feeds alongside the news.
 _ADVICE_RE = re.compile(
@@ -1134,6 +1134,10 @@ def _alias_present(alias: str, text: str) -> bool:
 _KNOWN_CITY_FORMS = frozenset(
     form.lower() for forms in _CITY_FORMS.values() for form in forms
 )
+_CITY_CASE_ENDINGS = frozenset((
+    "", "а", "у", "е", "ы", "и", "ом", "ем", "ой", "ей", "ою", "ею",
+    "ам", "ям", "ах", "ях", "ов", "ев",
+))
 
 
 def _cities_in(text: str, *, strict: bool = False) -> list[str]:
@@ -1176,7 +1180,9 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
         best_canonical = None
         for canonical, forms in _CITY_FORMS.items():
             for form in forms:
-                if len(form) >= 4 and token_low.startswith(form) and len(form) > len(best_form):
+                if (len(form) >= 4 and token_low.startswith(form)
+                        and token_low[len(form):] in _CITY_CASE_ENDINGS
+                        and len(form) > len(best_form)):
                     best_form, best_canonical = form, canonical
         if best_canonical is not None:
             if best_canonical not in found:
@@ -1308,7 +1314,9 @@ def url_host_is_public(url: str) -> bool:
             )
         )
     try:
-        return _public(ipaddress.ip_address(host))
+        ipaddress.ip_address(host)
+        # IP literals are service bait, not sources (the relay rejects them too).
+        return False
     except ValueError:
         pass
     # The ipaddress module does not understand abbreviated and octal IPv4
@@ -1316,7 +1324,8 @@ def url_host_is_public(url: str) -> bool:
     # but inet_aton understands them and rejects them as non-public (review 17.11.2026).
     if re.fullmatch(r"[0-9a-fx.]+", host):
         try:
-            return _public(ipaddress.ip_address(socket.inet_aton(host)))
+            ipaddress.ip_address(socket.inet_aton(host))
+            return False
         except (OSError, ValueError):
             pass
     # Domain: it must contain a dot and must not be a service suffix or a
@@ -1601,7 +1610,9 @@ def _wiki_page_score(query: str, title: str, snippet: str) -> int:
     rare_stems = {w[:5] for w in need_words if len(w) >= 9}
     body_stems = _stems(title) | _stems(snippet)
     matched = need_stems & body_stems
-    if len(matched) < 2:
+    # A single-content-word query ("Пушкин", "what is python") can only match one stem.
+    required_matches = 1 if len(set(_content_need(query))) == 1 else 2
+    if len(matched) < required_matches:
         return 0
     rare_hit = matched & rare_stems if rare_stems else matched
     if rare_stems and not rare_hit:
@@ -1965,10 +1976,26 @@ The loop fits within the remaining deadline and stops at the first success."""
     return result
 
 
+def _crypto_alias_present(alias: str, text: str) -> bool:
+    if _alias_present(alias, text):
+        return True
+    if len(alias) < 4 or not re.search(r"[а-яё]", alias, re.IGNORECASE):
+        return False
+    pattern = r"(?<![0-9a-zа-яё])" + re.escape(alias) + r"[а-яё]{0,4}(?![0-9a-zа-яё])"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def _crypto_ids(text: str) -> list[str]:
+    low = (text or "").lower()
+    return [
+        coin for coin, aliases in _CRYPTO_ALIASES.items()
+        if any(_crypto_alias_present(alias, low) for alias in aliases)
+    ]
+
+
 async def _crypto_snippets(session: aiohttp.ClientSession, text: str, deadline: float) -> list[dict]:
     """CoinGecko: live price with a timestamp. Scraping price pages returned 2022 articles instead of a number (measurement 11.11.2026 on the question \"how much does bitcoin cost\")."""
-    low = text.lower()
-    ids = [coin for coin, aliases in _CRYPTO_ALIASES.items() if any(_alias_present(a, low) for a in aliases)]
+    ids = _crypto_ids(text)
     if not ids:
         return []
     params = {"ids": ",".join(ids[:3]), "vs_currencies": "usd", "include_24hr_change": "true",

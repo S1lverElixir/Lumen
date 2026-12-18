@@ -68,18 +68,19 @@ SETTINGS_VIEW_MAX_REQUESTS = 15
 settings_view_rate_limits: dict[int, list[float]] = {}
 
 
-def _cleanup_bucket(bucket: dict[int, list[float]]) -> None:
+def _cleanup_bucket(bucket: dict[int, list[float]], window_sec: float | None = None) -> None:
     now = time.time()
-    stale = [uid for uid, ts in bucket.items() if not ts or now - ts[-1] > 3600]
+    max_age = max(3600.0, window_sec if window_sec is not None else RATE_LIMIT_WINDOW_SEC)
+    stale = [uid for uid, ts in bucket.items() if not ts or now - ts[-1] > max_age]
     for uid in stale:
         bucket.pop(uid, None)
 
 
 def _cleanup_rate_limit_dict() -> None:
     """Cleanup once an hour. Empty keys accumulated forever and caused a slow leak."""
-    _cleanup_bucket(user_rate_limits)
-    _cleanup_bucket(settings_rate_limits)
-    _cleanup_bucket(settings_view_rate_limits)
+    _cleanup_bucket(user_rate_limits, RATE_LIMIT_WINDOW_SEC)
+    _cleanup_bucket(settings_rate_limits, RATE_LIMIT_WINDOW_SEC)
+    _cleanup_bucket(settings_view_rate_limits, RATE_LIMIT_WINDOW_SEC)
 
 
 def _check_window(
@@ -91,7 +92,7 @@ def _check_window(
         return False
     now = time.time()
     if user_id not in bucket and len(bucket) >= MAX_RATE_LIMIT_KEYS:
-        _cleanup_bucket(bucket)
+        _cleanup_bucket(bucket, window_sec)
         # Cleanup removes only stale entries; when fresh IDs are flooding in, a hard purge is needed (audit).
         # Trim to 90 percent of the cap so the dictionary is not scanned for every new ID.
         if len(bucket) >= MAX_RATE_LIMIT_KEYS:

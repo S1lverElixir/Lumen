@@ -88,6 +88,7 @@ from lumen.search import (
 from lumen.security import _looks_like_injection_probe
 from lumen.system_prompt import PROMPT_VERSION, STATIC_PROMPT_FINGERPRINT
 from lumen.status import StatusMessage, discard_status_start
+from lumen.formatting import _tg_len
 from lumen.sending import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
@@ -764,11 +765,11 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
             # own attachment, exactly as in the album.
             before_media.append(fetched)
             before_sources.append(src)
+            # Save now so the main attachment saved by the core lands after it in the basket.
+            lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
         else:
             extra_media.append(fetched)
             kept_sources.append(src)
-        # Album files go into recent_media_ids, otherwise later questions will not find them.
-        lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
     if skipped:
         # Failed slides were silently dropped, and analysis ran on only part of the
         # files.
@@ -783,15 +784,24 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
             await lumen_rich._safe_reply(main_msg, lumen_chat_state._t(main_msg.chat.id, "album_partial"))
     # The rate limit was already charged in _process_media_group_buffers_locked: charging twice
     # an album must not take a slot (audit 28.10.2026).
-    await _handle_message_core(
-        main_msg, extra_media=extra_media or None, skip_rate_limit=True,
-        # Downloaded slides only: history must not reference media
-        # which the model had not seen (review 17.11.2026).
-        extra_media_sources=kept_sources or None,
-        # Files sent before the captioned message keep their place before it.
-        media_before_main=before_media or None,
-        media_sources_before_main=before_sources or None,
-    )
+    # Album files after the caption go into recent_media_ids once the core has saved the
+    # main attachment, so the basket keeps the message order; otherwise later questions
+    # pick the wrong "last" photo.
+    try:
+        await _handle_message_core(
+            main_msg, extra_media=extra_media or None, skip_rate_limit=True,
+            # Downloaded slides only: history must not reference media
+            # which the model had not seen (review 17.11.2026).
+            extra_media_sources=kept_sources or None,
+            # Files sent before the captioned message keep their place before it.
+            media_before_main=before_media or None,
+            media_sources_before_main=before_sources or None,
+        )
+    finally:
+        for src in kept_sources:
+            lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
+        if kept_sources:
+            lumen_chat_state.mark_state_dirty(main_msg.chat.id)
 
 
 # Send the main message separately, followed by up to 9 additional messages (10 total — the TikTok slideshow limit).
@@ -1919,6 +1929,7 @@ async def _handle_message_core(
                     await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
                 return
 
+    caption_present = bool(clean_prompt)
     # A captionless photo after 'I'll send it now, what suits me?': the model must
     # answer the request rather than receive the service message “describe in detail” (decision 06.11.2026).
     pending = None
@@ -2284,7 +2295,7 @@ async def _handle_message_core(
         if direct_source is not None and media_tuple is not None:
             # The caption (already without @mention) goes to memory; the internal "describe in detail" and
             # pending request remain only in the current turn prompt.
-            history_text = clean_prompt if (message.caption or "").strip() else ""
+            history_text = clean_prompt if caption_present else ""
         _sender_id, _sender_username, _sender_name = lumen_chat_state._message_author_identity(message)
         history_meta = {
             "sender": _flatten_untrusted(lumen_chat_state._note_sender(
@@ -2457,6 +2468,23 @@ async def _handle_message_core(
                     await status.set_phase("progress_thinking", timed=True)
             log.info("[web-search] The model asked for a search, retrying once (snippets=%d, agent=%s, steps=%s).",
                      len(mark_snippets), mark_agent, mark_stats.get("steps"))
+            if lumen_streaming._stream_stop_requested(message.chat.id):
+                log.info("[stop] stopped by the user before the marker retry")
+                lumen_devtrace.record_failure(
+                    message.chat.id,
+                    user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
+                    error="stopped during the evidence phase",
+                    static_fingerprint=STATIC_PROMPT_FINGERPRINT,
+                    prompt_version=PROMPT_VERSION, search_mode=search_mode_flag,
+                )
+                lumen_streaming._consume_stream_stop(message.chat.id)
+                if status is not None:
+                    with contextlib.suppress(Exception):
+                        await status.stop()
+                    await lumen_rich._edit_message_quietly(
+                        status.message, lumen_chat_state._t(message.chat.id, "stream_note_stopped").strip())
+                lumen_chat_state.mark_state_dirty(message.chat.id)
+                return
             # A ban landing during the first pass stops the paid retry.
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 status_failed = True
@@ -2495,7 +2523,9 @@ async def _handle_message_core(
                 # The second text pass yielded nothing: no empty message is sent to the chat.
                 kept_answer_with_evidence = False
                 ans = lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id))
-        if needs_freshness and not search_requested and not snippets_injected and not answered_grounded and not reply_already_sent and not no_search_note:
+        _can_retry_after_send = not reply_already_sent or (status is not None and not allow_stream)
+        if (needs_freshness and not search_requested and not snippets_injected and not answered_grounded
+                and _can_retry_after_send and not no_search_note):
             # Search before routing found nothing, and the model answered without live
             # search: try again and one retry with snippets; if that fails —
             # an honest marker.
@@ -2515,7 +2545,7 @@ async def _handle_message_core(
                     )
             except Exception as exc:
                 log.warning("[web-search] Post-hoc snippet fetch failed: %s", exc.__class__.__name__)
-            if retry_snippets:
+            if retry_snippets and not lumen_streaming._stream_stop_requested(message.chat.id):
                 log.info("[web-search] Retrying route once with fresh snippets (first answer had no live search).")
                 # This repeats the earlier search on the raw phrase: model queries
                 # already yielded nothing, and the person's wording is another form of the same
@@ -2526,15 +2556,30 @@ async def _handle_message_core(
                 if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                     status_failed = True
                     return
+                _history_before_retry = state.get("history")
+                _superseded_pair: list = []
+                if (isinstance(_history_before_retry, list) and len(_history_before_retry) >= 2
+                        and isinstance(_history_before_retry[-1], dict)
+                        and isinstance(_history_before_retry[-2], dict)
+                        and _history_before_retry[-1].get("role") == "assistant"
+                        and _history_before_retry[-2].get("role") == "user"):
+                    _superseded_pair = list(_history_before_retry[-2:])
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, _prompt_with_reference(ai_prompt, turn_reference), route, message,
                         media=gemini_media_list,
                         youtube_url=youtube_url_to_analyze, allow_stream=False,
-                        deadline=route_deadline, provenance=provenance,
+                        deadline=route_deadline, provenance=provenance, status=status,
                         history_text=history_text, history_meta=history_meta, effort=effort,
                         preserve_grounded_head=needs_freshness,
                     )
+                    # The first answer's turn is superseded by the evidence-grounded retry.
+                    if _superseded_pair and isinstance(state.get("history"), list):
+                        for old_entry in _superseded_pair:
+                            for idx, entry in enumerate(state["history"]):
+                                if entry is old_entry:
+                                    del state["history"][idx]
+                                    break
                     # The retry already has found snippets: the "without search" marker
                     # would be a lie (audit 28.10.2026).
                     web_search_failed = False
@@ -2565,9 +2610,12 @@ async def _handle_message_core(
                          "none" if _left_sec is None else round(_left_sec, 1))
                 if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                     return
+                _prior_stream_interrupted = state.pop("stream_interrupted", None)
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, continued_prompt, route, message,
+                        media=gemini_media_list,
+                        youtube_url=youtube_url_to_analyze,
                         allow_stream=True, deadline=route_deadline,
                         provenance=provenance, history_text=continued_prompt,
                         history_meta=history_meta, effort=effort,
@@ -2577,13 +2625,15 @@ async def _handle_message_core(
                     if answered_grounded:
                         web_search_failed = False
                     _continued_ok = True
-                    # Round 33 (r33A-2): auto-continuation succeeded - we clear the cutoff marker, otherwise
-                    # the final block treats the response as truncated and raises interrupted on an already
-                    # complete text; with interrupted persisted (r33A) this would have survived
-                    # a restart too. A repeated cutoff inside the continuation itself is not lost:
-                    # lumen_streaming raises interrupted directly (_run_streaming_reply).
-                    state.pop("stream_interrupted", None)
+                    # A cutoff inside the continuation itself sets the flag again; keep it
+                    # so the final block still marks the answer interrupted.
+                    if state.get("stream_interrupted"):
+                        state["interrupted"] = True
+                    else:
+                        state.pop("stream_interrupted", None)
                 except Exception as exc:
+                    if _prior_stream_interrupted is not None:
+                        state["stream_interrupted"] = _prior_stream_interrupted
                     log.warning("[stream] Auto-continuation failed, keeping the partial answer: %s",
                                 exc.__class__.__name__)
 
@@ -2612,7 +2662,12 @@ async def _handle_message_core(
                 # The answer is already in the status bubble (streaming or reuse), so
                 # write the marker there too, together with the collapsed activity block.
                 html_text, plain_text = status.compose_answer(ans)
-                if html_text is not None:
+                if html_text is None and _tg_len(plain_text) > lumen_limits.TG_MAX_LEN:
+                    # A multi-bubble answer cannot be edited in place with the marker:
+                    # send the honest note separately (the answer itself is already out).
+                    with contextlib.suppress(Exception):
+                        await lumen_rich._safe_reply(message, note_text)
+                elif html_text is not None:
                     edited = await lumen_transport._tg_call(
                         status.message.edit_text, html_text,
                         parse_mode=ParseMode.HTML, call_timeout=15.0,

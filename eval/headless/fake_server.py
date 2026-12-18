@@ -160,6 +160,13 @@ def _payload_has_image(value: object, depth: int = 0) -> bool:
     return False
 
 
+def _outgoing_chat_type(chat_id: int, params: dict[str, object]) -> str:
+    explicit = str(params.get("chat_type") or "").strip()
+    if explicit:
+        return explicit
+    return "private" if chat_id >= 0 else "supergroup"
+
+
 class FakeBackend:
     """Shared state of one headless run, served on a loopback port."""
 
@@ -353,7 +360,7 @@ class FakeBackend:
             if chat_id is None:
                 return 400, {"ok": False, "error_code": 400, "description": "chat_id is required"}
             text, plain = _message_text(params)
-            record = self._new_message(chat_id, str(params.get("chat_type") or "private"), text, plain, params)
+            record = self._new_message(chat_id, _outgoing_chat_type(chat_id, params), text, plain, params)
             return 200, {"ok": True, "result": self._message_json(record)}
         if method == "sendMediaGroup":
             chat_id = _as_int(params.get("chat_id")) or 0
@@ -361,7 +368,7 @@ class FakeBackend:
             count = len(media) if isinstance(media, list) and media else 1
             results = []
             for _ in range(count):
-                record = self._new_message(chat_id, "private", "[media group]", "[media group]", params)
+                record = self._new_message(chat_id, _outgoing_chat_type(chat_id, params), "[media group]", "[media group]", params)
                 results.append(self._message_json(record))
             return 200, {"ok": True, "result": results}
         if method.startswith("send") and method not in ("sendChatAction",):
@@ -371,7 +378,7 @@ class FakeBackend:
             text, plain = _message_text(params)
             if not text:
                 text = plain = f"[{method}]"
-            record = self._new_message(chat_id, str(params.get("chat_type") or "private"), text, plain, params)
+            record = self._new_message(chat_id, _outgoing_chat_type(chat_id, params), text, plain, params)
             extra = self._media_extra(method, int(record["message_id"]))
             return 200, {"ok": True, "result": self._message_json(record, extra)}
         if method in ("editMessageText", "editMessageReplyMarkup"):

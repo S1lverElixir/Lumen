@@ -212,6 +212,9 @@ def format_summary_line(entry: Any, *, now: float | None = None) -> str:
     body = " ".join(p for p in (_media_marker(entry.get("media")), text) if p)
     if not body:
         return ""
+    # Summary lines are unbracketed; a newline in a message could forge a line
+    # with another author's label in the summarizer digest.
+    body = re.sub(r"[\r\n\t\v\f\x1c-\x1e\x85\u2028\u2029]+", " ", body)
     if entry.get("role") == "assistant":
         # The summarizer used to lose whom the bot answered, and merged two people's threads
         # into one "agreement" (group, 02.12.2026).

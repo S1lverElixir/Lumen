@@ -900,7 +900,7 @@ def _md_to_html(text: str) -> str:
             replacement = orig.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         elif orig.lstrip().startswith("```"):
             m = _FENCE_UNWRAP_RE.match(orig)
-            lang, inner = (m.group(1), m.group(2)) if m else ("", orig.lstrip()[3:-3])
+            lang, inner = (m.group(1), m.group(2) or "") if m else ("", orig.lstrip()[3:-3])
             inner = inner.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             # language is an entity "pre" attribute in Telegram (enables syntax highlighting
             # in clients that support it); previously the language was stripped from ```python
@@ -1164,7 +1164,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     for key, orig in reversed(list(_code.items())):
         if orig.lstrip().startswith("```"):
             m = _FENCE_UNWRAP_RE.match(orig)
-            lang, inner = (m.group(1), m.group(2)) if m else ("", orig.lstrip()[3:-3])
+            lang, inner = (m.group(1), m.group(2) or "") if m else ("", orig.lstrip()[3:-3])
             inner = inner.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             replacement = f'<pre><code class="language-{lang}">{inner}</code></pre>' if lang else f"<pre>{inner}</pre>"
         else:
@@ -1196,7 +1196,7 @@ def _strip_markdown(text: str) -> str:
         return key + tail
     def _save_code(m: re.Match) -> str:
         key = f"\x00C{len(_code)}\x00"
-        _code[key] = m.group(1)
+        _code[key] = m.group(1) or ""
         return key
     text = _FENCE_CONTENT_RE.sub(_save_code, text)
     text = re.sub(r"`([^`\n]+)`", _save_code, text)
@@ -1255,10 +1255,12 @@ def _take_prefix_by_units(text: str, max_units: int) -> str:
 _FENCE_LANG = r"[a-zA-Z0-9_+#.-]*"
 _FENCE_HEAD = r"[ \t]*```[ \t]*" + _FENCE_LANG + r"[ \t]*\n"
 _FENCE_TAIL = r"\n[ \t]*```"
-_FENCE_BLOCK_RE = re.compile(_FENCE_HEAD + r".*?" + _FENCE_TAIL, re.DOTALL)
-_FENCE_CONTENT_RE = re.compile(_FENCE_HEAD + r"(.*?)" + _FENCE_TAIL, re.DOTALL)
+_FENCE_BLOCK_RE = re.compile(
+    _FENCE_HEAD + r"(?:[ \t]*```|.*?\n[ \t]*```)", re.DOTALL)
+_FENCE_CONTENT_RE = re.compile(
+    _FENCE_HEAD + r"(?:(.*?)\n[ \t]*```|(?=[ \t]*```))", re.DOTALL)
 _FENCE_UNWRAP_RE = re.compile(
-    r"\A[ \t]*```[ \t]*(" + _FENCE_LANG + r")[ \t]*\n(.*)" + _FENCE_TAIL + r"\Z", re.DOTALL)
+    r"\A[ \t]*```[ \t]*(" + _FENCE_LANG + r")[ \t]*\n(?:(.*?)\n)?[ \t]*```\Z", re.DOTALL)
 
 
 def _has_unclosed_fence(text: str) -> bool:
@@ -1312,7 +1314,7 @@ def _chunk_fence_block(block: str, max_len: int) -> list[str]:
     m = _FENCE_UNWRAP_RE.match(block)
     if not m:
         return _chunk_plain(block, max_len)
-    lang, inner = m.group(1), m.group(2)
+    lang, inner = m.group(1), m.group(2) or ""
     lines = inner.split("\n")
     parts: list[str] = []
     current: list[str] = []
@@ -1334,8 +1336,12 @@ def _split_to_fit_html(chunk_md: str, max_len: int) -> list[str]:
     if _tg_len(_md_to_html(chunk_md)) <= max_len:
         return [chunk_md]
     m = _FENCE_UNWRAP_RE.match(chunk_md)
+    if m is None and _FENCE_BLOCK_RE.search(chunk_md):
+        # Prose joined with a fence (e.g. a moved heading): split by the normal
+        # fence-aware pipeline instead of slicing lines inside the code block.
+        return _split_text_chunks(chunk_md, max_len)
     wrap = (m.group(1), True) if m else None
-    inner = m.group(2) if m else chunk_md
+    inner = (m.group(2) or "") if m else chunk_md
     if not inner.strip():
         return [chunk_md]
     lines = inner.split("\n")
@@ -1389,6 +1395,14 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
     # fence head and its code was rendered as markdown (asterisks eaten, no <pre>).
     if _has_unclosed_fence(text):
         text = text.rstrip() + "\n```"
+    # An inline code span longer than one message cannot stay inline across chunks:
+    # promote it to a fence so the chunker reopens balanced blocks instead of
+    # leaving raw dangling backticks on both sides.
+    text = re.sub(
+        r"`([^`\n\x00]+)`",
+        lambda m: f"```\n{m.group(1)}\n```" if _tg_len(m.group(0)) > max_len else m.group(0),
+        text,
+    )
     pieces: list[tuple[bool, str]] = []
     pos = 0
     for m in _FENCE_BLOCK_RE.finditer(text):

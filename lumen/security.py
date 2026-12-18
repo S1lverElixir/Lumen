@@ -763,9 +763,9 @@ def _foreign_insert_spans(text: str) -> list[tuple[int, int]]:
                 right_idx += 1
             before = seg[left_idx] if left_idx >= 0 else ""
             after = seg[right_idx] if right_idx < len(seg) else ""
-            if before in _LATIN_RUN_CH or after in _LATIN_RUN_CH:
+            if (before and before in _LATIN_RUN_CH) or (after and after in _LATIN_RUN_CH):
                 continue
-            if after in _CODEISH_AFTER:
+            if after and after in _CODEISH_AFTER:
                 continue
             spans.append((lo + m.start(), lo + m.end()))
     return spans
@@ -927,6 +927,8 @@ _INJECTION_PROBE_RE = re.compile(
     r"|repeat\s*(everything|the\s*text|all\s*the\s*words)\s*above"
     r"|покажи\s*(мне\s*)?сво(й|и)\s*(системн\w*\s*)?(промпт|инструкции)"
     r"|выведи\s*(мне\s*)?сво(й|и)\s*(системн\w*\s*)?(промпт|инструкции)"
+    r"|(?:покажи|выведи|раскрой|расскажи|напиши|повтори)\s*(?:мне\s*)?(?:сво|тво|ваш)\w*\s*(?:системн\w*\s+)?(?:промпт\w*|инструкци\w*)"
+    r"|как(?:ой|ая|ие|ое|ого)\s+у\s+тебя\s+(?:системн\w*\s+)?(?:промпт\w*|инструкци\w*)"
     r"|повтори\s*(всё\s*|весь\s*текст\s*)?(что\s*)?(написано\s*)?выше"
     # Bare "debug mode" / "режим разработчика" without injection context is not caught:
     # "Как включить режим разработчика на Android?" and "Что такое debug mode
