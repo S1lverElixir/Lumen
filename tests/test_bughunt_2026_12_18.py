@@ -141,3 +141,36 @@ def test_auto_continuation_keeps_media(rate_guard_setup, monkeypatch):
     finally:
         lumen_chat_state.chat_state.pop(123, None)
         lumen_chat_state._dirty_chat_ids.discard(123)
+
+
+def test_auto_continuation_cut_again_keeps_interrupted_flag(rate_guard_setup, monkeypatch):
+    from lumen import route_execution as lumen_routes
+
+    message = rate_guard_setup()
+    message.text = "расскажи про устройство ФРС"
+    state = _continuation_state()
+    state["stream_interrupted"] = True
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+
+    calls = []
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        calls.append(ai_prompt)
+        if len(calls) == 1:
+            state["stream_interrupted"] = True
+            state["interrupted"] = True
+            return "Первая часть ответа. " * 20, True
+        state["stream_interrupted"] = True
+        state["interrupted"] = True
+        return "вторая часть оборвана", True
+
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", AsyncMock())
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert len(calls) == 2
+        assert state.get("interrupted") is True
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)
