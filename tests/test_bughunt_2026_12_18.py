@@ -500,3 +500,15 @@ def test_headless_devtrace_assertions_reject_missing_fields_and_records():
         {"type": "devtrace_flag", "flag": "snippets", "equals": True},
     ], snapshot, [], [])
     assert [item["ok"] for item in results] == [False, False, False]
+
+
+def test_headless_telegram_call_exists_honors_min_and_check_condition():
+    from eval.headless import runner
+
+    snapshot = {"messages": [], "telegram_calls": [{"method": "sendMessage"}], "provider_calls": []}
+    spec = {"type": "telegram_call_exists", "method": "sendMessage", "min": 5}
+    assert runner._evaluate_assertions([spec], snapshot, [], [])[0]["ok"] is False
+    assert runner._check_condition(spec, snapshot) is False
+    ok_spec = {"type": "telegram_call_exists", "method": "sendMessage", "min": 1}
+    assert runner._evaluate_assertions([ok_spec], snapshot, [], [])[0]["ok"] is True
+    assert runner._check_condition(ok_spec, snapshot) is True
