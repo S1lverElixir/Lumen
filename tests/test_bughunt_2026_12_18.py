@@ -306,3 +306,27 @@ def test_copy_consent_does_not_revive_older_optout_after_newer_optin():
         for key in (old_key, new_key):
             optout.pop(key, None)
             clean.pop(key, None)
+
+
+def test_history_trim_respects_summary_retry_timer_when_over_cap(monkeypatch):
+    import time
+    from lumen import chat_state as cs
+
+    history = [{"role": "user", "content": f"m{i}"} for i in range(201)]
+    state = {
+        "history": history,
+        "memory_summary": "",
+        "memory_pending": [{"role": "user", "content": "pending old"}],
+        "memory_retry_at": time.time() + 60,
+    }
+    called = []
+
+    async def fake_summarize(text):
+        called.append(text)
+        return "summary"
+
+    monkeypatch.setattr(cs, "_summarize_text", fake_summarize)
+    asyncio.run(cs._trim_history(history, state))
+    assert called == []
+    assert len(history) == cs.HISTORY_SUMMARIZE_KEEP
+    assert any(e.get("content") == "pending old" for e in state["memory_pending"])
