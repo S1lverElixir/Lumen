@@ -584,9 +584,15 @@ def _pid_alive(pid: int) -> bool:
         try:
             import ctypes
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            handle = kernel32.OpenProcess(0x1000, False, pid)
+            open_process = kernel32.OpenProcess
+            open_process.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+            open_process.restype = ctypes.c_void_p
+            close_handle = kernel32.CloseHandle
+            close_handle.argtypes = [ctypes.c_void_p]
+            close_handle.restype = ctypes.c_int
+            handle = open_process(0x1000, False, pid)
             if handle:
-                kernel32.CloseHandle(handle)
+                close_handle(handle)
                 return True
             return ctypes.get_last_error() == 5
         except Exception:

@@ -686,3 +686,24 @@ def test_non_leading_comparison_verb_does_not_split_russian_conjunction():
 
     assert ls.comparison_objects("как сравнить аренду и ставки") == []
     assert ls.comparison_objects("Сравни Shure SM58 и Rode PodMic") == ["Shure SM58", "Rode PodMic"]
+
+
+def test_headless_pid_alive_sets_win_handle_types(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+    from eval.headless import runner
+
+    calls = []
+
+    class _Kernel:
+        def __init__(self):
+            self.OpenProcess = lambda access, inherit, pid: calls.append(("open", pid)) or 12345
+            self.CloseHandle = lambda handle: calls.append(("close", handle)) or 1
+
+    kernel = _Kernel()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: kernel, raising=False)
+    monkeypatch.setattr(runner.os, "name", "nt")
+    assert runner._pid_alive(4321) is True
+    assert calls == [("open", 4321), ("close", 12345)]
+    assert kernel.OpenProcess.restype is ctypes.c_void_p
+    assert kernel.CloseHandle.argtypes == [ctypes.c_void_p]
