@@ -403,3 +403,13 @@ def test_extract_text_does_not_leak_script_cut_by_raw_cap():
     raw = "<script>" + "var secretPayload=1;" * 20000 + "</script><p>real article</p>"
     out = rp.extract_text(raw, 5000)
     assert "secretPayload" not in out
+
+
+def test_partial_markdown_keeps_complete_closing_markers():
+    from lumen import streaming as st
+
+    for text in ("hello *world*", "hello ~~world~~", "hello __world__", "`code`"):
+        assert st._close_partial_markdown(text) == text
+    html = st._stream_reveal_html("hello *world*", 4096)
+    assert "<i>world</i>" in html
+    assert "*" not in st._close_partial_markdown("hello *")
