@@ -764,11 +764,11 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
             # own attachment, exactly as in the album.
             before_media.append(fetched)
             before_sources.append(src)
+            # Save now so the main attachment saved by the core lands after it in the basket.
+            lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
         else:
             extra_media.append(fetched)
             kept_sources.append(src)
-        # Album files go into recent_media_ids, otherwise later questions will not find them.
-        lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
     if skipped:
         # Failed slides were silently dropped, and analysis ran on only part of the
         # files.
@@ -783,15 +783,24 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
             await lumen_rich._safe_reply(main_msg, lumen_chat_state._t(main_msg.chat.id, "album_partial"))
     # The rate limit was already charged in _process_media_group_buffers_locked: charging twice
     # an album must not take a slot (audit 28.10.2026).
-    await _handle_message_core(
-        main_msg, extra_media=extra_media or None, skip_rate_limit=True,
-        # Downloaded slides only: history must not reference media
-        # which the model had not seen (review 17.11.2026).
-        extra_media_sources=kept_sources or None,
-        # Files sent before the captioned message keep their place before it.
-        media_before_main=before_media or None,
-        media_sources_before_main=before_sources or None,
-    )
+    # Album files after the caption go into recent_media_ids once the core has saved the
+    # main attachment, so the basket keeps the message order; otherwise later questions
+    # pick the wrong "last" photo.
+    try:
+        await _handle_message_core(
+            main_msg, extra_media=extra_media or None, skip_rate_limit=True,
+            # Downloaded slides only: history must not reference media
+            # which the model had not seen (review 17.11.2026).
+            extra_media_sources=kept_sources or None,
+            # Files sent before the captioned message keep their place before it.
+            media_before_main=before_media or None,
+            media_sources_before_main=before_sources or None,
+        )
+    finally:
+        for src in kept_sources:
+            lumen_media_flow._save_media_to_history(src, album_state, album_user_id)
+        if kept_sources:
+            lumen_chat_state.mark_state_dirty(main_msg.chat.id)
 
 
 # Send the main message separately, followed by up to 9 additional messages (10 total — the TikTok slideshow limit).

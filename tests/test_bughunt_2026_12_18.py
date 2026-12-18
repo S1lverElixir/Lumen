@@ -1,0 +1,56 @@
+import asyncio
+from types import SimpleNamespace
+
+import bot
+from lumen import chat_state as lumen_chat_state
+from lumen import media_flow as lumen_media_flow
+from lumen import message_core as lumen_message_core
+from lumen.media import _msg_media_source
+from tests.bot_test_helpers import _FakeChat
+
+
+def _album_message(chat_id, file_id, caption=None):
+    msg = SimpleNamespace(
+        chat=_FakeChat(chat_id, bot.ChatType.PRIVATE),
+        text=None,
+        caption=caption,
+        from_user=SimpleNamespace(id=777),
+        reply_to_message=None,
+        message_id=chat_id,
+    )
+    if file_id is not None:
+        msg.photo = [SimpleNamespace(file_id=file_id, mime_type="image/jpeg")]
+    return msg
+
+
+def test_active_album_recent_media_basket_keeps_message_order(monkeypatch):
+    seen = {}
+
+    async def fake_fetch(file_id, mime):
+        return (file_id.encode(), mime)
+
+    async def allow_all(message):
+        return False
+
+    async def fake_core(message, extra_media=None, **kwargs):
+        seen["before"] = kwargs.get("media_before_main")
+        # The real core saves the main attachment while resolving incoming media.
+        state = lumen_chat_state.get_state(message.chat.id)
+        lumen_media_flow._save_media_to_history(_msg_media_source(message), state, 777)
+
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fake_fetch)
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", allow_all)
+    monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
+    chat_id = 999986
+    try:
+        asyncio.run(lumen_message_core._process_media_group_buffers_locked([
+            _album_message(chat_id, "f1"),
+            _album_message(chat_id, "f2", caption="опиши"),
+            _album_message(chat_id, "f3"),
+        ]))
+        bucket = lumen_chat_state.get_state(chat_id)["recent_media_ids"]["777"]
+        assert [fid for fid, _ in bucket] == ["f1", "f2", "f3"]
+        assert seen["before"] == [(b"f1", "image/jpeg")]
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state._dirty_chat_ids.discard(chat_id)
