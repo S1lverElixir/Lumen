@@ -1,6 +1,8 @@
 """Regression tests for the bug hunt of 2026-12-18 (round 6)."""
 from __future__ import annotations
 
+import pytest
+
 
 def test_devtrace_scrubs_single_label_idn_email():
     # A domain without a dot is an IDN TLD in its single-label form: "user@xn--p1ai"
@@ -249,3 +251,29 @@ def test_image_daily_budget_429_is_recognised_beyond_the_detail_cap():
         pass
     else:
         raise AssertionError("the daily budget 429 was not recognised")
+
+
+def test_resumed_status_ticker_survives_the_age_of_the_bubble(monkeypatch):
+    # resume() starts a new ticker, but the lifetime guard was measured from the
+    # creation of the bubble: the resumed ticker died at once and the status stayed
+    # frozen - exactly what resume() is documented to prevent.
+    import asyncio
+    import time
+
+    from lumen import status as lumen_status
+
+    monkeypatch.setattr(lumen_status, "take_edit_slot", lambda chat_id, force=False: False)
+
+    async def scenario():
+        status = lumen_status.StatusMessage(message=object(), lang="en")
+        status._created = time.monotonic() - 1000.0
+        status.resume()
+        # The real dots delay (0.5 s) plus the first tick: the guard must not
+        # stop the ticker that was just started.
+        await asyncio.sleep(0.7)
+        assert status._task is not None
+        assert not status._task.done()
+        status._stopped = True
+        await status._task
+
+    asyncio.run(scenario())

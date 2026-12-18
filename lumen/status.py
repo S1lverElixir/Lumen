@@ -354,11 +354,15 @@ class StatusMessage:
 
     async def _tick(self) -> None:
         import bot
+        # The lifetime guard belongs to this ticker run, not to the age of the bubble:
+        # a ticker that was resumed after the guard had fired died at once and the
+        # status stayed frozen - the very case resume() exists for.
+        started = time.monotonic()
         try:
             await bot._dots_sleep(bot._DOTS_START_AFTER_SEC)
             frame_idx = 1
             while not self._stopped:
-                if time.monotonic() - self._created > _STATUS_MAX_LIFETIME_SEC:
+                if time.monotonic() - started > _STATUS_MAX_LIFETIME_SEC:
                     return
                 # Overall edit budget per chat: an occupied slot is a skipped frame,
                 # not an animation delay (review 11.11.2026).
