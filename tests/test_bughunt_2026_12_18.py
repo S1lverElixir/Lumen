@@ -671,3 +671,11 @@ def test_pollinations_generation_passes_requested_size():
     ))
     url = captured["url"]
     assert "width=1344" in url and "height=768" in url
+
+
+def test_city_prefix_heuristic_does_not_match_ordinary_words():
+    from lumen import search as ls
+
+    assert "Дели" not in ls._cities_in("погода в Деликатесе")
+    assert "Дели" not in ls._cities_in("погода в Деликатесе", strict=True)
+    assert ls._cities_in("погода в Могилёве") == ["Могилёв"]
