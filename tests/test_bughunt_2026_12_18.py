@@ -479,3 +479,12 @@ def test_stream_continuation_preview_shows_first_remaining_slice(monkeypatch):
         assert "В" not in first[:50]
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_headless_idle_windows_match_bot_env_fallbacks():
+    from eval.headless import runner
+
+    assert runner._idle_quiet_sec({}) == 1.5
+    assert runner._idle_quiet_sec({"TELEGRAM_FLOOD_SLEEP_MAX_SEC": "40"}) == 40.5
+    assert runner._idle_timeout({"MESSAGE_TOTAL_BUDGET_SEC": "5"}) >= 95.0
+    assert runner._idle_timeout({"TELEGRAM_FLOOD_SLEEP_MAX_SEC": "40"}) >= 45.5
