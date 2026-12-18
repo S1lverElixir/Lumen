@@ -234,9 +234,9 @@ def _sync_search_month_usage_from_quota() -> None:
     """Re-read the merged monthly counter after quota recovery.
 
     During a load outage the in-memory counter starts from zero while the remote
-    snapshot still has the month's earlier usage; the recovery merge keeps the
-    larger value in GLOBAL_QUOTA, so the cache must follow it or the next keyed
-    call both bypasses the monthly cap and overwrites the recovered count."""
+    snapshot still has the month's earlier usage; the recovery merge sums both
+    parts in GLOBAL_QUOTA, so the cache must follow it or the next keyed call both
+    bypasses the monthly cap and overwrites the recovered count."""
     from lumen import quotas as lumen_quotas
     from lumen import state_storage as lumen_state_storage
     global _search_api_month, _search_api_month_calls
