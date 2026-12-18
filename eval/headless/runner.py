@@ -1089,16 +1089,21 @@ def run_scenario(path: Path, out_root: Path) -> bool:
     backend.telegram_faults = list(scenario.get("telegram_faults") or [])
     backend.limits = dict(scenario.get("telegram_limits") or {})
     backend.search_fixture = dict(scenario.get("search") or {})
+    run_dir: Path | None = None
     try:
         run_dir = Path(tempfile.mkdtemp(prefix=f"lumen-headless-{os.getpid()}-{name}-"))
         (run_dir / _RUN_DIR_MARKER).write_text("", encoding="utf-8")
     except Exception as exc:
+        if run_dir is not None:
+            with contextlib.suppress(Exception):
+                _finalize_run_dir(run_dir)
         error_text = f"{type(exc).__name__}: {exc}"
         wrote = _write_early_failure(out_dir, name, str(scenario.get("description") or ""), error_text)
         _print_safe(f"[FAIL] {name}: {error_text}")
         if wrote:
             _print_safe(f"  see {out_dir / 'error.txt'}")
         return False
+    assert run_dir is not None
     try:
         bot_port = free_port()
         bot_url = f"http://127.0.0.1:{bot_port}"
@@ -1266,18 +1271,23 @@ def run_scenario(path: Path, out_root: Path) -> bool:
             raise
         return False
     finally:
-        _stop_process(process)
-        if job_guard is not None:
-            job_guard.close()
-        if server_started:
-            server.stop()
-        if out_dir.exists():
-            for log_name in ("bot.log", "subprocess.log"):
-                source = run_dir / log_name
-                if source.exists():
-                    with contextlib.suppress(OSError):
-                        shutil.copyfile(source, out_dir / log_name)
-        _finalize_run_dir(run_dir)
+        with contextlib.suppress(Exception):
+            _stop_process(process)
+        with contextlib.suppress(Exception):
+            if job_guard is not None:
+                job_guard.close()
+        with contextlib.suppress(Exception):
+            if server_started:
+                server.stop()
+        with contextlib.suppress(Exception):
+            if out_dir.exists():
+                for log_name in ("bot.log", "subprocess.log"):
+                    source = run_dir / log_name
+                    if source.exists():
+                        with contextlib.suppress(OSError):
+                            shutil.copyfile(source, out_dir / log_name)
+        with contextlib.suppress(Exception):
+            _finalize_run_dir(run_dir)
 
 
 def _scenario_paths(selected: list[str]) -> list[Path]:
