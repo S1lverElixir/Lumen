@@ -2575,6 +2575,7 @@ async def _handle_message_core(
                          "none" if _left_sec is None else round(_left_sec, 1))
                 if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                     return
+                _prior_stream_interrupted = state.pop("stream_interrupted", None)
                 try:
                     ans, reply_already_sent = await lumen_routes._run_route(
                         message.chat.id, continued_prompt, route, message,
@@ -2589,13 +2590,15 @@ async def _handle_message_core(
                     if answered_grounded:
                         web_search_failed = False
                     _continued_ok = True
-                    # Round 33 (r33A-2): auto-continuation succeeded - we clear the cutoff marker, otherwise
-                    # the final block treats the response as truncated and raises interrupted on an already
-                    # complete text; with interrupted persisted (r33A) this would have survived
-                    # a restart too. A repeated cutoff inside the continuation itself is not lost:
-                    # lumen_streaming raises interrupted directly (_run_streaming_reply).
-                    state.pop("stream_interrupted", None)
+                    # A cutoff inside the continuation itself sets the flag again; keep it
+                    # so the final block still marks the answer interrupted.
+                    if state.get("stream_interrupted"):
+                        state["interrupted"] = True
+                    else:
+                        state.pop("stream_interrupted", None)
                 except Exception as exc:
+                    if _prior_stream_interrupted is not None:
+                        state["stream_interrupted"] = _prior_stream_interrupted
                     log.warning("[stream] Auto-continuation failed, keeping the partial answer: %s",
                                 exc.__class__.__name__)
 
