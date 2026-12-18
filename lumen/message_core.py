@@ -1928,6 +1928,7 @@ async def _handle_message_core(
                     await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
                 return
 
+    caption_present = bool(clean_prompt)
     # A captionless photo after 'I'll send it now, what suits me?': the model must
     # answer the request rather than receive the service message “describe in detail” (decision 06.11.2026).
     pending = None
@@ -2293,7 +2294,7 @@ async def _handle_message_core(
         if direct_source is not None and media_tuple is not None:
             # The caption (already without @mention) goes to memory; the internal "describe in detail" and
             # pending request remain only in the current turn prompt.
-            history_text = clean_prompt if (message.caption or "").strip() else ""
+            history_text = clean_prompt if caption_present else ""
         _sender_id, _sender_username, _sender_name = lumen_chat_state._message_author_identity(message)
         history_meta = {
             "sender": _flatten_untrusted(lumen_chat_state._note_sender(

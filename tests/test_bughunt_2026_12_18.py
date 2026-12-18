@@ -67,3 +67,28 @@ def test_polish_answer_removes_foreign_word_at_sentence_boundaries():
     end = body.rstrip(".") + " and"
     assert "The" not in _polish_answer(start, source="test")
     assert not _polish_answer(end, source="test").endswith(" and")
+
+
+def test_photo_with_only_bot_mention_caption_stores_no_service_prompt(rate_guard_setup, monkeypatch):
+    from lumen import route_execution as lumen_routes
+
+    message = rate_guard_setup()
+    message.caption = "@LumenAI_bot"
+    message.photo = [SimpleNamespace(file_id="p1", mime_type="image/jpeg")]
+    captured = {}
+
+    async def fake_resolve(message, state, clean_prompt, *, is_private):
+        return "", (b"img", "image/jpeg")
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        captured["history_text"] = kwargs.get("history_text")
+        return "ok", False
+
+    monkeypatch.setattr(lumen_message_core, "_resolve_incoming_media", fake_resolve)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert captured["history_text"] == ""
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)
