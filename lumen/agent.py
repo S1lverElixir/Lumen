@@ -96,6 +96,9 @@ _PREAMBLE_MAX_CHARS = 160
 # counted separately, not as steps: one step with parallel tool_calls can issue 2–3
 # network requests.
 _MAX_STEPS = 3
+# How many executed queries the evidence trace lists: one step can issue several parallel
+# tool calls, so the step cap is not a query cap (the trace must list what was really run).
+_TRACE_MAX_QUERIES = 8
 
 # Cap for the entire source-gathering phase: one planning call plus one external search.
 # The phase runs BEFORE the route budget and previously was not limited except by its own
@@ -788,7 +791,9 @@ def evidence_trace(queries: list[str]) -> str:
     lines = [_FRAME_BREAKERS_RE.sub(" ", _flat_text(query))
              for query in (queries or [])]
     lines = [" ".join(line.split())[:_QUERY_MAX_CHARS] for line in lines if line.strip()]
-    lines = [line for line in lines if line][: _MAX_STEPS]
+    # The step cap is not a query cap: one step can issue several parallel tool calls,
+    # and a query that was really executed must be listed (docs/ROUTING_AND_SEARCH.md).
+    lines = [line for line in lines if line][:_TRACE_MAX_QUERIES]
     if not lines:
         return ""
     return "\n[Search queries already executed for this turn: " + " | ".join(lines) + "]"
