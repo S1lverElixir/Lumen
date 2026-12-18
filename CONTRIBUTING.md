@@ -10,7 +10,7 @@ Use Python 3.13. Install the runtime and development dependencies:
 pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-Do not start the bot locally unless you own live credentials and a webhook: `python bot.py` is webhook-only on port 7860 and registers `https://$SPACE_HOST/webhook` (default `silverelixir-lumen.hf.space`), so never run it with the production token unless that host is intended. Tests stub the credentials and empty provider keys, so a local `.env` cannot send a test to a live API.
+Do not start the bot locally with production credentials unless you own them and a webhook: `python bot.py` is webhook-only on port 7860 and registers `https://$SPACE_HOST/webhook` (default `silverelixir-lumen.hf.space`), so never run it with the production token unless that host is intended. The loopback headless harness (`python eval/headless/runner.py --scenario plain_stream`) is the supported local way and uses only loopback fakes. Tests stub the credentials and empty provider keys, so a local `.env` cannot send a test to a live API.
 
 ## Gates
 

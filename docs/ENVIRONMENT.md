@@ -249,10 +249,11 @@ Dev-only server used by [eval/headless](../eval/headless/runner.py). It never ru
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LUMEN_HEADLESS` | off | Enables the loopback-only server for a headless scenario. Uses the normal bot code with scripted local fakes instead of the webhook startup. |
-| `LUMEN_HEADLESS_HOST` | `127.0.0.1` | Bind address for the headless server; only `127.0.0.1`, `localhost` and `::1` are accepted. |
+| `LUMEN_HEADLESS` | off | Enables the loopback-only server for a headless scenario. Use `eval/headless/runner.py`; the internal `eval/headless/bot_entry.py` entrypoint is refused outside the runner because endpoints must be patched and loopback guards installed, and loopback `HEADLESS_SERVER_URL`, `TELEGRAM_API_BASE_URL` and `MUNITO_BASE_URL` are required. |
+| `HEADLESS_RUNNER` | — | Internal marker set to `1` by `eval/headless/runner.py`; `bot_entry.py` refuses to start without it. |
+| `LUMEN_HEADLESS_HOST` | `127.0.0.1` | Bind address for the headless server; only `127.0.0.1` and `localhost` are accepted (the shared connectors use IPv4). |
 | `LUMEN_HEADLESS_PORT` | `7860` | Bind port for the headless server. |
-| `HEADLESS_SERVER_URL` | — | Loopback base URL of the fake server, read by `eval/headless/bot_entry.py` to point the real Gemini SDK (`base_url`), Groq, Cloudflare, Pollinations and search clients at loopback fixtures. Not read by production code. |
+| `HEADLESS_SERVER_URL` | — | Loopback base URL of the fake server, read by the headless guard in `bot.py` and by `eval/headless/bot_entry.py` to point the real Gemini SDK (`base_url`), Groq, Cloudflare, Pollinations and search clients at loopback fixtures. Must be an http(s) IPv4 loopback URL (`127.0.0.1` or `localhost`) with a valid port. |
 
 `HEADLESS_KEEP_RUN_DIR` (read by the scenario runner, not the bot) keeps the temporary state directory after a run for inspection.
 
