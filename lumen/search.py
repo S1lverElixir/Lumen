@@ -1134,6 +1134,10 @@ def _alias_present(alias: str, text: str) -> bool:
 _KNOWN_CITY_FORMS = frozenset(
     form.lower() for forms in _CITY_FORMS.values() for form in forms
 )
+_CITY_CASE_ENDINGS = frozenset((
+    "", "а", "у", "е", "ы", "и", "ом", "ем", "ой", "ей", "ою", "ею",
+    "ам", "ям", "ах", "ях", "ов", "ев",
+))
 
 
 def _cities_in(text: str, *, strict: bool = False) -> list[str]:
@@ -1176,7 +1180,9 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
         best_canonical = None
         for canonical, forms in _CITY_FORMS.items():
             for form in forms:
-                if len(form) >= 4 and token_low.startswith(form) and len(form) > len(best_form):
+                if (len(form) >= 4 and token_low.startswith(form)
+                        and token_low[len(form):] in _CITY_CASE_ENDINGS
+                        and len(form) > len(best_form)):
                     best_form, best_canonical = form, canonical
         if best_canonical is not None:
             if best_canonical not in found:
