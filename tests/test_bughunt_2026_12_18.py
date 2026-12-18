@@ -386,3 +386,12 @@ def test_media_reference_ignores_non_media_compounds():
     assert mp._media_reference_category("документирование процесса") is None
     assert mp._media_reference_category("что было в голосовом") == "audio"
     assert mp._media_reference_category("глянь клип") == "video"
+
+
+def test_url_mentioned_rejects_prefix_of_url_with_query_or_path_symbols():
+    from lumen.read_page import _url_mentioned
+
+    url = "https://example.com/a"
+    assert _url_mentioned(url, "https://example.com/a?token=abc") is False
+    assert _url_mentioned(url, "https://example.com/a~b") is False
+    assert _url_mentioned(url, "вот https://example.com/a?") is True
