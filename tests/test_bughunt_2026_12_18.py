@@ -413,3 +413,13 @@ def test_partial_markdown_keeps_complete_closing_markers():
     html = st._stream_reveal_html("hello *world*", 4096)
     assert "<i>world</i>" in html
     assert "*" not in st._close_partial_markdown("hello *")
+
+
+def test_header_only_and_empty_fences_do_not_render_literally():
+    from lumen import formatting as fm
+
+    for text in ("текст\n```python", "текст\n```python\n", "текст\n```python\n```"):
+        for convert in (fm._md_to_html, fm._md_to_rich_html):
+            html = convert(text)
+            assert "```" not in html, (text, html)
+            assert "<pre>" in html, html
