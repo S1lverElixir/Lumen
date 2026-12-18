@@ -376,3 +376,13 @@ def test_crypto_price_intent_and_ids_recognize_russian_cases():
     ):
         assert ls.detect_intents(text)["crypto"] is True
         assert coin in ls._crypto_ids(text)
+
+
+def test_media_reference_ignores_non_media_compounds():
+    from lumen import message_parse as mp
+
+    assert mp._media_reference_category("как прошло голосование") is None
+    assert mp._media_reference_category("где мои клипсы") is None
+    assert mp._media_reference_category("документирование процесса") is None
+    assert mp._media_reference_category("что было в голосовом") == "audio"
+    assert mp._media_reference_category("глянь клип") == "video"
