@@ -424,7 +424,7 @@ def _host_resolves_to_public(host: str | None) -> bool:
 
 
 def _resolve_result_is_public(result: Any) -> bool:
-    """One resolution record is public: the name is already exposed in the IP, so check is_global."""
+    """One resolution record is public: the name is already exposed in the IP, so check the address."""
     try:
         return _is_public_address(ipaddress.ip_address(result["host"]))
     except (KeyError, TypeError, ValueError):
