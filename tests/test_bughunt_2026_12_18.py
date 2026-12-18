@@ -395,3 +395,11 @@ def test_url_mentioned_rejects_prefix_of_url_with_query_or_path_symbols():
     assert _url_mentioned(url, "https://example.com/a?token=abc") is False
     assert _url_mentioned(url, "https://example.com/a~b") is False
     assert _url_mentioned(url, "вот https://example.com/a?") is True
+
+
+def test_extract_text_does_not_leak_script_cut_by_raw_cap():
+    from lumen import read_page as rp
+
+    raw = "<script>" + "var secretPayload=1;" * 20000 + "</script><p>real article</p>"
+    out = rp.extract_text(raw, 5000)
+    assert "secretPayload" not in out
