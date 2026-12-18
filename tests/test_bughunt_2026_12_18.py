@@ -54,3 +54,16 @@ def test_active_album_recent_media_basket_keeps_message_order(monkeypatch):
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
         lumen_chat_state._dirty_chat_ids.discard(chat_id)
+
+
+def test_polish_answer_removes_foreign_word_at_sentence_boundaries():
+    from lumen.security import _polish_answer
+
+    body = (
+        "сегодня на улице очень хорошая погода и мы решили пойти в парк, "
+        "чтобы там погулять с собакой и покормить уток у пруда и посидеть на скамейке."
+    )
+    start = ("The " + body).capitalize()
+    end = body.rstrip(".") + " and"
+    assert "The" not in _polish_answer(start, source="test")
+    assert not _polish_answer(end, source="test").endswith(" and")

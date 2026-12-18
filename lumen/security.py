@@ -763,9 +763,9 @@ def _foreign_insert_spans(text: str) -> list[tuple[int, int]]:
                 right_idx += 1
             before = seg[left_idx] if left_idx >= 0 else ""
             after = seg[right_idx] if right_idx < len(seg) else ""
-            if before in _LATIN_RUN_CH or after in _LATIN_RUN_CH:
+            if (before and before in _LATIN_RUN_CH) or (after and after in _LATIN_RUN_CH):
                 continue
-            if after in _CODEISH_AFTER:
+            if after and after in _CODEISH_AFTER:
                 continue
             spans.append((lo + m.start(), lo + m.end()))
     return spans
