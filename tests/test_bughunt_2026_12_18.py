@@ -447,3 +447,35 @@ def test_long_inline_code_is_split_without_dangling_backticks():
         html = fm._md_to_html(chunk)
         assert "`" not in html, chunk[:80]
         assert "<pre>" in html, chunk[:80]
+
+
+def test_stream_continuation_preview_shows_first_remaining_slice(monkeypatch):
+    from lumen import streaming as st
+    from lumen.app_context import APP
+    from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+
+    previews = []
+
+    class _Bot:
+        async def send_message(self, **kwargs):
+            previews.append(kwargs.get("text") or "")
+            return _FakeSentMessage()
+
+    monkeypatch.setattr(APP, "bot", _Bot())
+
+    async def pieces():
+        yield "Начало. "
+        yield "А" * 4000 + "\n" + "Б" * 4000 + "\n" + "В" * 4000
+
+    incoming = _FakeIncomingMessage(999801)
+    chat_id = 999801
+    try:
+        asyncio.run(st._run_streaming_reply(
+            chat_id, "длинный", incoming, provider="munito", model_id="probe-preview",
+            piece_agen=pieces(),
+        ))
+        assert previews, "expected a continuation message"
+        first = previews[0]
+        assert "В" not in first[:50]
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
