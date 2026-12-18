@@ -755,3 +755,21 @@ def test_headless_cleanup_survives_stop_process_error(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "_finalize_run_dir", lambda path: finalized.append(path))
     assert runner.run_scenario(scenario, tmp_path / "out") is False
     assert len(finalized) == 1
+
+
+def test_headless_forbidden_text_checks_deleted_and_edited_messages():
+    from eval.headless import runner
+
+    snapshot = {
+        "messages": [
+            {"chat_id": 1, "text": "safe", "plain": "safe", "deleted": True, "edits": []},
+            {"chat_id": 1, "text": "final", "plain": "final", "deleted": False,
+             "edits": [{"text": "secret leak", "plain": "secret leak"}]},
+        ],
+        "telegram_calls": [], "provider_calls": [],
+    }
+    spec = [{"type": "final_text_not_contains", "text": "secret"}]
+    assert runner._evaluate_assertions(spec, snapshot, [], [])[0]["ok"] is False
+    snapshot2 = {"messages": [{"chat_id": 1, "text": "final", "plain": "final", "deleted": False, "edits": []}],
+                 "telegram_calls": [], "provider_calls": []}
+    assert runner._evaluate_assertions(spec, snapshot2, [], [])[0]["ok"] is True
