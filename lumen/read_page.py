@@ -340,6 +340,9 @@ def _continues_url(text: str, pos: int) -> bool:
         nxt = text[pos + 1] if pos + 1 < len(text) else ""
         return bool(nxt) and (nxt.isalnum() or nxt in "_-/~")
     if ch in "?!,;:'\")[]-*~":
+        if ch in "?!*~]" and pos + 1 < len(text):
+            nxt = text[pos + 1]
+            return bool(nxt) and (nxt.isalnum() or nxt in "._~:/?#[]@$&%+=")
         return False
     return ch.isalnum() or ch in _URL_CHARS
 
