@@ -191,7 +191,19 @@ def _fold_emails(text: str) -> str:
                 fold_end = run_end
                 break
         if lo < at and fold_end is not None:
-            out.append(text[i:lo])
+            if lo < i:
+                # A quoted local part can contain an earlier "@" that was already
+                # emitted raw: drop that partial output before folding the whole address.
+                drop = i - lo
+                while drop > 0 and out:
+                    if len(out[-1]) <= drop:
+                        drop -= len(out[-1])
+                        out.pop()
+                    else:
+                        out[-1] = out[-1][:-drop]
+                        drop = 0
+            else:
+                out.append(text[i:lo])
             out.append("<email>")
             i = fold_end
         else:
