@@ -2467,6 +2467,23 @@ async def _handle_message_core(
                     await status.set_phase("progress_thinking", timed=True)
             log.info("[web-search] The model asked for a search, retrying once (snippets=%d, agent=%s, steps=%s).",
                      len(mark_snippets), mark_agent, mark_stats.get("steps"))
+            if lumen_streaming._stream_stop_requested(message.chat.id):
+                log.info("[stop] stopped by the user before the marker retry")
+                lumen_devtrace.record_failure(
+                    message.chat.id,
+                    user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
+                    error="stopped during the evidence phase",
+                    static_fingerprint=STATIC_PROMPT_FINGERPRINT,
+                    prompt_version=PROMPT_VERSION, search_mode=search_mode_flag,
+                )
+                lumen_streaming._consume_stream_stop(message.chat.id)
+                if status is not None:
+                    with contextlib.suppress(Exception):
+                        await status.stop()
+                    await lumen_rich._edit_message_quietly(
+                        status.message, lumen_chat_state._t(message.chat.id, "stream_note_stopped").strip())
+                lumen_chat_state.mark_state_dirty(message.chat.id)
+                return
             # A ban landing during the first pass stops the paid retry.
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 status_failed = True
@@ -2527,7 +2544,7 @@ async def _handle_message_core(
                     )
             except Exception as exc:
                 log.warning("[web-search] Post-hoc snippet fetch failed: %s", exc.__class__.__name__)
-            if retry_snippets:
+            if retry_snippets and not lumen_streaming._stream_stop_requested(message.chat.id):
                 log.info("[web-search] Retrying route once with fresh snippets (first answer had no live search).")
                 # This repeats the earlier search on the raw phrase: model queries
                 # already yielded nothing, and the person's wording is another form of the same
