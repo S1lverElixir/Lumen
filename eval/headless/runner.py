@@ -360,25 +360,39 @@ def _wait_for(condition: dict, backend: FakeBackend, timeout: float) -> bool:
     return False
 
 
+def _bot_env_number(env: dict[str, str], name: str, default: float, minimum: float) -> float:
+    raw = env.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    if value != value or value in (float("inf"), float("-inf")) or value < minimum:
+        return default
+    return value
+
+
 def _idle_quiet_sec(env: dict[str, str]) -> float:
     """Quiet window long enough to cover a Telegram flood-control retry sleep."""
-    try:
-        flood_max = float(env.get("TELEGRAM_FLOOD_SLEEP_MAX_SEC", "1"))
-    except (TypeError, ValueError):
-        flood_max = 10.0
-    if flood_max < 1:
-        # The bot's _env_number falls back to its 10s default below the minimum.
-        flood_max = 10.0
+    raw = env.get("TELEGRAM_FLOOD_SLEEP_MAX_SEC")
+    if raw is None:
+        flood_max = 1.0
+    else:
+        try:
+            flood_max = float(raw)
+        except (TypeError, ValueError):
+            flood_max = 10.0
+        if flood_max != flood_max or flood_max in (float("inf"), float("-inf")) or flood_max < 1:
+            # The bot's _env_number falls back to its 10s default below the minimum.
+            flood_max = 10.0
     return max(1.2, flood_max + 0.5)
 
 
 def _idle_timeout(env: dict[str, str]) -> float:
     """Final wait ceiling: never shorter than the bot's own message budget."""
-    try:
-        message_budget = float(env.get("MESSAGE_TOTAL_BUDGET_SEC", "90"))
-    except (TypeError, ValueError):
-        message_budget = 90.0
-    return max(30.0, message_budget + 5.0)
+    message_budget = _bot_env_number(env, "MESSAGE_TOTAL_BUDGET_SEC", 90.0, 10.0)
+    return max(30.0, message_budget + 5.0, _idle_quiet_sec(env) + 5.0)
 
 
 def _wait_idle(backend: FakeBackend, *, quiet_sec: float = 1.2, timeout: float = 30.0) -> None:
@@ -1096,7 +1110,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
                 _wait_idle(
                     backend,
                     quiet_sec=float(step.get("quiet_sec", idle_quiet)),
-                    timeout=float(step.get("timeout_sec", 30.0)),
+                    timeout=float(step.get("timeout_sec", max(30.0, float(step.get("quiet_sec", idle_quiet)) + 5.0))),
                 )
             else:
                 raise RuntimeError(f"unknown scenario action {action!r}")
