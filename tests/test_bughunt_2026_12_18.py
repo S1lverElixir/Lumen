@@ -272,3 +272,9 @@ def test_post_hoc_retry_runs_after_reusing_status_bubble(rate_guard_setup, monke
     finally:
         lumen_chat_state.chat_state.pop(123, None)
         lumen_chat_state._dirty_chat_ids.discard(123)
+
+
+def test_devtrace_scrubs_quoted_email_local_with_inner_at():
+    from lumen.devtrace import _scrub_pii
+
+    assert _scrub_pii('"john.doe@company"@example.com') == "<email>"
