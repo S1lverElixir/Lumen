@@ -423,3 +423,16 @@ def test_header_only_and_empty_fences_do_not_render_literally():
             html = convert(text)
             assert "```" not in html, (text, html)
             assert "<pre>" in html, html
+
+
+def test_split_to_fit_does_not_cut_inside_fence_in_mixed_chunk():
+    from lumen import formatting as fm
+
+    text = "qqq\n\n```python\nline = 1\nline = 2\nline = 3\nline = 4\n```"
+    chunks = fm._split_to_fit_html(text, 60)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert "```" not in fm._md_to_html(chunk), chunk
+    combined = "".join(chunks)
+    for line in ("line = 1", "line = 2", "line = 3", "line = 4"):
+        assert line in combined
