@@ -660,3 +660,14 @@ def test_injection_probe_blocks_russian_possessive_and_question_forms():
     ):
         assert _looks_like_injection_probe(text) is True, text
     assert _looks_like_injection_probe("какой у тебя размер обуви") is False
+
+
+def test_pollinations_generation_passes_requested_size():
+    from lumen import images as li
+    from tests.test_lumen_images import _FakeSession, _image_resp
+    captured = {}
+    asyncio.run(li._pollinations_text_to_image(
+        _FakeSession(_image_resp(), captured), "cat", width=1344, height=768,
+    ))
+    url = captured["url"]
+    assert "width=1344" in url and "height=768" in url

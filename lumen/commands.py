@@ -1074,16 +1074,13 @@ async def inline_draw(
         else:
             # Fallback is by provider, not model: classic Pollinations ignores
             # model (measured 09.11.2026), so iterating over five models called the same
-            # the endpoint five times in a row. Only Cloudflare supports the size.
+            # endpoint five times in a row. Every provider receives the detected size.
             calls = {}
             for _name, _fn in _image_provider_calls().items():
-                if _name == "cloudflare":
-                    def _sized_call(session, text, timeout_sec=None, _fn=_fn, _w=width, _h=height):
-                        return _fn(session, text, timeout_sec=timeout_sec, width=_w, height=_h)
+                def _sized_call(session, text, timeout_sec=None, _fn=_fn, _w=width, _h=height):
+                    return _fn(session, text, timeout_sec=timeout_sec, width=_w, height=_h)
 
-                    calls[_name] = _sized_call
-                else:
-                    calls[_name] = _fn
+                calls[_name] = _sized_call
         image_bytes = None
         budget_exceeded = False
         rate_limited = False
