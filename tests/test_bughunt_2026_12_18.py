@@ -355,3 +355,12 @@ def test_config_ignores_too_long_owner_id_without_crashing():
         capture_output=True, text=True, env=env, timeout=30,
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_wiki_page_score_accepts_single_content_word_queries():
+    from lumen import search as ls
+
+    assert ls._wiki_page_score("Пушкин", "Александр Сергеевич Пушкин", "русский поэт") > 0
+    assert ls._wiki_page_score(
+        "what is python", "Python (programming language)", "Python is a high-level programming language.",
+    ) > 0
