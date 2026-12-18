@@ -1045,7 +1045,7 @@ async def _run_streaming_reply(
                 # Continuation is opened by the FIRST real slice, not by "...":
                 # a placeholder line followed immediately by an edit causes visible flicker
                 # (item 6).
-                open_md = tail_chunks[-1][:FIRST_PAINT_MIN_CHARS] if tail_chunks else ""
+                open_md = tail_chunks[0][:FIRST_PAINT_MIN_CHARS] if tail_chunks else ""
                 open_html = _stream_reveal_html(open_md, lumen_limits.TG_MAX_LEN) if open_md else "…"
                 # APP.bot — an aiogram Bot instance (the name bot is taken by the module).
                 new_msg = await lumen_transport._tg_call(
