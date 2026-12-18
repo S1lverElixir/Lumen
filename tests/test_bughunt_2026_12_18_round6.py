@@ -147,3 +147,22 @@ def test_harness_report_counts_a_crashed_task_in_the_denominator(monkeypatch, tm
     report = (out_dir / "report.md").read_text(encoding="utf-8")
     assert "base: 2/3" in report
     assert "ошибка" in report
+
+
+def test_headless_wait_idle_step_ceiling_is_not_shorter_than_the_final_wait():
+    # The step used a hardcoded 30 s ceiling while the final wait used the message
+    # budget of the bot: a scenario with a bigger MESSAGE_TOTAL_BUDGET_SEC failed
+    # while the bot was still inside its own budget.
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from eval.headless import runner
+
+    env = {"MESSAGE_TOTAL_BUDGET_SEC": "90"}
+    idle_timeout = runner._idle_timeout(env)
+    assert idle_timeout > 30.0
+    assert runner._step_wait_idle_timeout({}, 5.0, idle_timeout) == idle_timeout
+    assert runner._step_wait_idle_timeout({"timeout_sec": 12}, 5.0, idle_timeout) == 12.0

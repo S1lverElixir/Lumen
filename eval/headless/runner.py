@@ -708,6 +708,18 @@ def _bound_spec(item: dict) -> tuple[object, object] | None:
     return low, high
 
 
+def _step_wait_idle_timeout(step: dict, idle_quiet: float, idle_timeout: float) -> float:
+    """The ceiling of a wait_idle step.
+
+    It is never shorter than the final wait: a scenario with a bigger message budget
+    must not fail while the bot is still inside its own budget (audit 18.12.2026).
+    """
+    if "timeout_sec" in step:
+        return float(step["timeout_sec"])
+    quiet = float(step.get("quiet_sec", idle_quiet))
+    return max(idle_timeout, quiet + 5.0)
+
+
 def _assertions_ok(assertions: list[dict]) -> tuple[bool, str]:
     """(ok, failure text) for a scenario verdict.
 
@@ -1196,10 +1208,11 @@ def run_scenario(path: Path, out_root: Path) -> bool:
                 if not _wait_for(condition, backend, timeout):
                     raise RuntimeError(f"wait_for timed out: {condition!r}")
             elif action == "wait_idle":
+                step_quiet = float(step.get("quiet_sec", idle_quiet))
                 _wait_idle(
                     backend,
-                    quiet_sec=float(step.get("quiet_sec", idle_quiet)),
-                    timeout=float(step.get("timeout_sec", max(30.0, float(step.get("quiet_sec", idle_quiet)) + 5.0))),
+                    quiet_sec=step_quiet,
+                    timeout=_step_wait_idle_timeout(step, idle_quiet, idle_timeout),
                 )
             else:
                 raise RuntimeError(f"unknown scenario action {action!r}")
