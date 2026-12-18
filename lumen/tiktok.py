@@ -382,6 +382,24 @@ TIKTOK_DOWNLOAD_MAX_BYTES = lumen_limits._env_number("TIKTOK_DOWNLOAD_MAX_BYTES"
 # resolution and connection (DNS rebinding) can only be fixed at the connector level;
 # for our threat (a direct internal address in JSON), the preliminary checks
 # are sufficient.
+def _is_public_address(addr: Any) -> bool:
+    """A globally routable address: multicast and the special ranges are not.
+
+    is_global alone accepts 224.0.0.0/4 and ff00::/8, so a JSON answer with a
+    "play" URL of a multicast address passed the guard; the search classifier and
+    the relay reject the same ranges (audit 16.12.2026, relay isPrivateV4).
+    """
+    try:
+        return bool(
+            addr.is_global and not (
+                addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_multicast or addr.is_reserved or addr.is_unspecified
+            )
+        )
+    except AttributeError:
+        return False
+
+
 def _host_resolves_to_public(host: str | None) -> bool:
     if not host:
         return False
@@ -389,7 +407,7 @@ def _host_resolves_to_public(host: str | None) -> bool:
     if host == "localhost":
         return False
     try:
-        return ipaddress.ip_address(host).is_global
+        return _is_public_address(ipaddress.ip_address(host))
     except ValueError:
         pass
     try:
@@ -400,7 +418,7 @@ def _host_resolves_to_public(host: str | None) -> bool:
     if not addrs:
         return False
     try:
-        return all(ipaddress.ip_address(a).is_global for a in addrs)
+        return all(_is_public_address(ipaddress.ip_address(a)) for a in addrs)
     except ValueError:
         return False
 
@@ -408,7 +426,7 @@ def _host_resolves_to_public(host: str | None) -> bool:
 def _resolve_result_is_public(result: Any) -> bool:
     """One resolution record is public: the name is already exposed in the IP, so check is_global."""
     try:
-        return ipaddress.ip_address(result["host"]).is_global
+        return _is_public_address(ipaddress.ip_address(result["host"]))
     except (KeyError, TypeError, ValueError):
         return False
 
