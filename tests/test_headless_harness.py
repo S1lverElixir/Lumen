@@ -698,6 +698,18 @@ def test_scenario_rejects_non_numeric_delay(tmp_path):
     assert "delay_sec" in transcript["error"]
 
 
+def test_list_survives_malformed_scenario(tmp_path, monkeypatch, capsys):
+    (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "not_object.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "good.json").write_text(json.dumps({"description": "fine"}), encoding="utf-8")
+    monkeypatch.setattr(runner, "SCENARIOS_DIR", tmp_path)
+    assert runner.main(["--list"]) == 0
+    output = capsys.readouterr().out
+    assert "good: fine" in output
+    assert "broken: ERROR" in output and "broken.json" in output
+    assert "not_object: ERROR" in output
+
+
 def test_assertions_with_missing_fields_fail():
     snapshot = {"messages": [{"chat_id": 1, "plain": "x", "text": "x", "deleted": False}],
                 "telegram_calls": [], "provider_calls": []}

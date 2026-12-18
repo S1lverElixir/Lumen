@@ -1234,7 +1234,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list:
         for path in sorted(SCENARIOS_DIR.glob("*.json")):
-            data = _load_scenario(path)
+            try:
+                data = _load_scenario(path)
+            except Exception as exc:
+                _print_safe(f"{path.stem}: ERROR {type(exc).__name__}: {exc} ({path})")
+                continue
             _print_safe(f"{path.stem}: {data.get('description', '')}")
         return 0
 
