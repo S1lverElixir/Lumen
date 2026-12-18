@@ -599,3 +599,50 @@ def test_stop_during_marker_evidence_skips_paid_retry(rate_guard_setup, monkeypa
     finally:
         lumen_chat_state.chat_state.pop(123, None)
         lumen_chat_state._dirty_chat_ids.discard(123)
+
+
+def test_long_streamed_fresh_answer_sends_no_live_search_note_separately(rate_guard_setup, monkeypatch):
+    from lumen import route_execution as lumen_routes
+    from tests.bot_test_helpers import _FakeStatus
+
+    message = rate_guard_setup()
+    message.text = "какой сейчас курс доллара?"
+    state = _continuation_state()
+    state.pop("interrupted", None)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    fake_status = _FakeStatus()
+    long_answer = "Ответ " * 1000
+    fake_status.compose_answer = lambda ans: (None, ans)
+    fake_status.message = SimpleNamespace(edit_text=AsyncMock())
+
+    async def fake_start(reply_to, lang, key, *, timed=False):
+        return fake_status
+
+    async def empty_gather(**kwargs):
+        return [], [], False, {}
+
+    async def no_snippets(query, **kwargs):
+        return []
+
+    async def fake_route(chat_id, ai_prompt, route, message, **kwargs):
+        return long_answer, True
+
+    sent = []
+
+    async def fake_reply(message, text, **kwargs):
+        sent.append(text)
+
+    monkeypatch.setattr(lumen_message_core, "StatusMessage", SimpleNamespace(start=fake_start))
+    monkeypatch.setattr(lumen_message_core, "route_has_live_search", lambda route: False)
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", empty_gather)
+    monkeypatch.setattr(lumen_message_core, "fetch_web_snippets", no_snippets)
+    monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
+    monkeypatch.setattr(lumen_rich, "_edit_message_quietly", AsyncMock(return_value=True))
+    try:
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        note = lumen_chat_state._t(123, "fallback_no_live_search").strip()
+        assert any(note in text for text in sent), sent
+    finally:
+        lumen_chat_state.chat_state.pop(123, None)
+        lumen_chat_state._dirty_chat_ids.discard(123)
