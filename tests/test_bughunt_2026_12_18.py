@@ -690,7 +690,6 @@ def test_non_leading_comparison_verb_does_not_split_russian_conjunction():
 
 def test_headless_pid_alive_sets_win_handle_types(monkeypatch):
     import ctypes
-    from types import SimpleNamespace
     from eval.headless import runner
 
     calls = []
