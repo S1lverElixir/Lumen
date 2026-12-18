@@ -211,7 +211,7 @@ def _fold_emails(text: str) -> str:
                 break
         if fold_end is None:
             # A domain without a dot is an IDN TLD in its single-label form
-            # ("user@xn--p1ai", "user@\u0440\u0444"): the dot search above never sees a
+            # ("user@xn--p1ai", "user@рф"): the dot search above never sees a
             # separator, so the whole address reached the trace in clear text.
             label = text[at + 1:hi]
             trailing_dot = label.endswith(".")
