@@ -708,6 +708,23 @@ def _bound_spec(item: dict) -> tuple[object, object] | None:
     return low, high
 
 
+def _assertions_ok(assertions: list[dict]) -> tuple[bool, str]:
+    """(ok, failure text) for a scenario verdict.
+
+    An empty assertion list is a failure, not a pass: all([]) is True, so a scenario
+    that lost its "assertions" key was reported as PASS and the regression gate
+    stayed green (audit 18.12.2026).
+    """
+    if not assertions:
+        return False, "assertion failed: the scenario has no assertions, nothing was checked"
+    failed = [check for check in assertions if not check.get("ok")]
+    if not failed:
+        return True, ""
+    return False, "assertion failed: " + "; ".join(
+        str(check.get("detail") or "") for check in failed
+    )
+
+
 def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[dict],
                          logs: list[str], state: object | None = None) -> list[dict]:
     results = []
@@ -1210,12 +1227,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         assertions = _evaluate_assertions(
             list(scenario.get("assertions") or []), snapshot, devtrace, all_logs, state=state,
         )
-        ok = all(item["ok"] for item in assertions)
-        failure_text = ""
-        if not ok:
-            failure_text = "assertion failed: " + "; ".join(
-                check["detail"] for check in assertions if not check["ok"]
-            )
+        ok, failure_text = _assertions_ok(assertions)
         result = {
             "scenario": name,
             "description": scenario.get("description") or "",

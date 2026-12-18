@@ -649,7 +649,12 @@ def test_cleanup_stale_run_dirs_removes_dead_pid(tmp_path, monkeypatch):
 
 def test_scenario_without_name_uses_safe_filename(tmp_path):
     scenario = tmp_path / "my scenario.json"
-    scenario.write_text(json.dumps({"steps": []}), encoding="utf-8")
+    # A scenario without assertions is a failure now (nothing was checked), so the
+    # filename test needs one trivially true assertion.
+    scenario.write_text(
+        json.dumps({"steps": [], "assertions": [{"type": "active_message_count", "equals": 0}]}),
+        encoding="utf-8",
+    )
     assert runner.run_scenario(scenario, tmp_path / "out") is True
     assert (tmp_path / "out" / "scenario" / "transcript.json").exists()
 
