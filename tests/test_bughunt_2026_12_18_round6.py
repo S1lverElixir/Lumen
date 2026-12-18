@@ -166,3 +166,15 @@ def test_headless_wait_idle_step_ceiling_is_not_shorter_than_the_final_wait():
     assert idle_timeout > 30.0
     assert runner._step_wait_idle_timeout({}, 5.0, idle_timeout) == idle_timeout
     assert runner._step_wait_idle_timeout({"timeout_sec": 12}, 5.0, idle_timeout) == 12.0
+
+
+def test_evidence_trace_lists_every_executed_query():
+    # The trace was cut at the step cap (3): one step can issue several parallel tool
+    # calls, and a query that was really executed has to be listed, otherwise the
+    # model treats its own evidence as unsourced.
+    from lumen import agent as lumen_agent
+
+    queries = ["q1", "q2", "q3", "q4", "q5"]
+    trace = lumen_agent.evidence_trace(queries)
+    for query in queries:
+        assert query in trace
