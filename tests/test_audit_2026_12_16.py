@@ -407,6 +407,19 @@ def test_invalid_cloudflare_proxy_port_rejected(monkeypatch):
     assert bot._cloudflare_proxy_candidates() == ["https://relay.example/ai"]
 
 
+def test_cloudflare_proxy_candidates_follow_the_normalized_image_base(monkeypatch):
+    # The image pipeline normalizes a bare host or plain http to https://; the proxy
+    # scope must use the same normalized value, or the secret is not attached and the relay
+    # answers 401 while /diag calls a different URL.
+    for value in ("http://relay.example/ai", "relay.example/ai"):
+        monkeypatch.setenv("CLOUDFLARE_AI_BASE_URL", value)
+        assert bot._cloudflare_proxy_candidates() == ["https://relay.example/ai"]
+    monkeypatch.setenv("CLOUDFLARE_AI_BASE_URL", "https://api.cloudflare.com/client/v4/accounts")
+    assert bot._cloudflare_proxy_candidates() == []
+    monkeypatch.setenv("CLOUDFLARE_AI_BASE_URL", "https://user:pw@relay.example/ai")
+    assert bot._cloudflare_proxy_candidates() == []
+
+
 def test_quota_exhausted_stale_day_mark_ignored(monkeypatch):
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", "2026-12-15")
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "gemini", {

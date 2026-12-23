@@ -19,6 +19,7 @@ from lumen import telegram_transport as lumen_telegram_transport
 from lumen import log_context as lumen_log_context
 from lumen import errors as lumen_errors
 from lumen import transport_calls as lumen_transport
+from lumen import proxy_url as lumen_proxy_url
 _sys.modules.setdefault("bot", _sys.modules[__name__])
 del _sys
 
@@ -334,79 +335,11 @@ def group_wake_request(text: str) -> tuple[bool, str]:
 # When empty, call both mirrors directly, as before.
 def _normalize_tikwm_base_url(url: str) -> str:
     """A bare host gets https:// and a plain http origin is upgraded; a base path is kept
-    (the relay routes under it). Anything the session middleware would reject — another
-    scheme, a torn scheme, credentials, query, fragment, an invalid or zero port — becomes ""
-    here, because one bad entry used to break the shared HTTP session for every feature
-    (audit 2026-12-12, F11/R2)."""
-    from urllib.parse import urlsplit
-    url = (url or "").strip().rstrip("/")
-    if not url:
-        return ""
-    # An empty query/fragment (".../?") parses as a falsy component but still breaks the
-    # f"{base}/api/?url=..." URL, so reject the delimiter, not only a parsed value.
-    if "?" in url or "#" in url:
-        return ""
-    if "://" in url:
-        if not url.lower().startswith(("http://", "https://")):
-            return ""
-        # A second scheme after a valid one ("http://https://host") is a torn paste: urlsplit
-        # would take the second scheme as the host and every request would go to host "https".
-        if "://" in url.split("://", 1)[1]:
-            return ""
-    else:
-        # A scheme-less base may carry a port ("proxy.example.com:8443"). A torn paste such as
-        # "http:/host:8443" or "https//host" must not become a valid-looking host, so the port
-        # check looks at the authority only, not at a path or the last colon of the string.
-        if "//" in url:
-            return ""
-        authority = url.split("/", 1)[0]
-        if ":" in authority and not re.match(r"^\d+$", authority.rsplit(":", 1)[1]):
-            return ""
-        url = "https://" + url
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return ""
-    if parts.scheme.lower() == "http":
-        url = "https://" + url[len("http://"):]
-        try:
-            parts = urlsplit(url)
-        except ValueError:
-            return ""
-    try:
-        # port and hostname raise ValueError for "host:99999", "host:abc" and bad IPv6.
-        port = parts.port
-        hostname = parts.hostname
-        username = parts.username
-        password = parts.password
-    except ValueError:
-        return ""
-    if (
-        parts.scheme != "https" or not hostname or port == 0
-        or username is not None or password is not None
-        or parts.query or parts.fragment
-    ):
-        return ""
-    # A path starting with "//" (from a torn "https://https//host" paste) would be parsed as
-    # an authority-like fragment and never matches the middleware scope.
-    if (parts.path or "").startswith("//"):
-        return ""
-    # The middleware compares the raw urlsplit path, while aiohttp/yarl normalizes the actual
-    # request URL (dot segments, percent-encoding, IDN, IPv6 zone, backslashes). A base that
-    # normalizes to a different scope would never receive the proxy secret: reject it here.
-    try:
-        from yarl import URL
-        probe = URL(f"{url}/api/?url=x")
-    except (TypeError, ValueError):
-        return ""
-    scope_path = (parts.path or "").rstrip("/")
-    if (
-        probe.host != (parts.hostname or "")
-        or probe.port != (parts.port or 443)
-        or not (probe.path == scope_path or probe.path.startswith(scope_path + "/"))
-    ):
-        return ""
-    return url
+    (the relay routes under it). Anything the session middleware would reject - another
+    scheme, a torn scheme, credentials, query, fragment, an invalid or zero port, or a
+    path that changes under yarl - becomes "" so one bad entry cannot break the shared
+    HTTP session for every feature (audit 2026-12-12, F11/R2)."""
+    return lumen_proxy_url.normalize_proxy_url(url, default="")
 
 
 def _tikwm_base_urls_from_env(name: str) -> list[str]:
@@ -461,23 +394,23 @@ def _tikwm_proxy_candidates() -> list[str]:
 
 def _cloudflare_proxy_candidates() -> list[str]:
     """The Workers AI base URL enters proxy scopes only if it is actually a proxy:
-the proxy secret must not be sent to api.cloudflare.com directly. An invalid or direct URL means
-an empty list, not a crash of the shared session (created by middleware with validation)."""
-    base = os.getenv("CLOUDFLARE_AI_BASE_URL", "").strip().rstrip("/")
-    if not base or "?" in base or "#" in base:
+    the proxy secret must not be sent to api.cloudflare.com directly. The same normalized
+    value is used by lumen/images.py, so http/bare-host spellings cannot diverge from the
+    base URL the image pipeline actually calls. An invalid or direct URL means an empty
+    list, not a crash of the shared session."""
+    raw = os.getenv("CLOUDFLARE_AI_BASE_URL", "")
+    if not raw.strip():
+        return []
+    from lumen import images as lumen_images
+    base = lumen_images._normalize_cloudflare_ai_base_url(raw)
+    if base == lumen_images._DEFAULT_CLOUDFLARE_AI_BASE_URL:
         return []
     from urllib.parse import urlsplit
     try:
-        parsed = urlsplit(base)
-        port = parsed.port
+        host = (urlsplit(base).hostname or "").lower()
     except ValueError:
         return []
-    if port == 0 or (port is not None and not (1 <= port <= 65535)):
-        return []
-    if (
-        parsed.scheme != "https" or not parsed.hostname or parsed.hostname == "api.cloudflare.com"
-        or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment
-    ):
+    if host == "api.cloudflare.com":
         return []
     return [base]
 
