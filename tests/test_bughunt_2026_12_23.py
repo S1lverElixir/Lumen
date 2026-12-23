@@ -129,3 +129,12 @@ def test_md_to_html_does_not_double_wrap_a_bold_table_header():
     from lumen.formatting import _md_to_html
 
     assert _md_to_html("**A** | **B**\n--- | ---\n1 | 2") == "• <b>A:</b> 1; <b>B:</b> 2"
+
+
+def test_cities_are_taken_in_the_order_the_person_named_them():
+    # The table row decided the order, and the weather layer geocodes only the
+    # first two: "Москва, Минск и Брест" silently dropped Moscow.
+    from lumen.search import _cities_in
+
+    assert _cities_in("погода в Москве, Минске и Бресте") == ["Москва", "Минск"]
+    assert _cities_in("погода в Минске и Москве") == ["Минск", "Москва"]
