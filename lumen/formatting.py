@@ -753,8 +753,14 @@ def _md_to_html(text: str) -> str:
     # A truncated answer can end inside a fence. Close it BEFORE extracting code:
     # otherwise its content is treated as prose (raw HTML rewritten, inline code
     # extracted first and then nested inside the fence placeholder).
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
+    # A fence glued to the last code line ("print(1)```") is not a closing fence for
+    # the block regex, so it counts as unclosed too; appending a real one keeps the
+    # glued run as code content instead of dropping the whole block to prose. A lone
+    # trailing fence line ("```") is left literal, as pinned by the formatting tests.
+    if _has_unclosed_fence(text):
+        tail = text.rstrip()
+        if not re.fullmatch(r"`{3,}", tail.rsplit("\n", 1)[-1].strip()):
+            text = tail + "\n```"
 
     # Phase 1 code extraction first, so Phase 0 raw-HTML rewriting cannot touch code examples.
     _saved: dict[str, str] = {}

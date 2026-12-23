@@ -92,3 +92,13 @@ def test_error_status_regex_is_linear_and_reads_the_http_version_form():
     assert time.monotonic() - started < 0.5
     # Overlapping quantifiers made this quadratic (1.2 s at 16k spaces).
     assert _error_status(Exception(), "HTTP/1.1 503 Service Unavailable") == 503
+
+
+def test_md_to_html_closes_a_fence_glued_to_the_last_code_line():
+    # The trailing "```" is not a closing fence for the block regex (it needs its
+    # own line), so the answer used to lose the code block and show raw backticks.
+    from lumen.formatting import _md_to_html
+
+    out = _md_to_html("```python\nprint(1)```")
+    assert "<pre>" in out
+    assert "print(1)" in out
