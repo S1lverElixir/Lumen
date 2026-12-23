@@ -1979,8 +1979,12 @@ The loop fits within the remaining deadline and stops at the first success."""
 
 
 # "в эфире" is the broadcast phrase, not the currency: the case-form match must not
-# fire there, or every "who is on air" question gets an Ethereum price.
-_CRYPTO_ALIAS_BLOCKED_SUFFIXES = {"эфир": ("е",)}
+# fire there, or every "who is on air" question gets an Ethereum price. Adjective
+# forms ("эфирное масло") are not the coin either, while its noun cases stay.
+_CRYPTO_ALIAS_BLOCKED_SUFFIXES = {"эфир": (
+    "е",
+    "ное", "ный", "ная", "ные", "ного", "ному", "ным", "ном", "ной", "ную", "ных", "ными",
+)}
 
 
 def _crypto_alias_present(alias: str, text: str) -> bool:

@@ -147,3 +147,14 @@ def test_comparison_objects_keep_single_letter_languages():
 
     assert comparison_objects("C# vs Java which is better") == ["C#", "Java"]
     assert comparison_objects("R vs Python which is better") == ["R", "Python"]
+
+
+def test_crypto_layer_ignores_adjective_forms_of_ether():
+    # "эфирное масло" (ethereal oil) is not the coin: the Ethereum price was
+    # injected into the prompt of an unrelated question.
+    from lumen.search import _crypto_ids
+
+    assert _crypto_ids("эфирное масло") == []
+    assert _crypto_ids("эфирный запах") == []
+    assert _crypto_ids("в эфире") == []
+    assert _crypto_ids("цена эфира") == ["ethereum"]
