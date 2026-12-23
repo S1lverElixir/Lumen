@@ -252,6 +252,18 @@ def test_wikidata_entity_rate_limit_stops_the_layer():
     assert session.entity_calls == 1
 
 
+def test_first_frame_of_a_continuation_bubble_is_never_empty():
+    # A tail starting with a bare markup run closes to "", Telegram rejects an empty
+    # message and the failed send stopped the rest of the answer on screen.
+    from lumen.streaming import _first_paint_frame
+
+    assert _first_paint_frame("*" * 36)[1] == "…"
+    assert _first_paint_frame("")[1] == "…"
+    assert _first_paint_frame("Hello") == ("Hello", "Hello")
+    # A markup-only head is skipped, not replaced by a placeholder.
+    assert "Hello" in _first_paint_frame("*" * 36 + "Hello")[1]
+
+
 def test_null_result_envelope_is_a_node_failure_not_a_success(monkeypatch):
     # aiogram's Response accepts "result": null, so _tg_call returned None and the
     # sender treated a possibly delivered message as definitely failed and re-sent it.
