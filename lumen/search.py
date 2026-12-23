@@ -482,8 +482,12 @@ without search answered — check the model that answered, not the plan)."""
 # Fable 5.2" (measurement 11.11.2026) it stayed silent, and the model answered from memory.
 # The model decides whether to search — as Claude does.
 SEARCH_REQUEST_MARKER = "[[SEARCH]]"
+# Zero-width characters a model may append to the marker: they are noise, not an
+# answer, and used to make the marker look like ordinary text (empty bubble sent,
+# empty line stored in history).
+_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
 # A tail consisting only of punctuation after the marker is not considered meaningful.
-_MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；"
+_MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；" + _MARKER_INVISIBLE
 # The model may have wrapped the marker in quotes, asterisks, or "hedgehog" brackets — from the start
 # of the line, remove these characters, or the service line would be sent to the chat.
 _MARKER_WRAP_BEFORE = " \t\r\n`*_~\"'“”«»"
@@ -766,7 +770,7 @@ def comparison_objects(text: str) -> list[str]:
             continue
         if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", part):
             continue
-        words = re.findall(r"[\wЁё-]{2,}", part)
+        words = re.findall(r"[\wЁё-]{1,}", part)
         if not words or all(_STOPWORDS_RE.fullmatch(word) for word in words):
             continue
         if part.lower() not in [item.lower() for item in out]:
@@ -1147,23 +1151,22 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
     strict=True (used for filtering snippets) ignores lowercase unknown tokens, since every
     word after a preposition cannot be assumed to be a city."""
     low = (text or "").lower()
-    found: list[str] = []
+    positioned: list[tuple[int, str]] = []
     known_spans: list[tuple[int, int]] = []
     for canonical, forms in _CITY_FORMS.items():
-        matched_forms = [
-            form for form in forms
-            if (pattern := re.compile(
-                r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
-                re.IGNORECASE,
-            )).search(low)
-        ]
-        if matched_forms and canonical not in found:
-            found.append(canonical)
-        for form in matched_forms:
+        matched: list[re.Pattern[str]] = []
+        for form in forms:
             pattern = re.compile(
                 r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
                 re.IGNORECASE,
             )
+            if pattern.search(low):
+                matched.append(pattern)
+        if matched:
+            # The first mention in the text, not the table row: the geocoder takes
+            # only the first two cities, so "Москва, Минск и Брест" must keep Moscow.
+            positioned.append((min(m.start() for pattern in matched for m in pattern.finditer(low)), canonical))
+        for pattern in matched:
             known_spans.extend(m.span() for m in pattern.finditer(low))
     for match in _CITY_TOKEN_RE.finditer(text or ""):
         token = match.group(1)
@@ -1185,23 +1188,26 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
                         and len(form) > len(best_form)):
                     best_form, best_canonical = form, canonical
         if best_canonical is not None:
-            if best_canonical not in found:
-                found.append(best_canonical)
-            if len(found) >= 2:
-                break
+            positioned.append((tok_start, best_canonical))
             continue
         if token_low in _KNOWN_CITY_FORMS:
             continue
         if strict and token[0].islower():
             continue
-        if token_low in {item.lower() for item in found}:
-            continue
         if token[0].islower():
             token = token[0].upper() + token[1:]
-        found.append(token)
+        positioned.append((tok_start, token))
+    found: list[str] = []
+    seen: set[str] = set()
+    for _start, name in sorted(positioned, key=lambda entry: entry[0]):
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(name)
         if len(found) >= 2:
             break
-    return found[:2]
+    return found
 
 
 def is_anaphoric_followup(text: str) -> bool:
@@ -1930,6 +1936,11 @@ The loop fits within the remaining deadline and stops at the first success."""
             try:
                 async with session.get(_WD_ENTITY_URL.format(qid=cand), headers=_WIKI_HEADERS,
                                        timeout=ent_budget) as resp:
+                    if resp.status == 429:
+                        # Same rule as the search endpoint and docs/ROUTING_AND_SEARCH.md:
+                        # a rate-limited layer gives up at once instead of spending the budget.
+                        log.info("[web-search] wikidata rate limited")
+                        return []
                     resp.raise_for_status()
                     data = json.loads(await _read_search_text(resp))
             except Exception as exc:
@@ -1977,8 +1988,12 @@ The loop fits within the remaining deadline and stops at the first success."""
 
 
 # "в эфире" is the broadcast phrase, not the currency: the case-form match must not
-# fire there, or every "who is on air" question gets an Ethereum price.
-_CRYPTO_ALIAS_BLOCKED_SUFFIXES = {"эфир": ("е",)}
+# fire there, or every "who is on air" question gets an Ethereum price. Adjective
+# forms ("эфирное масло") are not the coin either, while its noun cases stay.
+_CRYPTO_ALIAS_BLOCKED_SUFFIXES = {"эфир": (
+    "е",
+    "ное", "ный", "ная", "ные", "ного", "ному", "ным", "ном", "ной", "ную", "ных", "ными",
+)}
 
 
 def _crypto_alias_present(alias: str, text: str) -> bool:
@@ -2669,11 +2684,16 @@ def _dedupe(items: list[dict]) -> list[dict]:
         body = item.get("snippet") or item.get("description") or item.get("content") or ""
         body_key = re.sub(r"\W+", "", str(body).lower())[:160]
         pair = (title_key, body_key)
-        if url.startswith("http") and url in seen_urls:
+        # Structured rows of one source share its home URL: every CoinGecko coin
+        # or open-meteo city carries the same address, so a URL dedupe would keep
+        # only the first of them (the pair check still drops exact repeats).
+        dedupe_by_url = (item.get("kind") or "web") not in ("live", "fact")
+        if dedupe_by_url and url.startswith("http") and url in seen_urls:
             continue
         if title_key and pair in seen_pairs:
             continue
-        seen_urls.add(url)
+        if dedupe_by_url:
+            seen_urls.add(url)
         if title_key:
             seen_pairs.add(pair)
         out.append(item)

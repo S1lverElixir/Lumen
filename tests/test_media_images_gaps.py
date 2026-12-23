@@ -218,7 +218,7 @@ def test_media_flow_download_fallbacks_and_history(monkeypatch, caplog):
         return Session()
 
     @contextlib.asynccontextmanager
-    async def slot():
+    async def slot(*args, **kwargs):
         yield
 
     async def no_sleep(sec):

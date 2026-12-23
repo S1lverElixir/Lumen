@@ -154,6 +154,27 @@ def _stream_reveal_html(md_text: str, limit: int) -> str:
     return html_text
 
 
+def _first_paint_frame(tail_chunk: str) -> tuple[str, str]:
+    """(markdown slice, HTML) of a continuation bubble's first frame.
+
+    The HTML is never empty because Telegram rejects empty text: a markup-only head
+    ("****") closes to an empty string, so more of the chunk is taken until something
+    visible remains; the placeholder is only for a chunk that is markup all the way
+    through.
+    """
+    chunk = tail_chunk or ""
+    size = FIRST_PAINT_MIN_CHARS
+    while True:
+        open_md = chunk[:size]
+        if open_md:
+            html_text = _stream_reveal_html(open_md, lumen_limits.TG_MAX_LEN)
+            if html_text.strip():
+                return open_md, html_text
+        if size >= len(chunk):
+            return open_md, "…"
+        size = min(len(chunk), size * 2)
+
+
 def _stream_editor(message: Message, *, reply_markup=None):
     """edit_text for messages already shown by streaming. _tg_call returns bare None
 both for a network failure and for \"message is not modified\" — a valid API response
@@ -1045,8 +1066,7 @@ async def _run_streaming_reply(
                 # Continuation is opened by the FIRST real slice, not by "...":
                 # a placeholder line followed immediately by an edit causes visible flicker
                 # (item 6).
-                open_md = tail_chunks[0][:FIRST_PAINT_MIN_CHARS] if tail_chunks else ""
-                open_html = _stream_reveal_html(open_md, lumen_limits.TG_MAX_LEN) if open_md else "…"
+                open_md, open_html = _first_paint_frame(tail_chunks[0] if tail_chunks else "")
                 # APP.bot — an aiogram Bot instance (the name bot is taken by the module).
                 new_msg = await lumen_transport._tg_call(
                     APP.bot.send_message, chat_id=message.chat.id, text=open_html,

@@ -957,9 +957,25 @@ def _media_semaphore() -> asyncio.Semaphore:
 
 
 @contextlib.asynccontextmanager
-async def _media_download_slot():
-    async with _media_semaphore():
+async def _media_download_slot(timeout: float | None = None):
+    """Shared download slot; timeout bounds only the wait for it.
+
+    The wait used to be unbounded: with both slots held by other chats, a chat kept
+    its lock far past MESSAGE_TOTAL_BUDGET_SEC, although every stage is documented
+    to take the smaller of its own timeout and the remaining message budget.
+    """
+    sem = _media_semaphore()
+    if timeout is None:
+        await sem.acquire()
+    else:
+        try:
+            await asyncio.wait_for(sem.acquire(), timeout=max(0.05, timeout))
+        except asyncio.TimeoutError:
+            raise TimeoutError("media download slot wait exhausted the message budget") from None
+    try:
         yield
+    finally:
+        sem.release()
 # Previously hardcoded as 15.0 inside _download_telegram_file_bytes,
 # inconsistently with the other timeouts, which are all configured through env.
 TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT", 15, min_value=1)
@@ -1173,6 +1189,20 @@ async def _inject_app_context(handler, event, data):
     return await handler(event, data)
 
 
+def _poison_command_album(msg: Any) -> None:
+    """An album item whose caption is a command is served by that command handler;
+    its siblings would otherwise buffer into a second, captionless album turn
+    (a paid model answer and a daily-quota slot for an unasked question).
+    Uses the same poison as the removed /lang and foreign owner commands."""
+    mgid = getattr(msg, "media_group_id", None)
+    if not mgid:
+        return
+    text = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+    if not text.startswith("/"):
+        return
+    lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
+
+
 @dp.message.outer_middleware()
 async def _trace_inbound_message(handler, event, data):
     """Record every incoming message or command once, before dispatch.
@@ -1184,6 +1214,7 @@ async def _trace_inbound_message(handler, event, data):
     """
     try:
         msg = event
+        _poison_command_album(msg)
         chat = getattr(msg, "chat", None)
         if chat is not None:
             text = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()

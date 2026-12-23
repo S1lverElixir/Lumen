@@ -346,7 +346,7 @@ def test_media_download_timeout_rechecked_after_slot_wait(monkeypatch):
     remaining = {"sec": 20.0}
 
     @asynccontextmanager
-    async def fake_slot():
+    async def fake_slot(*args, **kwargs):
         remaining["sec"] = 2.0
         yield
 

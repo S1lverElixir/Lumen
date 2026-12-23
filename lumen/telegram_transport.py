@@ -271,7 +271,7 @@ class IPv4AiohttpSession(AiohttpSession):
             parsed = None
         if isinstance(parsed, dict):
             ok = parsed.get("ok")
-            if not isinstance(ok, bool) or (ok and "result" not in parsed):
+            if not isinstance(ok, bool) or (ok and parsed.get("result") is None):
                 raise ClientDecodeError(
                     "Failed to deserialize object",
                     ValueError("malformed Telegram response envelope"),

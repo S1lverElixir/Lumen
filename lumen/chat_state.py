@@ -1151,6 +1151,11 @@ def _index_document(
     with _replacement_state_lock:
         migration_pending = set(_legacy_migration_pending_ids if pending is None else pending)
         migration_pending -= _deletion_index_pending_ids
+        # The parser treats "legacy_pending is a subset of ids" as an authority
+        # boundary and rejects the whole index otherwise (all chats unloadable on
+        # the next start). A recreated chat is excluded from ids until its
+        # replacement is published, so it cannot stay listed as legacy-pending.
+        migration_pending -= _recreated_chat_ids - set(include_recreated or ())
         if exclude:
             migration_pending -= exclude
         ids = _index_ids_unlocked(include_recreated=include_recreated, exclude=exclude)
