@@ -178,7 +178,13 @@ def _convert_markdown_tables_to_lists(text: str) -> str:
                             val = row[h_idx] if h_idx < len(row) else ""
                             if not val:
                                 continue
-                            parts.append(f"**{header}:** {val}" if header else val)
+                            header_text = header.strip()
+                            # A header the model already made bold must not be
+                            # wrapped again ("****A****" crossed the emphasis).
+                            if (len(header_text) > 4 and header_text.startswith("**")
+                                    and header_text.endswith("**")):
+                                header_text = header_text[2:-2].strip()
+                            parts.append(f"**{header_text}:** {val}" if header_text else val)
                         for extra in row[len(header_cells):]:
                             if extra:
                                 parts.append(extra)
