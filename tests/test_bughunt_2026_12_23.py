@@ -158,3 +158,12 @@ def test_crypto_layer_ignores_adjective_forms_of_ether():
     assert _crypto_ids("эфирный запах") == []
     assert _crypto_ids("в эфире") == []
     assert _crypto_ids("цена эфира") == ["ethereum"]
+
+
+def test_search_marker_with_an_invisible_tail_is_still_a_request():
+    # A zero-width character after the marker made it look like ordinary text:
+    # the bot sent an empty bubble and stored an empty line instead of searching.
+    from lumen.search import search_marker_requested, strip_search_marker
+
+    assert search_marker_requested("[[SEARCH]]\u200b") is True
+    assert strip_search_marker("[[SEARCH]]\u200b") == ""
