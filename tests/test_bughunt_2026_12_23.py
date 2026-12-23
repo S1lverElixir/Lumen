@@ -167,3 +167,20 @@ def test_search_marker_with_an_invisible_tail_is_still_a_request():
 
     assert search_marker_requested("[[SEARCH]]\u200b") is True
     assert strip_search_marker("[[SEARCH]]\u200b") == ""
+
+
+def test_chat_snapshot_with_a_lone_surrogate_still_saves(tmp_path):
+    # A provider can send half of a UTF-16 pair. Strict UTF-8 then rejected every
+    # flush of the chat forever (and the export), although the restore path
+    # already drops such characters.
+    import json
+
+    from lumen.state_storage import StorageConfig, _serialize_chat_state, _storage_write_text
+
+    snapshot = _serialize_chat_state({"history": [{"role": "assistant", "content": "a\ud800b"}]})
+    assert "\ud800" not in json.dumps(snapshot, ensure_ascii=False)
+    cfg = StorageConfig(False, "", "", tmp_path)
+    _storage_write_text(
+        cfg, "lumen:chat:2", tmp_path / "2.json", '{"x": "a\ud800b"}',
+    )
+    assert "\ud800" not in (tmp_path / "2.json").read_text(encoding="utf-8")
