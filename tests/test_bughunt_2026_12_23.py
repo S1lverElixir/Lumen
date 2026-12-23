@@ -32,3 +32,27 @@ def test_index_document_never_lists_a_recreated_chat_as_legacy_pending(monkeypat
 
     parsed = chat_state._parse_index_document(json.dumps(chat_state._index_document()))
     assert parsed == ([6], set())
+
+
+def test_search_dedupe_keeps_distinct_live_rows_from_one_source_url():
+    # CoinGecko puts every coin price under its home URL and open-meteo every
+    # city under its own: a URL dedupe kept only the first row of each source.
+    from lumen import search
+
+    items = [
+        {"title": "Цена криптовалюты", "url": "https://www.coingecko.com/",
+         "snippet": "bitcoin: 1 USD", "kind": "live"},
+        {"title": "Цена криптовалюты", "url": "https://www.coingecko.com/",
+         "snippet": "ethereum: 2 USD", "kind": "live"},
+        {"title": "Погода: Минск", "url": "https://open-meteo.com/",
+         "snippet": "Минск: +1", "kind": "fact"},
+        {"title": "Погода: Москва", "url": "https://open-meteo.com/",
+         "snippet": "Москва: 0", "kind": "fact"},
+    ]
+    assert search._dedupe(items) == items
+    # Ordinary web rows with one URL are still one result.
+    web = [
+        {"title": "A", "url": "https://example.com/1", "snippet": "one"},
+        {"title": "B", "url": "https://example.com/1", "snippet": "two"},
+    ]
+    assert len(search._dedupe(web)) == 1
