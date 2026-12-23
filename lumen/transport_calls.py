@@ -44,6 +44,7 @@ from lumen.telegram_transport import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
+from lumen import proxy_url as lumen_proxy_url
 
 log = logging.getLogger("bot")
 
@@ -106,7 +107,7 @@ async def _rotate_telegram_proxy() -> bool:
     aiogram session is recreated (the server is baked into it); the aiohttp session
     is not (the URL is assembled on the fly)."""
     from lumen.app_context import APP
-    global _telegram_proxy_idx, TELEGRAM_API_BASE_URL
+    global TELEGRAM_API_BASE_URL
     async with _proxy_rotation_lock:
         candidates = _valid_proxy_scopes(_TELEGRAM_PROXY_CANDIDATES)
         if len(candidates) < 2:
@@ -120,14 +121,13 @@ async def _rotate_telegram_proxy() -> bool:
         old_url = TELEGRAM_API_BASE_URL
         # The session is built BEFORE modifying globals (review 30.11.2026, three critics): the previous order
         # left TELEGRAM_API_BASE_URL already switched to an address that no session
-        # uses, - rotation was half-applied and the index counter ran ahead.
+        # uses, - rotation was half-applied.
         new_session = None
         if APP.bot is not None:
             new_session = IPv4AiohttpSession(
                 api=TelegramAPIServer.from_base(new_url),
                 proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=candidates,
             )
-        _telegram_proxy_idx = new_idx
         TELEGRAM_API_BASE_URL = new_url
         # Session replacement and closure also happen under the lock: otherwise, two concurrent failures
         # read the same old_session and leave the new one unclosed (audit 16.11.2026).
@@ -150,24 +150,13 @@ def _valid_proxy_scopes(urls: list[str]) -> list[str]:
     An invalid entry is dropped: the request then goes out without the proxy secret."""
     valid: list[str] = []
     for base in urls:
-        if not base:
-            continue
-        try:
-            parsed = urlsplit(base)
-            port = parsed.port
-        except ValueError:
-            continue
-        if port == 0:
-            continue
-        if (
-            parsed.scheme != "https" or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None
-            or parsed.query or parsed.fragment
-        ):
-            log.warning(
-                "[transport] Ignoring invalid proxy base (host=%s): needs https, a host, "
-                "no credentials, query or fragment", parsed.hostname or "?",
-            )
+        if not base or not lumen_proxy_url.scope_valid(base):
+            if base:
+                host = _safe_proxy_host(base) if "://" not in base else _proxy_host(base) or "?"
+                log.warning(
+                    "[transport] Ignoring invalid proxy base (host=%s): needs https, a host, "
+                    "no credentials, query or fragment", host,
+                )
             continue
         valid.append(base)
     return valid
@@ -623,8 +612,9 @@ async def _tg_call(
     # Contract: the method result or None (breaker down, client error,
     # the request definitely failed) or _TG_UNKNOWN (it may have succeeded: timeout/disconnect after
     # send). _TG_UNKNOWN is falsy, but not None (R4-03, audit 26.11.2026).
-    # request_timeout is the aiogram per-request HTTP budget: pass it when the call must
-    # outlive the session's fixed total (see IPv4AiohttpSession.timeout).
+    # request_timeout is the aiogram per-request HTTP budget: it defaults to the same
+    # TELEGRAM_REQUEST_TIMEOUT as the session; pass it when the call needs a different
+    # budget (e.g. a payload-derived TikTok upload budget).
     import bot
     now = bot.time.monotonic()
     flood_sleep_max = bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC
@@ -637,10 +627,12 @@ async def _tg_call(
     unknown_outcome = False
     failure_counted = False
     flood_retry_used = False
-    timeout_val = call_timeout if call_timeout is not None else 35.0
+    timeout_val = (
+        call_timeout if call_timeout is not None else float(lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+    )
     if request_timeout is not None:
         # aiogram turns this into ClientTimeout(total=...) for one request. Without it the
-        # session's fixed total (30 s) silently caps every call, including the media budget
+        # session's TELEGRAM_REQUEST_TIMEOUT total caps the call, including a media budget
         # that is derived from the payload size (audit 2026-12-12, N2).
         kwargs["request_timeout"] = max(1, math.ceil(request_timeout))
     total_attempts = retries + 1
@@ -920,28 +912,32 @@ def _safe_proxy_host(url: str) -> str:
 
 
 def _normalize_telegram_base_url(url: str) -> str:
-    """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error.
-    Remote plaintext http is upgraded to https: the shared proxy secret rides on this origin."""
-    url = (url or "").strip().rstrip("/")
-    if not url:
-        # An empty env value is "not set": aiogram would otherwise build relative
-        # "/bot<token>/<method>" URLs and every Telegram call would fail.
+    """Normalize the Telegram API/proxy origin with the shared proxy policy.
+
+    A bare host gets https:// with a host-only warning; remote plaintext http is upgraded
+    to https because the shared proxy secret rides on this origin. Loopback http stays
+    available for local relays and tests. Invalid values fall back to the direct API."""
+    raw = (url or "").strip()
+    if not raw:
         return "https://api.telegram.org"
-    if url and not url.lower().startswith(("http://", "https://")):
-        # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
-        # aiohttp failed with a vague "Network error" on every call. Silently fix
-        # the schema here: cheaper than diagnosing the same typo again.
+    if "://" not in raw:
         log.warning('[setup] Telegram proxy URL given without a scheme (host=%s) - adding https:// automatically.',
-                    _safe_proxy_host(url))
-        url = "https://" + url
-    parts = urlsplit(url)
-    if parts.scheme == "http" and (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
-        # The relay secret is attached to this origin (read_page, probes): over plain http
-        # it would travel in cleartext (audit 08.12.2026).
-        log.warning('[setup] Telegram proxy URL uses plaintext http (host=%s) - switching to https://: '
-                    'the proxy secret must not travel unencrypted.', _safe_proxy_host(url))
-        url = "https://" + url[len("http://"):]
-    return url
+                    _safe_proxy_host(raw))
+    elif raw.lower().startswith("http://"):
+        try:
+            host = (urlsplit(raw.strip()).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            log.warning('[setup] Telegram proxy URL uses plaintext http (host=%s) - switching to https://: '
+                        'the proxy secret must not travel unencrypted.', _safe_proxy_host(raw))
+    normalized = lumen_proxy_url.normalize_proxy_url(
+        raw, default="https://api.telegram.org", allow_loopback_http=True,
+    )
+    if normalized == "https://api.telegram.org" and raw.rstrip("/") != "https://api.telegram.org":
+        log.warning('[setup] Ignoring invalid Telegram proxy URL (host=%s): needs https, a host, '
+                    'no credentials, query or fragment.', _safe_proxy_host(raw))
+    return normalized
 
 TELEGRAM_API_BASE_URL = _normalize_telegram_base_url(os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
 log.info("[setup] Using Telegram API Base URL: %s", _safe_proxy_host(TELEGRAM_API_BASE_URL))
@@ -951,9 +947,8 @@ _TELEGRAM_PROXY_FALLBACKS = [
     _normalize_telegram_base_url(u) for u in os.getenv("TELEGRAM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
 ]
 _TELEGRAM_PROXY_CANDIDATES: list[str] = [TELEGRAM_API_BASE_URL] + [u for u in _TELEGRAM_PROXY_FALLBACKS if u != TELEGRAM_API_BASE_URL]
-_telegram_proxy_idx = 0  # index of the currently active proxy in _TELEGRAM_PROXY_CANDIDATES
-# Rotation mutates two globals at once — under the lock, or two concurrent failures
-# move the index two steps ahead and skip a candidate (AUD-E-004).
+# Rotation reads and replaces TELEGRAM_API_BASE_URL and the session under the lock, or two
+# concurrent failures can read the same old address and skip a candidate (AUD-E-004).
 _proxy_rotation_lock = asyncio.Lock()
 # Relays with a hard body limit (Vercel Hobby: 4.5 MB) are unsuitable for sending
 # media. The host list is set in env; the aiogram session head is selected only

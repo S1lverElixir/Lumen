@@ -1423,8 +1423,9 @@ def test_run_streaming_reply_catchup_never_exceeds_max_ticks_even_for_long_slow_
             bot.STREAM_TYPING_MAX_CATCHUP_SEC
             / (bot.STREAM_TYPING_TICK_SEC + bot.STREAM_TYPING_STEP_RTT_SEC)))
         assert len(sleep_calls) <= tick_ceiling
-        # The long tail prints steadily, not in eight jumps: there are noticeably more ticks.
-        assert len(sleep_calls) > 8, sleep_calls
+        # ~3000 characters cannot fit in <=16 frames of <=60 characters: no oversized
+        # intermediate jumps are painted, the final edit shows the whole tail at once.
+        assert sleep_calls == []
     finally:
         bot._typing_sleep = original_sleep
         APP.client = original_client
@@ -1447,7 +1448,7 @@ def test_run_streaming_reply_catchup_edits_respect_min_interval(monkeypatch):
     monkeypatch.setattr(bot, "STREAM_EDIT_MIN_INTERVAL_SEC", 0.4)
     monkeypatch.setattr(bot, "STREAM_TYPING_TICK_SEC", 0.3)
     monkeypatch.setattr(bot, "_typing_sleep", asyncio.sleep)
-    long_text = "Буква " * 500
+    long_text = "Буква " * 80  # ~480 chars: fits the 60-char frame cap within the budget
     fake_stream = _fake_gemini_stream([long_text])
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = fake_stream
@@ -2104,7 +2105,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
     incoming = _FakeIncomingMessage(chat_id)
     incoming.chat.type = "group"
     fake_client = MagicMock()
-    fake_client.aio.models.generate_content_stream = _fake_gemini_stream(["Буква " * 500])
+    fake_client.aio.models.generate_content_stream = _fake_gemini_stream(["Буква " * 50])
     sleep_calls: list[float] = []
 
     async def counting_sleep(seconds: float) -> None:
@@ -2129,7 +2130,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
     assert len(sleep_calls) <= group_ceiling < private_ceiling
     # Disabled finish-generation (budget 0) previously left the test green:
     assert len(sleep_calls) > 0
-    assert (answer or "").strip() == ("Буква " * 500).strip()
+    assert (answer or "").strip() == ("Буква " * 50).strip()
 def test_catchup_tick_budget_arithmetic():
     from lumen import typing_pace as lumen_typing_pace
     # Review 11.11.2026: the tick ceiling equals budget seconds / actual step (pause
@@ -2150,7 +2151,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
     pace_key = lumen_typing_pace.speed_key("gemini", lumen_router_config.DEFAULT_GEMINI_MODEL)
     saved_ema = lumen_typing_pace._speed_ema.pop(pace_key, None)
     lumen_typing_pace._speed_ema[pace_key] = lumen_typing_pace.MIN_CHARS_PER_SEC
-    text = "Буква " * 500
+    text = "Буква " * 100  # ~600 chars: 10 smooth frames, above the old 8-tick floor
     incoming = _FakeIncomingMessage(chat_id)
     fake_client = MagicMock()
     fake_client.aio.models.generate_content_stream = _fake_gemini_stream([text])

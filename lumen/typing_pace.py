@@ -25,10 +25,11 @@ _ARRIVAL_ALPHA = 0.5
 
 _speed_ema: dict[str, float] = {}
 
-# Do not split a small remainder into one more tick: an edit for 20 characters is the
-# same unnecessary round trip to Telegram without a "typing" effect. 120 was too
-# large: a tail of 300+ characters arrived in three jumps of 100+ (prod 11.11.2026:
-# max_step=214).
+# Hard cap for one catch-up frame: 120 was too large (a tail of 300+ chars arrived in
+# three jumps of 100+, prod 11.11.2026), and 60 keeps the reveal smooth when the tick
+# budget can hold it. If a tail cannot be shown within max_ticks at <=60 chars per
+# frame, the animation is skipped and the final edit shows the answer at once instead of
+# painting visibly oversized frames.
 _CATCHUP_SMOOTH_MIN_CHARS = 60
 
 # shared per-chat edit budget (review 11.11.2026)
@@ -100,11 +101,15 @@ def catchup_tick_budget(catchup_sec: float, step_sec: float) -> int:
 
 
 def catchup_reveal_steps(remaining_len: int, chars_per_sec: float, tick_interval_sec: float, max_ticks: int) -> list[int]:
-    """Drains the remainder in steps; the delay is no more than max_ticks × tick.
+    """Drains the remainder in at most max_ticks frames of at most 60 characters.
+
+    Returns an empty list when the tail cannot be shown smoothly within the frame
+    budget: the final edit then shows it at once rather than painting oversized jumps.
     No clock access: tests replace the wait with a no-op, so a monotonic-based loop would hang."""
     if remaining_len <= 0 or max_ticks <= 0:
         return []
-    chars_per_tick = max(1, min(int(chars_per_sec * tick_interval_sec), _CATCHUP_SMOOTH_MIN_CHARS))
+    max_step = _CATCHUP_SMOOTH_MIN_CHARS
+    chars_per_tick = max(1, min(int(chars_per_sec * tick_interval_sec), max_step))
     if -(-remaining_len // chars_per_tick) <= max_ticks:
         steps: list[int] = []
         revealed = 0
@@ -112,11 +117,12 @@ def catchup_reveal_steps(remaining_len: int, chars_per_sec: float, tick_interval
             revealed = min(remaining_len, revealed + chars_per_tick)
             steps.append(revealed)
         return steps
-    # The tail does not fit the speed budget: previously, the last step dumped
-    # hundreds of characters at once (review 11.11.2026). Split it evenly into
-    # N = ceil(remaining/_CATCHUP_SMOOTH_MIN_CHARS) steps, capped at max_ticks,
-    # with step = remaining/N.
-    ticks = min(max(1, max_ticks), -(-remaining_len // _CATCHUP_SMOOTH_MIN_CHARS))
+    # The speed budget is too slow for the remaining tail: split it evenly into
+    # ceil(remaining/max_step) frames of <= max_step chars, but only if max_ticks can
+    # hold that many frames. Never exceed the 60-char frame cap to fit fewer ticks.
+    ticks = -(-remaining_len // max_step)
+    if ticks > max_ticks:
+        return []
     step = -(-remaining_len // ticks)
     return [min(remaining_len, step * i) for i in range(1, ticks + 1)]
 
