@@ -94,6 +94,13 @@ def _upstash_delete(url: str, token: str, key: str) -> None:
 def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> None:
     """Single backend branching point: Upstash if configured, otherwise a local file
     (atomically, via .tmp + replace, as before)."""
+    if _SURROGATE_RE.search(text):
+        # A provider may leave half of a UTF-16 pair in an answer; both backends
+        # encode strictly, so one such character made every flush of this chat
+        # (and of the quota snapshot) fail forever. The restore path already
+        # drops them; the write boundary does the same for live state.
+        log.warning("[state] Dropping lone surrogate(s) before writing %s", key)
+        text = _SURROGATE_RE.sub("", text)
     if cfg.use_upstash:
         _upstash_set(cfg.upstash_url, cfg.upstash_token, key, text)
         return
@@ -240,7 +247,10 @@ def _serialize_chat_state(
         snapshot["trace_optout"] = trace_optout
     if _is_finite_positive_number(trace_clean_after):
         snapshot["trace_clean_after"] = trace_clean_after
-    return snapshot
+    # /export_state serializes this snapshot itself, outside _storage_write_text:
+    # one lone surrogate from a provider would make the whole export (and the
+    # daily backup) fail with UnicodeEncodeError.
+    return _drop_surrogates_deep(snapshot)
 
 
 def _is_replacement_generation(value: Any) -> bool:
