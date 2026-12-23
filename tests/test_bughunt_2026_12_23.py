@@ -113,3 +113,13 @@ def test_strip_markdown_restores_nested_code_placeholders():
     source = quote + "a " + quote * 3 + "\n" + quote * 3 + " b" + quote
     out = _strip_markdown(source)
     assert "\x00" not in out
+
+
+def test_md_to_html_converts_a_table_with_a_single_hyphen_separator():
+    # _normalize_bullet_markers rewrote "- | -" to "• | -" before the table
+    # detector ran, so the plain path showed raw pipes while the rich path
+    # rendered a table.
+    from lumen.formatting import _md_to_html
+
+    out = _md_to_html("Имя | Цена\n- | -\nЧай | 100")
+    assert "• <b>Имя:</b> Чай; <b>Цена:</b> 100" in out
