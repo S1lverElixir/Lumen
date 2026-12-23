@@ -45,6 +45,7 @@ from lumen.state_storage import (
     _storage_read_text as _lumen_storage_read_text,
     _storage_delete_text as _lumen_storage_delete_text,
     _chat_storage_path as _lumen_chat_storage_path,
+    _drop_lone_surrogates,
     _drop_surrogates_deep,
 )
 
@@ -3110,13 +3111,6 @@ BANNED_KEY = "banned_users"
 BAN_META_KEY = "ban_meta"
 BAN_REASON_MAX_LEN = 512
 _BAN_SNAPSHOT_MAX_LEN = 64
-
-
-def _drop_lone_surrogates(value: str) -> str:
-    """Remove lone surrogate code points a hand-edited JSON snapshot can
-    carry (``\\ud800`` escapes): they pass length validation but fail the
-    strict UTF-8 encode of every quota flush, bricking persistence."""
-    return "".join(ch for ch in value if not 0xD800 <= ord(ch) <= 0xDFFF)
 
 
 def _clean_ban_reason(reason: Any) -> str:
