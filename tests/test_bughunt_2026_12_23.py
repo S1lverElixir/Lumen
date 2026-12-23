@@ -200,6 +200,58 @@ def test_upstash_set_without_an_ok_result_is_a_failed_write(monkeypatch):
     state_storage._upstash_set("https://upstash.example", "token", "lumen:chat:1", "{}")
 
 
+def test_wikidata_entity_rate_limit_stops_the_layer():
+    # docs/ROUTING_AND_SEARCH.md: on 429 the layer gives up at once. The search
+    # endpoint did, the entity endpoint kept asking for every candidate.
+    import asyncio
+    import json
+    import time
+
+    from lumen import search
+
+    class _Session:
+        entity_calls = 0
+
+        def get(self, url, params=None, headers=None, timeout=None):
+            session = self
+            action = (params or {}).get("action")
+
+            class _Resp:
+                status = 200
+
+                async def text(self):
+                    if action == "wbsearchentities":
+                        return json.dumps({"search": [{"id": "Q1"}, {"id": "Q2"}]})
+                    return "{}"
+
+                def raise_for_status(self):
+                    if self.status >= 400:
+                        raise RuntimeError(f"http {self.status}")
+
+            class _Ctx:
+                async def __aenter__(self):
+                    if action != "wbsearchentities":
+                        session.entity_calls += 1
+                        _Resp.status = 429
+                    return _Resp()
+
+                async def __aexit__(self, *args):
+                    return False
+
+            return _Ctx()
+
+    search.reset_reference_cache_for_tests()
+    session = _Session()
+
+    async def scenario():
+        return await search._wikidata_leader_snippets(
+            session, "кто возглавляет выдуманный орган", 3, time.monotonic() + 6,
+        )
+
+    assert asyncio.run(scenario()) == []
+    assert session.entity_calls == 1
+
+
 def test_null_result_envelope_is_a_node_failure_not_a_success(monkeypatch):
     # aiogram's Response accepts "result": null, so _tg_call returned None and the
     # sender treated a possibly delivered message as definitely failed and re-sent it.
