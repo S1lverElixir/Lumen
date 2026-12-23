@@ -512,7 +512,7 @@ def test_music_cancellation_in_finally_propagates(monkeypatch):
             return False
 
     monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
-    monkeypatch.setattr(bot, "_media_download_slot", lambda: _Slot())
+    monkeypatch.setattr(bot, "_media_download_slot", lambda *args, **kwargs: _Slot())
     monkeypatch.setattr(ltf, "_fetch_dsp_track_metadata", hang)
     incoming = _FakeIncomingMessage(998361)
     media = {

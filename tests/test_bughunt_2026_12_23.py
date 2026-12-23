@@ -292,3 +292,33 @@ def test_a_command_caption_poisons_the_rest_of_its_album():
     finally:
         bot._mg_buffers.pop(mgid, None)
         message_core._take_poisoned_media_group(mgid)
+
+
+def test_media_download_slot_wait_is_bounded_by_the_message_budget():
+    # Waiting for one of the two shared download slots was unbounded while the
+    # chat lock was held; docs/ENVIRONMENT.md promises every stage is clipped to
+    # the remaining message budget.
+    import asyncio
+    import time
+
+    import bot
+
+    async def scenario():
+        sem = bot._media_semaphore()
+        held = 0
+        for _ in range(int(bot.MEDIA_GLOBAL_CONCURRENCY)):
+            await sem.acquire()
+            held += 1
+        try:
+            started = time.monotonic()
+            try:
+                async with bot._media_download_slot(0.2):
+                    raise AssertionError("a slot was taken although all were held")
+            except TimeoutError:
+                pass
+            return time.monotonic() - started
+        finally:
+            for _ in range(held):
+                sem.release()
+
+    assert asyncio.run(scenario()) < 2.0

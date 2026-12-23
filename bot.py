@@ -957,9 +957,25 @@ def _media_semaphore() -> asyncio.Semaphore:
 
 
 @contextlib.asynccontextmanager
-async def _media_download_slot():
-    async with _media_semaphore():
+async def _media_download_slot(timeout: float | None = None):
+    """Shared download slot; timeout bounds only the wait for it.
+
+    The wait used to be unbounded: with both slots held by other chats, a chat kept
+    its lock far past MESSAGE_TOTAL_BUDGET_SEC, although every stage is documented
+    to take the smaller of its own timeout and the remaining message budget.
+    """
+    sem = _media_semaphore()
+    if timeout is None:
+        await sem.acquire()
+    else:
+        try:
+            await asyncio.wait_for(sem.acquire(), timeout=max(0.05, timeout))
+        except asyncio.TimeoutError:
+            raise TimeoutError("media download slot wait exhausted the message budget") from None
+    try:
         yield
+    finally:
+        sem.release()
 # Previously hardcoded as 15.0 inside _download_telegram_file_bytes,
 # inconsistently with the other timeouts, which are all configured through env.
 TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT", 15, min_value=1)
