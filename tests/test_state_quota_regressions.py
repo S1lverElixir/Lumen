@@ -1501,7 +1501,6 @@ def test_proxy_rotation_defers_old_session_close(monkeypatch):
 
     monkeypatch.setattr(tc, "IPv4AiohttpSession", _NewSession)
     monkeypatch.setattr(lumen_transport_calls, "_TELEGRAM_PROXY_CANDIDATES", ["https://a", "https://b"])
-    monkeypatch.setattr(lumen_transport_calls, "_telegram_proxy_idx", 0)
     monkeypatch.setattr(lumen_transport_calls, "TELEGRAM_API_BASE_URL", "https://a")
     original_bot = APP.bot
     APP.bot = SimpleNamespace(session=_OldSession())

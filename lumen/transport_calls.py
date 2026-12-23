@@ -106,7 +106,7 @@ async def _rotate_telegram_proxy() -> bool:
     aiogram session is recreated (the server is baked into it); the aiohttp session
     is not (the URL is assembled on the fly)."""
     from lumen.app_context import APP
-    global _telegram_proxy_idx, TELEGRAM_API_BASE_URL
+    global TELEGRAM_API_BASE_URL
     async with _proxy_rotation_lock:
         candidates = _valid_proxy_scopes(_TELEGRAM_PROXY_CANDIDATES)
         if len(candidates) < 2:
@@ -120,14 +120,13 @@ async def _rotate_telegram_proxy() -> bool:
         old_url = TELEGRAM_API_BASE_URL
         # The session is built BEFORE modifying globals (review 30.11.2026, three critics): the previous order
         # left TELEGRAM_API_BASE_URL already switched to an address that no session
-        # uses, - rotation was half-applied and the index counter ran ahead.
+        # uses, - rotation was half-applied.
         new_session = None
         if APP.bot is not None:
             new_session = IPv4AiohttpSession(
                 api=TelegramAPIServer.from_base(new_url),
                 proxy_secret=lumen_config.LUMEN_PROXY_SECRET, proxy_base_urls=candidates,
             )
-        _telegram_proxy_idx = new_idx
         TELEGRAM_API_BASE_URL = new_url
         # Session replacement and closure also happen under the lock: otherwise, two concurrent failures
         # read the same old_session and leave the new one unclosed (audit 16.11.2026).
@@ -951,9 +950,8 @@ _TELEGRAM_PROXY_FALLBACKS = [
     _normalize_telegram_base_url(u) for u in os.getenv("TELEGRAM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
 ]
 _TELEGRAM_PROXY_CANDIDATES: list[str] = [TELEGRAM_API_BASE_URL] + [u for u in _TELEGRAM_PROXY_FALLBACKS if u != TELEGRAM_API_BASE_URL]
-_telegram_proxy_idx = 0  # index of the currently active proxy in _TELEGRAM_PROXY_CANDIDATES
-# Rotation mutates two globals at once — under the lock, or two concurrent failures
-# move the index two steps ahead and skip a candidate (AUD-E-004).
+# Rotation reads and replaces TELEGRAM_API_BASE_URL and the session under the lock, or two
+# concurrent failures can read the same old address and skip a candidate (AUD-E-004).
 _proxy_rotation_lock = asyncio.Lock()
 # Relays with a hard body limit (Vercel Hobby: 4.5 MB) are unsuitable for sending
 # media. The host list is set in env; the aiogram session head is selected only
