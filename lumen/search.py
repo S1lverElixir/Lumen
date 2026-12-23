@@ -1147,23 +1147,22 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
     strict=True (used for filtering snippets) ignores lowercase unknown tokens, since every
     word after a preposition cannot be assumed to be a city."""
     low = (text or "").lower()
-    found: list[str] = []
+    positioned: list[tuple[int, str]] = []
     known_spans: list[tuple[int, int]] = []
     for canonical, forms in _CITY_FORMS.items():
-        matched_forms = [
-            form for form in forms
-            if (pattern := re.compile(
-                r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
-                re.IGNORECASE,
-            )).search(low)
-        ]
-        if matched_forms and canonical not in found:
-            found.append(canonical)
-        for form in matched_forms:
+        matched: list[re.Pattern[str]] = []
+        for form in forms:
             pattern = re.compile(
                 r"(?<![0-9a-zа-яё])" + re.escape(form) + r"(?![0-9a-zа-яё])",
                 re.IGNORECASE,
             )
+            if pattern.search(low):
+                matched.append(pattern)
+        if matched:
+            # The first mention in the text, not the table row: the geocoder takes
+            # only the first two cities, so "Москва, Минск и Брест" must keep Moscow.
+            positioned.append((min(m.start() for pattern in matched for m in pattern.finditer(low)), canonical))
+        for pattern in matched:
             known_spans.extend(m.span() for m in pattern.finditer(low))
     for match in _CITY_TOKEN_RE.finditer(text or ""):
         token = match.group(1)
@@ -1185,23 +1184,26 @@ def _cities_in(text: str, *, strict: bool = False) -> list[str]:
                         and len(form) > len(best_form)):
                     best_form, best_canonical = form, canonical
         if best_canonical is not None:
-            if best_canonical not in found:
-                found.append(best_canonical)
-            if len(found) >= 2:
-                break
+            positioned.append((tok_start, best_canonical))
             continue
         if token_low in _KNOWN_CITY_FORMS:
             continue
         if strict and token[0].islower():
             continue
-        if token_low in {item.lower() for item in found}:
-            continue
         if token[0].islower():
             token = token[0].upper() + token[1:]
-        found.append(token)
+        positioned.append((tok_start, token))
+    found: list[str] = []
+    seen: set[str] = set()
+    for _start, name in sorted(positioned, key=lambda entry: entry[0]):
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(name)
         if len(found) >= 2:
             break
-    return found[:2]
+    return found
 
 
 def is_anaphoric_followup(text: str) -> bool:
