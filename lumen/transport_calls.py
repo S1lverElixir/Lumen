@@ -612,8 +612,9 @@ async def _tg_call(
     # Contract: the method result or None (breaker down, client error,
     # the request definitely failed) or _TG_UNKNOWN (it may have succeeded: timeout/disconnect after
     # send). _TG_UNKNOWN is falsy, but not None (R4-03, audit 26.11.2026).
-    # request_timeout is the aiogram per-request HTTP budget: pass it when the call must
-    # outlive the session's fixed total (see IPv4AiohttpSession.timeout).
+    # request_timeout is the aiogram per-request HTTP budget: it defaults to the same
+    # TELEGRAM_REQUEST_TIMEOUT as the session; pass it when the call needs a different
+    # budget (e.g. a payload-derived TikTok upload budget).
     import bot
     now = bot.time.monotonic()
     flood_sleep_max = bot.TELEGRAM_FLOOD_SLEEP_MAX_SEC
@@ -626,10 +627,12 @@ async def _tg_call(
     unknown_outcome = False
     failure_counted = False
     flood_retry_used = False
-    timeout_val = call_timeout if call_timeout is not None else 35.0
+    timeout_val = (
+        call_timeout if call_timeout is not None else float(lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
+    )
     if request_timeout is not None:
         # aiogram turns this into ClientTimeout(total=...) for one request. Without it the
-        # session's fixed total (30 s) silently caps every call, including the media budget
+        # session's TELEGRAM_REQUEST_TIMEOUT total caps the call, including a media budget
         # that is derived from the payload size (audit 2026-12-12, N2).
         kwargs["request_timeout"] = max(1, math.ceil(request_timeout))
     total_attempts = retries + 1
