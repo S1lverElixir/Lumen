@@ -1239,8 +1239,8 @@ async def _run_streaming_reply(
             # of this step, the budget counted only sleep (review 11.11.2026).
             step_sec = bot.STREAM_TYPING_TICK_SEC + bot.STREAM_TYPING_STEP_RTT_SEC
             max_ticks = _catchup_tick_budget(catchup_sec, step_sec)
-            # No time remains at all — there will be no further output: the final edit
-            # shows the entire answer immediately, without a pause beyond the budget.
+            # When the tail cannot be shown at <=60-char frames within max_ticks, the
+            # helper returns no steps and the final edit below shows it at once.
             for step_len in _typing_catchup_steps(remaining_len, typing_speed, bot.STREAM_TYPING_TICK_SEC, max_ticks):
                 if deadline is not None and time.monotonic() >= deadline:
                     break
