@@ -279,13 +279,17 @@ def _strip_tags_linear(raw: str) -> str:
     out: list[str] = []
     i = 0
     n = len(raw)
+    # The next ">" only moves forward. Without the cache a bare "<" rescanned the
+    # whole remainder for every bracket (quadratic on "<" * N + ">").
+    gt = -1
     while i < n:
         lt = raw.find("<", i)
         if lt == -1:
             out.append(raw[i:])
             break
         out.append(raw[i:lt])
-        gt = raw.find(">", lt)
+        if gt < lt:
+            gt = raw.find(">", lt)
         if gt == -1:
             out.append(raw[lt:])
             break

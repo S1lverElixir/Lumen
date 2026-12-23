@@ -67,3 +67,16 @@ def test_read_page_still_drops_a_script_after_a_bare_angle_bracket():
     text = read_page.extract_text("price < 100 <script>alert(1)</script> tail", 500)
     assert "alert(1)" not in text
     assert "price < 100" in text and "tail" in text
+
+
+def test_read_page_bare_angle_bracket_scan_stays_linear():
+    # Every bare "<" restarted the search for the next ">", so a hostile page of
+    # brackets held the shared event loop for seconds (quadratic growth).
+    import time
+
+    from lumen import read_page
+
+    raw = "<" * 300000 + ">"
+    started = time.monotonic()
+    read_page.extract_text(raw, 6000)
+    assert time.monotonic() - started < 2.0
