@@ -7,7 +7,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
-import logging
 import math
 import os
 import re
@@ -18,8 +17,6 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 import aiohttp
-
-log = logging.getLogger("bot")
 
 # Live measurement 09.11.2026: image.pollinations.ai ignores model (always sana; the catalog
 # /models = ["sana"]) and nologo (the watermark remains on the response), so the style
