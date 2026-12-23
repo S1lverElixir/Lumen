@@ -233,3 +233,19 @@ def test_null_result_envelope_is_a_node_failure_not_a_success(monkeypatch):
     finally:
         (breaker.down_until, breaker.down_logged_at,
          breaker.consecutive_failures, breaker.garbage_event_count) = saved
+
+
+def test_env_file_with_a_bom_loads_its_first_variable(tmp_path, monkeypatch):
+    # Windows editors write UTF-8 with a BOM; the BOM stayed in the first key and
+    # that variable was silently not loaded.
+    import os
+
+    from lumen import config
+
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"\xef\xbb\xbfBOT_TOKEN=123:abc\nSECOND=two\n")
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+    monkeypatch.delenv("SECOND", raising=False)
+    config._load_env_file(env_file)
+    assert os.environ.get("BOT_TOKEN") == "123:abc"
+    assert os.environ.get("SECOND") == "two"
