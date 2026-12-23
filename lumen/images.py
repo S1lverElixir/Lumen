@@ -26,29 +26,14 @@ POLLINATIONS_IMAGE_MODEL = (os.getenv("POLLINATIONS_IMAGE_MODEL", "").strip() or
 _DEFAULT_CLOUDFLARE_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts"
 
 
+from lumen import proxy_url as lumen_proxy_url
+
+
 def _normalize_cloudflare_ai_base_url(raw: str | None) -> str:
     """An API base is always https without credentials, query, fragment or bad port."""
-    url = (raw or "").strip().rstrip("/")
-    if not url:
-        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
-    if "://" not in url:
-        url = "https://" + url
-    if url.lower().startswith("http://"):
-        url = "https://" + url[len("http://"):]
-    if not url.lower().startswith("https://") or "://" in url.split("://", 1)[1]:
-        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
-    try:
-        parsed = urllib.parse.urlsplit(url)
-        port = parsed.port
-    except ValueError:
-        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
-    if (
-        not parsed.hostname or parsed.scheme != "https"
-        or parsed.username is not None or parsed.password is not None
-        or parsed.query or parsed.fragment or port == 0
-    ):
-        return _DEFAULT_CLOUDFLARE_AI_BASE_URL
-    return url
+    return lumen_proxy_url.normalize_proxy_url(
+        raw, default=_DEFAULT_CLOUDFLARE_AI_BASE_URL,
+    )
 
 
 CLOUDFLARE_AI_BASE_URL = _normalize_cloudflare_ai_base_url(os.getenv("CLOUDFLARE_AI_BASE_URL", ""))

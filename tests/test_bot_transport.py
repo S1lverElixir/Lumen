@@ -888,7 +888,8 @@ def test_proxy_url_warning_does_not_log_credentials(caplog):
     import logging
     normalize = lumen_transport_calls._normalize_telegram_base_url
     with caplog.at_level(logging.WARNING, logger="bot"):
-        assert normalize("user:pass@relay.example") == "https://user:pass@relay.example"
+        assert normalize("user:pass@relay.example") == "https://api.telegram.org"
+        assert normalize("https://user:pass@relay.example") == "https://api.telegram.org"
     assert "user:pass" not in caplog.text
     assert "relay.example" in caplog.text
 

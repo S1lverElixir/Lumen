@@ -44,6 +44,7 @@ from lumen.telegram_transport import (
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
 from lumen import errors as lumen_errors
+from lumen import proxy_url as lumen_proxy_url
 
 log = logging.getLogger("bot")
 
@@ -149,24 +150,13 @@ def _valid_proxy_scopes(urls: list[str]) -> list[str]:
     An invalid entry is dropped: the request then goes out without the proxy secret."""
     valid: list[str] = []
     for base in urls:
-        if not base:
-            continue
-        try:
-            parsed = urlsplit(base)
-            port = parsed.port
-        except ValueError:
-            continue
-        if port == 0:
-            continue
-        if (
-            parsed.scheme != "https" or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None
-            or parsed.query or parsed.fragment
-        ):
-            log.warning(
-                "[transport] Ignoring invalid proxy base (host=%s): needs https, a host, "
-                "no credentials, query or fragment", parsed.hostname or "?",
-            )
+        if not base or not lumen_proxy_url.scope_valid(base):
+            if base:
+                host = _safe_proxy_host(base) if "://" not in base else _proxy_host(base) or "?"
+                log.warning(
+                    "[transport] Ignoring invalid proxy base (host=%s): needs https, a host, "
+                    "no credentials, query or fragment", host,
+                )
             continue
         valid.append(base)
     return valid
@@ -919,28 +909,32 @@ def _safe_proxy_host(url: str) -> str:
 
 
 def _normalize_telegram_base_url(url: str) -> str:
-    """Fixes a bare host with no scheme to https://; otherwise aiohttp fails on every call with an unclear error.
-    Remote plaintext http is upgraded to https: the shared proxy secret rides on this origin."""
-    url = (url or "").strip().rstrip("/")
-    if not url:
-        # An empty env value is "not set": aiogram would otherwise build relative
-        # "/bot<token>/<method>" URLs and every Telegram call would fail.
+    """Normalize the Telegram API/proxy origin with the shared proxy policy.
+
+    A bare host gets https:// with a host-only warning; remote plaintext http is upgraded
+    to https because the shared proxy secret rides on this origin. Loopback http stays
+    available for local relays and tests. Invalid values fall back to the direct API."""
+    raw = (url or "").strip()
+    if not raw:
         return "https://api.telegram.org"
-    if url and not url.lower().startswith(("http://", "https://")):
-        # Real incident: TELEGRAM_API_BASE_URL was set to a bare host without a scheme,
-        # aiohttp failed with a vague "Network error" on every call. Silently fix
-        # the schema here: cheaper than diagnosing the same typo again.
+    if "://" not in raw:
         log.warning('[setup] Telegram proxy URL given without a scheme (host=%s) - adding https:// automatically.',
-                    _safe_proxy_host(url))
-        url = "https://" + url
-    parts = urlsplit(url)
-    if parts.scheme == "http" and (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
-        # The relay secret is attached to this origin (read_page, probes): over plain http
-        # it would travel in cleartext (audit 08.12.2026).
-        log.warning('[setup] Telegram proxy URL uses plaintext http (host=%s) - switching to https://: '
-                    'the proxy secret must not travel unencrypted.', _safe_proxy_host(url))
-        url = "https://" + url[len("http://"):]
-    return url
+                    _safe_proxy_host(raw))
+    elif raw.lower().startswith("http://"):
+        try:
+            host = (urlsplit(raw.strip()).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            log.warning('[setup] Telegram proxy URL uses plaintext http (host=%s) - switching to https://: '
+                        'the proxy secret must not travel unencrypted.', _safe_proxy_host(raw))
+    normalized = lumen_proxy_url.normalize_proxy_url(
+        raw, default="https://api.telegram.org", allow_loopback_http=True,
+    )
+    if normalized == "https://api.telegram.org" and raw.rstrip("/") != "https://api.telegram.org":
+        log.warning('[setup] Ignoring invalid Telegram proxy URL (host=%s): needs https, a host, '
+                    'no credentials, query or fragment.', _safe_proxy_host(raw))
+    return normalized
 
 TELEGRAM_API_BASE_URL = _normalize_telegram_base_url(os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
 log.info("[setup] Using Telegram API Base URL: %s", _safe_proxy_host(TELEGRAM_API_BASE_URL))
