@@ -507,7 +507,14 @@ def _restore_telegram_mentions(text: str, held: list[str]) -> str:
 _BULLET_MARKER_RE = re.compile(r"^([ \t]*)[-*][ \t]+", re.MULTILINE)
 
 def _normalize_bullet_markers(text: str) -> str:
-    return _BULLET_MARKER_RE.sub(lambda m: m.group(1) + "• ", text)
+    # A table separator row ("- | -") is not a bullet list: rewriting its first
+    # cell to "• " hides the table from _convert_markdown_tables_to_lists.
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if _is_table_separator(line):
+            continue
+        lines[index] = _BULLET_MARKER_RE.sub(lambda m: m.group(1) + "• ", line)
+    return "\n".join(lines)
 
 # Bullets merged into one paragraph (“• A ... • B ... • C”; production 22.09.2026: the model
 # wrote the entire comparison list on one line), so split it by lines. The
