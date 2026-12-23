@@ -1382,12 +1382,16 @@ def test_failed_read_does_not_spend_user_quota(monkeypatch):
     import lumen.read_page as rp
     monkeypatch.setattr(rp, "_user_key", lambda: "u1")
     rp.reset_read_page_counters_for_tests()
-    rp.note_read_page_call(count_user=False)
+    failed = rp._take_read_page_slot()
+    assert failed is not None
+    rp._finish_read_page_slot(failed, success=False)
     assert rp.read_page_calls_today() == 1
     assert rp._USER_READS.get("u1", 0) == 0
-    rp.note_read_page_call(count_global=False)
+    succeeded = rp._take_read_page_slot()
+    assert succeeded is not None
+    rp._finish_read_page_slot(succeeded, success=True)
     assert rp._USER_READS["u1"] == 1
-    assert rp.read_page_calls_today() == 1
+    assert rp.read_page_calls_today() == 2
     rp.reset_read_page_counters_for_tests()
 
 
