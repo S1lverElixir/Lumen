@@ -41,8 +41,6 @@ from lumen.state_storage import (
     _serialize_chat_state,
     _validate_chat_snapshot,
     _validate_replacement_journal,
-    _upstash_set as _lumen_upstash_set,
-    _upstash_get as _lumen_upstash_get,
     _storage_write_text as _lumen_storage_write_text,
     _storage_read_text as _lumen_storage_read_text,
     _storage_delete_text as _lumen_storage_delete_text,
@@ -201,12 +199,6 @@ def _storage_config() -> StorageConfig:
         upstash_token=lumen_config.UPSTASH_REDIS_REST_TOKEN, chats_dir=_CHATS_DIR,
     )
 
-
-def _upstash_set(key: str, value: str) -> None:
-    _lumen_upstash_set(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key, value)
-
-def _upstash_get(key: str) -> str | None:
-    return _lumen_upstash_get(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _storage_write_text(key: str, path: Path, text: str) -> None:
     _lumen_storage_write_text(_storage_config(), key, path, text)

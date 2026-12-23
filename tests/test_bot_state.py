@@ -298,41 +298,33 @@ def test_storage_read_text_missing_local_file_returns_none(tmp_path):
 
 
 def test_upstash_set_sends_correct_request_and_auth_header():
-    # There is no real Upstash account — we mock urlopen to verify that MY code
+    # There is no real Upstash account - we mock urlopen to verify that MY code
     # builds the correct request (URL, method, authorization header), not a real service
     #     response.
-    lumen_config.UPSTASH_REDIS_REST_URL = "https://fake-instance.upstash.io"
-    lumen_config.UPSTASH_REDIS_REST_TOKEN = "fake-token"
-    try:
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = b'{"result":"OK"}'
-        fake_resp.__enter__.return_value = fake_resp
-        fake_resp.__exit__.return_value = False
-        with patch("lumen.state_storage._urllib_request.urlopen", return_value=fake_resp) as mock_urlopen:
-            lumen_chat_state._upstash_set("lumen:test", '{"x": 1}')
-            assert mock_urlopen.called
-            sent_request = mock_urlopen.call_args[0][0]
-            assert sent_request.full_url == "https://fake-instance.upstash.io/set/lumen%3Atest"
-            assert sent_request.get_header("Authorization") == "Bearer fake-token"
-            assert sent_request.get_method() == "POST"
-    finally:
-        lumen_config.UPSTASH_REDIS_REST_URL = ""
-        lumen_config.UPSTASH_REDIS_REST_TOKEN = ""
+    import lumen.state_storage as lss
+    fake_resp = MagicMock()
+    fake_resp.read.return_value = b'{"result":"OK"}'
+    fake_resp.__enter__.return_value = fake_resp
+    fake_resp.__exit__.return_value = False
+    with patch("lumen.state_storage._urllib_request.urlopen", return_value=fake_resp) as mock_urlopen:
+        lss._upstash_set("https://fake-instance.upstash.io", "fake-token", "lumen:test", '{"x": 1}')
+        assert mock_urlopen.called
+        sent_request = mock_urlopen.call_args[0][0]
+        assert sent_request.full_url == "https://fake-instance.upstash.io/set/lumen%3Atest"
+        assert sent_request.get_header("Authorization") == "Bearer fake-token"
+        assert sent_request.get_method() == "POST"
 
 
 def test_upstash_get_parses_result_field():
-    lumen_config.UPSTASH_REDIS_REST_URL = "https://fake-instance.upstash.io"
-    lumen_config.UPSTASH_REDIS_REST_TOKEN = "fake-token"
-    try:
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = b'{"result": "{\\"x\\": 1}"}'
-        fake_resp.__enter__.return_value = fake_resp
-        fake_resp.__exit__.return_value = False
-        with patch("lumen.state_storage._urllib_request.urlopen", return_value=fake_resp):
-            assert lumen_chat_state._upstash_get("lumen:test") == '{"x": 1}'
-    finally:
-        lumen_config.UPSTASH_REDIS_REST_URL = ""
-        lumen_config.UPSTASH_REDIS_REST_TOKEN = ""
+    import lumen.state_storage as lss
+    fake_resp = MagicMock()
+    fake_resp.read.return_value = b'{"result": "{\\"x\\": 1}"}'
+    fake_resp.__enter__.return_value = fake_resp
+    fake_resp.__exit__.return_value = False
+    with patch("lumen.state_storage._urllib_request.urlopen", return_value=fake_resp):
+        assert lss._upstash_get(
+            "https://fake-instance.upstash.io", "fake-token", "lumen:test",
+        ) == '{"x": 1}'
 
 
 def test_upstash_delete_hits_del_endpoint():
