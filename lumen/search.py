@@ -482,8 +482,12 @@ without search answered — check the model that answered, not the plan)."""
 # Fable 5.2" (measurement 11.11.2026) it stayed silent, and the model answered from memory.
 # The model decides whether to search — as Claude does.
 SEARCH_REQUEST_MARKER = "[[SEARCH]]"
+# Zero-width characters a model may append to the marker: they are noise, not an
+# answer, and used to make the marker look like ordinary text (empty bubble sent,
+# empty line stored in history).
+_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
 # A tail consisting only of punctuation after the marker is not considered meaningful.
-_MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；"
+_MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；" + _MARKER_INVISIBLE
 # The model may have wrapped the marker in quotes, asterisks, or "hedgehog" brackets — from the start
 # of the line, remove these characters, or the service line would be sent to the chat.
 _MARKER_WRAP_BEFORE = " \t\r\n`*_~\"'“”«»"
