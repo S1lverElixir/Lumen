@@ -57,6 +57,8 @@ Contracts that reviews found the hard way. Each one must not regress; tests pin 
 - The status line carries no provider fragment: a bare version after a removed model name ("DeepSeek V4.1") is consumed with the name, because the line is visible to every member of a group.
 - Every finalizer edit (freeze, chunk catch-up, composed answer, stop and interruption notes) takes the shared per-chat edit slot with `force=True`, like the painter and the ticker. When edits are dead, the fallback message starts at the first chunk whose finalization edit was not confirmed: only a contiguous prefix of confirmed finalizations counts, so a later success cannot hide an earlier preview-only chunk. Complete bubbles are never re-sent, and a chunk that only got its preview is never lost.
 - Multi-chunk text, TTS parts, TikTok media and streaming continuation bubbles carry the forum thread id and business connection that `Message.reply` would copy; a bare `chat_id` send lands in the forum's General topic.
+- A catch-up frame is never larger than 60 characters. If the remaining tail cannot fit in the tick budget at that cap, no intermediate frames are painted and the final edit shows the whole tail at once.
+- Telegram has one default HTTP timeout: `TELEGRAM_REQUEST_TIMEOUT` sets the direct API session, `IPv4AiohttpSession.timeout` and the default `_tg_call` wait. An explicit `call_timeout` shortens the asyncio wait, and a caller-supplied `request_timeout` overrides the aiogram per-request total (TikTok uploads).
 
 ## TTS and media
 
