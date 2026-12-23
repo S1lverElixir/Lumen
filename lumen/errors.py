@@ -48,9 +48,11 @@ def _error_text(e: Exception) -> str:
 
 # Only explicit patterns ("HTTP 503", "status_code=429", "error 400"): a bare number
 # in text ('429 tokens') is not treated as a status; this caused false classification.
+# One separator class, not [_ \-]*[:=]?\s*: the overlapping quantifiers backtracked
+# quadratically on a long run of spaces in provider text.
 _STATUS_RE = re.compile(
-    r"(?i)(?:http|status(?:[_ \-]?code)?|статус(?:[_ \-]?код)?"
-    r"|error(?:[_ \-]?code)?|ошибка|code|код)[_ \-]*[:=]?\s*(\d{3})\b"
+    r"(?i)(?:http(?:/\d(?:\.\d)?)?|status(?:[_ \-]?code)?|статус(?:[_ \-]?код)?"
+    r"|error(?:[_ \-]?code)?|ошибка|code|код)[\s_\-:=]*(\d{3})\b"
 )
 
 _HTTP_STATUS_RANGE = range(100, 600)
