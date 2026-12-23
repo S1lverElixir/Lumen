@@ -102,3 +102,14 @@ def test_md_to_html_closes_a_fence_glued_to_the_last_code_line():
     out = _md_to_html("```python\nprint(1)```")
     assert "<pre>" in out
     assert "print(1)" in out
+
+
+def test_strip_markdown_restores_nested_code_placeholders():
+    # Inline code wrapped an already-extracted fence; restoring in insertion
+    # order left the inner NUL placeholder in the plain fallback text.
+    from lumen.formatting import _strip_markdown
+
+    quote = chr(96)
+    source = quote + "a " + quote * 3 + "\n" + quote * 3 + " b" + quote
+    out = _strip_markdown(source)
+    assert "\x00" not in out
