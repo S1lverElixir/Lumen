@@ -118,18 +118,6 @@ def read_page_calls_today() -> int:
     return _READ_CALLS
 
 
-def note_read_page_call(*, count_user: bool = True, count_global: bool = True) -> None:
-    _roll_day()
-    global _READ_CALLS
-    if count_global:
-        _READ_CALLS += 1
-    if not count_user:
-        return
-    key = _user_key()
-    if key:
-        _USER_READS[key] = _USER_READS.get(key, 0) + 1
-
-
 def _take_read_page_slot() -> tuple[str, str] | None:
     """Reserve global and personal shares before the first await."""
     _roll_day()
