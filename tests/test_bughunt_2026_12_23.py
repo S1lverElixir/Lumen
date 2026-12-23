@@ -249,3 +249,17 @@ def test_env_file_with_a_bom_loads_its_first_variable(tmp_path, monkeypatch):
     config._load_env_file(env_file)
     assert os.environ.get("BOT_TOKEN") == "123:abc"
     assert os.environ.get("SECOND") == "two"
+
+
+def test_media_mime_normalization_yields_types_gemini_accepts(monkeypatch):
+    # The support check compares the whole string: OS aliases (audio/x-wav) and
+    # MIME parameters ("; codecs=opus", "; charset=utf-8") were rejected.
+    import mimetypes
+
+    from lumen import media
+
+    monkeypatch.setattr(mimetypes, "guess_type", lambda path: ("audio/x-wav", None))
+    assert media._is_gemini_supported_mime(
+        media._sanitize_mime_type("voice.wav", "application/octet-stream"))
+    for raw in ("audio/ogg; codecs=opus", "text/plain; charset=utf-8", "image/jpg"):
+        assert media._is_gemini_supported_mime(media._sanitize_mime_type(None, raw)), raw

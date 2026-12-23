@@ -50,8 +50,15 @@ def _sanitize_mime_type(file_path: str | None, mime: str | None, default_fallbac
     canonical = {
         "video/x-msvideo": "video/avi",
         "video/x-m4v": "video/mp4",
+        # Forms the OS MIME table returns for types Gemini supports: without the
+        # mapping the support check rejected a WAV or a JPEG that arrived as x-wav/jpg.
+        "audio/x-wav": "audio/wav",
+        "audio/wave": "audio/wav",
+        "image/jpg": "image/jpeg",
     }
-    m = (mime or "").strip().lower()
+    # Parameters ("; codecs=opus", "; charset=utf-8") are not part of the type the
+    # model accepts, and the exact-string support check rejected them.
+    m = (mime or "").split(";", 1)[0].strip().lower()
     if not m or m in ("application/octet-stream", "binary/oct-stream", "application/x-binary", "octet/stream"):
         if file_path:
              guessed, _ = mimetypes.guess_type(file_path)
