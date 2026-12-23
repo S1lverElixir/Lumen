@@ -184,3 +184,52 @@ def test_chat_snapshot_with_a_lone_surrogate_still_saves(tmp_path):
         cfg, "lumen:chat:2", tmp_path / "2.json", '{"x": "a\ud800b"}',
     )
     assert "\ud800" not in (tmp_path / "2.json").read_text(encoding="utf-8")
+
+
+def test_null_result_envelope_is_a_node_failure_not_a_success(monkeypatch):
+    # aiogram's Response accepts "result": null, so _tg_call returned None and the
+    # sender treated a possibly delivered message as definitely failed and re-sent it.
+    import asyncio
+
+    import pytest
+    from aiogram import Bot
+    from aiogram.methods import DeleteWebhook
+
+    from lumen import transport_calls
+    from lumen.telegram_transport import IPv4AiohttpSession
+
+    session = IPv4AiohttpSession(proxy_secret="", proxy_base_urls=())
+    bot_obj = Bot(token="123456:ABCDEF")
+    with pytest.raises(Exception):
+        session.check_response(bot_obj, DeleteWebhook(), 200, '{"ok": true, "result": null}')
+
+    class _Resp:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, content_type=None):
+            return {"ok": True, "result": None}
+
+    class _Sess:
+        def post(self, *args, **kwargs):
+            return _Resp()
+
+    async def fake_session():
+        return _Sess()
+
+    breaker = transport_calls._tg_proxy_breaker
+    saved = (breaker.down_until, breaker.down_logged_at,
+             breaker.consecutive_failures, breaker.garbage_event_count)
+    breaker.consecutive_failures = 0
+    monkeypatch.setattr(transport_calls, "_get_telegram_session", fake_session)
+    try:
+        with pytest.raises(RuntimeError):
+            asyncio.run(transport_calls.telegram_api_call("sendMessage", {"chat_id": 1}))
+    finally:
+        (breaker.down_until, breaker.down_logged_at,
+         breaker.consecutive_failures, breaker.garbage_event_count) = saved

@@ -891,10 +891,11 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
                 and 0 <= retry_after <= 86400):
             _api_error.retry_after = retry_after
         raise _api_error
-    if "result" not in data:
-        # ok:true without a result is a truncated or rewritten node answer, not a success:
-        # the broken node must reach the breaker (audit 16.12.2026), and callers get the
-        # same sanitized RuntimeError as for any other relay failure instead of KeyError.
+    if data.get("result") is None:
+        # ok:true without a result (absent or null) is a truncated or rewritten node
+        # answer, not a success: the broken node must reach the breaker (audit 16.12.2026),
+        # and callers get the same sanitized RuntimeError as for any other relay
+        # failure instead of a silent None that reads like a delivered call.
         await _handle_proxy_failure(f"ответе {method}")
         _malformed = RuntimeError(
             f"Telegram API {method} returned a malformed success body: HTTP {http_status} "
