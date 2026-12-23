@@ -162,40 +162,33 @@ def test_drain_inflight_tasks_noop_when_nothing_pending():
 
 def test_rotate_telegram_proxy_noop_with_single_candidate():
     original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
-    original_idx = lumen_transport_calls._telegram_proxy_idx
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://only-one.example.com"]
-    lumen_transport_calls._telegram_proxy_idx = 0
     try:
         switched = asyncio.run(lumen_transport_calls._rotate_telegram_proxy())
         assert switched is False
     finally:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        lumen_transport_calls._telegram_proxy_idx = original_idx
 
 
-@pytest.mark.parametrize(("start_idx", "expected_idx", "expected_switched", "expected_url"), [
+@pytest.mark.parametrize(("start_url", "expected_switched", "expected_url"), [
     # The circuit is not closed yet, so an immediate retry makes sense.
-    (0, 1, True, "https://fallback.example.com"),
-    # Already on fallback — switching back would return to primary, the loop is closed, time for a pause.
-    (1, 0, False, "https://primary.example.com"),
+    ("https://primary.example.com", True, "https://fallback.example.com"),
+    # Already on fallback - switching back would return to primary, the loop is closed, time for a pause.
+    ("https://fallback.example.com", False, "https://primary.example.com"),
 ])
-def test_rotate_telegram_proxy_advances_and_reports_lap(start_idx, expected_idx, expected_switched, expected_url):
+def test_rotate_telegram_proxy_advances_and_reports_lap(start_url, expected_switched, expected_url):
     original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
-    original_idx = lumen_transport_calls._telegram_proxy_idx
     original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
     original_bot = APP.bot
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://primary.example.com", "https://fallback.example.com"]
-    lumen_transport_calls._telegram_proxy_idx = start_idx
-    lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://primary.example.com" if start_idx == 0 else "https://fallback.example.com"
+    lumen_transport_calls.TELEGRAM_API_BASE_URL = start_url
     APP.bot = None  # without a real aiogram Bot; we are checking only URL switching
     try:
         switched = asyncio.run(lumen_transport_calls._rotate_telegram_proxy())
         assert switched is expected_switched
-        assert lumen_transport_calls._telegram_proxy_idx == expected_idx
         assert lumen_transport_calls.TELEGRAM_API_BASE_URL == expected_url
     finally:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        lumen_transport_calls._telegram_proxy_idx = original_idx
         lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
         APP.bot = original_bot
 
@@ -204,7 +197,6 @@ def test_concurrent_proxy_failures_trip_once_without_switching_back(monkeypatch)
     import lumen.chat_state as lcs
 
     original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
-    original_idx = lumen_transport_calls._telegram_proxy_idx
     original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
     original_bot = APP.bot
     saved = _save_breaker_state()
@@ -226,7 +218,6 @@ def test_concurrent_proxy_failures_trip_once_without_switching_back(monkeypatch)
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = [
         "https://primary.example.com", "https://fallback.example.com",
     ]
-    lumen_transport_calls._telegram_proxy_idx = 1
     lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://fallback.example.com"
     APP.bot = None
     breaker.consecutive_failures = breaker.trip_threshold - 1
@@ -244,11 +235,9 @@ def test_concurrent_proxy_failures_trip_once_without_switching_back(monkeypatch)
     try:
         asyncio.run(scenario())
         assert rotated == [1], rotated
-        assert lumen_transport_calls._telegram_proxy_idx == 0
         assert lumen_transport_calls.TELEGRAM_API_BASE_URL == "https://primary.example.com"
     finally:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        lumen_transport_calls._telegram_proxy_idx = original_idx
         lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
         APP.bot = original_bot
         _restore_breaker_state(saved)
@@ -256,14 +245,12 @@ def test_concurrent_proxy_failures_trip_once_without_switching_back(monkeypatch)
 
 
 def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
-    # AUD-E-004 contract: the index and URL are mutated under the lock — two concurrent
-    # from rotation take two steps (0→1→2), not two jumps to the same point.
+    # AUD-E-004 contract: the URL and session are mutated under the lock - two concurrent
+    # rotations take two steps (one->two->three), not two jumps to the same point.
     original_candidates = lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES
-    original_idx = lumen_transport_calls._telegram_proxy_idx
     original_base_url = lumen_transport_calls.TELEGRAM_API_BASE_URL
     original_bot = APP.bot
     lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = ["https://one.example.com", "https://two.example.com", "https://three.example.com"]
-    lumen_transport_calls._telegram_proxy_idx = 0
     lumen_transport_calls.TELEGRAM_API_BASE_URL = "https://one.example.com"
     APP.bot = None
     try:
@@ -272,11 +259,9 @@ def test_rotate_telegram_proxy_concurrent_rotations_advance_one_step_each():
 
         switched = asyncio.run(_two_rotations())
         assert switched == [True, True]
-        assert lumen_transport_calls._telegram_proxy_idx == 2
         assert lumen_transport_calls.TELEGRAM_API_BASE_URL == "https://three.example.com"
     finally:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES = original_candidates
-        lumen_transport_calls._telegram_proxy_idx = original_idx
         lumen_transport_calls.TELEGRAM_API_BASE_URL = original_base_url
         APP.bot = original_bot
 

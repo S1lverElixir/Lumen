@@ -386,19 +386,16 @@ def test_telegram_proxy_rotation_skips_invalid_primary(monkeypatch):
     second = "https://relay-two.example/telegram"
     saved_candidates = list(lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES)
     saved_base = lumen_transport_calls.TELEGRAM_API_BASE_URL
-    saved_idx = lumen_transport_calls._telegram_proxy_idx
     saved_bot = APP.bot
     try:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES[:] = [first, invalid, second]
         lumen_transport_calls.TELEGRAM_API_BASE_URL = first
-        lumen_transport_calls._telegram_proxy_idx = 0
         APP.bot = None
         asyncio.run(lumen_transport_calls._rotate_telegram_proxy())
         assert lumen_transport_calls.TELEGRAM_API_BASE_URL == second
     finally:
         lumen_transport_calls._TELEGRAM_PROXY_CANDIDATES[:] = saved_candidates
         lumen_transport_calls.TELEGRAM_API_BASE_URL = saved_base
-        lumen_transport_calls._telegram_proxy_idx = saved_idx
         APP.bot = saved_bot
 
 
