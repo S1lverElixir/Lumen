@@ -256,8 +256,7 @@ def test_looks_like_heavy_query_ignores_substrings_and_handles_plurals():
 # in production would pass green (review 17.11.2026).
 _MUNITO_ORDER_FIXED = [
     "deepseek-ai/deepseek-v4.1-flash-1017",
-    "zai-org/glm-5.3-flash",
-    "deepseek-ai/deepseek-v4-flash",
+    "deepseek-ai/deepseek-v4.1-flash-1214",
 ]
 _GEMINI_HEAVY_FIXED = [
     "gemini-3.8-flash",
@@ -266,6 +265,7 @@ _GEMINI_HEAVY_FIXED = [
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-4-hydrogen",
 ]
 _GEMINI_SEARCH_FIXED = [
     "gemini-2.5-flash-lite",
@@ -274,6 +274,7 @@ _GEMINI_SEARCH_FIXED = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-4-hydrogen",
 ]
 
 
@@ -446,11 +447,13 @@ def test_gemini_3_flash_preview_restored_after_official_docs_confirmation():
     # were a temporary failure, so undoing the removal means returning them to the
     # chains, while moving
     # provides cooldown for "unavailable" (_mark_model_unavailable).
+    # 05.11.2026: Gemma was removed from GEMINI_MODELS, so the chain tail is now
+    # not on it, but on the last live 3.x model; 18.12.2026: Gemini 4 Hydrogen
+    # is the tail, and the 3.x preview sits right before it.
     chain = lumen_router_config.GEMINI_HEAVY_CHAIN
     assert chain.index("gemini-3.6-flash") < chain.index("gemini-3-flash-preview")
-    # 05.11.2026: Gemma was removed from GEMINI_MODELS, so the chain tail is now
-    # not on it, but on the last live 3.x model.
-    assert chain[-1] == "gemini-3-flash-preview"
+    assert chain.index("gemini-3-flash-preview") < chain.index("gemini-4-hydrogen")
+    assert chain[-1] == "gemini-4-hydrogen"
 
 
 def test_gemini_3_flash_preview_quota_config_matches_dashboard():
@@ -472,13 +475,24 @@ def test_gemini_3_7_flash_removed_after_dashboard_retirement():
     assert "gemini-3.7-flash" not in lumen_router_config.GEMINI_SEARCH_CHAIN
 
 
-def test_check_unconfirmed_model_quotas_no_warnings_once_all_models_confirmed(caplog):
+def test_gemini_4_hydrogen_is_tail_until_quota_is_confirmed():
+    # 18.12.2026: Gemini 4 Hydrogen is the current everyday model, but its free-tier
+    # quota is not checked on the dashboard yet: it must stay behind every confirmed model.
+    conf = lumen_router_config.GEMINI_MODELS["gemini-4-hydrogen"]
+    assert conf.get("quota_unconfirmed") is True
+    assert lumen_router_config.GEMINI_HEAVY_CHAIN[-1] == "gemini-4-hydrogen"
+    assert lumen_router_config.GEMINI_SEARCH_CHAIN[-1] == "gemini-4-hydrogen"
+    assert lumen_router_config.GEMINI_LINK_CHAIN[-1] == "gemini-4-hydrogen"
+    assert lumen_router_config.GEMINI_LINK_SEARCH_CHAIN[-1] == "gemini-4-hydrogen"
+
+
+def test_check_unconfirmed_model_quotas_warns_only_for_known_unconfirmed_models(caplog):
     # REGRESSION (24.07.2026): gemini-3.6-flash and gemini-3.5-flash-lite were
     # confirmed against the real AI Studio dashboard (see the comments in
     # GEMINI_MODELS
     # in bot.py), quota_unconfirmed was cleared for both. Previously, this test checked that
-    # these two models STILL emit the warning (see git history); now,
-    # when both are confirmed, no model should produce any warnings at all.
+    # these two models STILL emit the warning (see git history); now only a knowingly
+    # unconfirmed model may warn.
     # If this test starts failing, either quota_unconfirmed was restored by mistake,
     # or added a new unconfirmed model (in which case the test must be updated for
     # a new model, not simply "fixing" it).
@@ -486,7 +500,9 @@ def test_check_unconfirmed_model_quotas_no_warnings_once_all_models_confirmed(ca
     with caplog.at_level(logging.WARNING, logger="bot"):
         lumen_router_config._check_unconfirmed_model_quotas()
     warnings = [r.getMessage() for r in caplog.records]
-    assert warnings == []
+    # 18.12.2026: Gemini 4 Hydrogen waits for the owner's dashboard check.
+    assert len(warnings) == 1
+    assert "gemini-4-hydrogen" in warnings[0]
 
 
 # retired IDs remain in the identity-leak detector
@@ -913,9 +929,9 @@ def test_bump_effort_clamps_at_both_ends():
     # 400 on reasoning_effort for gemma-4-12b and pplx-decider-v1.2—measured 12.11.2026;
     # the test fails if someone puts such a model in the chain without measurement.
     ("deepseek-ai/deepseek-v4.1-flash-1017", "reasoning_effort", True),
-    ("zai-org/glm-5.3-flash", "tools", True),
+    ("deepseek-ai/deepseek-v4.1-flash-1214", "tools", True),
     ("google/gemma-4-12b", "reasoning_effort", False),
-    ("perplexity-ai/pplx-decider-v1.2", "reasoning_effort", False),
+    ("perplexity-ai/pplx-decider-v1.3", "reasoning_effort", False),
     # tools were not measured for these two, so it was not removed from them; only what
     # for which there is a confirmed 400.
     ("google/gemma-4-12b", "tools", True),
@@ -954,7 +970,7 @@ def test_munito_payload_extras_precedence(monkeypatch, value, effort, expected):
 def test_munito_payload_extras_drops_field_for_unsupported_model(monkeypatch):
     monkeypatch.delenv("MUNITO_REASONING_EFFORT", raising=False)
     assert lumen_router_config._munito_payload_extras("high", "google/gemma-4-12b") == {}
-    assert lumen_router_config._munito_payload_extras("high", "zai-org/glm-5.3-flash") == {"reasoning_effort": "high"}
+    assert lumen_router_config._munito_payload_extras("high", "deepseek-ai/deepseek-v4.1-flash-1214") == {"reasoning_effort": "high"}
 
 
 @pytest.mark.parametrize(("effort", "expected"), [
@@ -995,6 +1011,10 @@ def test_agent_max_searches_env_override(monkeypatch):
 @pytest.mark.parametrize(("model_id", "effort", "expected"), [
     ("gemini-3.8-flash", "low", ("thinking_level", "low")),
     ("gemini-3.8-flash", "xhigh", ("thinking_level", "high")),
+    # Gemini 4 has only low/medium/high: the wider scale is collapsed, not sent as is.
+    ("gemini-4-hydrogen", "minimal", ("thinking_level", "low")),
+    ("gemini-4-hydrogen", "medium", ("thinking_level", "medium")),
+    ("gemini-4-hydrogen", "xhigh", ("thinking_level", "high")),
     ("gemini-2.5-flash", "low", ("thinking_budget", 0)),
     ("gemini-2.5-flash", "high", ("", None)),   # the model default: calibration 18.08.2026
     ("gemini-3.8-flash", None, ("", None)),     # EFFORT_AUTO=0 — the previous heuristic outside

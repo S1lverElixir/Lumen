@@ -28,6 +28,14 @@ log = logging.getLogger("bot")
 # How the AI Studio dashboard counts the free quota for grounding tools
 # Bucket "Gemini 3" — 0/0 for search and map (24.07 + recheck 17.08.2026 + dashboard audit 08.10.2026); search quota only for 2.5-flash/lite, map — only for 3.5/3.1-lite.
 GEMINI_MODELS: dict[str, dict[str, Any]] = {
+    # 18.12.2026: first Gemini 4 entry (official models page). Free-tier quota and grounding
+    # availability are not confirmed on the dashboard yet, so the grounding flags are
+    # conservative and the model sits at the tail of every chain.
+    "gemini-4-hydrogen": {
+        "stream": True,
+        "search_grounding": False, "map_grounding": False, "url_context": True,
+        "quota_unconfirmed": True,
+    },
     # Flagship of the Flash line (audit 17.09.2026, bucket 5 RPM/250K TPM/20 RPD). Grounding False: Gemini 3 bucket has no quota for either tool.
     "gemini-3.8-flash": {
         "stream": True,
@@ -135,6 +143,16 @@ _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION: list[str] = [
     "deepseek-ai/deepseek-v4.1-flash-1017",
     "deepseek-ai/deepseek-v4-flash",
     "zai-org/glm-5.3-flash",
+    # Audit 18.12.2026 (live Gemini and Munito catalogs): current IDs. The retired
+    # gemini-4-argon is kept too: a response must not name it either.
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "deepseek-ai/deepseek-v4.1-flash-1214",
+    "thinkingmachines/inkling-2-mini",
+    "qwen/qwen4-35b-a3b",
+    "perplexity-ai/pplx-decider-v1.3",
 ]
 # Audit 02.08.2026 (logs + catalog): laguna-s-2.1 and ling-3.0-flash, did not pass calibration (only the free-quota fact).
 
@@ -287,10 +305,12 @@ def _gemini_route(models: list[str]) -> list[tuple[str, str]]:
 # we don't use it as a head. Data: zero retention by default, training on prompts is prohibited.
 # Images verified 05.11.2026 with a live call: both heads name the colors
 # of a synthetic PNG and return real tool_calls, so vision is here too.
+# 18.12.2026 (docs.munito.ai/models): glm-5.3-flash and deepseek-v4-flash are deprecated;
+# deepseek-v4.1-flash-1214 is the current preview of the same family. The head stays 1017:
+# it is the measured stable model, while a preview can change or disappear without notice.
 _MUNITO_ORDER: list[str] = [
     "deepseek-ai/deepseek-v4.1-flash-1017",
-    "zai-org/glm-5.3-flash",
-    "deepseek-ai/deepseek-v4-flash",
+    "deepseek-ai/deepseek-v4.1-flash-1214",
 ]
 
 # An off switch, not an on switch: Munito is active while the key is set and the variable is not
@@ -386,11 +406,11 @@ EFFORT_LEVELS: tuple[str, ...] = ("minimal", "low", "medium", "high", "xhigh")
 # for a new head is worse than one 400 that is visible in the log and in the fallback branch.
 _MUNITO_CAPS: dict[str, dict[str, bool]] = {
     "deepseek-ai/deepseek-v4.1-flash-1017": {"reasoning_effort": True, "tools": True},
-    "deepseek-ai/deepseek-v4-flash": {"reasoning_effort": True, "tools": True},
-    "zai-org/glm-5.3-flash": {"reasoning_effort": True, "tools": True},
-    "qwen/qwen3.8-27b": {"reasoning_effort": True, "tools": True},
+    # 18.12.2026: the docs list tools and reasoning_effort for the 1214 preview.
+    "deepseek-ai/deepseek-v4.1-flash-1214": {"reasoning_effort": True, "tools": True},
     "google/gemma-4-12b": {"reasoning_effort": False, "tools": True},
-    "perplexity-ai/pplx-decider-v1.2": {"reasoning_effort": False, "tools": False},
+    # 18.12.2026: v1.3 replaced v1.2 in the catalog; its feature list has neither tools nor effort.
+    "perplexity-ai/pplx-decider-v1.3": {"reasoning_effort": False, "tools": False},
 }
 
 
@@ -747,13 +767,21 @@ def agent_searches_capped_by_env() -> bool:
 
 
 def gemini_thinking_for(model_id: str, effort: str | None) -> tuple[str, Any]:
-    """Pairs (parameter, value) for the reserve thinking_config: for the 3.x line it is
+    """Pairs (parameter, value) for the reserve thinking_config: for the 3.x/4.x line it is
     thinking_level (official Gemini docs: minimal/low/medium/high by model), for 2.5 —
     thinking_budget in tokens. ('', None) = leave the field untouched, model default.
     effort=None — auto-selection is off (EFFORT_AUTO=0), the previous heuristic stays
     on the caller side, we assign nothing here."""
     if not effort:
         return "", None
+    if model_id.startswith("gemini-4"):
+        # Gemini 4 exposes only low/medium/high (official models page, 18.12.2026):
+        # collapse our wider scale instead of sending minimal/xhigh and getting a 400.
+        if effort in ("minimal", "low"):
+            return "thinking_level", "low"
+        if effort == "medium":
+            return "thinking_level", "medium"
+        return "thinking_level", "high"
     if model_id.startswith("gemini-3"):
         if effort in ("minimal", "low", "medium", "high"):
             return "thinking_level", effort
@@ -813,6 +841,9 @@ GEMINI_HEAVY_CHAIN: list[str] = [
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
     "gemini-3-flash-preview",
+    # 18.12.2026: Gemini 4 Hydrogen, the current everyday model. Tail until the owner
+    # confirms its free-tier quota on the AI Studio dashboard (quota_unconfirmed above).
+    "gemini-4-hydrogen",
 ]
 # First, models with real search grounding quota (2.5-flash/lite), the 3.x line — as fallback (answer from knowledge/url_context).
 GEMINI_SEARCH_CHAIN: list[str] = [
@@ -824,6 +855,8 @@ GEMINI_SEARCH_CHAIN: list[str] = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
+    # Gemini 4 last: search grounding for it is not confirmed either.
+    "gemini-4-hydrogen",
 ]
 # Default for direct ask_gemini calls without an explicit chain.
 # A copy, not an alias: previously changing the default silently changed the heavy chain (audit 26.09.2026).
