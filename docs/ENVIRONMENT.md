@@ -101,9 +101,9 @@ Before publishing, configure the same `LUMEN_PROXY_SECRET` on HF and every Deno 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `TELEGRAM_REQUEST_TIMEOUT` | `45s` | Timeout for HTTP calls to the Telegram API. |
+| `TELEGRAM_REQUEST_TIMEOUT` | `45s` | Timeout for HTTP calls to the Telegram API: the `telegram_api_call` session, the default total for the aiogram `IPv4AiohttpSession`, and the default wait of `_tg_call`. A caller may pass a shorter `call_timeout`, and TikTok uploads pass a payload-derived `request_timeout` that overrides the session total. |
 | `TELEGRAM_AI_TIMEOUT` | `45s` | Budget for the Gemini retry after `MALFORMED_FUNCTION_CALL` inside the main chat route (capped by the remaining `ROUTE_TOTAL_BUDGET_SEC`). Not used by `/tts` — that lives on `TTS_SYNTH_TIMEOUT_SEC`. |
-| `TELEGRAM_MEDIA_TIMEOUT` | `25s` | Base timeout for media transfers. TikTok uploads derive their own budget from the payload (`25 s + ~1 s per MiB`, capped at 180 s), because 25 s cuts a normal large video at about 16 Mbit/s. The derived value is also passed to aiogram as the per-request `request_timeout`, so the session's fixed 30 s total does not silently cap it; on those requests aiogram replaces the whole timeout object, so the session's `connect`/`sock_read` defaults do not apply. |
+| `TELEGRAM_MEDIA_TIMEOUT` | `25s` | Base timeout for media transfers. TikTok uploads derive their own budget from the payload (`25 s + ~1 s per MiB`, capped at 180 s), because 25 s cuts a normal large video at about 16 Mbit/s. The derived value is also passed to aiogram as the per-request `request_timeout`, so the session total does not silently cap it; on those requests aiogram replaces the whole timeout object, so the session's `connect`/`sock_read` defaults do not apply. |
 | `TELEGRAM_DOWNLOAD_MAX_BYTES` | `20971520` (20 MB) | Cap on a single Telegram download (Bot API doesn't serve bigger files via `getFile`); bigger files are refused before downloading with an honest user-facing message. |
 | `MEDIA_GLOBAL_CONCURRENCY` | `2` | Process-wide cap on simultaneous media downloads (Telegram files, TikTok music/video/slides). Bounds peak memory across chats; per-file caps still apply. |
 | `TELEGRAM_GET_FILE_TIMEOUT` | `15s` | Timeout for the `getFile` metadata call before a download. |

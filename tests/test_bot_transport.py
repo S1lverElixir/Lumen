@@ -379,15 +379,32 @@ def _restore_breaker_state(saved):
     breaker.consecutive_failures, breaker.down_until, breaker.down_logged_at = saved
 
 
-def test_ipv4_session_request_timeout_matches_session_total():
-    # aiogram applies self.timeout (default 60 seconds) to each request on top of the default
-    # session: without an explicit value here, 60s would apply instead of total=30.
+def test_ipv4_session_request_timeout_matches_telegram_request_timeout(monkeypatch):
+    # aiogram applies self.timeout to each request; it follows TELEGRAM_REQUEST_TIMEOUT
+    # instead of a fixed 30 s or aiogram's silent 60 s default.
+    from lumen import limits as lumen_limits
     from lumen import telegram_transport as lumen_telegram_transport
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_REQUEST_TIMEOUT", 37)
     sess = lumen_telegram_transport.IPv4AiohttpSession(proxy_secret="x", proxy_base_urls=())
     try:
-        assert sess.timeout == 30.0
+        assert sess.timeout == 37.0
     finally:
         asyncio.run(sess.close())
+
+
+def test_tg_call_default_timeout_follows_telegram_request_timeout(monkeypatch):
+    from lumen import limits as lumen_limits
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_REQUEST_TIMEOUT", 0.05)
+
+    async def slow():
+        await asyncio.sleep(1.0)
+
+    saved = _save_breaker_state()
+    try:
+        res = asyncio.run(lumen_transport._tg_call(slow, retries=0))
+    finally:
+        _restore_breaker_state(saved)
+    assert lumen_transport._tg_outcome_unknown(res)
 
 
 def test_get_http_session_reuses_cached_and_rebuilds_closed(monkeypatch):
@@ -1049,8 +1066,8 @@ def test_tg_call_forwards_request_timeout_to_the_method():
 
 
 def test_tg_call_request_timeout_overrides_the_session_total():
-    # N2 end to end on loopback: the 30 s session total is a ceiling only while the method
-    # gets no request_timeout; with it the call outlives the session timeout.
+    # N2 end to end on loopback: the session total is a ceiling only while the method
+    # gets no request_timeout; with it the call can use its own budget.
     from aiohttp import web
     from aiogram import Bot
     from aiogram.client.telegram import TelegramAPIServer
