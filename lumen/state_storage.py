@@ -72,7 +72,10 @@ def _require_upstash_result(result: Any, action: str) -> Any:
 def _upstash_set(url: str, token: str, key: str, value: str) -> None:
     result = _upstash_request(
         url, token, f"set/{urllib.parse.quote(key, safe='')}", method="POST", body=value.encode("utf-8"))
-    _require_upstash_result(result, "set")
+    # A 200 with "result": null is a gateway failure, not a stored value: returning
+    # quietly cleared the dirty flag and the write was never retried.
+    if _require_upstash_result(result, "set") != "OK":
+        raise RuntimeError("upstash set did not confirm the write")
 
 
 def _upstash_get(url: str, token: str, key: str) -> str | None:
