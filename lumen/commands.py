@@ -2554,13 +2554,22 @@ async def cmd_reset(message: Message) -> None:
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
         )
     log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
+    # A frozen chat (snapshot not restored) is skipped by every writer, so the wipe
+    # above lives only in memory and the old history returns after a restart. Say
+    # that instead of "done": the same honest key as a ban that could not be saved.
+    frozen = (
+        lumen_chat_state._state_load_failed
+        or message.chat.id in lumen_chat_state._chat_snapshot_unloaded
+    )
     # A ban landing during the keyboard-removal await silences the reply
     # (the wipe itself already happened before that await).
     if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
         return
     await lumen_transport._tg_call(
         lumen_rich._answer_sender(message),
-        lumen_chat_state._t(message.chat.id, "reset_done")
+        lumen_chat_state._t(
+            message.chat.id, "ban_storage_unavailable" if frozen else "reset_done",
+        )
     )
 
 # Settings (/settings): language, memory and privacy in one Claude-style panel.
