@@ -56,3 +56,14 @@ def test_search_dedupe_keeps_distinct_live_rows_from_one_source_url():
         {"title": "B", "url": "https://example.com/1", "snippet": "two"},
     ]
     assert len(search._dedupe(web)) == 1
+
+
+def test_read_page_still_drops_a_script_after_a_bare_angle_bracket():
+    # The bare "<" branch copied text through the next ">", which could be a
+    # later real tag's: "<script>" was then consumed as prose and its body
+    # reached the model as page text.
+    from lumen import read_page
+
+    text = read_page.extract_text("price < 100 <script>alert(1)</script> tail", 500)
+    assert "alert(1)" not in text
+    assert "price < 100" in text and "tail" in text
