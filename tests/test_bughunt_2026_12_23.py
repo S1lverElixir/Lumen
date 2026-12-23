@@ -186,6 +186,20 @@ def test_chat_snapshot_with_a_lone_surrogate_still_saves(tmp_path):
     assert "\ud800" not in (tmp_path / "2.json").read_text(encoding="utf-8")
 
 
+def test_upstash_set_without_an_ok_result_is_a_failed_write(monkeypatch):
+    # A 200 gateway answer with "result": null used to count as a stored value,
+    # clear the dirty flag and never retry the write.
+    import pytest
+
+    from lumen import state_storage
+
+    monkeypatch.setattr(state_storage, "_upstash_request", lambda *args, **kwargs: {"result": None})
+    with pytest.raises(RuntimeError):
+        state_storage._upstash_set("https://upstash.example", "token", "lumen:chat:1", "{}")
+    monkeypatch.setattr(state_storage, "_upstash_request", lambda *args, **kwargs: {"result": "OK"})
+    state_storage._upstash_set("https://upstash.example", "token", "lumen:chat:1", "{}")
+
+
 def test_null_result_envelope_is_a_node_failure_not_a_success(monkeypatch):
     # aiogram's Response accepts "result": null, so _tg_call returned None and the
     # sender treated a possibly delivered message as definitely failed and re-sent it.
