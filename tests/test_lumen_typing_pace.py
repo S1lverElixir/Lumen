@@ -87,13 +87,17 @@ def test_catchup_reveal_steps_normal_case_reaches_exact_total():
 
 def test_catchup_reveal_steps_respects_max_ticks_ceiling():
     # REGRESSION in a key requirement: however many steps are needed for
-    # underestimated speed, the number of steps never exceeds max_ticks —
-    # otherwise a very long answer could "finish typing" for an absurdly long time.
-    steps = lumen_typing_pace.catchup_reveal_steps(1000, 10.0, 0.5, 6)
-    assert len(steps) <= 6
-    # But the final step must still reach the end in full (forced
-    # jerk), rather than leaving the tail invisible forever.
-    assert steps[-1] == 1000
+    # underestimated speed, the number of steps never exceeds max_ticks - and a tail
+    # that cannot fit in max_ticks at <=60-char frames is shown by the final edit at
+    # once rather than painted as oversized jumps.
+    assert lumen_typing_pace.catchup_reveal_steps(1000, 10.0, 0.5, 6) == []
+
+
+def test_catchup_reveal_steps_splits_long_tail_within_the_frame_cap():
+    steps = lumen_typing_pace.catchup_reveal_steps(1000, 10.0, 0.5, 20)
+    assert steps[-1] == 1000 and len(steps) <= 20
+    sizes = [steps[0]] + [steps[i] - steps[i - 1] for i in range(1, len(steps))]
+    assert max(sizes) <= lumen_typing_pace._CATCHUP_SMOOTH_MIN_CHARS
 
 
 def test_catchup_reveal_steps_cumulative_and_monotonic():

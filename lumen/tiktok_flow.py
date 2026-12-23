@@ -66,8 +66,8 @@ def _tiktok_send_timeout(payload_bytes: int) -> float:
 def _tiktok_request_timeout(call_timeout: float) -> int:
     """Per-request aiogram HTTP budget in whole seconds.
 
-    IPv4AiohttpSession uses a fixed 30 s total unless the method call passes request_timeout,
-    so a payload-derived budget above that would be cut by the session and reported as an
+    IPv4AiohttpSession defaults to TELEGRAM_REQUEST_TIMEOUT; a payload-derived upload
+    budget must be passed explicitly so the session total does not cut it and report an
     unknown delivery (audit 2026-12-12, N2)."""
     return max(1, math.ceil(call_timeout))
 

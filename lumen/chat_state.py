@@ -41,12 +41,11 @@ from lumen.state_storage import (
     _serialize_chat_state,
     _validate_chat_snapshot,
     _validate_replacement_journal,
-    _upstash_set as _lumen_upstash_set,
-    _upstash_get as _lumen_upstash_get,
     _storage_write_text as _lumen_storage_write_text,
     _storage_read_text as _lumen_storage_read_text,
     _storage_delete_text as _lumen_storage_delete_text,
     _chat_storage_path as _lumen_chat_storage_path,
+    _drop_lone_surrogates,
     _drop_surrogates_deep,
 )
 
@@ -201,12 +200,6 @@ def _storage_config() -> StorageConfig:
         upstash_token=lumen_config.UPSTASH_REDIS_REST_TOKEN, chats_dir=_CHATS_DIR,
     )
 
-
-def _upstash_set(key: str, value: str) -> None:
-    _lumen_upstash_set(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key, value)
-
-def _upstash_get(key: str) -> str | None:
-    return _lumen_upstash_get(lumen_config.UPSTASH_REDIS_REST_URL, lumen_config.UPSTASH_REDIS_REST_TOKEN, key)
 
 def _storage_write_text(key: str, path: Path, text: str) -> None:
     _lumen_storage_write_text(_storage_config(), key, path, text)
@@ -3118,13 +3111,6 @@ BANNED_KEY = "banned_users"
 BAN_META_KEY = "ban_meta"
 BAN_REASON_MAX_LEN = 512
 _BAN_SNAPSHOT_MAX_LEN = 64
-
-
-def _drop_lone_surrogates(value: str) -> str:
-    """Remove lone surrogate code points a hand-edited JSON snapshot can
-    carry (``\\ud800`` escapes): they pass length validation but fail the
-    strict UTF-8 encode of every quota flush, bricking persistence."""
-    return "".join(ch for ch in value if not 0xD800 <= ord(ch) <= 0xDFFF)
 
 
 def _clean_ban_reason(reason: Any) -> str:

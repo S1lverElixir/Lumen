@@ -57,7 +57,9 @@ def test_daily_ceiling_and_reset(monkeypatch):
     monkeypatch.setenv("READ_PAGE_DAILY_LIMIT", "1")
     try:
         assert lumen_read_page.read_page_budget_left() is True
-        lumen_read_page.note_read_page_call()
+        slot = lumen_read_page._take_read_page_slot()
+        assert slot is not None
+        lumen_read_page._finish_read_page_slot(slot, success=True)
         assert lumen_read_page.read_page_budget_left() is False
         assert lumen_read_page.read_page_calls_today() == 1
     finally:
@@ -107,7 +109,9 @@ def test_read_page_has_a_per_person_share(monkeypatch):
     t1 = lumen_log_context._LOG_USER.set("user=42")
     try:
         assert lumen_read_page._user_reads_left() is True
-        lumen_read_page.note_read_page_call()
+        slot = lumen_read_page._take_read_page_slot()
+        assert slot is not None
+        lumen_read_page._finish_read_page_slot(slot, success=True)
         assert lumen_read_page._user_reads_left() is False
         t2 = lumen_log_context._LOG_USER.set("user=43")
         try:

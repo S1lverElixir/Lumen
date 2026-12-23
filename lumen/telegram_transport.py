@@ -242,10 +242,13 @@ def proxy_auth_middlewares(
 class IPv4AiohttpSession(AiohttpSession):
     def __init__(
         self, *, proxy_secret: str = "", proxy_base_urls: Sequence[str] = (),
-        # aiogram applies self.timeout to each request on top of the session default:
-        # without explicit 30s here, aiogram's silent 60s would apply instead of total=30 below.
-        timeout: float = 30.0, **kwargs,
+        # aiogram applies self.timeout to each request; the default is the same
+        # TELEGRAM_REQUEST_TIMEOUT value as _tg_call and telegram_api_call.
+        timeout: float | None = None, **kwargs,
     ) -> None:
+        from lumen import limits as lumen_limits
+        if timeout is None:
+            timeout = float(lumen_limits.TELEGRAM_REQUEST_TIMEOUT)
         self._proxy_middlewares = proxy_auth_middlewares(
             proxy_secret=proxy_secret, proxy_base_urls=proxy_base_urls,
         )
@@ -253,9 +256,12 @@ class IPv4AiohttpSession(AiohttpSession):
 
     async def create_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
+            total = max(0.1, float(self.timeout))
             self._session = aiohttp.ClientSession(
                 connector=_build_telegram_connector(limit=30),
-                timeout=aiohttp.ClientTimeout(total=30.0, connect=10.0, sock_read=20.0),
+                timeout=aiohttp.ClientTimeout(
+                    total=total, connect=min(10.0, total), sock_read=min(20.0, total),
+                ),
                 json_serialize=self.json_dumps,
                 middlewares=self._proxy_middlewares,
             )
