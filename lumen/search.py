@@ -2669,11 +2669,16 @@ def _dedupe(items: list[dict]) -> list[dict]:
         body = item.get("snippet") or item.get("description") or item.get("content") or ""
         body_key = re.sub(r"\W+", "", str(body).lower())[:160]
         pair = (title_key, body_key)
-        if url.startswith("http") and url in seen_urls:
+        # Structured rows of one source share its home URL: every CoinGecko coin
+        # or open-meteo city carries the same address, so a URL dedupe would keep
+        # only the first of them (the pair check still drops exact repeats).
+        dedupe_by_url = (item.get("kind") or "web") not in ("live", "fact")
+        if dedupe_by_url and url.startswith("http") and url in seen_urls:
             continue
         if title_key and pair in seen_pairs:
             continue
-        seen_urls.add(url)
+        if dedupe_by_url:
+            seen_urls.add(url)
         if title_key:
             seen_pairs.add(pair)
         out.append(item)
