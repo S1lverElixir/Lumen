@@ -80,3 +80,15 @@ def test_read_page_bare_angle_bracket_scan_stays_linear():
     started = time.monotonic()
     read_page.extract_text(raw, 6000)
     assert time.monotonic() - started < 2.0
+
+
+def test_error_status_regex_is_linear_and_reads_the_http_version_form():
+    import time
+
+    from lumen.errors import _STATUS_RE, _error_status
+
+    started = time.monotonic()
+    assert _STATUS_RE.search("status" + " " * 50000 + "!") is None
+    assert time.monotonic() - started < 0.5
+    # Overlapping quantifiers made this quadratic (1.2 s at 16k spaces).
+    assert _error_status(Exception(), "HTTP/1.1 503 Service Unavailable") == 503
