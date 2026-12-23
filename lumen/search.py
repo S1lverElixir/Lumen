@@ -1936,6 +1936,11 @@ The loop fits within the remaining deadline and stops at the first success."""
             try:
                 async with session.get(_WD_ENTITY_URL.format(qid=cand), headers=_WIKI_HEADERS,
                                        timeout=ent_budget) as resp:
+                    if resp.status == 429:
+                        # Same rule as the search endpoint and docs/ROUTING_AND_SEARCH.md:
+                        # a rate-limited layer gives up at once instead of spending the budget.
+                        log.info("[web-search] wikidata rate limited")
+                        return []
                     resp.raise_for_status()
                     data = json.loads(await _read_search_text(resp))
             except Exception as exc:
