@@ -1219,7 +1219,10 @@ def _strip_markdown(text: str) -> str:
     # Restore EM before code/URL: their original text may contain the same
     # the marker, and a late replacement would corrupt the data (review I25, round 4).
     text = _restore_escaped_emphasis(text, _escaped_emphasis)
-    for key, code in _code.items():
+    # Reversed: a later placeholder can wrap an earlier one (inline code around an
+    # extracted fence), so restore the outer one first; forward order left the
+    # inner placeholder visible in the plain fallback.
+    for key, code in reversed(list(_code.items())):
         text = text.replace(key, code)
     for key, url in _urls.items():
         text = text.replace(key, url)
