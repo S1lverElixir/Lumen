@@ -30,7 +30,9 @@ def _load_env_file(path: Path) -> None:
     if not path.exists():
         return
     try:
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
+        # utf-8-sig: a BOM from a Windows editor would otherwise become part of the
+        # first variable's name, so that variable silently did not load.
+        for raw_line in path.read_text(encoding="utf-8-sig").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue

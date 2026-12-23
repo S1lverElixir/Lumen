@@ -178,7 +178,13 @@ def _convert_markdown_tables_to_lists(text: str) -> str:
                             val = row[h_idx] if h_idx < len(row) else ""
                             if not val:
                                 continue
-                            parts.append(f"**{header}:** {val}" if header else val)
+                            header_text = header.strip()
+                            # A header the model already made bold must not be
+                            # wrapped again ("****A****" crossed the emphasis).
+                            if (len(header_text) > 4 and header_text.startswith("**")
+                                    and header_text.endswith("**")):
+                                header_text = header_text[2:-2].strip()
+                            parts.append(f"**{header_text}:** {val}" if header_text else val)
                         for extra in row[len(header_cells):]:
                             if extra:
                                 parts.append(extra)
@@ -507,7 +513,14 @@ def _restore_telegram_mentions(text: str, held: list[str]) -> str:
 _BULLET_MARKER_RE = re.compile(r"^([ \t]*)[-*][ \t]+", re.MULTILINE)
 
 def _normalize_bullet_markers(text: str) -> str:
-    return _BULLET_MARKER_RE.sub(lambda m: m.group(1) + "• ", text)
+    # A table separator row ("- | -") is not a bullet list: rewriting its first
+    # cell to "• " hides the table from _convert_markdown_tables_to_lists.
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if _is_table_separator(line):
+            continue
+        lines[index] = _BULLET_MARKER_RE.sub(lambda m: m.group(1) + "• ", line)
+    return "\n".join(lines)
 
 # Bullets merged into one paragraph (“• A ... • B ... • C”; production 22.09.2026: the model
 # wrote the entire comparison list on one line), so split it by lines. The
@@ -753,8 +766,14 @@ def _md_to_html(text: str) -> str:
     # A truncated answer can end inside a fence. Close it BEFORE extracting code:
     # otherwise its content is treated as prose (raw HTML rewritten, inline code
     # extracted first and then nested inside the fence placeholder).
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
+    # A fence glued to the last code line ("print(1)```") is not a closing fence for
+    # the block regex, so it counts as unclosed too; appending a real one keeps the
+    # glued run as code content instead of dropping the whole block to prose. A lone
+    # trailing fence line ("```") is left literal, as pinned by the formatting tests.
+    if _has_unclosed_fence(text):
+        tail = text.rstrip()
+        if not re.fullmatch(r"`{3,}", tail.rsplit("\n", 1)[-1].strip()):
+            text = tail + "\n```"
 
     # Phase 1 code extraction first, so Phase 0 raw-HTML rewriting cannot touch code examples.
     _saved: dict[str, str] = {}
@@ -1213,7 +1232,10 @@ def _strip_markdown(text: str) -> str:
     # Restore EM before code/URL: their original text may contain the same
     # the marker, and a late replacement would corrupt the data (review I25, round 4).
     text = _restore_escaped_emphasis(text, _escaped_emphasis)
-    for key, code in _code.items():
+    # Reversed: a later placeholder can wrap an earlier one (inline code around an
+    # extracted fence), so restore the outer one first; forward order left the
+    # inner placeholder visible in the plain fallback.
+    for key, code in reversed(list(_code.items())):
         text = text.replace(key, code)
     for key, url in _urls.items():
         text = text.replace(key, url)

@@ -8483,6 +8483,31 @@ def test_cmd_reset_clears_media_refs_and_names(monkeypatch, caplog):
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
+def test_cmd_reset_reports_an_unsaved_wipe_for_a_frozen_chat(monkeypatch):
+    # A frozen chat is skipped by every writer: replying "done" hid that the old
+    # history comes back after a restart.
+    chat_id = 999807
+    lumen_chat_state.chat_state[chat_id] = {"history": [{"role": "user", "content": "hi"}], "lang": "en"}
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=42)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    sent = []
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent.append(args[0] if args else kwargs.get("text"))
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    lumen_chat_state._chat_snapshot_unloaded.add(chat_id)
+    try:
+        asyncio.run(lumen_commands.cmd_reset(incoming))
+    finally:
+        lumen_chat_state._chat_snapshot_unloaded.discard(chat_id)
+        lumen_chat_state.chat_state.pop(chat_id, None)
+    assert lumen_lang.t("en", "ban_storage_unavailable") in sent
+    assert lumen_lang.t("en", "reset_done") not in sent
+
+
 def test_banned_user_commands_send_nothing(monkeypatch):
     # Ban bypass through direct commands: a catch-all with _is_banned does not catch
     # cmd_* registered earlier, each checking on its first line.

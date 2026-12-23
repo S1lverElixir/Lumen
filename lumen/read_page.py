@@ -241,11 +241,18 @@ def _strip_block_elements(raw: str, *, truncated: bool = False) -> str:
             break
         out.append(raw[pos:lt])
         match = _TAG_NAME_RE.match(lower, lt, min(n, lt + 40))
+        if not match:
+            # A bare "<" in prose is not markup: keep the bracket and rescan from the
+            # next character. Copying through the next ">" swallowed a later real tag
+            # ("price < 100 <script>") and its block body was no longer removed.
+            out.append(raw[lt])
+            pos = lt + 1
+            continue
         gt = lower.find(">", lt)
         if gt == -1:
             out.append(raw[lt:])
             break
-        if not match or match.group(1) not in _BLOCK_ELEMENTS or match.group(1) in disabled:
+        if match.group(1) not in _BLOCK_ELEMENTS or match.group(1) in disabled:
             out.append(raw[lt:gt + 1])
             pos = gt + 1
             continue
@@ -272,13 +279,17 @@ def _strip_tags_linear(raw: str) -> str:
     out: list[str] = []
     i = 0
     n = len(raw)
+    # The next ">" only moves forward. Without the cache a bare "<" rescanned the
+    # whole remainder for every bracket (quadratic on "<" * N + ">").
+    gt = -1
     while i < n:
         lt = raw.find("<", i)
         if lt == -1:
             out.append(raw[i:])
             break
         out.append(raw[i:lt])
-        gt = raw.find(">", lt)
+        if gt < lt:
+            gt = raw.find(">", lt)
         if gt == -1:
             out.append(raw[lt:])
             break

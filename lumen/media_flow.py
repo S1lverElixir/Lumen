@@ -65,7 +65,9 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
             download_timeout = timeout or lumen_limits.TELEGRAM_MEDIA_TIMEOUT
             if remaining is not None:
                 download_timeout = max(min_stage_sec, min(download_timeout, remaining))
-            async with bot._media_download_slot():
+            async with bot._media_download_slot(
+                lumen_transport_calls._tg_message_budget_remaining()
+            ):
                 remaining = lumen_transport_calls._tg_message_budget_remaining()
                 if remaining is not None and remaining <= min_stage_sec:
                     raise TimeoutError("message budget exhausted")
