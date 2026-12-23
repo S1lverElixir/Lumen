@@ -263,3 +263,32 @@ def test_media_mime_normalization_yields_types_gemini_accepts(monkeypatch):
         media._sanitize_mime_type("voice.wav", "application/octet-stream"))
     for raw in ("audio/ogg; codecs=opus", "text/plain; charset=utf-8", "image/jpg"):
         assert media._is_gemini_supported_mime(media._sanitize_mime_type(None, raw)), raw
+
+
+def test_a_command_caption_poisons_the_rest_of_its_album():
+    # aiogram's Command filter reads text OR caption, so "/draw ..." on one album
+    # item was served by the command while the other items buffered into a second,
+    # captionless album turn with its own model answer and quota slot.
+    import asyncio
+    from types import SimpleNamespace
+
+    import bot
+    from lumen import message_core
+
+    mgid = "album-command-round7"
+    bot._mg_buffers[mgid] = [SimpleNamespace()]
+
+    async def handler(event, data):
+        return "handled"
+
+    msg = SimpleNamespace(
+        media_group_id=mgid, caption="/draw a cat", text=None,
+        chat=SimpleNamespace(id=1, type="private"),
+        from_user=SimpleNamespace(id=2), message_id=3,
+    )
+    try:
+        assert asyncio.run(bot._trace_inbound_message(handler, msg, {})) == "handled"
+        assert message_core._take_poisoned_media_group(mgid) is True
+    finally:
+        bot._mg_buffers.pop(mgid, None)
+        message_core._take_poisoned_media_group(mgid)

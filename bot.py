@@ -1173,6 +1173,20 @@ async def _inject_app_context(handler, event, data):
     return await handler(event, data)
 
 
+def _poison_command_album(msg: Any) -> None:
+    """An album item whose caption is a command is served by that command handler;
+    its siblings would otherwise buffer into a second, captionless album turn
+    (a paid model answer and a daily-quota slot for an unasked question).
+    Uses the same poison as the removed /lang and foreign owner commands."""
+    mgid = getattr(msg, "media_group_id", None)
+    if not mgid:
+        return
+    text = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+    if not text.startswith("/"):
+        return
+    lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
+
+
 @dp.message.outer_middleware()
 async def _trace_inbound_message(handler, event, data):
     """Record every incoming message or command once, before dispatch.
@@ -1184,6 +1198,7 @@ async def _trace_inbound_message(handler, event, data):
     """
     try:
         msg = event
+        _poison_command_album(msg)
         chat = getattr(msg, "chat", None)
         if chat is not None:
             text = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
