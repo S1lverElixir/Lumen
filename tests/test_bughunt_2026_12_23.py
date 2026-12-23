@@ -138,3 +138,12 @@ def test_cities_are_taken_in_the_order_the_person_named_them():
 
     assert _cities_in("погода в Москве, Минске и Бресте") == ["Москва", "Минск"]
     assert _cities_in("погода в Минске и Москве") == ["Минск", "Москва"]
+
+
+def test_comparison_objects_keep_single_letter_languages():
+    # The two-letter word filter dropped "C", "C#", "C++" and "R": an explicit
+    # comparison of programming languages produced no per-object queries.
+    from lumen.search import comparison_objects
+
+    assert comparison_objects("C# vs Java which is better") == ["C#", "Java"]
+    assert comparison_objects("R vs Python which is better") == ["R", "Python"]

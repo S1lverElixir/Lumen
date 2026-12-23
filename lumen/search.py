@@ -766,7 +766,7 @@ def comparison_objects(text: str) -> list[str]:
             continue
         if not re.search(r"[A-Za-zА-Яа-яЁё0-9]", part):
             continue
-        words = re.findall(r"[\wЁё-]{2,}", part)
+        words = re.findall(r"[\wЁё-]{1,}", part)
         if not words or all(_STOPWORDS_RE.fullmatch(word) for word in words):
             continue
         if part.lower() not in [item.lower() for item in out]:
