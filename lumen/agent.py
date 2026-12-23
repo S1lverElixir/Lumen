@@ -402,6 +402,108 @@ async def _one_search(query: str, *, budget_sec: float, context: str) -> list[di
         return []
 
 
+def _marker_query(clean_prompt: str) -> str:
+    return " ".join((clean_prompt or "").split())[:200].strip()
+
+
+async def _record_preamble(result: AgentTurnResult, status: Any, text: str) -> None:
+    """Append a scrubbed preamble and show it once on the live status."""
+    preamble = _clean_preamble(text)
+    if preamble and preamble not in result.preambles:
+        result.preambles.append(preamble)
+        # One edit below the preamble for the whole turn: a second on the same step takes away
+        # a slot that the production stream gives to the live text set.
+        if status is not None and len(result.preambles) == 1:
+            with contextlib.suppress(Exception):
+                await status.set_action(preamble, timed=False)
+
+
+async def _show_search_phase(status: Any, query: str) -> None:
+    if status is None:
+        return
+    shown = _safe_query_text(query)
+    with contextlib.suppress(Exception):
+        if shown:
+            await status.set_phase("progress_search_query", query=shown)
+        else:
+            await status.set_phase("progress_searching")
+
+
+def _record_diagnostics(result: AgentTurnResult, snippets: Any) -> None:
+    diag = getattr(snippets, "diagnostics", None)
+    if isinstance(diag, dict):
+        for name, count in diag.items():
+            result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
+
+
+def _merge_queries_into_result(
+    result: AgentTurnResult, by_query: dict[str, list[dict]], queries: list[str],
+) -> None:
+    """Copy cached/fetched snippets for queries into the turn evidence, preserving order."""
+    for query in queries:
+        snippets = by_query.get(_norm_query(query), [])
+        if query not in result.queries:
+            result.queries.append(query)
+        for item in snippets:
+            url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
+            result.by_url.setdefault(url, item)
+        if snippets:
+            result.searched = True
+
+
+def _record_marker_fetch(
+    result: AgentTurnResult, by_query: dict[str, list[dict]], marker_query: str,
+    items: Any, searches_left: int,
+) -> int:
+    items = items if isinstance(items, list) else []
+    result.steps += 1
+    result.searches += 1
+    if items:
+        searches_left = max(0, searches_left - 1)
+    by_query[_norm_query(marker_query)] = items
+    _record_diagnostics(result, items)
+    _merge_queries_into_result(result, by_query, [marker_query])
+    result.snippets = list(result.by_url.values())
+    return searches_left
+
+
+def _store_search_results(
+    result: AgentTurnResult, by_query: dict[str, list[dict]],
+    queries: list[str], results: list[Any],
+) -> tuple[int, int]:
+    """Store fetched rows and return (non-empty, empty) counts."""
+    found = empty = 0
+    for query, raw in zip(queries, results, strict=True):
+        items = raw if isinstance(raw, list) else []
+        by_query[_norm_query(query)] = items
+        if items:
+            found += 1
+        else:
+            empty += 1
+        _record_diagnostics(result, raw)
+    return found, empty
+
+
+def _update_search_budget(
+    searches_left: int, empty_retries_left: int, found: int, empty: int,
+) -> tuple[int, int]:
+    searches_left = max(0, searches_left - found)
+    if empty:
+        covered = min(empty, empty_retries_left)
+        empty_retries_left -= covered
+        searches_left = max(0, searches_left - (empty - covered))
+    return searches_left, empty_retries_left
+
+
+async def _gather_search_results(
+    queries: list[str], *, budget_sec: float, searcher: Any,
+) -> list[Any]:
+    per_query = budget_sec / len(queries) if len(queries) > 1 else budget_sec
+    return await asyncio.gather(
+        *(searcher(query, per_query) for query in queries), return_exceptions=True,
+    )
+
+
 async def _one_read(url: str, *, timeout: float) -> str | None:
     from lumen.read_page import read_page
     try:
@@ -479,14 +581,7 @@ async def run_search_turn(
             break
         calls = message.get("tool_calls") or []
         raw_content = message.get("content") or ""
-        preamble = _clean_preamble(raw_content)
-        if preamble and preamble not in result.preambles:
-            result.preambles.append(preamble)
-            # One edit below the preamble for the whole turn: a second on the same step takes away
-            # a slot that the production stream gives to the live text set.
-            if status is not None and len(result.preambles) == 1:
-                with contextlib.suppress(Exception):
-                    await status.set_action(preamble, timed=False)
+        await _record_preamble(result, status, raw_content)
         if not calls:
             # Bare [[SEARCH]] instead of a tool call: one direct fetch by the clean
             # prompt, no re-plan (audit 11.12.2026, T1b). Substantive text that merely
@@ -496,36 +591,15 @@ async def run_search_turn(
             if (not result.marker_fetch_done and searches_left > 0
                     and search_marker_requested(raw_content)):
                 result.marker_fetch_done = True
-                marker_query = " ".join((clean_prompt or "").split())[:200].strip()
+                marker_query = _marker_query(clean_prompt)
                 if marker_query:
-                    if status is not None:
-                        shown = _safe_query_text(marker_query)
-                        with contextlib.suppress(Exception):
-                            if shown:
-                                await status.set_phase("progress_search_query", query=shown)
-                            else:
-                                await status.set_phase("progress_searching")
+                    await _show_search_phase(status, marker_query)
                     budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
                     step_budget = min(web_search_timeout_sec(), budget_left)
                     items = await _one_search(marker_query, budget_sec=step_budget, context=previous or clean_prompt)
-                    if not isinstance(items, list):
-                        items = []
-                    result.steps += 1
-                    result.searches += 1
-                    if items:
-                        searches_left = max(0, searches_left - 1)
-                        result.searched = True
-                    if marker_query not in result.queries:
-                        result.queries.append(marker_query)
-                    by_query[_norm_query(marker_query)] = items
-                    diag = getattr(items, "diagnostics", None)
-                    if isinstance(diag, dict):
-                        for name, count in diag.items():
-                            result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
-                    for item in items:
-                        url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
-                        result.by_url.setdefault(url, item)
-                    result.snippets = list(result.by_url.values())
+                    searches_left = _record_marker_fetch(
+                        result, by_query, marker_query, items, searches_left,
+                    )
             # The model decided search was unnecessary: the stage is over; continue with the normal route.
             break
         planned_search: list[tuple[dict, str]] = []
@@ -586,16 +660,11 @@ async def run_search_turn(
             result.failed = True
             break
 
-        if planned_search and status is not None:
+        if planned_search:
             # Show the query only after filtering names and invisible characters; when
-            # an identity leak — use the generic stage phrase instead of the query (review
+            # an identity leak - use the generic stage phrase instead of the query (review
             # privacy 12.11.2026).
-            shown = _safe_query_text(planned_search[0][1])
-            with contextlib.suppress(Exception):
-                if shown:
-                    await status.set_phase("progress_search_query", query=shown)
-                else:
-                    await status.set_phase("progress_searching")
+            await _show_search_phase(status, planned_search[0][1])
 
         budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
         step_budget = min(web_search_timeout_sec(), budget_left)
@@ -608,35 +677,20 @@ async def run_search_turn(
             log.info("[agent] stopped by the user before search execution")
             result.failed = True
             break
-        per_query = step_budget / max(1, len(fresh)) if len(fresh) > 1 else step_budget
         empty_fresh = 0
         found_fresh = 0
         if fresh:
-            got = await asyncio.gather(
-                *(_one_search(query, budget_sec=per_query, context=previous or clean_prompt) for _call, query in fresh),
-                return_exceptions=True,
+            got = await _gather_search_results(
+                [query for _call, query in fresh], budget_sec=step_budget,
+                searcher=lambda query, per_query: _one_search(
+                    query, budget_sec=per_query, context=previous or clean_prompt,
+                ),
             )
-            for (_call, query), snippets in zip(fresh, got, strict=True):
-                items = snippets if isinstance(snippets, list) else []
-                by_query[_norm_query(query)] = items
-                if items:
-                    found_fresh += 1
-                else:
-                    empty_fresh += 1
-                diag = getattr(snippets, "diagnostics", None)
-                if isinstance(diag, dict):
-                    for name, count in diag.items():
-                        result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
+            found_fresh, empty_fresh = _store_search_results(
+                result, by_query, [query for _call, query in fresh], got,
+            )
 
-        for call, query in planned_search:
-            snippets = by_query.get(_norm_query(query), [])
-            if query not in result.queries:
-                result.queries.append(query)
-            for item in snippets:
-                url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
-                result.by_url.setdefault(url, item)
-            if snippets:
-                result.searched = True
+        _merge_queries_into_result(result, by_query, [query for _call, query in planned_search])
 
         # Page reading: one at a time, within the remaining phase budget. A read failure
         # does not crash the turn — the model receives a “no text” mark.
@@ -702,11 +756,9 @@ async def run_search_turn(
         result.steps += 1
         # A search that returned rows spent a slot; an empty one spends a retry
         # first, so the next careful query is not punished for a dead source.
-        searches_left = max(0, searches_left - found_fresh)
-        if empty_fresh:
-            covered = min(empty_fresh, empty_retries_left)
-            empty_retries_left -= covered
-            searches_left = max(0, searches_left - (empty_fresh - covered))
+        searches_left, empty_retries_left = _update_search_budget(
+            searches_left, empty_retries_left, found_fresh, empty_fresh,
+        )
         pages_left -= len(planned_read)
         result.searches += len(fresh)
         result.snippets = list(result.by_url.values())

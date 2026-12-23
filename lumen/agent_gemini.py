@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from typing import Any
@@ -15,10 +14,16 @@ from lumen.agent import (
     _MAX_STEPS,
     _MIN_STEP_BUDGET_SEC,
     _STEP_CALL_MAX_SEC,
-    _clean_preamble,
+    _gather_search_results,
+    _marker_query,
+    _merge_queries_into_result,
     _norm_query,
     _parse_arguments,
-    _safe_query_text,
+    _record_marker_fetch,
+    _record_preamble,
+    _show_search_phase,
+    _store_search_results,
+    _update_search_budget,
 )
 from lumen.search import (fetch_web_snippets, format_snippets_for_prompt,
                          search_marker_requested, strip_search_marker,
@@ -155,27 +160,16 @@ async def run_search_turn(
             break
         calls = list(getattr(response, "function_calls", None) or [])
         raw_text = getattr(response, "text", None) or ""
-        preamble = _clean_preamble(raw_text)
-        if preamble and preamble not in result.preambles:
-            result.preambles.append(preamble)
-            if status is not None and len(result.preambles) == 1:
-                with contextlib.suppress(Exception):
-                    await status.set_action(preamble, timed=False)
+        await _record_preamble(result, status, raw_text)
         if not calls:
             # Bare [[SEARCH]] instead of a tool call: one direct fetch, no re-plan
             # (audit 11.12.2026, T1b; same contract as the Munito planner).
             if (not result.marker_fetch_done and searches_left > 0
                     and search_marker_requested(raw_text)):
                 result.marker_fetch_done = True
-                marker_query = " ".join((clean_prompt or "").split())[:200].strip()
+                marker_query = _marker_query(clean_prompt)
                 if marker_query:
-                    if status is not None:
-                        shown = _safe_query_text(marker_query)
-                        with contextlib.suppress(Exception):
-                            if shown:
-                                await status.set_phase("progress_search_query", query=shown)
-                            else:
-                                await status.set_phase("progress_searching")
+                    await _show_search_phase(status, marker_query)
                     budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
                     step_budget = min(web_search_timeout_sec(), budget_left)
                     try:
@@ -185,24 +179,9 @@ async def run_search_turn(
                     except Exception as exc:
                         log.warning("[agent-gemini] marker fetch failed: %s", exc.__class__.__name__)
                         items = []
-                    if not isinstance(items, list):
-                        items = []
-                    result.steps += 1
-                    result.searches += 1
-                    if items:
-                        searches_left = max(0, searches_left - 1)
-                        result.searched = True
-                    if marker_query not in result.queries:
-                        result.queries.append(marker_query)
-                    by_query[_norm_query(marker_query)] = items
-                    diag = getattr(items, "diagnostics", None)
-                    if isinstance(diag, dict):
-                        for name, count in diag.items():
-                            result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
-                    for item in items:
-                        url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
-                        result.by_url.setdefault(url, item)
-                    result.snippets = list(result.by_url.values())
+                    searches_left = _record_marker_fetch(
+                        result, by_query, marker_query, items, searches_left,
+                    )
             break
         # Filter empty entries BEFORE slicing: otherwise the first empty call consumed the budget
         # and a valid second option was not tried (review 17.11.2026).
@@ -229,25 +208,19 @@ async def run_search_turn(
             # Every requested query was already executed: another planning call
             # cannot add evidence, so close the loop without marking a failure.
             break
-        if status is not None:
-            shown = _safe_query_text(planned[0][1])
-            with contextlib.suppress(Exception):
-                if shown:
-                    await status.set_phase("progress_search_query", query=shown)
-                else:
-                    await status.set_phase("progress_searching")
+        await _show_search_phase(status, planned[0][1])
         budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
         step_budget = min(web_search_timeout_sec(), budget_left)
         if lumen_streaming._stream_stop_requested(chat_id):
             log.info("[agent-gemini] stopped by the user before search execution")
             result.failed = True
             break
-        per_query = step_budget / len(planned) if len(planned) > 1 else step_budget
-        got = await asyncio.gather(
-            *(fetch_web_snippets(query, timeout_sec=max(0.5, per_query),
-                                 max_results=web_search_agent_max_results(), context=previous or clean_prompt)
-              for _call, query in planned),
-            return_exceptions=True,
+        got = await _gather_search_results(
+            [query for _call, query in planned], budget_sec=step_budget,
+            searcher=lambda query, per_query: fetch_web_snippets(
+                query, timeout_sec=max(0.5, per_query),
+                max_results=web_search_agent_max_results(), context=previous or clean_prompt,
+            ),
         )
         contents.append(types.Content(role="model", parts=[
             types.Part.from_function_call(name="web_search", args={"query": query})
@@ -264,33 +237,14 @@ async def run_search_turn(
                 found if isinstance(found, list) else [] for found in got
             ], strict=True)
         ]))
-        found_count = 0
-        empty_count = 0
-        for (_call, query), snippets in zip(planned, [
-            found if isinstance(found, list) else [] for found in got
-        ], strict=True):
-            by_query[_norm_query(query)] = snippets
-            if query not in result.queries:
-                result.queries.append(query)
-            diag = getattr(snippets, "diagnostics", None)
-            if isinstance(diag, dict):
-                for name, count in diag.items():
-                    result.diagnostics[name] = result.diagnostics.get(name, 0) + int(count or 0)
-            if snippets:
-                found_count += 1
-            else:
-                empty_count += 1
-            for item in snippets:
-                url = (item.get("url") or "").strip() or f"no-url-{len(result.by_url)}"
-                result.by_url.setdefault(url, item)
-            if snippets:
-                result.searched = True
+        found_count, empty_count = _store_search_results(
+            result, by_query, [query for _call, query in planned], got,
+        )
+        _merge_queries_into_result(result, by_query, [query for _call, query in planned])
         result.steps += 1
-        searches_left = max(0, searches_left - found_count)
-        if empty_count:
-            covered = min(empty_count, empty_retries_left)
-            empty_retries_left -= covered
-            searches_left = max(0, searches_left - (empty_count - covered))
+        searches_left, empty_retries_left = _update_search_budget(
+            searches_left, empty_retries_left, found_count, empty_count,
+        )
         result.searches += len(planned)
         result.snippets = list(result.by_url.values())
 
