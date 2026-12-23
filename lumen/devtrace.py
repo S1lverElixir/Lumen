@@ -219,6 +219,13 @@ def _fold_emails(text: str) -> str:
                 label = label[:-1]
             if _is_idn_domain_label(label):
                 fold_end = hi - 1 if trailing_dot else hi
+        if fold_end is None and text.startswith("[", at + 1):
+            # RFC 5321 address literal ("user@[127.0.0.1]",
+            # "user@[IPv6:2001:db8::1]"): the domain scan stops at "[", so
+            # without this branch the local part reached the trace in clear text.
+            close = text.find("]", at + 2)
+            if close > at + 2:
+                fold_end = close + 1
         if lo < at and fold_end is not None:
             if lo < i:
                 # A quoted local part can contain an earlier "@" that was already
