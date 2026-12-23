@@ -1276,7 +1276,6 @@ def _take_prefix_by_units(text: str, max_units: int) -> str:
 
 _FENCE_LANG = r"[a-zA-Z0-9_+#.-]*"
 _FENCE_HEAD = r"[ \t]*```[ \t]*" + _FENCE_LANG + r"[ \t]*\n"
-_FENCE_TAIL = r"\n[ \t]*```"
 _FENCE_BLOCK_RE = re.compile(
     _FENCE_HEAD + r"(?:[ \t]*```|.*?\n[ \t]*```)", re.DOTALL)
 _FENCE_CONTENT_RE = re.compile(
