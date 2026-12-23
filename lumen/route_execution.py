@@ -640,7 +640,7 @@ def _build_gemini_call_config(
         kwargs["tools"] = tools_list
     # Thinking effort: since 12.11.2026 the level has been computed for the entire request (Claude-style
     # effort) and only when EFFORT_AUTO=0 does the previous non-heavy heuristic remain (calibration
-    # On 18.08.2026, 3.7-flash was caught timing out 17 times out of 18). 3.x uses thinking_level; 2.5 uses thinking_budget.
+    # On 18.08.2026, 3.7-flash was caught timing out 17 times out of 18). 3.x/4.x use thinking_level; 2.5 uses thinking_budget.
     if effort is not None:
         from lumen.router_config import gemini_thinking_for
 
@@ -650,7 +650,7 @@ def _build_gemini_call_config(
     else:
         last_text = next((p.text for p in reversed(contents[-1].parts) if getattr(p, "text", None)), "") if contents else ""
         if not _looks_like_heavy_query(last_text):
-            if model_id.startswith("gemini-3"):
+            if model_id.startswith(("gemini-3", "gemini-4")):
                 kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="low")
             elif model_id.startswith("gemini-2.5"):
                 kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
