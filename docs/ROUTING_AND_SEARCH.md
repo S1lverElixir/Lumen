@@ -12,6 +12,8 @@ There are two chat providers and one transcription service:
 
 The reason for one primary plus one reserve: Munito's free tier answers `503 no free capacity` when it has no spare capacity, so a route without a reserve would be silence for every user at once. Gemini stays the only provider for the capabilities Munito does not have.
 
+Every provider except the last one leaves `ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC` (15 s) of the route budget for the next one: a provider that accepts the request and never answers must not be able to eat the whole budget, or the failover to the reserve never happens and the person waits the full budget for an error message (measured 24.12.2026).
+
 ## Route matrix
 
 | Input | Route |
