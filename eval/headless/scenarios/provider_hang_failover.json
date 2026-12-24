@@ -1,0 +1,51 @@
+{
+  "name": "provider_hang_failover",
+  "description": "The first provider accepts the request and never answers: the model timeout fires, the route falls over to the reserve, and the answer still arrives.",
+  "providers": {
+    "munito": {
+      "default": {
+        "mode": "hang",
+        "hang_sec": 40
+      }
+    },
+    "gemini": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Reserve",
+            " answer."
+          ],
+          "delay_sec": 0.03,
+          "finish_reason": "STOP"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Say hello in a few words."
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 150
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Reserve answer."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "gemini",
+      "min": 1
+    },
+    {
+      "type": "active_message_count",
+      "min": 1
+    }
+  ]
+}
