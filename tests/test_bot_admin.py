@@ -751,7 +751,9 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
         async def stream(self):
             while len(filler) < lumen_admin.WEBHOOK_MAX_INFLIGHT_TASKS:
                 filler.add(asyncio.create_task(_noop()))
-            bot._inflight_tasks.update(filler)
+            # The cap counts updates only (album processors and typing indicators
+            # are not counted against it), so the fillers go into that counter.
+            lumen_admin._inflight_update_tasks.update(filler)
             async for chunk in super().stream():
                 yield chunk
 
@@ -772,6 +774,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
         for task in filler:
             task.cancel()
         bot._inflight_tasks.clear()
+        lumen_admin._inflight_update_tasks.clear()
 
 
 def test_webhook_503_does_not_burn_update_retry():
@@ -799,7 +802,9 @@ def test_webhook_503_does_not_burn_update_retry():
         async def stream(self):
             while len(filler) < lumen_admin.WEBHOOK_MAX_INFLIGHT_TASKS:
                 filler.add(asyncio.create_task(_noop()))
-            bot._inflight_tasks.update(filler)
+            # The cap counts updates only (album processors and typing indicators
+            # are not counted against it), so the fillers go into that counter.
+            lumen_admin._inflight_update_tasks.update(filler)
             async for chunk in super().stream():
                 yield chunk
 
@@ -816,6 +821,7 @@ def test_webhook_503_does_not_burn_update_retry():
             task.cancel()
         filler.clear()
         bot._inflight_tasks.clear()
+        lumen_admin._inflight_update_tasks.clear()
         retry = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
             body={"update_id": 777001},
@@ -830,6 +836,7 @@ def test_webhook_503_does_not_burn_update_retry():
         for task in filler:
             task.cancel()
         bot._inflight_tasks.clear()
+        lumen_admin._inflight_update_tasks.clear()
 
 
 def test_webhook_handler_rejects_invalid_or_missing_secret_and_does_not_dispatch():
