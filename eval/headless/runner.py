@@ -1020,7 +1020,7 @@ def _validate_scenario(scenario: dict) -> None:
         for index, item in enumerate(script.get("responses") or []):
             if not isinstance(item, dict):
                 continue
-            for numeric in ("delay_sec", "status"):
+            for numeric in ("delay_sec", "hang_sec", "status"):
                 if numeric in item and item[numeric] is not None:
                     try:
                         float(item[numeric])
@@ -1044,7 +1044,7 @@ def _validate_scenario(scenario: dict) -> None:
             label = f"providers.{name}.default" if item is default else f"providers.{name}.responses[{index}]"
             if "mode" in item and item["mode"] is not None:
                 if not isinstance(item["mode"], str) or item["mode"] not in {
-                    "text", "stream", "stream_error", "error", "image",
+                    "text", "stream", "stream_error", "error", "image", "hang",
                 }:
                     raise ValueError(f"scenario {label}.mode is unknown")
             if "chunks" in item and item["chunks"] is not None:
