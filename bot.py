@@ -1079,6 +1079,10 @@ _chat_lock_background_waiters: dict[int, int] = {}
 # INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC — how long main() waits for a graceful
 # Wait for fire-and-forget tasks to finish before canceling the rest (Sentry LUMEN-2: the event loop killed them during network calls on redeploy).
 INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC = lumen_limits._env_number("INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC", 10, min_value=0)
+# Deadline for the graceful HTTP shutdown: uvicorn waits forever for in-flight
+# requests by default, and an admin request that hangs pushed the container past
+# the platform SIGKILL deadline, so the final state flush never ran.
+SHUTDOWN_GRACEFUL_TIMEOUT_SEC = lumen_limits._env_number("SHUTDOWN_GRACEFUL_TIMEOUT_SEC", 15, min_value=1)
 # Telegram upload bots are capped at 50 MB; skip oversized quality variants
 # before downloading.
 TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024
@@ -1246,6 +1250,27 @@ def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
     _inflight_tasks.add(task)
     task.add_done_callback(_log_inflight_result)
     return task
+
+
+def _log_background_task_death(task: asyncio.Task) -> None:
+    """A background loop that died must leave a log line.
+
+    The update tasks have one (_log_inflight_result); the long-running loops did
+    not, so a dead watchdog or flush task was visible only as a bare traceback
+    at exit — and its exception aborted the rest of the shutdown.
+    """
+    if task.cancelled():
+        return
+    try:
+        exc = task.exception()
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        return
+    if exc is not None:
+        log.error(
+            "[task] Background task %s died: %s", task.get_name(), type(exc).__name__,
+        )
 
 
 def _log_inflight_result(task: asyncio.Task) -> None:
@@ -2110,13 +2135,19 @@ async def main() -> None:
 
     startup_task = asyncio.create_task(_startup_task(), name="webhook_startup")
     flush_task = asyncio.create_task(lumen_chat_state._flush_dirty_state(), name="state_flush")
+    flush_task.add_done_callback(_log_background_task_death)
     media_watchdog = asyncio.create_task(lumen_transport_calls._telegram_media_relay_watchdog(), name="media_relay_watchdog")
+    media_watchdog.add_done_callback(_log_background_task_death)
     bind_host, bind_port = headless if headless is not None else ("0.0.0.0", 7860)
     srv_config = uvicorn.Config(
         # log_level=None: uvicorn itself enables uvicorn.access at any level
         # back to INFO and overrides suppression in _setup_logging — health-check
         # GET / was logged once a minute (production 27.10.2026).
         app=lumen_admin.app, host=bind_host, port=bind_port, log_level=None, loop="asyncio", log_config=None,
+        # Without a deadline the server waits forever for in-flight requests:
+        # an admin request that hangs pushed the container past the platform
+        # SIGKILL deadline, and the final state flush never ran.
+        timeout_graceful_shutdown=SHUTDOWN_GRACEFUL_TIMEOUT_SEC,
     )
     server = uvicorn.Server(srv_config)
     # Do not let uvicorn re-raise SIGTERM after serve(): otherwise the final
@@ -2180,7 +2211,10 @@ async def main() -> None:
         # (review 30.11.2026, round 10).
         with contextlib.suppress(BaseException):
              await asyncio.wait_for(flush_task, 5.0)
-        with contextlib.suppress(asyncio.CancelledError):
+        # A watchdog that died with an exception must not abort the shutdown:
+        # the drain, the final flush and the session close all come after it, and
+        # the state they write is the last copy of the chats.
+        with contextlib.suppress(asyncio.CancelledError, Exception):
              await media_watchdog
         # Give unfinished updates a chance to finish BEFORE resetting state/closing sessions (otherwise chat_state edits were lost and the connection dropped — LUMEN-2).
         await _drain_inflight_tasks()
