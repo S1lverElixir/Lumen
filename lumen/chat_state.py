@@ -2136,6 +2136,55 @@ def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
         )
 
 
+def _corrupt_storage_key(chat_id: int) -> str:
+    """The key of the preserved copy of an unreadable snapshot."""
+    return f"lumen:chat:{chat_id}:corrupt"
+
+
+def _corrupt_storage_path(chat_id: int) -> Path:
+    return _CHATS_DIR / f"{chat_id}.json.corrupt"
+
+
+def _preserve_corrupt_snapshot(chat_id: int, raw: str | None) -> bool:
+    """Keep the unreadable copy of a chat snapshot before the chat is rewritten.
+
+    A snapshot that cannot be parsed cannot be restored, and the chat stayed
+    frozen for the whole process lifetime: every new message of that chat was
+    answered from an empty history and never saved, so the loss grew without
+    bound. The copy is kept aside (a tool can still salvage it) and the chat
+    takes the repair path of a missing key: it becomes writable again.
+    """
+    if not raw:
+        return False
+    try:
+        _storage_write_text(_corrupt_storage_key(chat_id), _corrupt_storage_path(chat_id), raw)
+    except Exception as exc:
+        log.warning(
+            '[state] Could not preserve the unreadable snapshot of chat %s: %s',
+            chat_id, type(exc).__name__,
+        )
+        return False
+    return True
+
+
+def _quarantine_corrupt_chat(chat_id: int, raw: str | None) -> None:
+    """A chat whose snapshot cannot be read: keep the copy, then let the chat live again."""
+    if _preserve_corrupt_snapshot(chat_id, raw):
+        _chat_snapshot_missing.add(chat_id)
+        _chat_snapshot_unloaded.discard(chat_id)
+        # Dirty: the next flush writes a fresh snapshot and releases the chat.
+        _dirty_chat_ids.add(chat_id)
+        log.warning(
+            '[state] Chat %s had an unreadable snapshot; the copy is kept aside and the chat continues.',
+            chat_id,
+        )
+    else:
+        # Without a preserved copy the freeze stays: overwriting the only copy of
+        # the history is worse than refusing to write.
+        _chat_snapshot_unloaded.add(chat_id)
+    _index_extra_ids.add(chat_id)
+
+
 def load_state_from_disk() -> None:
     """Load persisted state; the periodic flush waits until this returns (see _state_loading)."""
     global _state_loading
@@ -2272,17 +2321,17 @@ def _load_state_from_disk() -> None:
                     try:
                         parsed_chat = json.loads(raw)
                     except Exception as exc:
-                        _chat_snapshot_unloaded.add(cid)
-                        _index_extra_ids.add(cid)
+                        # The copy exists but cannot be read: keep it aside and let
+                        # the chat live again (see _quarantine_corrupt_chat).
                         log.warning('[state] Failed to parse chat state %s: %s', cid, exc)
+                        _quarantine_corrupt_chat(cid, raw)
                         continue
                     try:
                         _restore_single_chat(cid, parsed_chat)
                     except Exception as exc:
                         # One corrupt record does not interrupt recovery of the other chats.
-                        _chat_snapshot_unloaded.add(cid)
-                        _index_extra_ids.add(cid)
                         log.warning('[state] Skip chat %s: restore failed: %s', cid, exc)
+                        _quarantine_corrupt_chat(cid, raw)
                         continue
                     if cid in chat_state:
                         loaded_count += 1
@@ -2291,10 +2340,11 @@ def _load_state_from_disk() -> None:
                             _dirty_chat_ids.add(cid)
                     else:
                         # Structurally invalid JSON can be skipped without raising.
-                        # Keep its remote key quarantined instead of creating and saving empty state.
-                        _chat_snapshot_unloaded.add(cid)
-                        _index_extra_ids.add(cid)
+                        # The copy is kept aside and the chat continues (see
+                        # _quarantine_corrupt_chat); before, it stayed frozen for
+                        # the whole process lifetime and lost every new message.
                         log.warning('[state] Skip chat %s: snapshot did not restore', cid)
+                        _quarantine_corrupt_chat(cid, raw)
             recoverable_ids = [cid for cid in missing_ids if cid in legacy_pending]
             if recoverable_ids:
                 # Only the durable pending set proves that legacy is authoritative.

@@ -10318,9 +10318,11 @@ def test_idle_chat_write_orders_are_released():
     {"history": "not-a-list"},
     lumen_state_storage._serialize_chat_state({"history": [{"role": "user", "content": 123}]}),
 ])
-def test_malformed_valid_snapshot_is_frozen_and_not_overwritten(broken_snapshot):
-    # A valid JSON object with an invalid history entry is unreadable state, not an empty chat.
-    # Otherwise get_state creates an empty history and the next flush destroys the remote copy.
+def test_malformed_valid_snapshot_is_preserved_and_the_chat_continues(broken_snapshot):
+    # A valid JSON object with an invalid history entry is unreadable state, not an
+    # empty chat. The unreadable copy is kept aside and the chat continues: a chat
+    # frozen for the whole process lifetime lost every new message it received
+    # (audit 24.12.2026, owner decision on plan P2).
     import lumen.chat_state as lcs
 
     good, broken = 999741, 999742
@@ -10340,15 +10342,20 @@ def test_malformed_valid_snapshot_is_frozen_and_not_overwritten(broken_snapshot)
         with patch("lumen.chat_state._storage_read_text", side_effect=lambda key, path: remote.get(key)), patch("lumen.quotas.load_global_quota"):
             lumen_chat_state.load_state_from_disk()
         assert lumen_chat_state.chat_state[good]["history"] == [{"role": "user", "content": "keep"}]
+        # The unreadable history is not restored ...
         assert broken not in lumen_chat_state.chat_state
-        assert broken in lcs._chat_snapshot_unloaded
+        # ... but the chat is not frozen either: it keeps its place in the index
+        # and a fresh snapshot is written for it.
+        assert broken not in lcs._chat_snapshot_unloaded
         assert broken in lcs._index_extra_ids
-        lumen_chat_state.get_state(broken)
+        assert broken in lcs._dirty_chat_ids
+        # The unreadable copy is kept aside, so nothing is destroyed silently.
         with patch("lumen.chat_state._storage_write_text") as writer:
-            assert lcs._save_chat_payload(broken, '{"history": []}') is False
-        writer.assert_not_called()
+            assert lcs._preserve_corrupt_snapshot(broken, json.dumps(broken_snapshot)) is True
+        writer.assert_called_once()
+        assert writer.call_args[0][0] == f"lumen:chat:{broken}:corrupt"
+        assert writer.call_args[0][2] == json.dumps(broken_snapshot)
         assert remote[f"lumen:chat:{good}"] == json.dumps({"history": [{"role": "user", "content": "keep"}]})
-        assert remote[f"lumen:chat:{broken}"] == json.dumps(broken_snapshot)
     finally:
         (lcs._state_load_failed, lcs._quota_load_failed, lcs._index_dirty,
          lcs._index_generation, lcs._index_retry_last_ts, frozen, extra_ids,
