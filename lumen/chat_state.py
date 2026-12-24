@@ -2741,6 +2741,52 @@ def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
     return changed
 
 
+_CONSENT_MIGRATIONS_KEY = "lumen:consent_migrations"
+_CONSENT_MIGRATIONS_FILE = _STATE_DIR / "consent_migrations.json"
+
+
+def _read_durable_consent_migrations() -> list[dict[str, int]]:
+    """The consent-migration pairs parked in the durable store."""
+    try:
+        raw = _storage_read_text(_CONSENT_MIGRATIONS_KEY, _CONSENT_MIGRATIONS_FILE)
+    except Exception:
+        return []
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        log.warning("[devtrace] Durable consent migration journal is unreadable")
+        return []
+    if not isinstance(parsed, list):
+        return []
+    pairs: list[dict[str, int]] = []
+    for item in parsed:
+        try:
+            pairs.append({"old": int(item["old"]), "new": int(item["new"])})
+        except (TypeError, ValueError, KeyError):
+            continue
+    return pairs
+
+
+def _write_durable_consent_migrations(lines: list[str]) -> bool:
+    """Keep exactly the retained pairs in the durable store."""
+    pairs: list[dict[str, int]] = []
+    for line in lines:
+        try:
+            pair = json.loads(line)
+            pairs.append({"old": int(pair["old"]), "new": int(pair["new"])})
+        except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+            continue
+    try:
+        payload = json.dumps(pairs, ensure_ascii=False)
+        _storage_write_text(_CONSENT_MIGRATIONS_KEY, _CONSENT_MIGRATIONS_FILE, payload)
+    except Exception as exc:
+        log.warning("[devtrace] Writing the durable consent journal failed (%s)", type(exc).__name__)
+        return False
+    return True
+
+
 def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
     """A group upgrade during a quota outage must survive a restart: park the pair on disk."""
     line = json.dumps({"old": int(old_chat_id), "new": int(new_chat_id)}) + "\n"
@@ -2758,6 +2804,27 @@ def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
                     os.chmod(_PENDING_MIGRATIONS_FILE, 0o600)
         except OSError as exc:
             log.warning("[devtrace] Failed to queue consent migration: %s", exc.__class__.__name__)
+    pair = {"old": int(old_chat_id), "new": int(new_chat_id)}
+    try:
+        pairs = _read_durable_consent_migrations()
+    except Exception:
+        pairs = []
+    if pair not in pairs:
+        pairs.append(pair)
+        try:
+            _storage_write_text(
+                _CONSENT_MIGRATIONS_KEY, _CONSENT_MIGRATIONS_FILE,
+                json.dumps(pairs, ensure_ascii=False),
+            )
+        except Exception as exc:
+            log.warning(
+                "[devtrace] Failed to park the consent migration in the durable store: %s",
+                type(exc).__name__,
+            )
+    # The local journal lives on the container's ephemeral disk: a restart before
+    # the quota snapshot lands dropped the pair, and the new chat id resumed
+    # trace collection without consent. The durable store keeps it too.
+
 
 
 def _drain_consent_migrations(*, persist: bool = True) -> bool:
@@ -2766,13 +2833,20 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
     persist=False is for callers on the event loop (async recovery): it applies and
     keeps the journal, leaving the actual snapshot write to the off-loop flush.
     """
-    if not _PENDING_MIGRATIONS_FILE.exists():
-        return False
     with _pending_migrations_lock:
         try:
-            lines = _PENDING_MIGRATIONS_FILE.read_text(encoding="utf-8").splitlines()
+            local_lines = _PENDING_MIGRATIONS_FILE.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            # No local journal: the durable store may still hold the pairs.
+            local_lines = []
         except OSError as exc:
             log.warning("[devtrace] Reading consent migration journal failed (%s)", type(exc).__name__)
+            local_lines = []
+        # The durable store holds the pairs too: the local journal is ephemeral.
+        durable_lines = [json.dumps(pair) for pair in _read_durable_consent_migrations()]
+        local_set = set(local_lines)
+        lines = local_lines + [line for line in durable_lines if line not in local_set]
+        if not lines:
             return False
         global _consent_migration_unsaved, _quota_dirty
         changed = False
@@ -2825,7 +2899,11 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
                     failed_lines = applied_lines + failed_lines
         if malformed:
             log.warning("[devtrace] Dropped %d malformed consent migration line(s)", malformed)
-        if failed_lines:
+        # Each store keeps its own retained pairs: the local journal is
+        # ephemeral, the durable store is the one that survives a restart.
+        retained_local = [line for line in failed_lines if line in local_set]
+        retained_durable = [line for line in failed_lines if line not in local_set]
+        if retained_local:
             # Atomic retain: write + fsync a sibling tmp, then replace. An
             # in-place write_text truncates first, so a crash mid-rewrite
             # would lose exactly the privacy lines being retained.
@@ -2834,7 +2912,7 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
             )
             try:
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.write("".join(f"{line}\n" for line in failed_lines))
+                    f.write("".join(f"{line}\n" for line in retained_local))
                     with contextlib.suppress(Exception):
                         f.flush()
                         os.fsync(f.fileno())
@@ -2852,6 +2930,7 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
                 _PENDING_MIGRATIONS_FILE.unlink()
             except OSError as exc:
                 log.warning("[devtrace] Clearing consent migration journal failed (%s)", type(exc).__name__)
+        _write_durable_consent_migrations(retained_durable)
         if changed and not snapshot_saved:
             mark_quota_dirty()
         return changed
