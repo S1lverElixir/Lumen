@@ -1019,35 +1019,51 @@ _media_relay_outage_reported = False
 
 async def _telegram_media_relay_watchdog() -> None:
     """Once a minute, checks the current media database and switches the aiogram session to a healthy "large" relay. Direct api.telegram.org is not touched."""
-    from lumen.app_context import APP
-    global _media_base_url, _media_probe_failures, _media_relay_outage_reported
     while True:
         await asyncio.sleep(60)
-        if _media_base_url in ("", "https://api.telegram.org"):
-            return
-        if await _probe_telegram_base(_media_base_url):
-            _media_probe_failures = 0
-            _media_relay_outage_reported = False
-            continue
-        _media_probe_failures += 1
-        if _media_probe_failures < 2:
-            continue
-        chosen = await _choose_telegram_media_base()
+        try:
+            await _media_relay_tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # One failed probe must not end the watchdog: the loop is the only
+            # thing that switches the media relay away from a dead node, and it
+            # died without a log record before (audit 24.12.2026).
+            log.warning(
+                "[telegram] Media relay watchdog tick failed (%s): %s",
+                type(exc).__name__, exc,
+            )
+
+
+async def _media_relay_tick() -> None:
+    """One watchdog tick: probe the current media relay and switch if it is sick."""
+    from lumen.app_context import APP
+    global _media_base_url, _media_probe_failures, _media_relay_outage_reported
+    if _media_base_url in ("", "https://api.telegram.org"):
+        return
+    if await _probe_telegram_base(_media_base_url):
         _media_probe_failures = 0
-        if chosen:
-            _media_relay_outage_reported = False
-        if chosen and chosen != _media_base_url:
-            _media_base_url = chosen
-            if APP.bot is not None and getattr(APP.bot, "session", None) is not None:
-                with contextlib.suppress(Exception):
-                    APP.bot.session.api = TelegramAPIServer.from_base(chosen)
-            log.warning("[telegram] Media relay switched to %s", _proxy_host(chosen) or "direct")
-        elif not chosen:
-            if _media_relay_outage_reported:
-                log.warning("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
-            else:
-                log.error("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
-                _media_relay_outage_reported = True
+        _media_relay_outage_reported = False
+        return
+    _media_probe_failures += 1
+    if _media_probe_failures < 2:
+        return
+    chosen = await _choose_telegram_media_base()
+    _media_probe_failures = 0
+    if chosen:
+        _media_relay_outage_reported = False
+    if chosen and chosen != _media_base_url:
+        _media_base_url = chosen
+        if APP.bot is not None and getattr(APP.bot, "session", None) is not None:
+            with contextlib.suppress(Exception):
+                APP.bot.session.api = TelegramAPIServer.from_base(chosen)
+        log.warning("[telegram] Media relay switched to %s", _proxy_host(chosen) or "direct")
+    elif not chosen:
+        if _media_relay_outage_reported:
+            log.warning("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
+        else:
+            log.error("[telegram] No healthy media relay found; keeping %s", _proxy_host(_media_base_url))
+            _media_relay_outage_reported = True
 
 
 TELEGRAM_PROXY_COOLDOWN_SEC = lumen_limits._env_number("TELEGRAM_PROXY_COOLDOWN_SEC", 20, min_value=0)
