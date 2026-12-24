@@ -1974,6 +1974,34 @@ async def _webhook_startup() -> None:
                 exc_info=(RuntimeError, safe, exc.__traceback__),
             )
 
+def _run_bounded_blocking(target: Any, timeout_sec: float, *, name: str) -> bool:
+    """Run one blocking finalizer in a daemon thread and wait at most timeout_sec.
+
+    asyncio.to_thread uses the default executor, and asyncio.run() joins its
+    threads when the loop closes: a final flush stuck on a dead storage backend
+    kept the process alive past the platform's kill deadline, and every chat
+    written after that point was lost on the restart. A daemon thread cannot
+    hold the interpreter open, so the shutdown stays inside its budget; the
+    snapshots already written stay durable (each one is written atomically).
+    """
+    done = threading.Event()
+
+    def _runner() -> None:
+        try:
+            target()
+        except Exception as exc:
+            log.warning("[shutdown] %s failed: %s", name, type(exc).__name__)
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=_runner, name=name, daemon=True)
+    thread.start()
+    if done.wait(timeout_sec):
+        return True
+    log.warning("[shutdown] %s exceeded %.0fs; abandoning the remainder.", name, timeout_sec)
+    return False
+
+
 async def _drain_inflight_tasks() -> None:
     """Gives background update tasks a chance to finish cleanly during shutdown
     (LUMEN-2: the loop killed them in the middle of network calls during a
@@ -1987,7 +2015,18 @@ async def _drain_inflight_tasks() -> None:
         log.warning('[shutdown] %d in-flight task(s) did not finish in time, cancelling.', len(still_pending))
         for t in still_pending:
             t.cancel()
-        await asyncio.gather(*still_pending, return_exceptions=True)
+        # Bounded wait: a cancelled task can still run its own cleanup (Telegram
+        # calls with a 45 s budget each), and waiting for that cleanup kept the
+        # shutdown - and with it the final state flush - waiting for minutes.
+        # asyncio.wait only stops waiting; it cancels nothing.
+        _done, unfinished = await asyncio.wait(
+            still_pending, timeout=INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC,
+        )
+        if unfinished:
+            log.warning(
+                '[shutdown] %d task(s) still cleaning up after the cancel; not waiting for them.',
+                len(unfinished),
+            )
 
 def _require_bot_token() -> str:
     # An empty token previously died inside Bot() with TokenValidationError and caused restarts:
@@ -2155,10 +2194,7 @@ async def main() -> None:
         # sole copy of new messages), while the index and quota internally
         # are skipped so deleted data is not overwritten (audit A5-2).
         if lumen_chat_state._dirty_chat_ids or lumen_chat_state._index_dirty or lumen_chat_state._pending_chat_deletions:
-            try:
-                await asyncio.wait_for(asyncio.to_thread(lumen_chat_state._flush_state_now), timeout=15.0)
-            except asyncio.TimeoutError:
-                log.warning('[state] Final flush exceeded 15s; abandoning the remainder.')
+            _run_bounded_blocking(lumen_chat_state._flush_state_now, 15.0, name="final_state_flush")
         if lumen_chat_state._quota_load_failed:
             # Storage may have recovered while the bot ran. Without one attempt the final save
             # refuses outright and every mutation made during the outage is lost: a new ban
@@ -2174,10 +2210,7 @@ async def main() -> None:
             except Exception as exc:
                 log.warning("[quota] Shutdown recovery attempt failed: %s", type(exc).__name__)
         if lumen_chat_state._quota_dirty:
-            try:
-                await asyncio.wait_for(asyncio.to_thread(lumen_chat_state.save_global_quota), timeout=10.0)
-            except asyncio.TimeoutError:
-                log.warning('[state] Final quota save exceeded 10s; abandoning the remainder.')
+            _run_bounded_blocking(lumen_chat_state.save_global_quota, 10.0, name="final_quota_save")
         await lumen_transport_calls._close_sessions()
 
     if unhandled_startup_error is not None:
