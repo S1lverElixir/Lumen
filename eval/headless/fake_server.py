@@ -539,9 +539,15 @@ class _Handler(BaseHTTPRequestHandler):
             payload = {"error": {"message": str(response.get("message") or "provider error"), "type": "fake_error"}}
             self._send_json(status, payload)
             return
+        if mode == "hang":
+            # The request is accepted and never answered: the client must hit its own
+            # timeout. A merely slow answer would not test that path.
+            time.sleep(float(response.get("hang_sec") or 60.0))
+            self._send_json(504, {"error": {"message": "fake provider hung", "type": "fake_hang"}})
+            return
         if mode == "text":
             payload = {
-                "choices": [{
+            "choices": [{
                     "message": {"role": "assistant", "content": str(response.get("text") or "")},
                     "finish_reason": str(response.get("finish_reason") or "stop"),
                 }],
@@ -613,6 +619,11 @@ class _Handler(BaseHTTPRequestHandler):
                 "message": str(response.get("message") or "fake gemini error"),
                 "status": error_status,
             }})
+            return True
+        if mode == "hang":
+            # Accepted and never answered: the caller must time out on its own.
+            time.sleep(float(response.get("hang_sec") or 60.0))
+            self._send_json(504, {"error": {"code": 504, "message": "fake gemini hung", "status": "DEADLINE_EXCEEDED"}})
             return True
         chunks = list(response.get("chunks") or [])
         text = str(response.get("text") or "".join(str(piece) for piece in chunks))
