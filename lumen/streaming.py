@@ -626,9 +626,13 @@ async def _clear_stop_keyboard(reply_to: Message | None) -> None:
     chat = getattr(reply_to, "chat", None)
     if getattr(chat, "type", None) != ChatType.PRIVATE or not _stop_controls_enabled():
         return
-    with contextlib.suppress(asyncio.CancelledError, Exception):
+    with contextlib.suppress(Exception):
         # Telegram rejects zero-width-only text as empty, leaving the keyboard stuck. The visible
         # carrier is deleted at once; if deletion fails, the keyboard is still removed.
+        # A cancellation is NOT suppressed here: the caller decides whether the
+        # cleanup may finish first (see _run_streaming_reply). Swallowing it here
+        # kept a cancelled stream alive, and it kept the shutdown waiting for
+        # more Telegram calls (audit 24.12.2026).
         remove = await lumen_transport._tg_call(
             lumen_rich._answer_sender(reply_to), ".", parse_mode=None,
             reply_markup=ReplyKeyboardRemove(), disable_notification=True,
@@ -1515,28 +1519,48 @@ async def _run_streaming_reply(
             with contextlib.suppress(Exception):
                 await aclose()
         status_cleared_markup = False
+        # A cancellation must not skip the rest of the cleanup: the Stop square
+        # stayed in the composer and the per-chat edit gate leaked, so the chat
+        # stayed throttled (audit 24.12.2026). Every cleanup await is guarded
+        # separately and the cancellation is re-raised at the very end.
+        pending_cancel: asyncio.CancelledError | None = None
+
+        async def _cleanup(coro) -> None:
+            nonlocal pending_cancel
+            try:
+                await coro
+            except asyncio.CancelledError as exc:
+                pending_cancel = exc
+            except Exception:
+                pass
+
         if not keep_placeholder_live and status is not None:
-            with contextlib.suppress(Exception):
-                await status.stop()
+            stop = getattr(status, "stop", None)
+            if stop is not None:
+                await _cleanup(stop())
             if getattr(status, "reply_markup", None) is not None:
-                await status.clear_reply_markup()
+                clear = getattr(status, "clear_reply_markup", None)
+                if clear is not None:
+                    await _cleanup(clear())
                 status_cleared_markup = True
         # Keep the Stop square while the bubble is handed to the next stream attempt or
         # search pass; remove it once the turn leaves streaming.
         if not keep_placeholder_live:
             if status is not None:
                 status.has_stop_keyboard = False
-            await _clear_stop_keyboard(message)
+            await _cleanup(_clear_stop_keyboard(message))
             if sent_messages and not (
                 status_cleared_markup and status is not None
                 and sent_messages[-1] is status.message
             ):
-                await _clear_group_markup(sent_messages[-1])
+                await _cleanup(_clear_group_markup(sent_messages[-1]))
         # The gate dicts are process-lifetime state: a finished stream must not leave
         # stale throttle entries behind (audit 08.12.2026). A live placeholder hands
         # over to the next pass, which re-arms the gate on its first chunk.
         if not keep_placeholder_live:
             _pace_clear_edit_gate(chat_id)
+        if pending_cancel is not None:
+            raise pending_cancel
 
     # Empty full_text never reaches here — there is no "Empty response" branch.
     # The scrub has already been applied before the final edit (see above).
