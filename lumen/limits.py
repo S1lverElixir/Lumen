@@ -162,6 +162,12 @@ TELEGRAM_DOWNLOAD_MAX_BYTES = _env_number("TELEGRAM_DOWNLOAD_MAX_BYTES", 20 * 10
 # Automatic model router timings (see the "automatic model selection" below).
 # No retries of the same model: any error immediately advances to the next in the route; the overall ROUTE_TOTAL_BUDGET_SEC keeps the chat lock from hanging for minutes.
 ROUTE_MODEL_TIMEOUT_SEC = _env_number("ROUTE_MODEL_TIMEOUT_SEC", 22, min_value=1)
+# The slice of ROUTE_TOTAL_BUDGET_SEC that stays free for the NEXT provider in the route.
+# A provider that accepts the request and never answers used to consume the whole
+# route budget, so the reserve provider was never tried and the person got
+# "service overloaded" although the reserve was healthy (measured 24.12.2026 with
+# the production budgets: 22 s per model, 40 s per route).
+ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC = _env_number("ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC", 15, min_value=0)
 # Shared /draw budget of 120s: otherwise 5 models × 90s produced up to 7.5 minutes of a hanging "Generating" message (review 28.08.2026).
 DRAW_TOTAL_BUDGET_SEC = _env_number("DRAW_TOTAL_BUDGET_SEC", 120, min_value=1)
 # RICH_MESSAGES_ENABLED — sending final answers via sendRichMessage /
