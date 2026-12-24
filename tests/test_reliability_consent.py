@@ -41,7 +41,7 @@ def test_consent_migration_is_parked_in_the_durable_store(monkeypatch, tmp_path)
 
 def test_consent_migration_survives_a_restart(monkeypatch, tmp_path):
     """After a restart the local journal is gone; the durable pair is still applied."""
-    stored = _fake_store(monkeypatch)
+    _fake_store(monkeypatch)
     journal = tmp_path / "journal.jsonl"
     monkeypatch.setattr(lumen_chat_state, "_PENDING_MIGRATIONS_FILE", journal)
     lumen_chat_state._queue_consent_migration(111, 222)
