@@ -94,6 +94,47 @@ def _upstash_delete(url: str, token: str, key: str) -> None:
 
 # single backend branching point
 
+def _fsync_directory(directory: Path) -> None:
+    """Make the rename durable: fsyncing the file does not cover the directory entry.
+
+    Without it a host crash can lose the rename, and the chat silently reverts
+    to the previous snapshot. POSIX only: Windows has no directory handle to sync.
+    """
+    if os.name != "posix":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _sweep_stale_temp_files(chats_dir: Path) -> int:
+    """Remove temp snapshots left by a killed write; return how many were removed.
+
+    A process killed between the write and the rename leaves a full-size
+    "<id>.json.tmpXXXXXXXX" behind. Nothing swept them, and on the ephemeral
+    container disk they pile up until the disk is full.
+    """
+    removed = 0
+    try:
+        candidates = list(chats_dir.glob("*.json.tmp*"))
+    except OSError:
+        return 0
+    for candidate in candidates:
+        try:
+            candidate.unlink()
+        except OSError:
+            continue
+        removed += 1
+    return removed
+
+
 def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> None:
     """Single backend branching point: Upstash if configured, otherwise a local file
     (atomically, via .tmp + replace, as before)."""
@@ -128,6 +169,8 @@ def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> 
                 if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS):
                     raise
         temp_path.replace(path)
+        # The rename itself must reach the disk, not only the file contents.
+        _fsync_directory(path.parent)
     except BaseException:
         # A failed write used to leave the unique .tmp file behind, and the 10 s retry cycle
         # then filled the disk exactly when the disk was already failing.

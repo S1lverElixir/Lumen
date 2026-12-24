@@ -72,6 +72,30 @@ def _attempt_timeout(bot: Any, deadline: float | None) -> float:
         return lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
     return max(0.5, min(lumen_limits.ROUTE_MODEL_TIMEOUT_SEC, deadline - time.monotonic()))
 
+def _provider_deadline(route_deadline: float, *, has_next_provider: bool) -> float:
+    """The slice of the route budget that ONE provider may use.
+
+    Every provider except the last one leaves ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC
+    for the next one: a provider that accepts the request and never answers used
+    to burn the whole route budget (streaming attempt plus regular-call
+    fallback), and the documented failover to the reserve provider never
+    happened - the person waited the full budget and got "service overloaded"
+    although the reserve was healthy (measured 24.12.2026).
+    """
+    if not has_next_provider:
+        return route_deadline
+    remaining = route_deadline - time.monotonic()
+    # Never more than half of what is left: a reserve bigger than the budget
+    # itself cannot answer anything, and a small budget must still be split
+    # (the headless harness runs with 15 s).
+    reserve = min(lumen_limits.ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC, remaining / 2)
+    if reserve < 1.0:
+        # Too little budget to split: a reserve that cannot answer anything is
+        # worse than giving everything to the provider that is already running.
+        return route_deadline
+    return route_deadline - reserve
+
+
 class _ProviderResponseTooLarge(RuntimeError):
     """A provider response body exceeded the configured cap."""
 
@@ -409,6 +433,9 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
+    # The dirty mark belongs to the write, not to the end of the handler: a
+    # cancellation between the two lost an answer the person had already seen.
+    lumen_chat_state.mark_state_dirty(chat_id)
     await lumen_chat_state._trim_history(state["history"], state)
     lumen_quotas._record_quota_usage("munito", model_trial)
     return answer
@@ -458,6 +485,9 @@ async def ask_munito_multimodal(
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
+    # The dirty mark belongs to the write, not to the end of the handler: a
+    # cancellation between the two lost an answer the person had already seen.
+    lumen_chat_state.mark_state_dirty(chat_id)
     await lumen_chat_state._trim_history(state["history"], state)
     lumen_quotas._record_quota_usage("munito", model_trial)
     return answer
@@ -917,6 +947,9 @@ async def ask_gemini(
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     lumen_memory.append_assistant(state, ans, replied_to=lumen_memory.assistant_replied_to(history_meta))
+    # The dirty mark belongs to the write, not to the end of the handler: a
+    # cancellation between the two lost an answer the person had already seen.
+    lumen_chat_state.mark_state_dirty(chat_id)
     # Trim old content with a summary (see _trim_history), rather than silently slicing.
     await lumen_chat_state._trim_history(state["history"], state)
     lumen_quotas._record_quota_usage("gemini", curr_model_id)
@@ -1149,7 +1182,7 @@ async def _run_route(
     async def _try_stream(provider_name: str, model_id: str):
         from lumen import streaming as lumen_streaming
         kwargs = dict(
-            deadline=deadline, status=status, history_text=history_text,
+            deadline=provider_deadline, status=status, history_text=history_text,
             history_meta=history_meta,
             reuse_placeholder=reusable_placeholder, wait_started=stream_wait_started,
             effort=effort, provenance=provenance,
@@ -1167,14 +1200,19 @@ async def _run_route(
             # otherwise the video slide would be lost without a response to it.
             continue
         ids = list(run_ids)
-        if time.monotonic() > deadline:
+        # The slice of the budget this provider may use; the rest stays free for
+        # the next provider in the route (see _provider_deadline).
+        provider_deadline = _provider_deadline(
+            deadline, has_next_provider=run_index + 1 < len(runs),
+        )
+        if time.monotonic() > provider_deadline:
             log.warning('[router] Route time budget exhausted before trying provider %s.', provider)
             break
         if allow_stream:
             for stream_model in ids:
                 if not _streamable(provider, stream_model):
                     continue
-                if time.monotonic() > deadline:
+                if time.monotonic() > provider_deadline:
                     log.warning('[router] Route time budget exhausted before streaming %s/%s.', provider, stream_model)
                     break
                 if stream_wait_started is None:
@@ -1235,11 +1273,11 @@ async def _run_route(
                         )
         try:
             if provider == "gemini":
-                ans = await ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)
+                ans = await ask_gemini(chat_id, ai_prompt, media=media, youtube_url=youtube_url, model_chain=ids, deadline=provider_deadline, provenance=provenance, history_text=history_text, history_meta=history_meta, effort=effort)
             elif provider == "munito" and media:
-                ans = await ask_munito_multimodal(chat_id, ai_prompt, media, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
+                ans = await ask_munito_multimodal(chat_id, ai_prompt, media, model_chain=ids, deadline=provider_deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             elif provider == "munito":
-                ans = await ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
+                ans = await ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=provider_deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             else:
                 # An explicit provider instead of “everything else = Munito”: a typo in the name
                 # silently gone to someone else's API with our key (review 05.11.2026).

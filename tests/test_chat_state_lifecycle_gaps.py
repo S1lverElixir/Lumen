@@ -435,8 +435,11 @@ def test_load_state_from_disk_skips_bad_ids_corrupt_json_and_invalid_snapshot(mo
         assert 2 in lcs.chat_state
         assert 1 not in lcs.chat_state
         assert 3 not in lcs.chat_state
-        assert {1, 3} <= lcs._chat_snapshot_unloaded
+        # An unreadable snapshot is kept aside and the chat continues (plan P2);
+        # before, the chat stayed frozen and lost every new message.
+        assert not {1, 3} & lcs._chat_snapshot_unloaded
         assert {1, 3} <= lcs._index_extra_ids
+        assert {1, 3} <= lcs._dirty_chat_ids
     assert "Failed to parse chat state 1" in caplog.text
     assert "Skip chat 3: restore failed" in caplog.text
 

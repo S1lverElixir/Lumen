@@ -206,6 +206,7 @@ def _bot_global_state_guard():
     bg_waiters_snapshot = dict(_bot_module._chat_lock_background_waiters)
     chat_locks_snapshot = dict(APP.chat_locks)
     seen_ids_snapshot = list(_admin_module._seen_update_ids)
+    update_tasks_snapshot = set(_admin_module._inflight_update_tasks)
     seen_set_snapshot = set(_admin_module._seen_update_id_set)
     http_session_snapshot = APP.http_session
     # Round 14 (test-infra panel, F5): typing-edit windows, speed EMA, replacement publication flags,
@@ -344,6 +345,8 @@ def _bot_global_state_guard():
     # keep only snapshot entries; discard the others (including locked-state leaks).
     APP.chat_locks.clear()
     APP.chat_locks.update(chat_locks_snapshot)
+    _admin_module._inflight_update_tasks.clear()
+    _admin_module._inflight_update_tasks.update(update_tasks_snapshot)
     _admin_module._seen_update_ids.clear()
     _admin_module._seen_update_ids.extend(seen_ids_snapshot)
     _admin_module._seen_update_id_set.clear()

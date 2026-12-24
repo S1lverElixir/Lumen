@@ -498,8 +498,14 @@ def _history_safe_answer(text: str) -> str:
 
 async def _remember_turn(
     state: dict, history_text, user_text: str, answer: str, history_meta: dict | None,
+    chat_id: int | None = None,
 ) -> None:
-    """Writes the question-answer pair to the shared log and starts a summary when it overflows."""
+    """Writes the question-answer pair to the shared log and starts a summary when it overflows.
+
+    The dirty mark sits here, next to the write: the handler marks the chat at its
+    end, and a cancellation or an error between the append and that mark left the
+    pair in memory only — the restart then lost an answer the person had already seen.
+    """
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
     # Stop before the first chunk: the question stays in history, but the empty
@@ -507,6 +513,8 @@ async def _remember_turn(
     # (otherwise the model sees the reply "the bot stayed silent" on the next turn).
     if (answer or "").strip():
         lumen_memory.append_assistant(state, answer, replied_to=lumen_memory.assistant_replied_to(history_meta))
+    if chat_id is not None:
+        lumen_chat_state.mark_state_dirty(chat_id)
     await lumen_chat_state._trim_history(state["history"], state)
 
 
@@ -618,9 +626,13 @@ async def _clear_stop_keyboard(reply_to: Message | None) -> None:
     chat = getattr(reply_to, "chat", None)
     if getattr(chat, "type", None) != ChatType.PRIVATE or not _stop_controls_enabled():
         return
-    with contextlib.suppress(asyncio.CancelledError, Exception):
+    with contextlib.suppress(Exception):
         # Telegram rejects zero-width-only text as empty, leaving the keyboard stuck. The visible
         # carrier is deleted at once; if deletion fails, the keyboard is still removed.
+        # A cancellation is NOT suppressed here: the caller decides whether the
+        # cleanup may finish first (see _run_streaming_reply). Swallowing it here
+        # kept a cancelled stream alive, and it kept the shutdown waiting for
+        # more Telegram calls (audit 24.12.2026).
         remove = await lumen_transport._tg_call(
             lumen_rich._answer_sender(reply_to), ".", parse_mode=None,
             reply_markup=ReplyKeyboardRemove(), disable_notification=True,
@@ -1014,7 +1026,7 @@ async def _run_streaming_reply(
                     final_answer, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
                 )
                 turn_committed = True
-                await _remember_turn(state, history_text, user_text, final_answer, history_meta)
+                await _remember_turn(state, history_text, user_text, final_answer, history_meta, chat_id)
                 lumen_quotas._record_quota_usage(provider, model_id)
                 _log_stream_usage()
                 return final_answer, None
@@ -1091,7 +1103,7 @@ async def _run_streaming_reply(
                         )
                     final_answer = _history_safe_answer(full_text.strip())
                     turn_committed = True
-                    await _remember_turn(state, history_text, user_text, final_answer, history_meta)
+                    await _remember_turn(state, history_text, user_text, final_answer, history_meta, chat_id)
                     lumen_quotas._record_quota_usage(provider, model_id)
                     _log_stream_usage()
                     return final_answer, None
@@ -1507,28 +1519,48 @@ async def _run_streaming_reply(
             with contextlib.suppress(Exception):
                 await aclose()
         status_cleared_markup = False
+        # A cancellation must not skip the rest of the cleanup: the Stop square
+        # stayed in the composer and the per-chat edit gate leaked, so the chat
+        # stayed throttled (audit 24.12.2026). Every cleanup await is guarded
+        # separately and the cancellation is re-raised at the very end.
+        pending_cancel: asyncio.CancelledError | None = None
+
+        async def _cleanup(coro) -> None:
+            nonlocal pending_cancel
+            try:
+                await coro
+            except asyncio.CancelledError as exc:
+                pending_cancel = exc
+            except Exception:
+                pass
+
         if not keep_placeholder_live and status is not None:
-            with contextlib.suppress(Exception):
-                await status.stop()
+            stop = getattr(status, "stop", None)
+            if stop is not None:
+                await _cleanup(stop())
             if getattr(status, "reply_markup", None) is not None:
-                await status.clear_reply_markup()
+                clear = getattr(status, "clear_reply_markup", None)
+                if clear is not None:
+                    await _cleanup(clear())
                 status_cleared_markup = True
         # Keep the Stop square while the bubble is handed to the next stream attempt or
         # search pass; remove it once the turn leaves streaming.
         if not keep_placeholder_live:
             if status is not None:
                 status.has_stop_keyboard = False
-            await _clear_stop_keyboard(message)
+            await _cleanup(_clear_stop_keyboard(message))
             if sent_messages and not (
                 status_cleared_markup and status is not None
                 and sent_messages[-1] is status.message
             ):
-                await _clear_group_markup(sent_messages[-1])
+                await _cleanup(_clear_group_markup(sent_messages[-1]))
         # The gate dicts are process-lifetime state: a finished stream must not leave
         # stale throttle entries behind (audit 08.12.2026). A live placeholder hands
         # over to the next pass, which re-arms the gate on its first chunk.
         if not keep_placeholder_live:
             _pace_clear_edit_gate(chat_id)
+        if pending_cancel is not None:
+            raise pending_cancel
 
     # Empty full_text never reaches here — there is no "Empty response" branch.
     # The scrub has already been applied before the final edit (see above).
@@ -1541,7 +1573,7 @@ async def _run_streaming_reply(
     # exception occurred between the write and return, the common handler reached here and the same pair was written to history again.
     # The flag is already set in both early branches; the check is the same as in the cancellation branch.
     if not turn_committed:
-        await _remember_turn(state, history_text, user_text, final_answer, history_meta)
+        await _remember_turn(state, history_text, user_text, final_answer, history_meta, chat_id)
     lumen_quotas._record_quota_usage(provider, model_id)
     if provenance is not None:
         finish_reason = (stream_meta or {}).get("finish_reason")

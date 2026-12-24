@@ -1,0 +1,49 @@
+{
+  "name": "telegram_edit_flood",
+  "description": "Telegram answers 429 to stream edits: the bot retries and the final answer still reaches the chat.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Flood",
+            " survived."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "telegram_limits": {
+    "edit_min_interval_sec": 2
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Say hello in a few words."
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 120
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Flood survived."
+    },
+    {
+      "type": "telegram_retry_observed",
+      "method": "editMessageText",
+      "failed_status": 429,
+      "success_status": 200
+    },
+    {
+      "type": "active_message_count",
+      "min": 1
+    }
+  ]
+}

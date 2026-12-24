@@ -18,7 +18,10 @@ MAX_BOT_ATTR_READS = 132
 MAX_DISTINCT_BOT_ATTRS = 81
 # Raised from 136 to 142 for the TikTok /diag + /selftest fallback-selection regressions and
 # the per-test probe semaphore: all three values live in bot.py, which is their owner.
-MAX_HUB_OBJECT_PATCH_SITES = 142
+# Raised from 142 to 146 for the shutdown regression tests (tests/test_reliability_shutdown2.py):
+# they drive bot.main() with a dead background task and patch the same bot.py entry points
+# as the existing graceful-shutdown test.
+MAX_HUB_OBJECT_PATCH_SITES = 146
 
 
 def _product_files():
