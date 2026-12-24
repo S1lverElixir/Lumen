@@ -24,6 +24,10 @@ _TRACE_VERSION = 2
 _DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 _BACKUPS = 3
 TAIL_HARD_CAP = 1000
+# The tail is read from the end of the file: reading the whole file set (four
+# files of up to 20 MB) put tens of megabytes of text into memory to return a
+# few hundred records.
+TAIL_READ_MAX_BYTES = 5 * 1024 * 1024
 _USER_CLIP = 2000
 _REPLY_CLIP = 4000
 _CTX_TAIL_LINES = 3
@@ -1025,7 +1029,12 @@ def read_tail(n: int = 200) -> list[dict]:
             if len(out) >= count:
                 break
             try:
-                lines = list(_decoded_lines(f, size))
+                # Only the tail of the file: the whole file set does not fit in
+                # memory, and the requested records are at the end.
+                window = min(size, TAIL_READ_MAX_BYTES)
+                if window < size:
+                    f.seek(size - window)
+                lines = list(_decoded_lines(f, window))
             except OSError:
                 continue
             # From the end up to N valid entries: otherwise a broken line at the tail would consume the limit.
