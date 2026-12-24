@@ -85,8 +85,11 @@ def _provider_deadline(route_deadline: float, *, has_next_provider: bool) -> flo
     if not has_next_provider:
         return route_deadline
     remaining = route_deadline - time.monotonic()
-    reserve = lumen_limits.ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC
-    if remaining <= reserve + 1.0:
+    # Never more than half of what is left: a reserve bigger than the budget
+    # itself cannot answer anything, and a small budget must still be split
+    # (the headless harness runs with 15 s).
+    reserve = min(lumen_limits.ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC, remaining / 2)
+    if reserve < 1.0:
         # Too little budget to split: a reserve that cannot answer anything is
         # worse than giving everything to the provider that is already running.
         return route_deadline

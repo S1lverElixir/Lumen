@@ -11,14 +11,12 @@ import time
 
 import pytest
 
-import bot
 from lumen import limits as lumen_limits
 from lumen import route_execution as lumen_routes
 
 
 def test_reserve_provider_gets_a_turn_when_the_first_provider_hangs(monkeypatch):
     """The first provider may not use the whole route budget."""
-    monkeypatch.setattr(bot, "ROUTE_TOTAL_BUDGET_SEC", 6)
     monkeypatch.setattr(lumen_limits, "ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC", 2)
     chat_id = 999501
     tried = []
@@ -43,6 +41,7 @@ def test_reserve_provider_gets_a_turn_when_the_first_provider_hangs(monkeypatch)
         route = [("munito", "deepseek-ai/deepseek-v4.1-flash-1017"), ("gemini", "gemini-3.1-flash-lite")]
         answer, sent = asyncio.run(lumen_routes._run_route(
             chat_id, "привет", route, message=None, allow_stream=False,
+            deadline=time.monotonic() + 6,
         ))
         assert tried == ["munito", "gemini"], (
             f"the reserve provider was never tried: {tried}"
@@ -69,5 +68,14 @@ def test_provider_deadline_gives_everything_when_the_budget_is_tiny(monkeypatch)
     """A reserve that cannot answer anything is worse than no reserve."""
     monkeypatch.setattr(lumen_limits, "ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC", 15)
     now = time.monotonic()
-    route_deadline = now + 10
+    route_deadline = now + 1.5
     assert lumen_routes._provider_deadline(route_deadline, has_next_provider=True) == route_deadline
+
+
+def test_provider_deadline_never_reserves_more_than_half(monkeypatch):
+    """A small route budget must still be split: the reserve gets a real slice."""
+    monkeypatch.setattr(lumen_limits, "ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC", 15)
+    now = time.monotonic()
+    route_deadline = now + 15
+    first = lumen_routes._provider_deadline(route_deadline, has_next_provider=True)
+    assert route_deadline - first == pytest.approx(7.5, abs=0.5)
