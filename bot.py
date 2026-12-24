@@ -1079,6 +1079,10 @@ _chat_lock_background_waiters: dict[int, int] = {}
 # INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC — how long main() waits for a graceful
 # Wait for fire-and-forget tasks to finish before canceling the rest (Sentry LUMEN-2: the event loop killed them during network calls on redeploy).
 INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC = lumen_limits._env_number("INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC", 10, min_value=0)
+# Deadline for the graceful HTTP shutdown: uvicorn waits forever for in-flight
+# requests by default, and an admin request that hangs pushed the container past
+# the platform SIGKILL deadline, so the final state flush never ran.
+SHUTDOWN_GRACEFUL_TIMEOUT_SEC = lumen_limits._env_number("SHUTDOWN_GRACEFUL_TIMEOUT_SEC", 15, min_value=1)
 # Telegram upload bots are capped at 50 MB; skip oversized quality variants
 # before downloading.
 TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024
@@ -1246,6 +1250,27 @@ def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
     _inflight_tasks.add(task)
     task.add_done_callback(_log_inflight_result)
     return task
+
+
+def _log_background_task_death(task: asyncio.Task) -> None:
+    """A background loop that died must leave a log line.
+
+    The update tasks have one (_log_inflight_result); the long-running loops did
+    not, so a dead watchdog or flush task was visible only as a bare traceback
+    at exit — and its exception aborted the rest of the shutdown.
+    """
+    if task.cancelled():
+        return
+    try:
+        exc = task.exception()
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        return
+    if exc is not None:
+        log.error(
+            "[task] Background task %s died: %s", task.get_name(), type(exc).__name__,
+        )
 
 
 def _log_inflight_result(task: asyncio.Task) -> None:
@@ -1974,6 +1999,34 @@ async def _webhook_startup() -> None:
                 exc_info=(RuntimeError, safe, exc.__traceback__),
             )
 
+def _run_bounded_blocking(target: Any, timeout_sec: float, *, name: str) -> bool:
+    """Run one blocking finalizer in a daemon thread and wait at most timeout_sec.
+
+    asyncio.to_thread uses the default executor, and asyncio.run() joins its
+    threads when the loop closes: a final flush stuck on a dead storage backend
+    kept the process alive past the platform's kill deadline, and every chat
+    written after that point was lost on the restart. A daemon thread cannot
+    hold the interpreter open, so the shutdown stays inside its budget; the
+    snapshots already written stay durable (each one is written atomically).
+    """
+    done = threading.Event()
+
+    def _runner() -> None:
+        try:
+            target()
+        except Exception as exc:
+            log.warning("[shutdown] %s failed: %s", name, type(exc).__name__)
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=_runner, name=name, daemon=True)
+    thread.start()
+    if done.wait(timeout_sec):
+        return True
+    log.warning("[shutdown] %s exceeded %.0fs; abandoning the remainder.", name, timeout_sec)
+    return False
+
+
 async def _drain_inflight_tasks() -> None:
     """Gives background update tasks a chance to finish cleanly during shutdown
     (LUMEN-2: the loop killed them in the middle of network calls during a
@@ -1987,7 +2040,18 @@ async def _drain_inflight_tasks() -> None:
         log.warning('[shutdown] %d in-flight task(s) did not finish in time, cancelling.', len(still_pending))
         for t in still_pending:
             t.cancel()
-        await asyncio.gather(*still_pending, return_exceptions=True)
+        # Bounded wait: a cancelled task can still run its own cleanup (Telegram
+        # calls with a 45 s budget each), and waiting for that cleanup kept the
+        # shutdown - and with it the final state flush - waiting for minutes.
+        # asyncio.wait only stops waiting; it cancels nothing.
+        _done, unfinished = await asyncio.wait(
+            still_pending, timeout=INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC,
+        )
+        if unfinished:
+            log.warning(
+                '[shutdown] %d task(s) still cleaning up after the cancel; not waiting for them.',
+                len(unfinished),
+            )
 
 def _require_bot_token() -> str:
     # An empty token previously died inside Bot() with TokenValidationError and caused restarts:
@@ -2071,13 +2135,19 @@ async def main() -> None:
 
     startup_task = asyncio.create_task(_startup_task(), name="webhook_startup")
     flush_task = asyncio.create_task(lumen_chat_state._flush_dirty_state(), name="state_flush")
+    flush_task.add_done_callback(_log_background_task_death)
     media_watchdog = asyncio.create_task(lumen_transport_calls._telegram_media_relay_watchdog(), name="media_relay_watchdog")
+    media_watchdog.add_done_callback(_log_background_task_death)
     bind_host, bind_port = headless if headless is not None else ("0.0.0.0", 7860)
     srv_config = uvicorn.Config(
         # log_level=None: uvicorn itself enables uvicorn.access at any level
         # back to INFO and overrides suppression in _setup_logging — health-check
         # GET / was logged once a minute (production 27.10.2026).
         app=lumen_admin.app, host=bind_host, port=bind_port, log_level=None, loop="asyncio", log_config=None,
+        # Without a deadline the server waits forever for in-flight requests:
+        # an admin request that hangs pushed the container past the platform
+        # SIGKILL deadline, and the final state flush never ran.
+        timeout_graceful_shutdown=SHUTDOWN_GRACEFUL_TIMEOUT_SEC,
     )
     server = uvicorn.Server(srv_config)
     # Do not let uvicorn re-raise SIGTERM after serve(): otherwise the final
@@ -2141,7 +2211,10 @@ async def main() -> None:
         # (review 30.11.2026, round 10).
         with contextlib.suppress(BaseException):
              await asyncio.wait_for(flush_task, 5.0)
-        with contextlib.suppress(asyncio.CancelledError):
+        # A watchdog that died with an exception must not abort the shutdown:
+        # the drain, the final flush and the session close all come after it, and
+        # the state they write is the last copy of the chats.
+        with contextlib.suppress(asyncio.CancelledError, Exception):
              await media_watchdog
         # Give unfinished updates a chance to finish BEFORE resetting state/closing sessions (otherwise chat_state edits were lost and the connection dropped — LUMEN-2).
         await _drain_inflight_tasks()
@@ -2155,10 +2228,7 @@ async def main() -> None:
         # sole copy of new messages), while the index and quota internally
         # are skipped so deleted data is not overwritten (audit A5-2).
         if lumen_chat_state._dirty_chat_ids or lumen_chat_state._index_dirty or lumen_chat_state._pending_chat_deletions:
-            try:
-                await asyncio.wait_for(asyncio.to_thread(lumen_chat_state._flush_state_now), timeout=15.0)
-            except asyncio.TimeoutError:
-                log.warning('[state] Final flush exceeded 15s; abandoning the remainder.')
+            _run_bounded_blocking(lumen_chat_state._flush_state_now, 15.0, name="final_state_flush")
         if lumen_chat_state._quota_load_failed:
             # Storage may have recovered while the bot ran. Without one attempt the final save
             # refuses outright and every mutation made during the outage is lost: a new ban
@@ -2174,10 +2244,7 @@ async def main() -> None:
             except Exception as exc:
                 log.warning("[quota] Shutdown recovery attempt failed: %s", type(exc).__name__)
         if lumen_chat_state._quota_dirty:
-            try:
-                await asyncio.wait_for(asyncio.to_thread(lumen_chat_state.save_global_quota), timeout=10.0)
-            except asyncio.TimeoutError:
-                log.warning('[state] Final quota save exceeded 10s; abandoning the remainder.')
+            _run_bounded_blocking(lumen_chat_state.save_global_quota, 10.0, name="final_quota_save")
         await lumen_transport_calls._close_sessions()
 
     if unhandled_startup_error is not None:

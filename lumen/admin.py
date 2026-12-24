@@ -160,6 +160,16 @@ async def get_webhook_url(request: Request) -> Any:
 WEBHOOK_MAX_BODY_BYTES = 512 * 1024
 # Keep background update tasks bounded: on overflow, ask the client to retry.
 WEBHOOK_MAX_INFLIGHT_TASKS = 100
+# The cap counts UPDATES. bot._inflight_tasks also holds the album processors
+# and the typing indicators, and they live much longer than an update: one busy
+# chat's albums used to fill the counter and made /webhook answer 503 to
+# unrelated chats (a retry storm on top of the original flood).
+_inflight_update_tasks: set[Any] = set()
+
+
+def _discard_update_task(task: Any) -> None:
+    """Drop a finished update task from the admission counter."""
+    _inflight_update_tasks.discard(task)
 # Log secret/cap rejections in aggregate, not one by one.
 _WEBHOOK_DENIED_LOG_INTERVAL_SEC = 60.0
 _webhook_denied_count = 0
@@ -226,8 +236,8 @@ async def webhook_handler(request: Request) -> Any:
         except ValueError:
             pass
     # The background task queue is bounded: on overflow, ask the user to retry later.
-    if len(bot._inflight_tasks) >= WEBHOOK_MAX_INFLIGHT_TASKS:
-        log.warning("[webhook] Too many in-flight updates (%d), asking Telegram to retry", len(bot._inflight_tasks))
+    if len(_inflight_update_tasks) >= WEBHOOK_MAX_INFLIGHT_TASKS:
+        log.warning("[webhook] Too many in-flight updates (%d), asking Telegram to retry", len(_inflight_update_tasks))
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
     try:
         # Read as a stream and cut at the cap: request.body() pulled in the chunked body
@@ -253,9 +263,9 @@ async def webhook_handler(request: Request) -> Any:
         # after a 503 refusal, Telegram will retry the update, and the retry must not burn
         # as a duplicate. Awaits between rechecking, deduplication, and create_task
         # no, so the race window from the 16.11.2026 audit remains closed.
-        if len(bot._inflight_tasks) >= WEBHOOK_MAX_INFLIGHT_TASKS:
+        if len(_inflight_update_tasks) >= WEBHOOK_MAX_INFLIGHT_TASKS:
             log.warning("[webhook] In-flight cap reached after body read (%d), asking Telegram to retry",
-                        len(bot._inflight_tasks))
+                        len(_inflight_update_tasks))
             return JSONResponse(status_code=503, content={"ok": False, "retry": True})
         if isinstance(body, dict) and _is_duplicate_update(body.get("update_id")):
             log.info("[webhook] Duplicate update_id %s ignored", body.get("update_id"))
@@ -265,7 +275,12 @@ async def webhook_handler(request: Request) -> Any:
         if isinstance(update_id, int) and not isinstance(update_id, bool):
             update_token = lumen_log_context._LOG_UPDATE.set(f"update={update_id}")
         try:
-            bot._track_inflight_task(asyncio.create_task(lumen_message_core._process_raw_update(body)))
+            update_task = asyncio.create_task(lumen_message_core._process_raw_update(body))
+            # The admission counter holds updates only; bot._inflight_tasks also
+            # carries the album processors and the typing indicators.
+            _inflight_update_tasks.add(update_task)
+            update_task.add_done_callback(_discard_update_task)
+            bot._track_inflight_task(update_task)
         finally:
             if update_token is not None:
                 lumen_log_context._LOG_UPDATE.reset(update_token)

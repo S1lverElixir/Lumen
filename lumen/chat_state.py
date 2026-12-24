@@ -31,6 +31,7 @@ from lumen.memory import (
     summary_batch,
 )
 from lumen.state_storage import (
+    _sweep_stale_temp_files,
     CHAT_REPLACEMENT_SCHEMA_VERSION,
     CHAT_STATE_SCHEMA_VERSION,
     ChatJournalEntry,
@@ -2135,6 +2136,55 @@ def _fail_closed_if_consent_missing(quota_loaded: bool) -> None:
         )
 
 
+def _corrupt_storage_key(chat_id: int) -> str:
+    """The key of the preserved copy of an unreadable snapshot."""
+    return f"lumen:chat:{chat_id}:corrupt"
+
+
+def _corrupt_storage_path(chat_id: int) -> Path:
+    return _CHATS_DIR / f"{chat_id}.json.corrupt"
+
+
+def _preserve_corrupt_snapshot(chat_id: int, raw: str | None) -> bool:
+    """Keep the unreadable copy of a chat snapshot before the chat is rewritten.
+
+    A snapshot that cannot be parsed cannot be restored, and the chat stayed
+    frozen for the whole process lifetime: every new message of that chat was
+    answered from an empty history and never saved, so the loss grew without
+    bound. The copy is kept aside (a tool can still salvage it) and the chat
+    takes the repair path of a missing key: it becomes writable again.
+    """
+    if not raw:
+        return False
+    try:
+        _storage_write_text(_corrupt_storage_key(chat_id), _corrupt_storage_path(chat_id), raw)
+    except Exception as exc:
+        log.warning(
+            '[state] Could not preserve the unreadable snapshot of chat %s: %s',
+            chat_id, type(exc).__name__,
+        )
+        return False
+    return True
+
+
+def _quarantine_corrupt_chat(chat_id: int, raw: str | None) -> None:
+    """A chat whose snapshot cannot be read: keep the copy, then let the chat live again."""
+    if _preserve_corrupt_snapshot(chat_id, raw):
+        _chat_snapshot_missing.add(chat_id)
+        _chat_snapshot_unloaded.discard(chat_id)
+        # Dirty: the next flush writes a fresh snapshot and releases the chat.
+        _dirty_chat_ids.add(chat_id)
+        log.warning(
+            '[state] Chat %s had an unreadable snapshot; the copy is kept aside and the chat continues.',
+            chat_id,
+        )
+    else:
+        # Without a preserved copy the freeze stays: overwriting the only copy of
+        # the history is worse than refusing to write.
+        _chat_snapshot_unloaded.add(chat_id)
+    _index_extra_ids.add(chat_id)
+
+
 def load_state_from_disk() -> None:
     """Load persisted state; the periodic flush waits until this returns (see _state_loading)."""
     global _state_loading
@@ -2152,6 +2202,15 @@ def _load_state_from_disk() -> None:
     _state_load_failed = False
     _quota_load_failed = False
     _reset_startup_read_retries()
+    if not lumen_config.USE_UPSTASH:
+        # A kill between the write and the rename leaves a full-size temp file
+        # behind; nothing swept them and they pile up on the ephemeral disk.
+        try:
+            swept = _sweep_stale_temp_files(_CHATS_DIR)
+        except OSError:
+            swept = 0
+        if swept:
+            log.info('[state] Removed %d stale temp snapshot(s) from a previous run.', swept)
     replacement_journal_failed = not _load_replacement_journal()
     _replacement_journal_load_failed = replacement_journal_failed
     if replacement_journal_failed:
@@ -2262,17 +2321,17 @@ def _load_state_from_disk() -> None:
                     try:
                         parsed_chat = json.loads(raw)
                     except Exception as exc:
-                        _chat_snapshot_unloaded.add(cid)
-                        _index_extra_ids.add(cid)
+                        # The copy exists but cannot be read: keep it aside and let
+                        # the chat live again (see _quarantine_corrupt_chat).
                         log.warning('[state] Failed to parse chat state %s: %s', cid, exc)
+                        _quarantine_corrupt_chat(cid, raw)
                         continue
                     try:
                         _restore_single_chat(cid, parsed_chat)
                     except Exception as exc:
                         # One corrupt record does not interrupt recovery of the other chats.
-                        _chat_snapshot_unloaded.add(cid)
-                        _index_extra_ids.add(cid)
                         log.warning('[state] Skip chat %s: restore failed: %s', cid, exc)
+                        _quarantine_corrupt_chat(cid, raw)
                         continue
                     if cid in chat_state:
                         loaded_count += 1
@@ -2281,10 +2340,11 @@ def _load_state_from_disk() -> None:
                             _dirty_chat_ids.add(cid)
                     else:
                         # Structurally invalid JSON can be skipped without raising.
-                        # Keep its remote key quarantined instead of creating and saving empty state.
-                        _chat_snapshot_unloaded.add(cid)
-                        _index_extra_ids.add(cid)
+                        # The copy is kept aside and the chat continues (see
+                        # _quarantine_corrupt_chat); before, it stayed frozen for
+                        # the whole process lifetime and lost every new message.
                         log.warning('[state] Skip chat %s: snapshot did not restore', cid)
+                        _quarantine_corrupt_chat(cid, raw)
             recoverable_ids = [cid for cid in missing_ids if cid in legacy_pending]
             if recoverable_ids:
                 # Only the durable pending set proves that legacy is authoritative.
@@ -2681,6 +2741,52 @@ def _copy_consent(old_chat_id: int, new_chat_id: int) -> bool:
     return changed
 
 
+_CONSENT_MIGRATIONS_KEY = "lumen:consent_migrations"
+_CONSENT_MIGRATIONS_FILE = _STATE_DIR / "consent_migrations.json"
+
+
+def _read_durable_consent_migrations() -> list[dict[str, int]]:
+    """The consent-migration pairs parked in the durable store."""
+    try:
+        raw = _storage_read_text(_CONSENT_MIGRATIONS_KEY, _CONSENT_MIGRATIONS_FILE)
+    except Exception:
+        return []
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        log.warning("[devtrace] Durable consent migration journal is unreadable")
+        return []
+    if not isinstance(parsed, list):
+        return []
+    pairs: list[dict[str, int]] = []
+    for item in parsed:
+        try:
+            pairs.append({"old": int(item["old"]), "new": int(item["new"])})
+        except (TypeError, ValueError, KeyError):
+            continue
+    return pairs
+
+
+def _write_durable_consent_migrations(lines: list[str]) -> bool:
+    """Keep exactly the retained pairs in the durable store."""
+    pairs: list[dict[str, int]] = []
+    for line in lines:
+        try:
+            pair = json.loads(line)
+            pairs.append({"old": int(pair["old"]), "new": int(pair["new"])})
+        except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+            continue
+    try:
+        payload = json.dumps(pairs, ensure_ascii=False)
+        _storage_write_text(_CONSENT_MIGRATIONS_KEY, _CONSENT_MIGRATIONS_FILE, payload)
+    except Exception as exc:
+        log.warning("[devtrace] Writing the durable consent journal failed (%s)", type(exc).__name__)
+        return False
+    return True
+
+
 def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
     """A group upgrade during a quota outage must survive a restart: park the pair on disk."""
     line = json.dumps({"old": int(old_chat_id), "new": int(new_chat_id)}) + "\n"
@@ -2698,6 +2804,27 @@ def _queue_consent_migration(old_chat_id: int, new_chat_id: int) -> None:
                     os.chmod(_PENDING_MIGRATIONS_FILE, 0o600)
         except OSError as exc:
             log.warning("[devtrace] Failed to queue consent migration: %s", exc.__class__.__name__)
+    pair = {"old": int(old_chat_id), "new": int(new_chat_id)}
+    try:
+        pairs = _read_durable_consent_migrations()
+    except Exception:
+        pairs = []
+    if pair not in pairs:
+        pairs.append(pair)
+        try:
+            _storage_write_text(
+                _CONSENT_MIGRATIONS_KEY, _CONSENT_MIGRATIONS_FILE,
+                json.dumps(pairs, ensure_ascii=False),
+            )
+        except Exception as exc:
+            log.warning(
+                "[devtrace] Failed to park the consent migration in the durable store: %s",
+                type(exc).__name__,
+            )
+    # The local journal lives on the container's ephemeral disk: a restart before
+    # the quota snapshot lands dropped the pair, and the new chat id resumed
+    # trace collection without consent. The durable store keeps it too.
+
 
 
 def _drain_consent_migrations(*, persist: bool = True) -> bool:
@@ -2706,13 +2833,20 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
     persist=False is for callers on the event loop (async recovery): it applies and
     keeps the journal, leaving the actual snapshot write to the off-loop flush.
     """
-    if not _PENDING_MIGRATIONS_FILE.exists():
-        return False
     with _pending_migrations_lock:
         try:
-            lines = _PENDING_MIGRATIONS_FILE.read_text(encoding="utf-8").splitlines()
+            local_lines = _PENDING_MIGRATIONS_FILE.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            # No local journal: the durable store may still hold the pairs.
+            local_lines = []
         except OSError as exc:
             log.warning("[devtrace] Reading consent migration journal failed (%s)", type(exc).__name__)
+            local_lines = []
+        # The durable store holds the pairs too: the local journal is ephemeral.
+        durable_lines = [json.dumps(pair) for pair in _read_durable_consent_migrations()]
+        local_set = set(local_lines)
+        lines = local_lines + [line for line in durable_lines if line not in local_set]
+        if not lines:
             return False
         global _consent_migration_unsaved, _quota_dirty
         changed = False
@@ -2765,7 +2899,11 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
                     failed_lines = applied_lines + failed_lines
         if malformed:
             log.warning("[devtrace] Dropped %d malformed consent migration line(s)", malformed)
-        if failed_lines:
+        # Each store keeps its own retained pairs: the local journal is
+        # ephemeral, the durable store is the one that survives a restart.
+        retained_local = [line for line in failed_lines if line in local_set]
+        retained_durable = [line for line in failed_lines if line not in local_set]
+        if retained_local:
             # Atomic retain: write + fsync a sibling tmp, then replace. An
             # in-place write_text truncates first, so a crash mid-rewrite
             # would lose exactly the privacy lines being retained.
@@ -2774,7 +2912,7 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
             )
             try:
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.write("".join(f"{line}\n" for line in failed_lines))
+                    f.write("".join(f"{line}\n" for line in retained_local))
                     with contextlib.suppress(Exception):
                         f.flush()
                         os.fsync(f.fileno())
@@ -2792,6 +2930,7 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
                 _PENDING_MIGRATIONS_FILE.unlink()
             except OSError as exc:
                 log.warning("[devtrace] Clearing consent migration journal failed (%s)", type(exc).__name__)
+        _write_durable_consent_migrations(retained_durable)
         if changed and not snapshot_saved:
             mark_quota_dirty()
         return changed

@@ -1,0 +1,50 @@
+{
+  "name": "provider_total_failure",
+  "description": "Every provider fails: the person gets an honest error message instead of silence, and nothing is stored as an answer.",
+  "providers": {
+    "munito": {
+      "default": {
+        "mode": "error",
+        "status": 500,
+        "message": "provider exploded"
+      }
+    },
+    "gemini": {
+      "default": {
+        "mode": "error",
+        "status": 503,
+        "message": "no capacity"
+      }
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Say hello in a few words."
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "active_message_count",
+      "min": 1
+    },
+    {
+      "type": "final_text_contains",
+      "text": "Try your request again"
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "min": 1
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "gemini",
+      "min": 1
+    }
+  ]
+}

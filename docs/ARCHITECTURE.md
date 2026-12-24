@@ -6,7 +6,7 @@ Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelin
 
 ## Request lifecycle
 
-1. Telegram POSTs an update to `/webhook`, authenticated by `X-Telegram-Bot-Api-Secret-Token`. The body is capped at 512 KB, in-flight updates at 100, and duplicate `update_id` deliveries are ignored so a retry cannot trigger a second answer, download or quota charge.
+1. Telegram POSTs an update to `/webhook`, authenticated by `X-Telegram-Bot-Api-Secret-Token`. The body is capped at 512 KB, in-flight updates at 100 (updates only: album processors and typing indicators are not counted against the cap), and duplicate `update_id` deliveries are ignored so a retry cannot trigger a second answer, download or quota charge.
 2. `_handle_message_core` (`lumen/message_core.py`) classifies the update: TikTok link, draw or speech trigger, reply to earlier media, plain text, or an attachment.
 3. `_build_route` (`lumen/router_config.py`) turns that classification into an ordered list of `(provider, model_id)` candidates.
 4. `_run_route` (`lumen/route_execution.py`) tries the candidates in order. If a whole provider chain fails, the next provider in the route is tried, except where only one provider can do the job (links, video and audio are Gemini-only).
