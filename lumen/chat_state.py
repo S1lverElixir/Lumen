@@ -31,6 +31,7 @@ from lumen.memory import (
     summary_batch,
 )
 from lumen.state_storage import (
+    _sweep_stale_temp_files,
     CHAT_REPLACEMENT_SCHEMA_VERSION,
     CHAT_STATE_SCHEMA_VERSION,
     ChatJournalEntry,
@@ -2152,6 +2153,15 @@ def _load_state_from_disk() -> None:
     _state_load_failed = False
     _quota_load_failed = False
     _reset_startup_read_retries()
+    if not lumen_config.USE_UPSTASH:
+        # A kill between the write and the rename leaves a full-size temp file
+        # behind; nothing swept them and they pile up on the ephemeral disk.
+        try:
+            swept = _sweep_stale_temp_files(_CHATS_DIR)
+        except OSError:
+            swept = 0
+        if swept:
+            log.info('[state] Removed %d stale temp snapshot(s) from a previous run.', swept)
     replacement_journal_failed = not _load_replacement_journal()
     _replacement_journal_load_failed = replacement_journal_failed
     if replacement_journal_failed:
