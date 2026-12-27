@@ -1,4 +1,4 @@
-"""Regression tests for the 2026-12-16 audit batch (one test per confirmed defect family)."""
+"""Regression tests for platform, search, media and security behavior."""
 from __future__ import annotations
 
 import argparse
@@ -40,7 +40,7 @@ from lumen.app_context import APP
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 
 
-# Search / media / security -----------------------------
+# ----------------------------- search / media / security -----------------------------
 
 def test_cloudflare_long_refusal_is_moderation_terminal():
     detail = ("Your output has been flagged by the safety system for policy reasons and "
@@ -218,7 +218,7 @@ def test_weak_edit_prefers_generated_file_id_after_user_photo(monkeypatch):
     assert fetched == ["gen-fid"]
 
 
-# Streaming / routing / transport -----------------------------
+# ----------------------------- streaming / routing / transport -----------------------------
 
 def test_stream_deadline_never_exceeds_expired_message_deadline():
     now = time.monotonic()
@@ -503,7 +503,7 @@ def test_agent_gemini_planner_records_usage_and_agent_max_results(monkeypatch):
     assert usage_logs and usage_logs[0]["phase"] == "planner" and usage_logs[0]["total"] == 5
 
 
-# State / quota / memory / devtrace -----------------------------
+# ----------------------------- state / quota / memory / devtrace -----------------------------
 
 def test_legacy_history_text_media_and_nonfinite_validation():
     history = lumen_chat_state._normalize_legacy_history([
@@ -670,7 +670,7 @@ def test_upstash_set_delete_reject_missing_result(monkeypatch):
         lumen_state_storage._upstash_delete("https://x", "t", "k")
 
 
-# Core / admin / logging -----------------------------
+# ----------------------------- core / admin / logging -----------------------------
 
 def test_proxy_breaker_logs_first_skip_after_trip(caplog):
     breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
@@ -732,7 +732,7 @@ def test_public_log_formatter_masks_quoted_json_ids():
     assert "200" in out
 
 
-# Formatting / messaging -----------------------------
+# ----------------------------- formatting / messaging -----------------------------
 
 def test_markdown_code_protected_from_raw_html_normalization_and_placeholders():
     assert lumen_formatting._md_to_html("```html\n&lt;b&gt;bold&lt;/b&gt;\n```") == (
@@ -801,7 +801,7 @@ def test_forwarded_album_caption_not_wake_mention():
     assert lumen_message_core._album_passes_to_background(msg) is True
 
 
-# Eval / CI -----------------------------
+# ----------------------------- eval / CI -----------------------------
 
 def test_deploy_proxy_manual_ci_gate_specifies_repository():
     text = Path(__file__).resolve().parent.parent.joinpath(".github/workflows/deploy-proxy.yml").read_text(

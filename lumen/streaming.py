@@ -311,9 +311,7 @@ def _consumed_source_len(source: str, chunk: str) -> int:
 
 def _stream_deadline(overall_start_ts: float, now_piece: float) -> float:
     """Live-stream deadline: allows extra time for a long answer, but never beyond
-    the message ceiling (audit 16.11.2026: the search phase plus the extension
-    exceeded MESSAGE_TOTAL_BUDGET_SEC, which is promised as the ceiling for the
-    entire message)."""
+    the message ceiling."""
     import bot
 
     deadline = min(overall_start_ts + bot.STREAM_ROUTE_MAX_SEC,
@@ -327,8 +325,7 @@ def _stream_deadline(overall_start_ts: float, now_piece: float) -> float:
 def _deadline_now(deadline: float | list[float] | None) -> float | None:
     """Resolve a deadline that the stream loop may extend while chunks keep arriving.
 
-    The loop extends a live stream past the route budget (production 11.11.2026: a 5,700-character
-    answer was cut at 35 seconds). The chunk generator is created before that loop and used to
+    The loop extends a live stream past the route budget. The chunk generator is created before that loop and used to
     capture the original float, so after the route budget expired every chunk was awaited with
     the 0.1 s floor and any normal pause between tokens ended the answer. Passing one box makes
     the extension visible to the generator."""
@@ -523,7 +520,7 @@ async def _munito_stream_pieces(
     deadline: float | list[float] | None = None, effort: str | None = None,
     stream_meta: dict | None = None,
 ):
-    """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured first token 0.24s at the chain head)."""
+    """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces."""
     if not lumen_config.MUNITO_API_KEY:
         raise lumen_routes.MunitoAPIError("MUNITO_API_KEY is not set")
     headers = {
@@ -769,7 +766,7 @@ async def _run_streaming_reply(
         # The header must fit: a chunk that already fills the 4096 limit plus the
         # header was rejected by Telegram with 400, and the tail of the first chunk
         # was lost with it. The header is dropped at the boundary, the answer is not
-        # The chunk
+        # the chunk
         # alone always fits, because the splitter guarantees it.
         if _tg_len(head) + 2 + _tg_len(body) > lumen_limits.TG_MAX_LEN:
             return body
@@ -836,7 +833,7 @@ async def _run_streaming_reply(
     paint_task: asyncio.Future | None = None
     first_task = asyncio.ensure_future(piece_agen.__anext__())
     read_task: asyncio.Future | None = None
-    # The turn is recorded synchronously inside _remember_turn - after that
+    # the turn is recorded synchronously inside _remember_turn - after that
     # it must not be appended again in the cancellation branch.
     turn_committed = False
     try:
@@ -859,9 +856,9 @@ async def _run_streaming_reply(
                 **send_kwargs,
             )
         if lumen_transport._tg_outcome_unknown(placeholder):
-            # The bubble continues to live as a Message; it is edited
+            # Review I21: the bubble continues to live as a Message; it is edited
             # and delete it. With an unknown outcome this is AttributeError on the sentinel, so
-            # here it collapses to None: a repeated bubble
+            # here it collapses to None (as before ): a repeated bubble
             # cheaper than a stream failure; duplicate bubbles are harmless to the text.
             placeholder = None
         if placeholder is None:
@@ -1391,8 +1388,7 @@ async def _run_streaming_reply(
     except Exception as exc:
         if _is_empty_like(full_text):
             # 429 before the first chunk — into /stats and briefly out of routing. The daily limit
-            # until morning, a one-minute spike — a short cooldown (otherwise one 429
-            # locked the model until midnight — hostile review 27.09.2026).
+            # until morning, a one-minute spike — a short cooldown.
             try:
                 _txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
                 if lumen_errors._classify_model_error(lumen_errors._error_status(exc, _txt), _txt) == "rate_limit":
@@ -1405,8 +1401,6 @@ async def _run_streaming_reply(
                         lumen_quotas._mark_rate_limited(provider, model_id)
                 else:
                     # 503/404 and other "unavailable" errors get a cooldown on the same terms
-                    # (production 05.10.2026: without it, five 3.x models repeated for
-                    # on every message, wasting 22 seconds per attempt).
                     from lumen.route_execution import _mark_model_unavailable
                     _mark_model_unavailable(provider, model_id, exc)
             except Exception:
@@ -1436,7 +1430,7 @@ async def _run_streaming_reply(
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-        # If the turn was already recorded by an earlier branch (identity leak or
+        # if the turn was already recorded by an earlier branch (identity leak or
         # unsent continuation bubble), the answer is whole both in history and on screen. The edit
         # below would target someone else's already-shown bubble (line 811 invariant) and would mark
         # a complete answer as interrupted, so the branch is skipped entirely.
@@ -1469,7 +1463,7 @@ async def _run_streaming_reply(
         if not full_text.strip() and sent_messages and not keep_placeholder_live:
             with contextlib.suppress(BaseException):
                 await lumen_rich._delete_message_quietly(sent_messages[0])
-        # Hard task cancellation on graceful
+        # hard task cancellation on graceful
         # shutdown (bot._drain_inflight_tasks) bypassed the Exception branch, and the turn
         # vanished from history entirely: the user saw half the response on screen, and
         # after restart a continuation request denied it. We write only synchronously — await
@@ -1500,8 +1494,7 @@ async def _run_streaming_reply(
             _consume_stream_stop(chat_id)
         _end_stream_stop_scope(chat_id)
         # First stop everyone who can still edit the bubble. Button cleanup must
-        # be the last Telegram edit, otherwise a late frame would restore it (review
-        # Reproduced with a controlled Telegram double).
+        # be the last Telegram edit, otherwise a late frame would restore it.
         if read_task is not None and not read_task.done():
             read_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1568,7 +1561,7 @@ async def _run_streaming_reply(
     lumen_router_config._record_model_outcome(provider, model_id,
                               bad=_detect_garbled_mix(full_text.strip()) and not _is_garbled_echo(full_text.strip(), user_text))
     final_answer = _history_safe_answer(final_answer)
-    # The identity-leak and send-fail branches record the turn themselves and only
+    # the identity-leak and send-fail branches record the turn themselves and only
     # then return control; if a non-cancellation
     # exception occurred between the write and return, the common handler reached here and the same pair was written to history again.
     # The flag is already set in both early branches; the check is the same as in the cancellation branch.
@@ -1585,8 +1578,7 @@ async def _run_streaming_reply(
                 log.info("[stream] %s/%s hit the output cap", provider, model_id)
     # Judge smoothness over the typing window, not the whole answer: the first chunk might
     # arrive at second 15, yielding frames=4 — not jumps, but a short tail after
-    # of a long wait (prod 11.11.2026: frames=4 max_step=848 sec=20.4 was read
-    # ambiguous: _ttft and paint_span distinguish these two cases).
+    # of a long wait.
     _now_end = time.monotonic()
     _ttft = (first_piece_ts - overall_start_ts) if first_piece_ts is not None else -1.0
     _paint_span = (_now_end - first_piece_ts) if first_piece_ts is not None else 0.0

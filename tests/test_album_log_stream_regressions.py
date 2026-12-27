@@ -1,4 +1,4 @@
-"""Regression tests for the second bug-hunt pass (sender_chat author identity gaps)."""
+"""Regression tests for sender_chat author identity across albums, logs and streams."""
 from __future__ import annotations
 
 import asyncio

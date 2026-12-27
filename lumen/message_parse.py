@@ -106,7 +106,7 @@ REPEAT_TRIGGER_PREFIXES = [
     "another version", "another variant", "regenerate",
 ]
 # Reverting to the previous version: the photo is already at Telegram; no provider is needed
-# and the daily slot is not consumed (parity with Undo/Redo in ChatGPT).
+# and the daily slot is not consumed.
 REVERT_TRIGGER_PREFIXES = [
     "верни предыдущий вариант", "верни прошлый вариант", "верни предыдущую картинку",
     "верни прошлую картинку", "верни предыдущее изображение", "предыдущий вариант",
@@ -195,7 +195,7 @@ _VARIANTS_WORD_RE = re.compile(
 
 
 def _strip_variants_phrase(text: str) -> str:
-    """Removes only the phrase about options: \"3 versions\" and \"3 images\" in the resolver description are part of the story, so they are left alone (pass 5)."""
+    """Removes only the phrase about options: \"3 versions\" and \"3 images\" in the resolver description are part of the story, so they are left alone."""
     src = text or ""
     cleaned = _VARIANTS_STRIP_RE.sub(" ", src)
     cleaned = _VARIANTS_WORD_RE.sub(" ", cleaned)
@@ -208,12 +208,12 @@ def _strip_variants_phrase(text: str) -> str:
 
 # Wake word in groups: "Lumen, ..." instead of an @mention
 # Rules against false positives:
-# Only at the start of a message (after short address words like
+# - only at the start of a message (after short address words like
 # "hey"/"listen"/"okay");
-# Regular form: name + punctuation ("," ":" "—" "!" "?" "." + a space);
-# The spaced form is a heuristic: block third-person forms ("can," "good");
-# A dot is a delimiter only before a space or the end: 'lumen.example.com' is not a name;
-# Do not touch a name inside a word, mid-phrase, an @mention, or a URL.
+#   - regular form: name + punctuation ("," ":" "—" "!" "?" "." + a space);
+#  - the spaced form is a heuristic: block third-person forms ("can," "good");
+# - a dot is a delimiter only before a space or the end: 'lumen.example.com' is not a name;
+#   - do not touch a name inside a word, mid-phrase, an @mention, or a URL.
 _WAKE_PARTICLE_RE = re.compile(
     r"^(?:эй|слушай|окей|okay|hey)\s*[,.!—–-]?\s+", re.IGNORECASE,
 )
@@ -436,7 +436,7 @@ _DRAW_VISUAL_SIGNAL_RE = re.compile(
 def _is_anaphoric_draw_request(content: str) -> bool:
     """The body of the request refers to something already discussed. Search from the
     beginning: \"the cat, that is what I love\" is a specific subject, not a pronoun
-"""
+    """
     text = (content or "").strip()
     return bool(_DRAW_ANAPHORA_RE.match(text))
 
@@ -479,10 +479,10 @@ def _strip_trigger_fillers(text_lower: str) -> tuple[str, int]:
 # at the start of the remainder goes to the regular model; Russian triggers are not restricted.
 _WEAK_DRAW_PREFIXES = frozenset(("draw a", "draw an", "draw me", "paint", "paint me", "sketch"))
 # Any trigger ending in a drawing verb is also weak: "can you draw" and
-# "please draw" otherwise bypassed the check (fix verification).
+# "please draw" otherwise bypassed the check.
 _WEAK_DRAW_LAST_WORDS = frozenset(("draw", "paint", "sketch"))
 # Textual artifacts are the model's answer in words. "summary card/poster/..." remain
-# images: this is a visual object, not a description (fix verification).
+# images: this is a visual object, not a description.
 _DRAW_TEXTUAL_TAIL_RE = re.compile(
     r"^(?:some\s+|a\s+few\s+)?(?:a |an |the )?"
     r"(?:tables?|lists?|comparisons?|conclusions?|summar(?:y|ies))\b"
@@ -657,7 +657,7 @@ _CONTINUE_INSTRUCTION = (
 )
 
 # Marks that close the reference block built by lumen_message_core._prompt_with_reference. History must keep
-# the person's own question, so everything up to this sentinel is cut (group).
+# the person's own question, so everything up to this sentinel is cut.
 _REFERENCE_END_MARK = "[End of reference material. The request is the text below.]"
 # Both marks must be present for the cut: one person can paste our own debug line into a message,
 # and then their real question must not disappear from memory.
@@ -710,7 +710,7 @@ def _clean_history_entry(item: dict) -> dict | None:
     return {**item, "content": cleaned}
 
 # Only explicit media nouns: generic "this/show me" phrases pulled in someone else's photo and caused hallucinations.
-# Named groups show WHICH type was asked for (regression "show a sticker" described someone else's photo).
+# Named groups show WHICH type was asked for.
 _MEDIA_REFERENCE_RE = re.compile(
     r"\b(?:"
     r"(?P<sticker>стикер\w*)|"

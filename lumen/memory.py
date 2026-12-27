@@ -26,8 +26,7 @@ def _env_positive(name: str, default: int) -> int:
 
 
 # The model sees photos while they are in the last 30 messages; the baseline is 2, an explicit link
-# on media raises the cap to 4 (the Claude reference sees all images in the conversation,
-# for us, the cost is input tokens plus downloading the file for every message, audit 16.11.2026).
+# on media raises the cap to 4.
 PHOTO_CONTEXT_WINDOW = _env_positive("PHOTO_CONTEXT_WINDOW", 30)
 PHOTO_CONTEXT_MAX = _env_positive("PHOTO_CONTEXT_MAX", 2)
 PHOTO_CONTEXT_MAX_REFERENCED = _env_positive("PHOTO_CONTEXT_MAX_REFERENCED", 4)
@@ -169,12 +168,12 @@ def format_entry(entry: Any, *, now: float | None = None) -> str:
     if not isinstance(entry, dict):
         return ""
     # A person's own words reach here unescaped (history_text is clean_prompt), so one could
-    # type "[@name, 12:00]" and forge someone else's line in the next prompt (group).
+    # type "[@name, 12:00]" and forge someone else's line in the next prompt.
     text = _escape_brackets(_entry_text(entry))
     clock = _clock(_ts(entry.get("ts")), now=now)
     if entry.get("role") == "assistant":
         # An anonymous bot line read as "the current topic of the chat", which is how a new
-        # question ended up continuing someone else's thread (group screenshots).
+        # question ended up continuing someone else's thread.
         if not text:
             return ""
         replied = entry.get("replied_to")
@@ -217,7 +216,7 @@ def format_summary_line(entry: Any, *, now: float | None = None) -> str:
     body = re.sub(r"[\r\n\t\v\f\x1c-\x1e\x85\u2028\u2029]+", " ", body)
     if entry.get("role") == "assistant":
         # The summarizer used to lose whom the bot answered, and merged two people's threads
-        # into one "agreement" (group).
+        # into one "agreement".
         replied = entry.get("replied_to")
         replied = _escape_label(replied)[:80] if isinstance(replied, str) else ""
         return f"assistant to {replied}: {body}" if replied else f"assistant: {body}"
@@ -328,7 +327,7 @@ def recent_media(
     sender_id: int | None = None, any_sender: bool = True,
 ) -> list[tuple[dict[str, Any], dict[str, str]]]:
     """Most recent media of the required type: (reply, link), oldest to newest."""
-    # The check len(found) >= max_items comes after append, so
+    # the check len(found) >= max_items comes after append, so
     # PHOTO_CONTEXT_MAX=0 (allowed by _env_positive) meant "one photo", not "disabled",
     # although the neighboring PHOTO_CONTEXT_WINDOW=0 already yields an empty list on the first iteration.
     if max_items <= 0:
@@ -337,7 +336,7 @@ def recent_media(
     if not isinstance(history, list):
         return []
     skip = {item for item in (skip_file_ids or []) if isinstance(item, str)}
-    # A repost or album yields the same file_id several times, and without dedup
+    # a repost or album yields the same file_id several times, and without dedup
     # one photo occupied both budget slots — an extra download and extra image tokens.
     taken: set[str] = set()
     found: list[tuple[dict[str, Any], dict[str, str]]] = []
@@ -350,7 +349,7 @@ def recent_media(
             break
         if entry.get("role") != "user":
             continue
-        # An anonymous admin post in a group yields sender_id=None, and the old
+        # an anonymous admin post in a group yields sender_id=None, and the old
         # "own only" filter turned into "any participant" when the author is unknown.
         if not any_sender and (sender_id is None or entry.get("sender_id") != sender_id):
             continue
@@ -431,7 +430,7 @@ def system_prompt_with_memory(base: str, state: dict[str, Any]) -> str:
                 + summary.strip()
             )
     # Precedence really is last in the assembled system prompt, after memory
-    # In all three branches above, memory was the tail.
+    # in all three branches above, memory was the tail.
     return result + "\n\n" + PRECEDENCE
 
 
@@ -441,8 +440,7 @@ def summary_batch(
     """A portion of the summary from the beginning and the number of consumed entries.
 
     Previously, length was trimmed from the end and pending was cleared in full:
-    old facts never reached the model and were silently lost (review 17.11.2026,
-    rule 06.11.2026)."""
+    old facts never reached the model and were silently lost."""
     prev = previous.strip() if isinstance(previous, str) else ""
     head = f"Previous memory:\n{prev}\n\n" if prev else ""
     budget = max_chars - len(head)

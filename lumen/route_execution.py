@@ -80,7 +80,7 @@ def _provider_deadline(route_deadline: float, *, has_next_provider: bool) -> flo
     to burn the whole route budget (streaming attempt plus regular-call
     fallback), and the documented failover to the reserve provider never
     happened - the person waited the full budget and got "service overloaded"
-    although the reserve was healthy (measured).
+    although the reserve was healthy.
     """
     if not has_next_provider:
         return route_deadline
@@ -131,7 +131,7 @@ async def _read_capped_body(resp: Any, cap: int) -> bytes:
 def _munito_error_message(payload: Any) -> str:
     # OpenAI-compatible gateways put an object, a bare
     # string ("Too Many Requests"), or null in "error", and the load balancer page is not JSON at all.
-    # Get(...) on a string raised AttributeError, which went to the network except below, and the status
+    # .get(...) on a string raised AttributeError, which went to the network except below, and the status
     # was lost: 429 without status_code gives neither cooldown nor quarantine.
     if isinstance(payload, dict):
         err = payload.get("error")
@@ -204,7 +204,7 @@ def _or_extract_text(data: Any) -> str:
     return ""
 
 def _note_provenance(provenance: dict | None, provider: str, out: dict) -> None:
-    """Who actually answered and how the answer ended: without a model in the provenance, the trace cannot be tied to a model (backup sample OR/Groq wrote None)."""
+    """Who actually answered and how the answer ended: without a model in the provenance, the trace cannot be tied to a model."""
     if provenance is None:
         return
     provenance.update(provider=provider, model=out.get("model"), finish_reason=str(out.get("finish_reason") or ""))
@@ -271,7 +271,7 @@ _MODEL_MISSING_RE = re.compile(
 def _mark_model_unavailable(provider: str, model_id: str, exc: Exception) -> bool:
     """A \"model unavailable\" error (503/404/invalid model) → a short cooldown, as for 429.
 
-Production 05.10.2026: five Gemini 3.x models in a row returned 503, and each
+five Gemini 3.x models in a row returned 503, and each
 retried on every request — up to 22 seconds and five wasted attempts per request.
 The official model list and the AI Studio dashboard showed that the models were alive and
 quota was available, so this was a temporary refusal, not removal from the free tier. Therefore we do NOT
@@ -285,9 +285,8 @@ the cooldown expires on its own, and a successful response clears the mark anywa
         # 400 — a deterministic error for one request (an oversized image),
         # rather than model unavailability: cooldown disabled the head for everyone.
         if status == 400:
-            # Only a refusal about the MODEL: "File ... does not exist" and "Requested
+            # Only a refusal about the MODEL: "File... does not exist" and "Requested
             # entity does not exist" — a request error and cooldown do not deserve
-            # (adversarial pass no. 2).
             if not _MODEL_MISSING_RE.search(txt):
                 return False
         lumen_quotas._mark_rate_limited(provider, model_id)
@@ -297,7 +296,7 @@ the cooldown expires on its own, and a successful response clears the mark anywa
 
 
 def _raise_if_search_requested(answer: str, provider: str, model_id: str) -> str:
-    """The response is exactly the [[SEARCH]] marker: data was insufficient and the model requests a search. Stops the route BEFORE writing to chat memory (the marker in history would prime subsequent turns); the call quota is still recorded because the call really happened (measured)."""
+    """The response is exactly the [[SEARCH]] marker: data was insufficient and the model requests a search. Stops the route BEFORE writing to chat memory (the marker in history would prime subsequent turns); the call quota is still recorded because the call really happened."""
     if not search_marker_requested(answer):
         return strip_search_marker(answer)
     log.info('[router] %s/%s asked for a web search instead of answering', provider, model_id)
@@ -346,15 +345,14 @@ async def _chat_completion_chain(
                 answer = _or_extract_text(choices[0].get("message") or "")
             answer = _strip_provider_artifacts(answer)
             if _is_empty_like(answer):
-                # An empty response is a reason to try the next model (prod 17.09.2026: a user
-                # saw "Empty response" twice).
+                # An empty response is a reason to try the next model.
                 lumen_router_config._record_model_outcome(provider, model_trial, bad=True)
                 raise RuntimeError(f"Model {model_trial} returned an empty response")
 
             answer = _polish_answer(answer, source=f"{provider}_chat_completion:{model_trial}")
-            # Mush-mush also counts as bad (delivered as is, as before),
-            # success resets the quarantine counter. Retrying mixed tokens for
-            # by the user is an echo, not model word salad, and does not count.
+            # Mush-mush also counts as bad (delivered as is, as before); success
+            # resets the quarantine counter. Retrying mixed tokens reproduced from
+            # the user text is an echo, not model word salad, and does not count.
             mush = _detect_garbled_mix(answer) and not _is_garbled_echo(answer, user_text)
             lumen_router_config._record_model_outcome(provider, model_trial, bad=mush)
             if out is not None:
@@ -362,8 +360,7 @@ async def _chat_completion_chain(
                 out["model"] = model_trial
                 out["finish_reason"] = str(first.get("finish_reason") or "")
                 if out["finish_reason"] == "length":
-                    # Provider output cap: the answer was cut off (prod 05.11.2026 —
-                    # trimming was visible in neither the log nor the trace).
+                    # Provider output cap: the answer was cut off.
                     log.warning('[%s] Model %s hit the output cap, answer truncated', label, model_trial)
             log.info('[%s] Successful response from model %s (primary=%s, models tried: %d)', label, model_trial, primary_model_id, len(tried))
             _pt, _ct, _tt = _usage_from_openai_response(resp)
@@ -446,7 +443,7 @@ async def ask_munito_multimodal(
     provenance: dict | None = None, history_meta: dict[str, Any] | None = None,
     effort: str | None = None,
 ) -> str:
-    """Images through Munito AI (vision verified by a live call on): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
+    """Images through Munito AI: all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
     from lumen import chat_state as lumen_chat_state
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = lumen_chat_state.get_state(chat_id)
@@ -599,14 +596,14 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
                 except _ProviderResponseTooLarge:
                     log.warning("[groq] Whisper HTTP %s: response body exceeds the cap", resp.status)
                     return None
-                # The response body is the node's text (it was already going to logs with fragments
+                # the response body is the node's text (it was already going to logs with fragments
                 # of the conversation); only the code and size go to the log.
                 log.warning("[groq] Whisper HTTP %s: %d byte(s) of provider body", resp.status, len(body))
                 return None
             body = await _read_capped_body(resp, _TRANSCRIBE_RESPONSE_MAX_BYTES)
             data = json.loads(body.decode("utf-8", "replace"))
     except Exception as exc:
-        # Str(exc) on aiohttp includes the node's body bytes (texts, header chunks),
+        # str(exc) on aiohttp includes the node's body bytes (texts, header chunks),
         # and replacing one GROQ_API_KEY does not cover this — only the class name remains.
         log.warning("[groq] Whisper request failed: %s", exc.__class__.__name__)
         return None
@@ -649,7 +646,7 @@ def _build_gemini_call_config(
     kwargs["system_instruction"] = lumen_memory.system_prompt_with_memory(
         lumen_errors.get_system_prompt(model_id), {"memory_summary": memory_summary},
     )
-    # Tools — only for those with free quota on the dashboard.
+    # Tools — only for those with free quota on the dashboard (3.5/preview map is 0/0).
     tools_list = []
     if conf.get("search_grounding", True):
         try:
@@ -669,8 +666,7 @@ def _build_gemini_call_config(
     if tools_list:
         kwargs["tools"] = tools_list
     # Thinking effort: since 12.11.2026 the level has been computed for the entire request (Claude-style
-    # effort) and only when EFFORT_AUTO=0 does the previous non-heavy heuristic remain (calibration
-    # On 18.08.2026, 3.7-flash was caught timing out 17 times out of 18). 3.x/4.x use thinking_level; 2.5 uses thinking_budget.
+    # effort) and only when EFFORT_AUTO=0 does the previous non-heavy heuristic remain. 3.x/4.x use thinking_level; 2.5 uses thinking_budget.
     if effort is not None:
         from lumen.router_config import gemini_thinking_for
 
@@ -741,7 +737,7 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
         if not ans and (tool_calls or reasons):
             if tool_calls or any("MALFORMED_FUNCTION_CALL" in r for r in reasons):
                 # A response without text: a broken call or a bare tool_call — the user
-                # Do not show tool JSON (production); retry without it.
+                # Do not show tool JSON; retry without it.
                 if tool_calls:
                     log.warning("[gemini] Model %s returned only tool calls without text, retrying without tools.", model_id)
                 try:
@@ -780,7 +776,7 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                         # ask_gemini will move to the next model.
                         log.warning("[gemini] Retry after MALFORMED_FUNCTION_CALL skipped: route budget is exhausted, trying the next model.")
                 except Exception as retry_exc:
-                    # Str(genai APIError) contains the model response body.
+                    # str(genai APIError) contains the model response body.
                     log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc.__class__.__name__)
                     # The retry failed — return empty: the route will move to the next model,
                     # rather than stopping at the first broken one.
@@ -1064,7 +1060,7 @@ Past photos are attached as a separate user message rather than to the current q
 
 
 def _route_error_reply_text(exc: Exception, head_model: str, *, youtube_url_to_analyze: str | None, lang: str = DEFAULT_LANG) -> str:
-    """Response text for an exception from _run_route; a pure function (the owner alert stays in the calling code, where the network call is made)."""
+    """Response text for an exception from _run_route; a pure function."""
     import bot
     if youtube_url_to_analyze:
         return bot._lang_t(lang, "err_youtube_fail")
@@ -1154,7 +1150,7 @@ async def _run_route(
         lumen_chat_state._record_user_daily(lumen_quotas._user_key_for_message(message), gemini=provider_name == "gemini")
         lumen_quotas._record_stats_event("answers_sent")
 
-    # Who actually answered (production): for post-checking live search.
+    # Who actually answered: for post-checking live search.
     def _note_answered(provider_name: str, model_id: str | None) -> None:
         if provenance is not None:
             provenance.update(provider=provider_name, model=model_id)
@@ -1257,8 +1253,7 @@ async def _run_route(
         ):
             inline_stop_cleared = True
             # The non-streaming fallback cannot respond to Stop: remove the button,
-            # so it does not look active during a normal request (review
-            # ). Never assign to the frozen aiogram Message; the server
+            # so it does not look active during a normal request. Never assign to the frozen aiogram Message; the server
             # edit (or the DM keyboard removal above) is the source of truth.
             if not isinstance(reusable_markup, ReplyKeyboardMarkup):
                 clear = getattr(status, "clear_reply_markup", None) if status is not None else None
@@ -1353,15 +1348,13 @@ async def _run_route(
                 if not ai_prompt.endswith(lumen_message_parse._NO_MEDIA_NOTE):
                     ai_prompt += lumen_message_parse._NO_MEDIA_NOTE
                 media_note_added = True
-            # Exc is provider text (for genai APIError, str carries the response body);
-            # the class name and HTTP status go to the log only if already present in the attributes.
-            # In genai, code may be a string from the response
-            # body (errors.py returns the body when status is falsy), and getattr throws on
-            # partially constructed objects. The canonical priority already lives in
-            # bot._exception_http_status. the claim about
-            # _safe_http_status was wrong — with empty attributes, _exception_http_status
-            # reaches a number pulled by regex from str(exc), that is, from text
-            # written by the provider, and such a number went into the log as fact. Here only
+            # exc is provider text (for genai APIError, str carries the response body);
+            # the class name and HTTP status go to the log only if already present in
+            # attributes. In genai, code may be a string from the response body
+            # (errors.py returns the body when status is falsy), and getattr throws on
+            # partially constructed objects. The canonical priority lives in
+            # bot._exception_http_status; with empty attributes it still reads a number
+            # from str(exc) as a last resort.
             # structural fields, and getattr must not break the fallback handling.
             try:
                 _exc_status = lumen_errors._exc_struct_status(exc)

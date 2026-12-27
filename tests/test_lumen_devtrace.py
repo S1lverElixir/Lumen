@@ -223,8 +223,7 @@ def test_failed_consent_migration_keeps_the_journal(monkeypatch):
 
 
 def test_consent_journal_rewrite_is_atomic_and_reports_malformed(monkeypatch, caplog):
-    # The retain-rewrite must not truncate in place (a crash mid-write would
-    # lose the privacy lines): tmp + replace, and no tmp left behind. A
+    # The retain-rewrite must not truncate in place: tmp + replace, and no tmp left behind. A
     # malformed line is dropped with a counted warning, never the raw line.
     import json
     import logging
@@ -733,8 +732,7 @@ def test_reader_snapshot_survives_rotation(monkeypatch, tmp_path):
         encoding="utf-8")
     files = lumen_devtrace._open_snapshot([backup, current])
     try:
-        # Windows refuses to rename an open file; the Linux container (the
-        # production runtime) renames freely, and CI runs there.
+        # Windows refuses to rename an open file; the Linux container renames freely, and CI runs there.
         import os as _os
 
         if _os.name == "posix":

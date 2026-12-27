@@ -140,7 +140,7 @@ NOT_DRAW_INTENTS = [
 def _intent(text):
     """The matrix asserts matcher ordering, not core wiring.
 
-    The matrix guards the matchers themselves (F-170); end-to-end
+    The matrix guards the matchers themselves; end-to-end
     wiring through _handle_message_core is checked by the tests below in this file."""
     low = text.lower().strip()
     if _match_trigger_with_fillers(low, DRAW_TRIGGER_PREFIXES)[0]:
@@ -260,7 +260,7 @@ def test_core_keeps_service_request_as_text(rate_guard_setup):
 
 # Parsing a request without an artifact name and with a pronoun ("draw this").
 # Without these tests, the model-addressing step could fall out of the path, while “draw this”
-# was sent to the provider as the word "this" again and drew garbage (parity).
+# was sent to the provider as the word "this" again and drew garbage.
 _RESOLVED = "A ginger cat sitting on the moon above a blue sea, soft light, wide shot."
 
 
@@ -519,7 +519,7 @@ def test_core_variants_count_survives_anaphora(rate_guard_setup, monkeypatch):
 
 
 def test_weak_english_draw_prefix_needs_a_visual_object():
-    # External audit 16.11.2026: “draw a table of the results” went to
+    # “draw a table of the results” went to
     # triggered image generation and burned a personal slot. Russian triggers are not restricted.
     from lumen.message_parse import _draw_trigger_is_visual
     assert _draw_trigger_is_visual("draw a", " table of the results") is False

@@ -4,7 +4,7 @@ A response edit frame is an edited_message: the number of edits, pauses between 
 show whether typing is smooth or jerky. Output goes to a UTF-8 file
 rather than the console: the Windows console in cp1251 cannot handle ✻ and Cyrillic.
 
-Run: python eval/live_smoke_probe.py
+Run:  python eval/live_smoke_probe.py
 The token is read from .env (TEST_BOT_TOKEN) and never printed. The production bot @LumenAI_bot
 cannot be a target: the probe would write to real people.
 """
@@ -135,7 +135,7 @@ def main():
         "А кто был на этой должности до неё?",
     ]
     # Drain the tail of old updates using its own offset: otherwise an old answer
-    # is counted as a new question (pitfall).
+    # is counted as a new question.
     offset, backlog = drain(0)
     print(f"[probe] backlog drained: {len(backlog)}")
     report = {"backlog": len(backlog)}

@@ -81,7 +81,7 @@ def test_parse_rss_snippets_includes_pub_date():
 
 
 def test_fetch_web_snippets_merges_google_news_for_news_query(monkeypatch):
-    # Prod 28.10.2026: for news, DuckDuckGo returned general pages without dates, while Google
+    # for news, DuckDuckGo returned general pages without dates, while Google
     # News was not requested because DDG had already returned something. Now the sources
     # are mixed, with Google first.
     session = _RoutedSession({
@@ -101,7 +101,7 @@ def test_fetch_web_snippets_merges_google_news_for_news_query(monkeypatch):
 
 
 def test_format_snippets_for_prompt_grounds_answers_and_bans_guessing():
-    # Prod 28.10.2026: a weak fallback model guessed names/positions, although
+    # a weak fallback model guessed names/positions, although
     # the needed fact was absent from the snippets. The prompt must forbid guesses and
     # not cancel a live grounding-model search.
     block = lumen_search.format_snippets_for_prompt(
@@ -244,7 +244,7 @@ def test_parse_rss_snippets_reads_items_and_drops_duplicates():
 
 
 def test_fetch_web_snippets_falls_back_to_rss_when_ddg_returns_empty(monkeypatch, caplog):
-    # Production 28.10.2026: DuckDuckGo returned a page without results from Space addresses,
+    # DuckDuckGo returned a page without results from Space addresses,
     # and the bot replied “search found nothing” — the RSS fallback must provide snippets.
     session = _RoutedSession({
         lumen_search._BING_SEARCH_URL: _RSS_FIXTURE,
@@ -264,7 +264,7 @@ def test_fetch_web_snippets_falls_back_to_rss_when_ddg_returns_empty(monkeypatch
 
 
 def test_keyed_provider_empty_still_queries_scraping_layers(monkeypatch, caplog):
-    # 11.2026: when a keyed provider was configured but unavailable because of
+    # when a keyed provider was configured but unavailable because of
     # its daily cap, a stale key, or a name typo, the keyless layers were not used at all.
     # The web stayed silent until the next day despite the documented fallback.
     monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
@@ -320,7 +320,7 @@ def test_exhausted_search_budget_warns_once_per_episode(monkeypatch, caplog):
 
 
 def test_answered_with_live_search_checks_actual_model_not_route():
-    # Production 12.10.2026: the route plan included a grounding model, but it died
+    # the route plan included a grounding model, but it died
     # was on quota and the model answered without searching — check the model that answered.
     assert lumen_search.answered_with_live_search({"provider": "gemini", "model": "gemini-2.5-flash-lite"}) is True
     assert lumen_search.answered_with_live_search({"provider": "gemini", "model": "gemini-3.8-flash"}) is False
@@ -399,7 +399,6 @@ def test_parse_ddg_lite_html_anomaly_page_is_not_results():
 
 def test_parse_ddg_html_full_endpoint_shape():
     # The full HTML endpoint returned results where lite returned a CAPTCHA
-    # (measured).
     out = lumen_search.parse_ddg_html(_DDG_HTML_FIXTURE)
     assert out[0]["url"] == "https://example.org/review"
     assert out[0]["publisher"] == "example.org"
@@ -510,7 +509,7 @@ def test_wants_game_wiki_detection():
 
 
 def test_rank_game_wiki_bonus_does_not_float_undated_page_over_fresh_news():
-    # 11.2026: an undated fan page with a bonus outranked a fresh
+    # an undated fan page with a bonus outranked a fresh
     # dated news when wants_fresh — age cannot be proven without a date.
     items = [
         {"title": "Свежая новость", "url": "https://news.example/1", "snippet": "s",
@@ -588,7 +587,7 @@ def test_fetch_web_snippets_asks_crypto_api_only_for_crypto(monkeypatch):
 
 def test_wikipedia_is_queried_with_both_search_forms(monkeypatch):
     # One form misses ('secretary general UN' versus 'United Nations'),
-    # so the reference source is queried in both forms at once (measured).
+    # so the reference source is queried in both forms at once.
     sessions = []
 
     def spy_session(*args, **kwargs):
@@ -645,7 +644,7 @@ def test_fetch_web_snippets_rejects_irrelevant_wikipedia_pages(monkeypatch):
 
 
 def test_wiki_page_score_requires_content_words_in_title():
-    # Prod 11.11.2026: “Gazprombank” matched “who heads the central bank” because of
+    # “Gazprombank” matched “who heads the central bank” because of
     # “Central Office” in the body, while President of the ECB becomes an English who-question.
     ru = "кто сейчас возглавляет Центральный банк России и какая ключевая ставка"
     assert lumen_search._wiki_page_score(ru, "Центральный банк Российской Федерации",
@@ -730,7 +729,7 @@ def test_weather_source_resolves_declined_city(monkeypatch):
 
 
 def test_weather_query_drops_snippets_about_another_city(monkeypatch):
-    # Measurement 11.11.2026: for “weather in Gomel,” the web layer returned three Mogilev pages —
+    # for “weather in Gomel,” the web layer returned three Mogilev pages —
     # the model received another city next to its own valid number.
     async def live(session, text, deadline):
         return [{"title": "Погода: Гомель", "url": "https://open-meteo.com/1", "snippet": "+7°C",
@@ -917,7 +916,7 @@ def test_detect_intents_sends_astronomy_to_the_weather_layer():
     assert lumen_search.detect_intents("какая фаза луны сегодня в минске")["weather"] is True
     assert lumen_search.detect_intents("почему небо голубое")["weather"] is False
 def test_search_marker_survives_preamble_and_repeats():
-    # 11.2026: the leading rule was not enough for "Hm, [[SEARCH]]", so
+    # the leading rule was not enough for "Hm, [[SEARCH]]", so
     # the token remained visible to the user and entered history, while "[[SEARCH]]
     # [[SEARCH]]" left a fragment. A real answer containing the token must
     # lose only the token.
@@ -963,7 +962,7 @@ def test_publisher_human_name_survives_the_host_filter():
 
 
 def test_keyed_provider_has_its_own_daily_ceiling(monkeypatch):
-    # 11.2026: the overall WEB_SEARCH_DAILY_LIMIT=300 cap under a monthly
+    # the overall WEB_SEARCH_DAILY_LIMIT=300 cap under a monthly
     # on the provider's free limit of about 1000 requests would exhaust the entire tier
     # over three to four days. The keyed provider gets its own daily counter.
     from unittest.mock import MagicMock
@@ -1031,7 +1030,7 @@ class _KeyedSessionSpy:
      '{"results": [{"url": "https://e.example/x", "title": "T", "text": "c"}]}'),
 ])
 def test_keyed_provider_requests_never_follow_redirects(monkeypatch, provider, keyname, body):
-    # On aiohttp redirection, only
+    # on aiohttp redirection, only
     # Authorization — X-Subscription-Token and x-api-key would be sent to a foreign domain.
     from lumen import search as lumen_search
 
@@ -1068,14 +1067,14 @@ def test_keyed_provider_counter_rolls_with_the_quota_day(monkeypatch):
 
 
 def test_public_host_filter_survives_an_out_of_range_port():
-    # Second audit pass 16.11.2026: .port with ":99999" raised ValueError and
+    # .port with ":99999" raised ValueError and
     # suppressed the entire DuckDuckGo layer.
     assert lumen_search.url_host_is_public("https://example.com:99999/x") is False
     assert lumen_search.url_host_is_public("https://example.com:abc/x") is False
 
 
 def test_snippet_cannot_forge_a_page_block():
-    # 11.2026: a result title with a newline opened
+    # a result title with a newline opened
     # block "[Fetched page: ...]" for the prompt.
     from lumen import search as lumen_search
     block = lumen_search.format_snippets_for_prompt([{
@@ -1119,7 +1118,7 @@ def test_ddg_block_ignores_query_echo_with_html_layout():
 
 def test_take_search_api_credit_is_atomic_and_release_refunds():
     from unittest import mock
-    # Checking and charging the shared keyed limit — one
+    # checking and charging the shared keyed limit — one
     # synchronous step; otherwise two concurrent searches took the last credit
     # together. The acquired credit is returned if the request fails (a failed request does not consume it).
     import os

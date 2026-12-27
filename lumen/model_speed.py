@@ -1,6 +1,6 @@
 """lumen/model_speed.py — self-calibrating model latency estimation.
 
-Production 17.09.2026: the chain head stalled for 96s, while the router put it first. Therefore: actual measurement + EMA, with a neutral prior for newcomers. EMA is kept only in memory.
+the chain head stalled for 96s, while the router put it first. Therefore: actual measurement + EMA, with a neutral prior for newcomers. EMA is kept only in memory.
 """
 
 from __future__ import annotations
@@ -77,10 +77,9 @@ def reorder_route(
     """Reorders models by latency within a contiguous block of one provider.
 
     Merging blocks by provider had moved the Gemini fallback chain ahead of Groq
-    Block order is part of quota protection, so leave it
+    block order is part of quota protection, so leave it
     unchanged. group_key defines the capability boundary: sorting must not move
-    a model across it (without search grounding, the head of the freshness route
-    cannot answer with search; review 17.11.2026)."""
+    a model across it."""
     def _sort_key(item: tuple[str, str]) -> float:
         return expected_total_sec(speed_key(item[0], item[1]))
 

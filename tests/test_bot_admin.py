@@ -409,7 +409,7 @@ def test_export_state_rejects_missing_or_wrong_key():
 
 
 def test_export_state_refuses_while_state_is_loading():
-    # 11.2026: a backup during loading is empty or partial, and
+    # a backup during loading is empty or partial, and
     # state-backup.yml would commit it as daily. Expect 503 and a request to retry.
     original_key = lumen_config.ADMIN_PANEL_KEY
     original_ready = getattr(bot, "_state_ready", True)
@@ -725,10 +725,10 @@ def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
 
 
 def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
-    # 11.2026: the cap was checked only before reading the body, and between the check and
+    # the cap was checked only before reading the body, and between the check and
     # create_task has awaits; a burst of concurrent POSTs passed with an empty set
     # and created more tasks than the cap. The recheck sits directly before create_task.
-    # The set is now populated while awaiting the body read —
+    # the set is now populated while awaiting the body read —
     # only window between the first check and the recheck.
     from lumen import admin as lumen_admin
 
@@ -778,7 +778,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
 
 
 def test_webhook_503_does_not_burn_update_retry():
-    # In the old order, deduplication ran before rechecking
+    # in the old order, deduplication ran before rechecking
     # cap, and an update sent during a 503 was already considered seen — a Telegram retry
     # was silently lost. Refusal due to the cap must not touch deduplication.
     from lumen import admin as lumen_admin
@@ -1027,8 +1027,7 @@ def test_webhook_handler_retries_broken_body_instead_of_swallowing():
 
 
 def test_allowed_updates_contains_only_real_telegram_types():
-    # guest_message is a valid Update field (guest mode, Bot API; verified against
-    # core.telegram.org/bots/api 2026-09-21). Removing it here was a mistake
+    # guest_message is a valid Update field. Removing it here was a mistake
     # of audit and broke guest mode; this test catches it.
     assert "guest_message" in bot.ALLOWED_UPDATES
     assert "message" in bot.ALLOWED_UPDATES
@@ -1038,7 +1037,6 @@ def test_admin_secrets_are_independent_of_bot_token_when_seed_set():
     # REGRESSION: WEBHOOK_SECRET/ADMIN_PANEL_KEY used to be exposed
     # EXCLUSIVELY from BOT_TOKEN — compromising the token would compromise both at once,
     # and none could be rotated independently. A separate salt can now be set.
-
     # The previous version of the test computed sha256 twice and compared the salt to itself,
     # meaning it did NOT call the bot code and passed regardless of broken key output
     # We now check the actual module invariant.
@@ -1615,7 +1613,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
 
 
 def test_probe_url_marks_http_errors_unhealthy_and_sends_headers():
-    # 10.2026: a protected proxy's 401 and a TikWM 403 were treated as "ok,"
+    # a protected proxy's 401 and a TikWM 403 were treated as "ok,"
     # /diag and /selftest showed green when the path was dead.
     class _FakeResp:
         status = 401
@@ -1677,7 +1675,7 @@ class _RedirectProbeSession:
 
 
 def test_probe_url_does_not_follow_redirects():
-    # The probe followed the redirect and repeated custom headers
+    # the probe followed the redirect and repeated custom headers
     # (X-Lumen-Proxy-Secret, Authorization) to a different host from Location.
     session = _RedirectProbeSession()
     res = asyncio.run(lumen_admin.probe_url(session, "http://relay.example/ping"))
@@ -1714,7 +1712,7 @@ def test_probe_url_returns_ok_shape_and_redacts_secret_on_error():
 
 @pytest.mark.parametrize("flag", ["_state_load_failed", "_quota_load_failed"])
 def test_export_state_refuses_after_failed_startup_load(flag):
-    # 11.2026: 200 with an empty snapshot after a load failure — the backup would overwrite the good one.
+    # 200 with an empty snapshot after a load failure — the backup would overwrite the good one.
     import lumen.chat_state as lcs
     original_key = lumen_config.ADMIN_PANEL_KEY
     original_state = lcs._state_load_failed
@@ -1818,7 +1816,7 @@ def test_webhook_url_handler_gates_on_admin_key_and_never_embeds_token(monkeypat
         template = payload["register_url_template"]
         assert template.startswith("https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://space.example.test/webhook")
         assert "<ADMIN_SECRET>" in template
-        # The real token must never appear in a URL shown to the owner.
+        # the real token must never appear in a URL shown to the owner.
         assert lumen_config.BOT_TOKEN not in template
     finally:
         lumen_config.ADMIN_PANEL_KEY = original_panel

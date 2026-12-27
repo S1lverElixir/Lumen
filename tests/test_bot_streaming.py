@@ -631,7 +631,6 @@ def test_streaming_abandons_hung_first_chunk_within_limit(monkeypatch):
     # A hung first chunk raises TimeoutError and the placeholder continues down the
     # chain (previously there was no limit, so the lock could be held for 30 seconds or
     # forever).
-
     # Patch lumen_streaming, NOT bot: _run_streaming_reply reads the name from its own
     # the module, and the previous test patched bot._model_first_chunk_limit in vain: it
     # honestly waited the normal 25 s and passed, because the boundary was 30 s
@@ -664,7 +663,7 @@ def test_streaming_respects_route_deadline(monkeypatch):
     # The live-stream grace window is 20s in prod; shrink it in the test, otherwise
     # it sleeps for 20 seconds, while the test checks specifically for a stalled chunk.
     monkeypatch.setattr(bot, "STREAM_ROUTE_STALL_GRACE_SEC", 0.3)
-    # External audit: a stream dripping one chunk at a time lived outside ROUTE_TOTAL_BUDGET_SEC and kept the lock held.
+    # A stream dripping one chunk at a time lived outside ROUTE_TOTAL_BUDGET_SEC and kept the lock held.
     chat_id = 999309
 
     async def slow_drip_pieces():
@@ -794,7 +793,7 @@ def test_streaming_rate_limit_only_cools_down(error_text):
 
 
 def test_streaming_unknown_placeholder_send_abands_quietly(monkeypatch):
-    # The placeholder continues to live as a Message (edits,
+    # Review I21: the placeholder continues to live as a Message (edits,
     # deletion). With an unknown send outcome, the sentinel must collapse to None:
     # the stream refuses cleanly instead of crashing with AttributeError on edit_text.
     chat_id = 999313
@@ -849,7 +848,7 @@ def test_waiting_dots_cycles_frames_then_stops_on_cancel(monkeypatch):
     assert placeholder.edits[0][0].startswith(lumen_status._TRIO_FRAMES[1])
     assert [text[0] for text, _ in placeholder.edits] == list(lumen_status._TRIO_FRAMES[1:4])
     assert all(kw.get("reply_markup") is markup for kw in placeholder.edit_kwargs)
-    # The language code must not leak into chat_state as a string key (production).
+    # The language code must not leak into chat_state as a string key.
     assert "en" not in lumen_chat_state.chat_state
 
 
@@ -880,7 +879,7 @@ def test_streaming_fast_path_shows_no_dots_frames():
 
 
 def test_streaming_plain_text_has_no_thought_line():
-    # Prod 23.11.2026: Claude removed the final activity line from a plain answer.
+    # Claude removed the final activity line from a plain answer.
     # Lumen must not leave 'Thinking for Ns' over already finished text.
     chat_id = 999321
 
@@ -904,7 +903,7 @@ def test_streaming_plain_text_has_no_thought_line():
 
 
 def test_streaming_slow_first_chunk_has_no_synthetic_thought_line():
-    # Production 23.11.2026: Claude removed the final activity line for a simple
+    # Claude removed the final activity line for a simple
     # of the answer. A slow first chunk must not bring back the synthetic heading.
     chat_id = 999322
 
@@ -971,7 +970,7 @@ def test_streaming_final_split_sends_missing_continuation(monkeypatch):
 
 
 def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch):
-    # 11.2026: an unknown continuation may already be delivered. It must not
+    # an unknown continuation may already be delivered. It must not
     # enter the definite-failure fallback, which would send the complete answer again.
     chat_id = 999327
 
@@ -1019,8 +1018,7 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
     # The boundaries of _split_text_chunks depend on the entire text (joining neighbors by
     # the final HTML), so response growth shifted the boundary of the ALREADY displayed chunk,
     # the old code then edited the finalized message, and the visible
-    # text flowed between bubbles (audit 01.11.2026; review 11.11.2026, item 5
-    # the opposite: the boundary is frozen once; only the tail is recalculated).
+    # text flowed between bubbles.
     from lumen.formatting import _md_to_html, _split_text_chunks
 
     chat_id = 999326
@@ -1074,7 +1072,7 @@ def test_streaming_resplit_shifted_boundary_re_edits_shown_message(monkeypatch):
 
 
 def test_streaming_stores_clean_history_text_not_full_prompt():
-    # 10.2026: ai_prompt with snippets and a date went into history;
+    # ai_prompt with snippets and a date went into history;
     # keep only the clean user request.
     chat_id = 999323
 
@@ -1139,7 +1137,7 @@ def test_streaming_reuses_status_bubble_instead_of_sending_new_placeholder():
 
 @pytest.mark.parametrize("kind", ["plain", "table"])
 def test_streaming_limit_overflow_drops_activity_without_losing_final_answer(kind):
-    # Neither overflow nor a table at the boundary should get a header again —
+    # Review I26: neither overflow nor a table at the boundary should get a header again —
     # otherwise Telegram rejects the entire final frame.
     from lumen.formatting import _md_to_html, _tg_len
     from lumen.status import StatusMessage
@@ -1342,7 +1340,7 @@ def test_run_streaming_reply_paces_reveal_for_burst_instead_of_dumping_full_text
         partial_edits = [text for text, parse_mode in incoming.sent[0].edits if parse_mode is ParseMode.HTML]
         # At least one intermediate edit must show part, but not all, of the text; otherwise
         # pacing would not engage. This protects against the original 15–20-word jumps. Review
-        # Item 4 also requires intermediate frames to use HTML with closed markup,
+        # 11.11.2026 item 4 also requires intermediate frames to use HTML with closed markup,
         # so filter by HTML rather than None.
         assert any(0 < len(p) < len(long_text) for p in partial_edits)
         assert all("**" not in p for p in partial_edits)
@@ -1509,7 +1507,7 @@ def test_send_text_pauses_between_chunks(monkeypatch):
 
 
 def test_bot_text_send_and_edit_disable_link_previews(monkeypatch):
-    # Production 23.11.2026: an answer with an MDN link expanded into a huge preview card,
+    # an answer with an MDN link expanded into a huge preview card,
     # while Claude retained a compact hyperlink.
     from aiogram.types import LinkPreviewOptions
 
@@ -1615,7 +1613,7 @@ def test_rich_send_used_for_final_answer_with_table():
 
 
 def test_rich_send_keeps_table_when_split_would_exceed_message_limit():
-    # Prod 24.11.2026: splitting a wide table plus ordinary text could exceed
+    # splitting a wide table plus ordinary text could exceed
     # 4096, and the rich path was lost entirely. A retry without split preserves the table.
     from lumen.formatting import _tg_len
 
@@ -1971,7 +1969,7 @@ def test_live_stream_is_not_cut_by_the_route_budget(monkeypatch):
 
 
 def test_stream_extension_never_exceeds_the_message_budget():
-    # 11.2026: extending a live stream (STREAM_ROUTE_MAX_SEC) did not account for
+    # extending a live stream (STREAM_ROUTE_MAX_SEC) did not account for
     # the remainder of MESSAGE_TOTAL_BUDGET_SEC, although the comment in bot.py promises min(own
     # timeout, remainder) at every stage. Without the clamp, a 40 s search plus a 55 s
     #     stream
@@ -1989,7 +1987,7 @@ def test_stream_extension_never_exceeds_the_message_budget():
 
 
 def test_stop_ends_the_stream_and_keeps_the_partial_answer(caplog):
-    # 11.2026: stopping an answer is a promised control. Partial text
+    # stopping an answer is a promised control. Partial text
     # remains on screen and enters history; the tail arriving after the stop
     # does not reach the answer; auto-continuation does not start after an intentional stop.
     import logging
@@ -2133,7 +2131,7 @@ def test_group_catchup_uses_the_shorter_ceiling():
     assert (answer or "").strip() == ("Буква " * 50).strip()
 def test_catchup_tick_budget_arithmetic():
     from lumen import typing_pace as lumen_typing_pace
-    # 11.2026: the tick ceiling equals budget seconds / actual step (pause
+    # the tick ceiling equals budget seconds / actual step (pause
     # + an edit). A zero budget and zero step must not cause even one pause.
     assert lumen_typing_pace.catchup_tick_budget(20.0, 1.2) == 16
     assert lumen_typing_pace.catchup_tick_budget(8.0, 1.2) == 6
@@ -2179,7 +2177,7 @@ def test_catchup_tick_count_follows_the_real_step_not_the_sleep_only():
 
 
 def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
-    # 11.2026: STREAM_TYPING_TICK_SEC allows 0, and dividing the budget
+    # STREAM_TYPING_TICK_SEC allows 0, and dividing the budget
     # to zero sent the entire answer down the failure branch marked "Connection
     # interrupted”. A config typo must not break delivery.
     from lumen import typing_pace as lumen_typing_pace
@@ -2209,7 +2207,7 @@ def test_catchup_survives_zero_typing_tick_setting(monkeypatch):
 
 
 def test_stop_permissions_and_idempotency():
-    # 11.2026: another person in a group cannot stop the response; a repeated
+    # another person in a group cannot stop the response; a repeated
     # /stop does nothing; remove the area without leaking it into the next answer.
     lumen_streaming._STREAM_STOPS.clear()
     lumen_streaming._begin_stream_stop_scope(424242, 100)
@@ -2229,7 +2227,7 @@ def test_stop_permissions_and_idempotency():
 
 
 def test_stop_flag_is_consumed_and_does_not_kill_the_next_queued_question():
-    # Second audit pass 16.11.2026: a per-chat flag survived the update, and the second
+    # A per-chat flag survived the update, and the second
     # question waiting for the lock dies at the very first stream check.
     lumen_streaming._STREAM_STOPS.clear()
     lumen_streaming._begin_stream_stop_scope(515151, 100)
@@ -2247,7 +2245,7 @@ def test_stop_flag_is_consumed_and_does_not_kill_the_next_queued_question():
 
 def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
     # DMs get the reply-keyboard square; groups get an inline square on the live bubble
-    # (a plain text press would not reach a privacy-mode bot), never a reply keyboard.
+    # never a reply keyboard.
     from types import SimpleNamespace
     from lumen import streaming as lumen_streaming
 
@@ -2471,7 +2469,7 @@ def test_clear_stop_keyboard_does_not_retry_on_failure(monkeypatch):
 
 
 def test_hard_cancel_keeps_the_partial_stream_turn():
-    # Task cancellation on restart bypassed
+    # task cancellation on restart bypassed
     # the Exception branch, and the turn disappeared from history entirely.
     chat_id = 999327
     incoming = _FakeIncomingMessage(chat_id)
@@ -2796,7 +2794,7 @@ def test_private_stop_keyboard_clears_after_reused_placeholder_finishes(monkeypa
 
 def test_stop_icon_stops_and_deletes_click_only_when_accepted(monkeypatch):
     # The DM square is caught before the chat lock, like /stop. Only an accepted stop
-    # (real author/owner) deletes the click message; a typed square in a group and a
+    # deletes the click message; a typed square in a group and a
     # non-author press do nothing. Keyboard cleanup runs in the stream finally.
     from types import SimpleNamespace
 
@@ -2969,7 +2967,7 @@ def test_stop_callback_rejects_unknown_or_fake_owner(monkeypatch):
 
 
 def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
-    # Cancellation arriving inside await _remember_turn
+    # cancellation arriving inside await _remember_turn
     # hit the CancelledError branch with the reply pair already written and appended
     # it a second time, marking the complete answer as interrupted.
     chat_id = 999328
@@ -3001,7 +2999,7 @@ def test_cancel_inside_remember_turn_does_not_duplicate_the_turn(monkeypatch):
 
 
 def test_stream_leak_commit_is_not_written_to_history_twice():
-    # A failure after early turn recording sent execution to the tail
+    # a failure after early turn recording sent execution to the tail
     # of the streaming function, and the same question with the same answer entered history a second time.
     chat_id = 999801
     incoming = _FakeIncomingMessage(chat_id)
@@ -3035,7 +3033,7 @@ def test_stream_leak_commit_is_not_written_to_history_twice():
 
 
 def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch):
-    # A failure right after early turn recording (an unsent continuation
+    # a failure right after early turn recording (an unsent continuation
     # bubble) sent execution to the common handler, which with a second edit removed the label
     # "could not send" and set "cut" on a complete answer: a continuation re-read ready text.
     chat_id = 999802
@@ -3085,7 +3083,7 @@ def test_stream_send_fail_commit_does_not_relabel_the_answer_as_cut(monkeypatch)
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 def test_stream_extension_reaches_the_chunk_generator_deadline():
-    # Production 11.11.2026: a live stream extends its deadline past the route budget, but the
+    # a live stream extends its deadline past the route budget, but the
     # chunk generator was created earlier with the original float and awaited every chunk with
     # the 0.1 s floor once that budget expired, so an ordinary pause between tokens ended the
     # answer. The wrapper and the generator now share one deadline box.

@@ -23,12 +23,11 @@ log = logging.getLogger("bot")
 
 # models
 
-# Fields name/badge/desc removed (/model removed) — only grounding/url_context/stream/quota_unconfirmed are read.
-
+# Fields name/badge/desc removed — only grounding/url_context/stream/quota_unconfirmed are read.
 # How the AI Studio dashboard counts the free quota for grounding tools
 # Bucket "Gemini 3" — 0/0 for search and map; search quota only for 2.5-flash/lite, map — only for 3.5/3.1-lite.
 GEMINI_MODELS: dict[str, dict[str, Any]] = {
-    # First Gemini 4 entry (official models page). Free-tier quota and grounding
+    # 18.12.2026: first Gemini 4 entry (official models page). Free-tier quota and grounding
     # availability are not confirmed on the dashboard yet, so the grounding flags are
     # conservative and the model sits at the tail of every chain.
     "gemini-4-hydrogen": {
@@ -41,7 +40,7 @@ GEMINI_MODELS: dict[str, dict[str, Any]] = {
         "stream": True,
         "search_grounding": False, "map_grounding": False, "url_context": True,
     },
-    # Fallback after 3.8 (dashboard).
+    # Fallback after 3.8.
     "gemini-3.6-flash": {
         "stream": True,
         "search_grounding": False, "map_grounding": False, "url_context": True,
@@ -52,7 +51,7 @@ GEMINI_MODELS: dict[str, dict[str, Any]] = {
         "search_grounding": False, "map_grounding": False, "url_context": True,
     },
 
-    # Fast and economical (up to 350 tokens/sec).
+    # Fast and economical.
     "gemini-3.5-flash-lite": {
         "stream": True,
         "search_grounding": False, "map_grounding": True, "url_context": True,
@@ -87,7 +86,7 @@ def _check_unconfirmed_model_quotas() -> None:
 # Flat list of IDs for the leak detector, rechecked against openrouter.ai. Not router order; retired ones are kept: they must not appear in a response either.
 # nemotron-3.5-content-safety is a classifier, not a chat model; deliberately not included.
 _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION: list[str] = [
-    # Retired Gemini models must also not be named in a response (dashboard).
+    # Retired Gemini models must also not be named in a response.
     "gemini-2.5-flash",
     "gemini-3.7-flash",
     "gemini-3.5-flash",
@@ -120,12 +119,12 @@ _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION: list[str] = [
     "liquid/lfm-2.5-1.2b-instruct:free",
     "liquid/lfm-2.5-1.2b-thinking:free",
     "openrouter/free",
-    # 08.2026 (Top Weekly free): both are new and have not passed calibration with Sonnet.
+    # (Top Weekly free): both are new and have not passed calibration with Sonnet.
     "nvidia/nemotron-3.5-lightning:free",
     "dots-studio/dots-3-note-preview:free",
-    # 08.2026: new reasoning model glm-5.2 (in the heavy chain).
+    # new reasoning model glm-5.2 (in the heavy chain).
     "z-ai/glm-5.2:free",
-    # 09.2026 (live catalog): newcomers + gemini-3.8-flash. Old IDs are never removed.
+    # (live catalog): newcomers + gemini-3.8-flash. Old IDs are never removed.
     "thinkingmachines/inkling-small:free",
     "thinkingmachines/inkling:free",
     "nex-agi/nex-n2.5-mini:free",
@@ -139,11 +138,11 @@ _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION: list[str] = [
     # Groq IDs without the :free suffix are the same families as above via OpenRouter; they also do not belong verbatim in a response.
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
-    # Munito AI (experiment): the org prefix part_of_org is also recognized by the detector here.
+    # Munito AI: the org prefix part_of_org is also recognized by the detector here.
     "deepseek-ai/deepseek-v4.1-flash-1017",
     "deepseek-ai/deepseek-v4-flash",
     "zai-org/glm-5.3-flash",
-    # 12.2026 (live Gemini and Munito catalogs): current IDs. The retired
+    # (live Gemini and Munito catalogs): current IDs. The retired
     # gemini-4-argon is kept too: a response must not name it either.
     "gemini-4-argon",
     "gemini-4-carbon",
@@ -154,7 +153,7 @@ _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION: list[str] = [
     "qwen/qwen4-35b-a3b",
     "perplexity-ai/pplx-decider-v1.3",
 ]
-# 08.2026 (logs + catalog): laguna-s-2.1 and ling-3.0-flash, did not pass calibration (only the free-quota fact).
+# (logs + catalog): laguna-s-2.1 and ling-3.0-flash, did not pass calibration (only the free-quota fact).
 
 def _is_quota_exhausted(provider: str, model_id: str) -> bool:
     """Mark _mark_quota_exhausted after 429: the router skips such models without spending an attempt. Reset — day change or successful response. A short cooldown of a per-minute 429 is also skipped."""
@@ -189,11 +188,8 @@ def _skip_exhausted(provider: str, models: list[str]) -> list[str]:
 # bypasses the model for QUARANTINE_WINDOW_SEC seconds (counter and ban live in memory).
 _QUARANTINE: dict[tuple[str, str], dict[str, Any]] = {}
 # Quarantine window: the counter and the ban itself last not until midnight but for that many seconds,
-# with the count starting from the FIRST bad response in the window (run-2 audit: three bad
-# responses from one chat disabled the model for everyone until the end of the quota day, because
-# there was no longer any way to verify it with a success). A garbage value in env must not
-# crash module import — and with it the whole bot (verified 12.11.2026:
-# QUARANTINE_WINDOW_SEC=abc produced ValueError at startup).
+# with the count starting from the FIRST bad response in the window. A garbage value in env must not
+# crash module import — and with it the whole bot.
 def _quarantine_window_sec() -> int:
     raw = (os.getenv("QUARANTINE_WINDOW_SEC", "") or "").strip()
     if not raw:
@@ -297,7 +293,7 @@ def _gemini_route(models: list[str]) -> list[tuple[str, str]]:
     # confirmation. During an incident, remove it from the ORDER lists with a date.
     return [("gemini", m) for m in _skip_exhausted("gemini", models)]
 
-# Munito AI (primary text provider since)
+# Munito AI
 # Live measurement eval/munito_probe.py 05.11.2026, global host, owner's key:
 # deepseek-v4.1-flash-1017 — first token 0.24s and 200 requests per 30-second window;
 # glm-5.3-flash — 1.50s and 10 requests; deepseek-v4-flash — 0.19s and 10 requests;
@@ -305,7 +301,7 @@ def _gemini_route(models: list[str]) -> list[tuple[str, str]]:
 # we don't use it as a head. Data: zero retention by default, training on prompts is prohibited.
 # Images verified 05.11.2026 with a live call: both heads name the colors
 # of a synthetic PNG and return real tool_calls, so vision is here too.
-# (docs.munito.ai/models): glm-5.3-flash and deepseek-v4-flash are deprecated;
+# 18.12.2026 (docs.munito.ai/models): glm-5.3-flash and deepseek-v4-flash are deprecated;
 # deepseek-v4.1-flash-1214 is the current preview of the same family. The head stays 1017:
 # it is the measured stable model, while a preview can change or disappear without notice.
 _MUNITO_ORDER: list[str] = [
@@ -379,17 +375,16 @@ def _munito_route() -> list[tuple[str, str]]:
     return [("munito", m) for m in _skip_exhausted("munito", _MUNITO_ORDER)]
 
 
-# Model effort: auto-selection per request (Claude-like effort)
+# Model effort: auto-selection per request
 # Claude does not get a thinking budget set by hand: adaptive thinking decides on its own, while
 # effort (low..max) is a behavioral signal of how much work to put into the answer,
 # including the number and length of tool calls (official docs "Thinking" and "Effort").
 # For our open models the same lever is reasoning_effort (Munito) and
 # thinking_level/thinking_budget (Gemini), so the level is computed from the request text
 # deterministically, without a second LLM call.
-# Measurement 12.11.2026 with a live call (3 tasks x effort low/high/xhigh): for
-# glm-5.3-flash gave 64 for an average-speed query at low and the correct 60 at high, that
-# is, the level switches correctness, not only length (record in
-# is, effort switches correctness, not only length.
+# Measurement with a live call (3 tasks x effort low/high/xhigh): for
+# glm-5.3-flash gave 64 for an average-speed query at low and the correct 60 at high,
+# so the level switches correctness, not only length.
 # The remaining numbers from the same one-off probe were not recorded in the repository and there
 # is no way to reproduce them: 242 vs. 89 reasoning tokens for deepseek-1017 at different levels,
 # empty content at medium+ on a logic task (~1200 reasoning tokens), and
@@ -406,10 +401,10 @@ EFFORT_LEVELS: tuple[str, ...] = ("minimal", "low", "medium", "high", "xhigh")
 # for a new head is worse than one 400 that is visible in the log and in the fallback branch.
 _MUNITO_CAPS: dict[str, dict[str, bool]] = {
     "deepseek-ai/deepseek-v4.1-flash-1017": {"reasoning_effort": True, "tools": True},
-    # The docs list tools and reasoning_effort for the 1214 preview.
+    # 18.12.2026: the docs list tools and reasoning_effort for the 1214 preview.
     "deepseek-ai/deepseek-v4.1-flash-1214": {"reasoning_effort": True, "tools": True},
     "google/gemma-4-12b": {"reasoning_effort": False, "tools": True},
-    # V1.3 replaced v1.2 in the catalog; its feature list has neither tools nor effort.
+    # 18.12.2026: v1.3 replaced v1.2 in the catalog; its feature list has neither tools nor effort.
     "perplexity-ai/pplx-decider-v1.3": {"reasoning_effort": False, "tools": False},
 }
 
@@ -497,11 +492,10 @@ _EFFORT_LONGHORIZON_RE = re.compile(
 # a separate planning call plus the external network, so the ceiling is hard, and
 # loop steps are counted separately (lumen_agent._MAX_STEPS).
 _AGENT_SEARCHES_BY_EFFORT: dict[str, int] = {
-    # Claude benchmark (web-search-tool docs, snapshot): a simple factual
+    # Claude benchmark: a simple factual
     # question — 1-3 searches, comparative — 10+. One counted Lumen call is already a fan-out
     # of 9-18 HTTP across 5-6 hosts, so 2 at medium give what 1 did not:
-    # a second, differently worded query based on the results seen (measurement 12.11.2026:
-    # 11 of 12 questions got a second query with a cap of 2). A 2-search phase is
+    # a second, differently worded query based on the results seen. A 2-search phase is
     # 44 s, the cap in lumen_agent is 45 s; high/xhigh with three searches hit it too.
     "minimal": 0, "low": 0, "medium": 2, "high": 3, "xhigh": 3,
 }
@@ -509,9 +503,6 @@ _AGENT_SEARCHES_BY_EFFORT: dict[str, int] = {
 
 # A question by form, not just by freshness marker: "what city is Brest" is a
 # stable fact, but on it the cost of a guess is higher than the cost of extra reasoning tokens
-# (measurement 12.11.2026: at low glm-5.3-flash gave 64 instead of the correct 60; medium was not
-# tested on this task, but on a logic task medium+ ate the entire output budget
-# with reasoning and returned empty content).
 # The eval/effort_grid.py grid on 12.11.2026: question marks and length alone are not enough —
 # "why is the sky blue" and "deux fois deux font combien" came through at low, and
 # a word list only RU/EN for a bot in 25 languages (lumen_lang.SUPPORTED_LANGS)
@@ -527,7 +518,7 @@ _QUESTION_ANY_RE = re.compile(
 _ANY_DIGIT_RE = re.compile(r"\d")
 
 # «huh????» is one question with four marks, not four questions in a row:
-# only a sufficient number of words leads to the far horizon (verified).
+# only a sufficient number of words leads to the far horizon.
 _MULTI_QUESTION_MARKS = 4
 _MULTI_QUESTION_WORDS = 5
 
@@ -538,7 +529,6 @@ _MULTI_QUESTION_WORDS = 5
 # «ทำไม» does not occur in the bot's strings, and it is not in the list.
 # INTENTIONALLY EXCLUDED are words that in a short reply more often mean not a question:
 # "how" in several languages is a greeting ("how are you"), and a real question word in a long phrase still
-# «how are you»), and a real question word in a long phrase still
 # reaches medium by length; Swedish "var" (it is also the past tense of "was")
 # and "när" with Norwegian "når" (the conjunction "when") produced a false question on
 # «var i = arr» and on short phrases without a question.
@@ -596,7 +586,7 @@ _ASK_WORDS = (
 # OUTSIDE the script itself: vowels and nasal signs (U+093E-U+094F, U+0982-U+09FC)
 # are not counted as letters, so "\b" breaks inside a word — "\bकिस\b" matched
 # inside a longer word, so short question words matched inflected forms.
-# 13 of 24 short everyday phrases in Hindi and Bengali lost low).
+# 12.11.2026: 13 of 24 short everyday phrases in Hindi and Bengali lost low).
 # The same look-around also accepts forms with a vowel sign (कहाँ, কে), for which
 # a word boundary is contraindicated. Thai is written without spaces at all: there only
 # a substring (_ASK_WORDS_THAI).
@@ -773,7 +763,7 @@ def gemini_thinking_for(model_id: str, effort: str | None) -> tuple[str, Any]:
     if not effort:
         return "", None
     if model_id.startswith("gemini-4"):
-        # Gemini 4 exposes only low/medium/high (official models page):
+        # Gemini 4 exposes only low/medium/high:
         # collapse our wider scale instead of sending minimal/xhigh and getting a 400.
         if effort in ("minimal", "low"):
             return "thinking_level", "low"
@@ -796,10 +786,7 @@ def gemini_thinking_for(model_id: str, effort: str | None) -> tuple[str, Any]:
 
 def _munito_payload_extras(effort: str | None = None, model_id: str | None = None) -> dict[str, Any]:
     """reasoning_effort for the Munito request.
-    Precedence: empty MUNITO_REASONING_EFFORT = do not send the field at all (measurement
-    For glm-5.3-flash reasoning drops from ~60 tokens to 0-20, first
-    token 0.13-0.26s instead of 0.5-1.0s; qwen3.8-27b without the field ate the entire
-    output limit with reasoning and returned empty content); non-empty = pin, it takes priority
+    Precedence: empty MUNITO_REASONING_EFFORT = do not send the field at all; non-empty = pin, it takes priority
     over auto-selection, this is how the owner shuts down the experiment without code changes; without the variable —
     auto-selection per request, and without it the previous default low. Without the effort argument
     service calls (selftest, /draw descriptions, summaries) stay on the default."""
@@ -810,8 +797,7 @@ def _munito_payload_extras(effort: str | None = None, model_id: str | None = Non
     if not chosen:
         return {}
     if not _known_effort(chosen):
-        # Munito accepts any value with HTTP 200 (measurement 12.11.2026: «none» and
-        # a typo pass), meaning a bad pin would look like a working checkmark.
+        # Munito accepts any value with HTTP 200, meaning a bad pin would look like a working checkmark.
         log.warning("[effort] Unknown reasoning_effort %r is not in the provider scale,"
                     " the field is sent as is — check MUNITO_REASONING_EFFORT", chosen)
     if not _munito_model_supports(model_id, "reasoning_effort"):
@@ -822,10 +808,9 @@ def _munito_payload_extras(effort: str | None = None, model_id: str | None = Non
 # Gemini chains: where Gemini specifically is needed (links, YouTube, video/audio) and where
 # it is the fallback after Munito (all other text and images).
 # Head — 2.5-flash: the only one that actually answered in prod 05–07.10.2026,
-# and the only one with real search grounding quota (3.x line — 0/0, audit
-# DD.MM.YYYY from the owner's AI Studio dashboard).
-# The 3.x line is BACK in the chains. 503 errors on it in prod 05.10 —
-# were not model removals: the official model list (updated) and dashboard
+# and the only one with real search grounding quota.
+# 08.10.2026: the 3.x line is BACK in the chains. 503 errors on it in prod 05.10 —
+# were not model removals: the official model list and dashboard
 # show live limits for gemini-3.8/3.7/3.6/3.5-flash and gemini-3-flash-preview.
 # Backing off this line is now done not by the chain list, but by a cooldown on "unavailable"
 # (see _mark_model_unavailable in lumen_routes.py) — a model with 503 is skipped for
@@ -839,14 +824,13 @@ GEMINI_HEAVY_CHAIN: list[str] = [
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
     "gemini-3-flash-preview",
-    # Gemini 4 Hydrogen, the current everyday model. Tail until the owner
+    # 18.12.2026: Gemini 4 Hydrogen, the current everyday model. Tail until the owner
     # confirms its free-tier quota on the AI Studio dashboard (quota_unconfirmed above).
     "gemini-4-hydrogen",
 ]
 # First, models with real search grounding quota (2.5-flash/lite), the 3.x line — as fallback (answer from knowledge/url_context).
 GEMINI_SEARCH_CHAIN: list[str] = [
-    # Head is the only live one with search grounding quota (2.5 bucket, 0/1.5K
-    # on the 17.11.2026 dashboard); the 3.x line comes as fallback.
+    # Head is the only live one with search grounding quota; the 3.x line comes as fallback.
     "gemini-2.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
@@ -971,9 +955,7 @@ _FRESHNESS_QUERY_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Structural freshness signals (: a list
-# of forms does not cover the language — a release question was answered without
-# search; Claude decides by question class, not by keyword).
+# Structural freshness signals.
 # A false positive here is as cheap as with _FRESHNESS_QUERY_RE: whether to search
 # is decided by the model.
 
@@ -1072,8 +1054,7 @@ def _looks_like_en_freshness_query(text: str) -> bool:
 
 # Offices, sports results, and series counters go stale regardless of the word
 # "now": for "who is the chancellor of Germany" and "who won the Nations League" Claude searches, while
-# the list-based detection missed them (corpus measurement eval/search_trigger_corpus.py
-# 7 misses out of 35). A proper name nearby is mandatory — otherwise "who
+# the list-based detection missed them. A proper name nearby is mandatory — otherwise "who
 # is the head of the family" would go to the web.
 _OFFICE_OR_RESULT_RE = re.compile(
     r"\b(?:кто|какой|какая|какие|каков|чем|за\s+кого)\b[^.?]{0,40}"
@@ -1137,8 +1118,7 @@ def _looks_like_office_or_state_query(text: str) -> bool:
 
 
 # A sunrise/sunset word alone is not a request for live data: "panoramic sunset
-# over the sea" and "beautiful sunset" are pictures, not astronomy questions (offline
-# corpus 06.12.2026). Moon phases and eclipses are astronomical questions by
+# over the sea" and "beautiful sunset" are pictures, not astronomy questions. Moon phases and eclipses are astronomical questions by
 # themselves and are not guarded here.
 _SKY_SCENE_RE = re.compile(
     r"рассвет|закат|восход|sunrise|sunset|moonrise|moonset|\bmoon\b",
@@ -1287,7 +1267,7 @@ def _build_route(
             # Image+freshness: live search is needed, but Munito lacks it — only
             # Gemini, as with links.
             return _gemini_route(GEMINI_SEARCH_CHAIN)
-        # Image without search: Munito vision as primary (verified),
+        # Image without search: Munito vision as primary,
         # heavy Gemini chain as fallback.
         return _munito_route() + _gemini_route(GEMINI_HEAVY_CHAIN)
 

@@ -14,7 +14,7 @@ import time
 # _truncate_html_to_fit
 
 def test_truncate_html_to_fit_keeps_short_text_and_cuts_at_source_boundary():
-    # Regression : cutting ready HTML broke tags ("can't parse entities").
+    # Regression cutting ready HTML broke tags ("can't parse entities").
     # Moved from test_bot.py to follow the function (TG_MAX_LEN=4096 is Telegram's limit).
     short = lumen_formatting._truncate_html_to_fit("привет", 4096)
     assert short == lumen_formatting._md_to_html("привет")
@@ -37,7 +37,7 @@ def test_truncate_html_to_fit_keeps_short_text_and_cuts_at_source_boundary():
     ("Привет\nUser Safety: safe", "Привет"),
 ])
 def test_strip_provider_artifacts_removes_service_markers(source, expected):
-    # Prod 05.11.2026 (backup sample): security classifier labels and
+    # (backup sample): security classifier labels and
     # tool-call markup went to the chat as a complete answer.
     assert lumen_formatting._strip_provider_artifacts(source) == expected
 
@@ -132,7 +132,7 @@ def test_split_chunks_merge_short_fenced_message_back():
 
 
 def test_split_chunks_presplit_inline_bullets_before_cutting():
-    # Production 07.10.2026: the chunker split a run-together list on ". " before the splitter,
+    # the chunker split a run-together list on ". " before the splitter,
     # chunks with 1 marker were not split, and junk reached the chat.
     text = (
         "Лучше проприетарные системы, когда: • Требуется гарантированная поддержка "
@@ -281,7 +281,7 @@ def test_scrub_latex_does_not_confuse_currency_with_math_delimiters():
 
 
 def test_scrub_latex_plain_fallback_renders_pythagoras_without_raw_markup():
-    # Prod 23.11.2026: a rich message did not render on the client, and the final showed
+    # a rich message did not render on the client, and the final showed
     # "$c$", "text{cm}", and "^2". The HTML/plain fallback must remain readable.
     source = (
         "Формула $c^2 = a^2 + b^2$, площадь "
@@ -406,7 +406,7 @@ def test_normalize_bullet_markers_does_not_touch_table_separator_row():
 
 
 def test_split_inline_bullets_splits_long_run_into_lines():
-    # Prod 22.09.2026: the model wrote an entire comparison list in one paragraph using "•".
+    # the model wrote an entire comparison list in one paragraph using "•".
     items = ["пункт %d с развёрнутым текстом для набора длины абзаца" % i for i in range(5)]
     text = "Вот моменты сравнения характеристик: " + " • ".join(items)
     assert len(text) >= 200
@@ -419,7 +419,7 @@ def test_split_inline_bullets_splits_long_run_into_lines():
 # I25: HTML/Rich parity and data loss
 
 def test_escaped_pipe_stays_inside_table_cell_in_html_and_rich():
-    # An escaped pipe is cell content,
+    # an escaped pipe is cell content,
     # not a separator; otherwise the next value disappears during Rich rendering.
     source = "| Значение | Следующее |\n| --- | --- |\n| a \\| b | c |"
     assert lumen_formatting._split_table_cells(r"| a \| b | c |") == ["a | b", "c"]
@@ -440,7 +440,7 @@ def test_latex_symbol_replacement_respects_command_boundary():
 
 @pytest.mark.parametrize("render", [lumen_formatting._md_to_html, lumen_formatting._md_to_rich_html])
 def test_code_fence_accepts_common_info_string_tokens(render):
-    # C++/c#/objective-c are ordinary info strings, not raw text.
+    # c++/c#/objective-c are ordinary info strings, not raw text.
     for lang in ("c++", "c#", "objective-c"):
         result = render(f"```{lang}\nint x = 1;\n```")
         assert f'class="language-{lang}"' in result
@@ -458,7 +458,7 @@ def test_single_hyphen_table_separator_is_recognized(render):
 
 
 def test_escaped_emphasis_is_literal_in_all_render_paths():
-    # Escaped asterisks/underscores do not become tags.
+    # escaped asterisks/underscores do not become tags.
     source = r"\*literal\* и \_literal\_"
     assert lumen_formatting._md_to_html(source) == "*literal* и _literal_"
     assert lumen_formatting._md_to_rich_html(source) == "*literal* и _literal_"
@@ -466,7 +466,7 @@ def test_escaped_emphasis_is_literal_in_all_render_paths():
 
 
 def test_rich_math_block_extracted_before_inline_math():
-    # Block \[...\] is extracted before $...$, otherwise the placeholder
+    # block \[...\] is extracted before $...$, otherwise the placeholder
     # inserted inline math remains inside an already completed tg-math-block.
     source = r"\[ a $x$ b \]"
     result = lumen_formatting._md_to_rich_html(source)
@@ -540,7 +540,7 @@ def test_escaped_emphasis_inside_link_label_is_literal(render):
     lumen_formatting._strip_markdown,
 ])
 def test_latex_cleanup_cannot_create_emphasis_placeholder(render, index):
-    # I25 review, removing ext{} joins hex tokens. The service
+    # I25 review, round 5: removing ext{} joins hex tokens. The service
     # the marker must be absent after such transformations as well.
     prefix = "0123456789abcdef"
     source = prefix + r"0\text{}0EM" + index + "\x00" + r"\*x\*"
@@ -605,14 +605,14 @@ def test_split_inline_bullets_ignores_short_prose():
 
 
 @pytest.mark.parametrize(("text", "n_lines", "intro"), [
-    # Prod 26.09.2026: exactly 3 items (2 separators) — the most common real case.
+    # exactly 3 items (2 separators) — the most common real case.
     (
         "• Рассеяние Рэлея: мелкие частицы в атмосфере рассеивают коротковолновый свет. "
         "• Солнечный спектр: солнце излучает больше синего света днём и ночью. "
         "• Отсутствие поглощения: газы атмосферы почти не поглощают синий свет.",
         3, None,
     ),
-    # Production 05.10.2026: concatenation had no spaces around "•" at all.
+    # concatenation had no spaces around "•" at all.
     (
         "• Отвечать на вопросы, вести беседу.• Выполнять веб-поиск и использовать полученные данные. "
         "•Читать открытые веб-страницы и анализировать их содержание.• Анализировать присланные фото, видео и документы.",
@@ -624,7 +624,7 @@ def test_split_inline_bullets_ignores_short_prose():
         "для длины строки и смыслом · третий пункт с подробностями для длины строки и смыслом · четвёртый пункт.",
         4, "Итоги такие: ",
     ),
-    # Prod 07.10.2026: platform rows (~150 characters) were not caught by the 200 threshold.
+    # platform rows (~150 characters) were not caught by the 200 threshold.
     (
         "Telegram: • Поищи канал по названию и нажми вступить для проверки длины строки • Часто приватные каналы шлют приглашения в личку",
         3, "Telegram:",
@@ -650,7 +650,7 @@ def test_md_to_html_splits_inline_bullets_end_to_end():
 
 
 @pytest.mark.parametrize(("text", "intro"), [
-    # Prod 25.09.2026: the model wrote "1. ... 2. ... 3. ..." in a single paragraph.
+    # the model wrote "1. ... 2. ... 3. ..." in a single paragraph.
     (
         "1. Рэлеевское рассеяние — молекулы воздуха рассеивают солнечный свет. "
         "2. Зависимость от длины волны — короткие волны рассеиваются сильнее. "
@@ -733,8 +733,7 @@ def test_render_paths_parity_on_shared_cases():
         "список: " + " • ".join(f"пункт {i} с текстом подлиннее" for i in range(4)),
     ]
     for case in shared:
-        # A newline in rich text is <br/> (prod 07.10.2026: a bare "\n"
-        # was joined together); in regular HTML it is "\n". Compare after normalization.
+        # A newline in rich text is <br/>; in regular HTML it is "\n". Compare after normalization.
         rich = lumen_formatting._md_to_rich_html(case).replace("<br/>", "\n")
         assert lumen_formatting._md_to_html(case) == rich, case
 
@@ -747,7 +746,7 @@ def test_render_paths_differ_only_for_headings():
 
 
 def test_md_to_rich_html_turns_newlines_into_br():
-    # Prod 07.10.2026: in the final rich message, a split list arrived as one
+    # in the final rich message, a split list arrived as one
     # mash because Telegram joins paragraphs and a bare "\n" is not a break.
     # Rich produces only <br/> (the docs also show <blockquote>). The old code
     # kept "\n", so the list looked merged.
@@ -762,7 +761,7 @@ def test_md_to_rich_html_turns_newlines_into_br():
 
 
 def test_md_to_rich_html_splits_three_bullets_prod_movies():
-    # Prod 26.09.2026: in an answer about melodramas, 3 items merged, while the
+    # in an answer about melodramas, 3 items merged, while the
     # rich path stayed silent.
     text = (
         "• Амелі (2001): французская камедыя-фэнтэзі пра маладых, якія бачаць свет у яркіх фарбах. "
@@ -884,7 +883,7 @@ def test_md_to_html_converts_markdown_link():
 
 
 def test_md_to_html_replaces_mismatched_url_label():
-    # 10.2026: a label URL pointing to another host is ready-made phishing.
+    # a label URL pointing to another host is ready-made phishing.
     html = lumen_formatting._md_to_html("[https://bank.example](https://attacker.example/x)")
     assert ">https://attacker.example/x<" in html
     assert "bank.example" not in html
@@ -901,7 +900,7 @@ def test_md_to_html_link_with_underscores_in_url_not_corrupted_by_italic():
 
 
 def test_md_to_html_link_with_parenthesized_url_survives():
-    # 11.2026: Wikipedia URLs contain parentheses ("Doom_(1993_video_game)").
+    # Wikipedia URLs contain parentheses ("Doom_(1993_video_game)").
     # The old regex `[^\s()]+` rejected them, leaving raw text and letting italic parsing add
     # <i> inside. Parentheses at one pair's level are allowed in URLs without swallowing the
     # closing Markdown link bracket.
@@ -952,7 +951,7 @@ def test_bare_url_does_not_consume_table_cell_separator():
     assert "значение" in html
     assert "|" not in html
 def test_rich_wide_table_splits_into_narrow_blocks():
-    # Prod 24.11.2026: a comparison of four services ran past the right edge
+    # a comparison of four services ran past the right edge
     # Telegram Desktop. Repeat the first column so the chunks remain
     # meaningful, and do not show more than three columns at a time.
     result = lumen_formatting._md_to_rich_html(
@@ -1222,7 +1221,7 @@ def test_split_text_chunks_never_ends_a_chunk_on_a_heading():
 
 
 def test_inline_markup_keeps_word_underscores_and_nests_triple():
-    # External audit 16.11.2026: '_' inside a file name and URL was cut by italics,
+    # '_' inside a file name and URL was cut by italics,
     # while "***x***" produced crossed tags and lost the formatting of the entire chunk.
     from lumen.formatting import _md_to_html
     html = _md_to_html("файл my_file_name.txt и https://example.com/a_b_c")
@@ -1236,7 +1235,7 @@ def test_inline_markup_keeps_word_underscores_and_nests_triple():
 
 
 def test_long_table_never_splits_into_raw_pipes():
-    # External audit 16.11.2026: a 120-line table was cut into chunks, and
+    # A 120-line table was cut into chunks, and
     # headerless tail chunks went to the user as raw "|" characters.
     from lumen.formatting import _md_to_html, _split_text_chunks
     rows = ["| Модель | Описание |", "|---|---|"] + [f"| M{i} | текст {i} |" for i in range(120)]
@@ -1247,7 +1246,7 @@ def test_long_table_never_splits_into_raw_pipes():
 
 
 def test_unclosed_code_fence_is_closed_in_final_html():
-    # External audit 16.11.2026: a truncated answer with an unclosed ``` displayed
+    # A truncated answer with an unclosed ``` displayed
     # the user a literal fence, although the stream tail closed it.
     from lumen.formatting import _md_to_html
     html = _md_to_html("код:" + chr(10) + "```python" + chr(10) + "x = 1")
@@ -1283,7 +1282,7 @@ def test_underscores_inside_bold_and_pipe_after_url():
     assert _md_to_rich_html(table).count("<td>") == 2
 def test_scrub_latex_keeps_telegram_usernames_intact():
     # The subscript rule ate the nickname underscore: "@The_6JluH4ik" reached chat as
-    # "The₆JluH4ik", and the person did not understand who was meant (group).
+    # "The₆JluH4ik", and the person did not understand who was meant.
     out = lumen_formatting._scrub_latex("там ~$30 в месяц, спроси @The_6JluH4ik")
     assert "@The_6JluH4ik" in out
     assert "The₆" not in out

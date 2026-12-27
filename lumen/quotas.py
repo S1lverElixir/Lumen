@@ -162,7 +162,7 @@ async def _maybe_alert_gemini_exhausted() -> None:
     _last_gemini_exhausted_alert_monotonic = now
     await lumen_chat_state._notify_owner(lumen_chat_state._t(lumen_config.OWNER_ID, "owner_quota_notice"))
 
-# 1e9, not 0: on a fresh runner monotonic() < 60, and the first daily reset
+# -1e9, not 0: on a fresh runner monotonic() < 60, and the first daily reset
 # was skipped, and yesterday's used/exhausted survived until the next minute.
 _last_quota_check_monotonic: float = -1e9
 
@@ -630,7 +630,7 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
             except (TypeError, ValueError, OverflowError):
                 continue
         # bonus is a daily allocation, not usage: adding it to the remote
-        # would mean issuing the limit twice (adversarial pass 2).
+        # would mean issuing the limit twice.
         try:
             cur["bonus"] = max(int(cur.get("bonus") or 0), int(entry.get("bonus") or 0))
         except (TypeError, ValueError, OverflowError):
@@ -858,7 +858,7 @@ def _record_quota_usage(provider: str, model_id: str, *, service: bool = False) 
         log.debug("[quota] Service call %s/%s not counted.", provider, model_id)
         return
     e = _quota_entry(provider, model_id)
-    # Int(float("inf")) raises OverflowError, and usage accounting crashed on
+    # int(float("inf")) raises OverflowError, and usage accounting crashed on
     # a successful reply. We read as in _daily_field: a corrupted counter is zeroed, the bot replies.
     try:
         used = int(e.get("used") or 0)
@@ -926,7 +926,7 @@ def _image_neurons_total() -> float:
     return total
 
 
-# Provisional image-budget reservation. The check ran before
+# provisional image-budget reservation. The check ran before
 # the network and the charge (_note_image_success) after the response, so two concurrent
 # requests could pass the last slot together. asyncio is single-threaded, making synchronous
 # reserve/release atomic without a lock. Success and refusal use the same weight; the caller
@@ -988,7 +988,7 @@ The unit is one generation (104.2 Neuron); an edit passes its weight with megapi
     except (TypeError, ValueError, OverflowError):
         neurons = 0.0
     if not math.isfinite(neurons) or neurons < 0:
-        # Otherwise the record goes into allow_nan=False and the quota stops
+        # otherwise the record goes into allow_nan=False and the quota stops
         # being saved until the day change for everyone.
         neurons = 0.0
     entry["used"] = used + 1
@@ -1038,7 +1038,7 @@ _STATS_FIELDS = (
     "all_failed",
     "fallbacks",
     "daily_limit_denials",
-    # Every model attempt and every empty response (exception/empty before
+    # 08.10.2026: every model attempt and every empty response (exception/empty before
     # shown) — they measure the route's actual efficiency instead of guessing from logs.
     "model_attempts",
     "model_failures",
@@ -1169,7 +1169,7 @@ def _daily_field(entry: dict[str, Any] | None, field: str) -> int:
     as zero. We must not throw from reserve/refund — peek returned there without normalizing
     _user_daily_entry, while Infinity passes through json.loads and crashed
     int() with an OverflowError, and that same negative remainder granted extra attempts
-"""
+    """
     try:
         return max(0, int((entry or {}).get(field) or 0))
     except (TypeError, ValueError, OverflowError):

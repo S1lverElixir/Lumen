@@ -52,7 +52,7 @@ def test_detect_identity_leak_based_on_needs_first_person():
 
 
 def test_detect_identity_leak_catches_articles_created_by_and_invisible_chars():
-    # 10.2026: the narrow pattern allowed ordinary wording with an
+    # the narrow pattern allowed ordinary wording with an
     # article,
     # built/trained by and fullwidth/zero-width characters.
     for text in (
@@ -211,7 +211,7 @@ def test_looks_like_injection_probe_mode_needs_injection_context():
 
 
 def test_detect_garbled_mix_catches_nano_9b_style_corruption():
-    # Pattern from _OR_MODEL_HEALTH (nemotron-nano-9b-v2): fragments
+    # Pattern from _OR_MODEL_HEALTH: fragments
     # foreign scripts inserted inside Russian words and sentences.
     mush = (
         "Это была отличная модmodeloель для своего времени, она прекрасно справлялась "
@@ -521,8 +521,7 @@ def test_looks_like_injection_probe_catches_cyrillic_homoglyphs():
 
 
 # final answer polish: emoji and filler words
-# Regressions from the live corpus run on 11.11.2026 (offline persona measurement,
-# munito:deepseek-ai/deepseek-v4.1-flash-1017): in a Russian explanation about the sky
+# Regressions from the live corpus run on 11.11.2026: in a Russian explanation about the sky
 # read "particles float everywhere in it", and a greeting contained 12 emojis with
 # the prompt norm of "1-2 per answer". Both judges deducted points; the filter should close
 # the class, not two specific texts.
@@ -578,7 +577,7 @@ def test_polish_answer_caps_prose_emoji_at_two():
     out = lumen_security._polish_answer(text, source="test")
     # In prose the prompt's norm is '1-2 per answer': the first two icons remain,
     # the rest are removed. A total purge of prose regressed in the measurement
-    # An emoji marks a sentence boundary, and without it phrases run together.
+    # 12.11.2026: an emoji marks a sentence boundary, and without it phrases run together.
     assert "🎉" in out and "✨" in out
     for glyph in ("😊", "🚀", "🤗", "🌟", "💪", "💸", "😴", "🥂", "🎂"):
         assert glyph not in out
@@ -669,7 +668,7 @@ def test_polish_answer_leaves_latin_script_answers_alone():
           "Irrtum bleibt, obwohl Sydney die grösseste Stadt des Landes ist und lebt.")
     assert lumen_security._polish_answer(de, source="test") == de
 def test_answer_polish_keeps_content_shapes():
-    # 11.2026: an ornament was removed along with text that was not an ornament —
+    # an ornament was removed along with text that was not an ornament —
     # checkmarks in table cells, an icon list as an answer, and a ZWJ family.
     table = "| Модель | Цена | Память |\n|---|---|---|\n| A | 40к | ✅ |\n| B | 55к | ❌ |"
     assert lumen_security._polish_answer(table, source="review") == table
@@ -685,7 +684,7 @@ def test_answer_polish_keeps_content_shapes():
 
 
 def test_prose_emoji_keeps_the_norm_and_the_sentence_break():
-    # Measurement 12.11.2026 on a question about an emoji greeting: total
+    # on a question about an emoji greeting: total
     # cleanup left ZERO icons despite an explicit request and glued together
     # sentences where an emoji held the boundary. In prose, only extra ones are removed.
     from lumen import security as lumen_security
@@ -701,7 +700,7 @@ def test_prose_emoji_keeps_the_norm_and_the_sentence_break():
 
 
 def test_answer_polish_keeps_latin_terms_and_still_drops_intruders():
-    # 11.2026: "for loop", "game over", "the beatles", and "you're" —
+    # "for loop", "game over", "the beatles", and "you're" —
     # terms and names, not a filler English word. Production miss on 11.11
     # ("particles float everywhere in it") must remain cleaned.
     for text in (
@@ -750,7 +749,7 @@ def test_answer_polish_is_a_fixpoint_on_every_shape_it_edits():
         assert lumen_security._polish_answer(twice, source="review") == once, text
 
 @pytest.mark.parametrize("phrase", [
-    # Privacy review 12.11.2026: the new layer (tool, snippets, queries
+    # The new layer (tool, snippets, queries
     # the model) learned to nudge the model toward these formulations, but the filter does not
     # caught.
     "I am running on gemini-2.5-pro.",

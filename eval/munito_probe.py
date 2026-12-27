@@ -25,8 +25,8 @@ PROBE_MODELS = [
     "qwen/qwen3.8-27b",
 ]
 
-_SYSTEM = "You are Lumen, an attentive assistant. Answer briefly and to the point."
-_USER = "What is a model context window? One sentence."
+_SYSTEM = "Ты — Lumen, внимательный ассистент. Отвечай по-русски, коротко и по делу."
+_USER = "Что такое контекстное окно у языковой модели? Одно предложение."
 
 
 def _env(name: str, default: str = "") -> str:

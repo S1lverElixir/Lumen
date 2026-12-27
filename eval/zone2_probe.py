@@ -6,7 +6,7 @@ the model ordered a search for. A number above zero means extra planning calls a
 network searches for small talk.
 
 The key comes only from the environment or .env; its value is never printed.
-Run: python eval/zone2_probe.py
+Run:  python eval/zone2_probe.py
 LUMEN_ENV_DIR specifies where to find .env when running from a worktree.
 """
 from __future__ import annotations

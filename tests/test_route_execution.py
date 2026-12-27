@@ -107,7 +107,7 @@ def test_gemini_error_msg_rate_limit():
 
 def test_user_mime_label_never_becomes_markup():
     # A client-side MIME type in error text must not render as a link or tag
-    # (confirmed run-2 finding, low), but ordinary types with parameters are alive.
+    # but ordinary types with parameters are alive.
     from lumen import formatting as lumen_formatting
     label = lumen_routes._user_mime_label
     assert label("[Google](https://evil.example)") == "неизвестный тип"
@@ -408,7 +408,7 @@ def test_extract_gemini_answer_returns_empty_for_blocked_response():
 
 
 def test_extract_gemini_answer_retries_without_tools_on_tool_only_response():
-    # Production 07.10.2026: the model returned only function_call without text, and the user saw "[Tool call: ...]".
+    # the model returned only function_call without text, and the user saw "[Tool call: ...]".
     from types import SimpleNamespace
     fn_part = SimpleNamespace(
         text="",
@@ -559,7 +559,7 @@ def test_chain_safety_label_only_response_moves_to_next_model(monkeypatch):
 
 
 def test_chain_recomputes_reasoning_effort_after_model_fallback(monkeypatch):
-    # Measurement 12.11.2026: google/gemma-4-12b returns 400 for reasoning_effort, while
+    # google/gemma-4-12b returns 400 for reasoning_effort, while
     # four text heads accept it. A field computed once for the entire
     # route, it would go both ways: on gemma — a guaranteed 400, on
     # head, producing an answer with no effort at all. Therefore extras are recalculated per model
@@ -756,7 +756,7 @@ def test_run_route_streams_munito_when_route_head_is_munito():
 
 
 def test_run_route_streams_fallback_model_after_head_stream_failure(monkeypatch):
-    # Production 28.10.2026: the stream disappeared entirely when the primary model failed
+    # the stream disappeared entirely when the primary model failed
     # before the first chunk, — the reserves replied with a regular call. Now the stream
     # tried on them too, reusing the same bubble.
     chat_id = 999304
@@ -1160,7 +1160,7 @@ def test_chat_completion_chain_cools_down_model_on_429():
 
 
 def test_chat_completion_chain_cools_down_model_on_unavailable():
-    # Prod 05.10.2026: Gemini 3.x models returned 503 and retried on every
+    # Gemini 3.x models returned 503 and retried on every
     # message, up to 22 seconds and several wasted attempts. 503 is not a quota, but
     # the model on QUOTA_RATE_LIMIT_COOLDOWN_SEC must be allowed through. It fails on an old
     # code where "unavailable" left no marks. Production 05.11.2026: Munito had the same 503
@@ -1383,7 +1383,7 @@ def test_chain_whole_failure_raises_last_model_error():
 
 
 def test_ask_munito_multimodal_sends_all_album_images_not_just_first(monkeypatch):
-    # External audit: only the first photo in an album was sent; the remaining 2-9 were silently lost.
+    # Only the first photo in an album was sent; the remaining 2-9 were silently lost.
     chat_id = 999411
     captured = {}
 
@@ -1720,7 +1720,7 @@ def test_munito_request_reads_a_success_body_under_cap(monkeypatch):
 def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
     # Without a key, return a clear error instead of making a network call, and do
     # not expose the API response
-    # raw to the user (it may contain anything, including external data).
+    # raw to the user.
     monkeypatch.setattr(lumen_config, "MUNITO_API_KEY", "")
     with pytest.raises(lumen_routes.MunitoAPIError):
         asyncio.run(lumen_routes._munito_request("chat/completions", "POST", json_body={"model": "x"}))
@@ -1733,7 +1733,7 @@ def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
 
 
 def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
-    # The model_attempts/model_failures counters show the real success rate
+    # 08.10.2026: the model_attempts/model_failures counters show the real success rate
     # of the route (previously, answers were split into attempts manually from logs).
     from collections import deque
     chat_id = 999707
@@ -1912,7 +1912,7 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
     assert len(lines) == 1
     assert "fake-groq-key-123" not in lines[0]
-    # Key replacement did not close the leak (str(exc) includes the node body),
+    # key replacement did not close the leak (str(exc) includes the node body),
     # so only the class name remains in the string.
     assert "RuntimeError" in lines[0]
     assert "connection failed" not in lines[0]
@@ -2228,9 +2228,8 @@ def test_run_route_failure_records_no_user_daily():
 
 def test_run_route_keeps_route_block_order(monkeypatch):
     # What it protects: the route executes blocks in their assembled order, and blocks
-    # from one provider are not merged into one call (audit 27.10.2026: merging
-    # moved the fallback ahead of an independent provider and consumed its
-    # budget.
+    # from one provider are not merged into one call: merging moved the fallback
+    # ahead of an independent provider and consumed its budget.
     from lumen import model_speed as lumen_model_speed
     calls = []
 
@@ -2271,8 +2270,7 @@ def test_run_route_keeps_route_block_order(monkeypatch):
 def test_run_route_munito_answer_does_not_spend_gemini_user_limit():
     # What it protects: the user's daily Gemini limit. Regression: a Munito answer
     # would count as Gemini, and a few ordinary messages would lock voice/video
-    # and links for a day (the 27.10.2026 audit concerned Gemma; since 05.11.2026 the same meaning
-    # at Munito: it does not spend Google's quota).
+    # and links for a day.
     from types import SimpleNamespace
     chat_id = 999311
     incoming = _FakeIncomingMessage(chat_id)
@@ -2328,7 +2326,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
         assert total_used == 1
         entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("456")
         assert entry is not None and entry["total"] == 1
-        # The Gemini daily limit grows only for Gemini answers.
+        # 05.11.2026: the Gemini daily limit grows only for Gemini answers.
         assert entry["gemini"] == 0
         after = lumen_chat_state._stats_entry()
         assert after["messages_received"] - before.get("messages_received", 0) == 1
@@ -2401,7 +2399,7 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
 
 
 def test_answers_are_counted_once_per_update(monkeypatch):
-    # 11.2026: a retry after [[SEARCH]], a freshness retry, and
+    # a retry after [[SEARCH]], a freshness retry, and
     # auto-continuation re-enter _run_route, and every successful pass
     # added +1 to the daily limit. 30 messages were consumed in 15.
     from types import SimpleNamespace
@@ -2435,7 +2433,7 @@ def test_answers_are_counted_once_per_update(monkeypatch):
 
 
 def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeypatch):
-    # Separate chats could both pass the last-slot peek before either recorded success.
+    # separate chats could both pass the last-slot peek before either recorded success.
     uid = 456
     first = rate_guard_setup()
     second = rate_guard_setup()
@@ -2794,7 +2792,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
 
 
 def test_run_route_empty_stream_after_stop_does_not_spend_slot(monkeypatch):
-    # 11.2026: stopping before the first chunk returned an empty response, but
+    # stopping before the first chunk returned an empty response, but
     # the daily-limit slot had already been deducted.
     chat_id = 999305
     placeholder = _FakeSentMessage()
@@ -2852,7 +2850,7 @@ class _MunitoErrorSession:
     [({"error": "Too Many Requests"}, False), ({"error": None}, False), ("<html>bad gateway</html>", True)],
 )
 def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json):
-    # Without a 429 status there is no cooldown, and each next turn
+    # without a 429 status there is no cooldown, and each next turn
     # hits the same provider failure again.
     resp = _MunitoErrorResp(429, payload, broken_json)
 
@@ -2867,7 +2865,7 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
     assert lumen_errors._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
 
 def test_gemini_max_tokens_reaches_provenance_out_param():
-    # Previously collected finish_reason values were dropped, and the downstream
+    # previously collected finish_reason values were dropped, and the downstream
     # comparison with "length" never triggered for Gemini.
     from types import SimpleNamespace
 

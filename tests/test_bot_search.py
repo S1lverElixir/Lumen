@@ -57,7 +57,7 @@ def test_explicit_search_request_gets_snippets_without_live_search(rate_guard_se
 
 
 def test_past_chat_reference_does_not_run_external_search(rate_guard_setup, monkeypatch):
-    # Measurement 11.11.2026: "remember, we discussed repairs yesterday?" was considered fresh
+    # "remember, we discussed repairs yesterday?" was considered fresh
     # a question because of the word "yesterday" — the search started, and the answer received a mark
     # "without the internet". A link to a past conversation is a question to the chat's memory.
     message = rate_guard_setup()
@@ -178,7 +178,7 @@ def test_disabled_search_marks_reply_without_live_search(rate_guard_setup, monke
 def test_fresh_query_with_live_gemini_still_gets_external_snippets(rate_guard_setup, monkeypatch):
     # Previously, snippets were inserted only when the route had no
     # grounding models; now any responding model must search, including
-    # in number, the reserve after a Gemini 429 (production).
+    # in number, the reserve after a Gemini 429.
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
     captured: dict = {}
@@ -235,7 +235,7 @@ def test_fresh_query_status_shows_search_then_thinking(rate_guard_setup, monkeyp
 
 
 def test_status_start_is_deleted_when_pre_route_setup_raises(rate_guard_setup, monkeypatch):
-    # Prod 23.11.2026: a link status outlived its request and kept ticking over subsequent ones.
+    # a link status outlived its request and kept ticking over subsequent ones.
     # The startup task is created before the main try; a prompt-building failure must not
     # leave neither the task nor the bubble in the chat.
     message = rate_guard_setup()
@@ -265,7 +265,7 @@ def test_status_start_is_deleted_when_pre_route_setup_raises(rate_guard_setup, m
 
 
 def test_empty_external_search_with_grounded_answer_has_no_note(rate_guard_setup, monkeypatch):
-    # Prod 28.10.2026: external search was empty, but Gemini replied with its built-in
+    # external search was empty, but Gemini replied with its built-in
     # with search — a "no search" marker would be a lie.
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
@@ -343,7 +343,7 @@ def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, mo
 
 
 def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
-    # 10.2026: the guest answer goes through answerGuestQuery, not
+    # the guest answer goes through answerGuestQuery, not
     # by editing the message: the stream would edit a nonexistent message.
     message = rate_guard_setup()
     message.text = "привет"
@@ -362,7 +362,7 @@ def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
 
 
 def test_freshness_prompt_carries_today_date(rate_guard_setup, monkeypatch):
-    # Date context (eval): models without live search did not know the current
+    # Date context: models without live search did not know the current
     # the date and guessed "tomorrow". The date must be sent to the fresh
     # the question and match today's date in Moscow — a hardcoded constant
     # or a format typo will be caught by comparison with the live now.
@@ -392,7 +392,7 @@ def test_non_freshness_prompt_has_no_date_context(rate_guard_setup, monkeypatch)
     # Small talk (the zone 2 skip list) gets no date at all; a substantive question
     # freshness words, it still gets a date; the model decides "whether my knowledge
     # is stale"
-    # Fresh questions — as before.
+    # fresh questions — as before.
     message = rate_guard_setup()
     message.text = "спасибо"
     captured: dict = {}
@@ -469,7 +469,7 @@ def test_anaphoric_followup_searches_with_previous_topic(rate_guard_setup, monke
 # zone 2: the regex was silent — the agent-loop model decides
 
 def test_zone2_substantive_message_searches_via_agent_turn(rate_guard_setup, monkeypatch):
-    # Prod 15.11.2026: "is theoneprobe available for 1.7.10" — the freshness regex stayed silent,
+    # "is theoneprobe available for 1.7.10" — the freshness regex stayed silent,
     # the agent loop was never invoked, and the answer relied on memory. Zone 2: substantive
     # a message without freshness also enters the loop, and the result goes into the
     # prompt.
@@ -549,8 +549,7 @@ def test_zone2_model_decline_is_normal_no_no_search_note(rate_guard_setup, monke
     asyncio.run(lumen_message_core._handle_message_core(message))
     texts = _outgoing_texts()
     assert any("около $349" in t for t in texts), "ответ обязан доехать без поиска"
-    # The marker is checked against the actual key text (review 16.11.2026: the previous
-    # the assertion caught a substring absent from every language pack).
+    # The marker is checked against the actual key text.
     assert not any(lumen_chat_state._t(123, "fallback_no_live_search") in t for t in texts)
     assert not any(lumen_chat_state._t(123, "fallback_no_search") in t for t in texts)
     lumen_chat_state.chat_state.pop(123, None)
@@ -730,15 +729,14 @@ def test_answer_without_marker_streams_and_never_searches(rate_guard_setup, monk
 
 def test_search_marker_never_reaches_the_chat_inside_an_answer():
     # The model emitted the marker and still wrote an answer: the internal token must
-    # be truncated instead of going to chat (measurement 11.11.2026 — only the marker saw
-    # the "marker only" branch; the admixture in the text was displayed as is).
+    # be truncated instead of going to chat.
     from lumen import route_execution as lumen_routes
     assert lumen_routes._raise_if_search_requested("[[SEARCH]] Обычный ответ", "munito", "m-x") == "Обычный ответ"
     assert lumen_routes._raise_if_search_requested("Обычный ответ", "munito", "m-x") == "Обычный ответ"
     with pytest.raises(lumen_routes._SearchRequested):
         lumen_routes._raise_if_search_requested("[[SEARCH]]", "munito", "m-x")
 def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup, monkeypatch):
-    # Group: snippets and service blocks were appended AFTER the question, and the last
+    # 02.12.2026, group: snippets and service blocks were appended AFTER the question, and the last
     # tokens the model read were someone else's web text — the answer drifted to the previous topic.
     import time
     from types import SimpleNamespace
@@ -767,6 +765,6 @@ def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup
     assert "Web search results" in prompt
     assert prompt.rstrip().splitlines()[-1].startswith("[@SilverElixir]")
     assert prompt.index("Web search results") < prompt.index("[REQUEST")
-    # Group history comes as separate messages (see parity test), while here the context is visible
+    # Group history comes as separate messages, while here the context is visible
     # only as a participant list: the requester is named first.
     assert "[In this chat: @SilverElixir, @ando]" in prompt

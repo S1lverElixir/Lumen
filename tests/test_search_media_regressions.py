@@ -1,4 +1,4 @@
-"""Regression tests from the bug-hunt audit."""
+"""Regression tests for search, media and platform behavior."""
 from __future__ import annotations
 
 import asyncio

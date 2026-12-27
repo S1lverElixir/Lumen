@@ -1,4 +1,4 @@
-"""Regression tests for the bug hunt of 2026-12-18."""
+"""Regression tests for media validation and delivery behavior."""
 from __future__ import annotations
 
 import pytest

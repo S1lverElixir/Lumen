@@ -1,5 +1,5 @@
-# *- coding: utf-8 -*-
-"""Regression of legacy v0/v1 snapshots with raw provider objects."""
+# -*- coding: utf-8 -*-
+"""Legacy v0/v1 snapshot restore with raw provider objects."""
 import lumen.admin as la
 import lumen.chat_state as lcs
 import lumen.memory as lm

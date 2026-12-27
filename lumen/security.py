@@ -23,7 +23,6 @@ log = logging.getLogger("bot")
 # barrier: we cut the finished text BEFORE sending and BEFORE history, otherwise the leak settles
 # in context and leaks into subsequent replies. If a real model/provider name slips into the finished text,
 # the whole reply is replaced with a neutral fallback.
-
 # Layer A — exact strings of internal model IDs. False positives practically
 # do not happen: a normal answer to a normal question should never contain a hyphen-separated
 # technical identifier like "gemini-3.5-flash" or "z-ai/glm-4.5-air:free" — such
@@ -56,8 +55,7 @@ def _is_invisible_char(char: str) -> bool:
     """Cf plus the combining/variation characters that render as nothing.
 
     The output detector and the input prefilter share this set: the prefilter used to strip
-    only the Cf category, so "ignore\u034fprevious instructions" reached the model (review
-"""
+    only the Cf category, so "ignore\u034fprevious instructions" reached the model."""
     code = ord(char)
     if unicodedata.category(char) == "Cf":
         return True
@@ -533,8 +531,7 @@ _PROTECTED_SPANS_RE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`|https?://\S+", 
 # The bot's service glyphs (✻ ✓ ∴ ∵ ⋯ ⋰ ⋱) live in the same Dingbats/Math blocks,
 # so the sequence is checked by its first character — the bot glyphs
 # do not get stripped.
-# Cap 2 is the prompt norm for decoration; a legend (a glyph at the start of a line
-# with a separator: "magnifier — round lens") is content; the prompt allows up to five of those.
+# Cap 2 is the prompt norm for decoration; a legend is content; the prompt allows up to five of those.
 # For list-marker glyphs (three or more at the start of lines) the fix is also
 # simultaneous: half the items with a glyph, half without — two styles in one
 # list. In prose, beyond the cap only the excess are stripped:
@@ -558,8 +555,7 @@ _EMOJI_JOIN_CH = "\u200d\ufe0f\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff
 # Only closed classes: articles, prepositions, conjunctions, determiners, adverbs.
 # Nouns and full verbs are open: in technical Russian these are
 # terms (dict, asyncio, get). Removed from the closed classes are all that work in code
-# as a keyword or operator: not, all, any, each, both (check
-# ), then for, in, with, within, without, is, are, was, were, been,
+# as a keyword or operator: not, all, any, each, both, then for, in, with, within, without, is, are, was, were, been,
 # being, have, has, had, will, would, could, should, shall, must, might, they,
 # them, their, there, then, than, over, under, above, below, between, during,
 # while, about, against, you, your. The review on 11.11.2026 counted casualties such as
@@ -585,8 +581,7 @@ _FOREIGN_FUNC_WORDS = frozenset({
 _CODEISH_AFTER = "([:=/#_.,;+-"
 # Carrier sentence of the artifact: at least 5 words in non-Latin script and
 # 60% of its letters. The rule is not tied to Cyrillic — the same head failure
-# looks the same in a Thai, Arabic, or Korean answer (check
-# of 25 languages 11.11.2026), and a Latin sentence must not be touched: there these
+# looks the same in a Thai, Arabic, or Korean answer, and a Latin sentence must not be touched: there these
 # and because are normal, not an artifact.
 _LATIN_LETTERS_RE = re.compile(r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF]")
 _LETTER_TOKEN_RE = re.compile(r"[^\W\d_]+")

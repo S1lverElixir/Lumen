@@ -95,7 +95,7 @@ def image_provider_names() -> tuple[str, ...]:
 
 def _random_seed() -> int:
     """Without a seed, Pollinations returns seed=42 and a byte-for-byte identical
-    image when the prompt is repeated (measured); without a random
+    image when the prompt is repeated; without a random
     seed, the feature appears broken."""
     return secrets.randbelow(2_000_000_000) + 1
 
@@ -341,8 +341,7 @@ _SIZE_DEFAULTS: tuple[tuple[str, str], ...] = (
 def detect_image_size(prompt: str) -> tuple[int, int]:
     """Size from the prompt marker; defaults to 1024x1024. Only explicit aspect
     formats/words are matched so "wide range" does not become 16:9. Formats are
-    matched with digit boundaries; otherwise "13:45" contains "3:4" (found in
-    11.2026)."""
+    matched with digit boundaries; otherwise "13:45" contains "3:4"."""
     low = (prompt or "").lower()
     for token, key in _SIZE_WORDS:
         if any(c.isdigit() for c in token) and any(c in token for c in (":", "х", "x")):
@@ -438,10 +437,9 @@ def _cloudflare_model_url(model: str) -> str:
     )
 
 
-# A raised exception must carry an honest status from the
-# response, otherwise the calling code reads the number from the node text and parks the provider on a false
-# 503. the helper was raised to module level because the tag
-# was missing from _cloudflare_request and all Pollinations paths.
+# A raised exception must carry an honest status from the response; otherwise
+# calling code reads the number from the node text and parks the provider on a
+# false 503. The helper lives at module level so every path tags its errors.
 def _tag(e, st):
     try:
         e._lumen_http_status = st if isinstance(st, int) and not isinstance(st, bool) else None
@@ -478,8 +476,7 @@ _MODERATION_MARKERS = ("flagged", "moderation")
 
 
 def _is_moderation_detail(detail: str) -> bool:
-    """Classify an image-provider refusal (measured 10.11.2026: one case used code 3030
-    "Your output has been flagged")."""
+    """Classify an image-provider refusal."""
     return any(word in (detail or "").lower() for word in _MODERATION_MARKERS)
 
 
@@ -498,8 +495,7 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
         if any(word in full_detail.lower() for word in ("allocation", "free tier", "daily")):
             raise _tag(ImageBudgetExhaustedError(f"Cloudflare: бесплатный бюджет выбран (HTTP 429 {detail})"), status)
         raise _tag(ImageRateLimitedError(f"Cloudflare HTTP 429 {detail}".strip(), retry_after_sec=retry_after), status)
-    # Content filter (measurement 10.11.2026: code 3030 "Your output has been
-    # flagged"): this is not a network failure; retries and fallback will not help,
+    # Content filter: this is not a network failure; retries and fallback will not help,
     # so the user
     # is more honest than "generation error, rephrase it." The same flag also arrives in the body
     # (Workers AI wrapper) on any status, so check before the status branches:
@@ -566,7 +562,7 @@ async def _cloudflare_edit_to_image(
     second_reference: bytes | None = None,
     timeout_sec: float | None = None, width: int = 1024, height: int = 1024,
 ) -> bytes:
-    """Editing an existing image: the reference is sent in input_image_0 (measured red apple -> green; 1024x1024 input is accepted as-is)."""
+    """Editing an existing image: the reference is sent in input_image_0."""
     if not cloudflare_configured():
         raise ImageProviderError("Cloudflare не настроен: нужны CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN")
     if not reference:
@@ -591,7 +587,7 @@ async def _pollinations_text_to_image(
     ignored, so the watermark remains."""
     if not (prompt or "").isascii():
         # sana turns Cyrillic into '?' during URL parsing and draws random
-        # (proof): refusing without translation is more honest than a garbage image for
+        # refusing without translation is more honest than a garbage image for
         # daily budget count.
         raise ImageProviderError("Pollinations: описание не переведено на английский")
     encoded = _encoded_prompt(prompt)

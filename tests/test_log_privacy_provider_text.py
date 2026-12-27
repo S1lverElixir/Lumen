@@ -56,7 +56,7 @@ def _groq_session(body, status):
 
 
 def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
-    # The Groq error body is the node text; previously its slice [:200] went to the log.
+    # the Groq error body is the node text; previously its slice [:200] went to the log.
     monkeypatch.setattr(lumen_transport, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -69,7 +69,7 @@ def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
 
 
 def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
-    # Replacing one GROQ_API_KEY did not help: str(exc) in aiohttp carries
+    # replacing one GROQ_API_KEY did not help: str(exc) in aiohttp carries
     # both headers and the node body.
     async def raising_session():
         raise RuntimeError("connect failed, headers: Bearer OTHERSECRET-55 USER-AUDIO-TEXT-44")
@@ -86,7 +86,7 @@ def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
 
 
 def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
-    # Str(genai APIError) contains the model response body.
+    # str(genai APIError) contains the model response body.
     # resp is passed ready-made: generate_content is called exactly once — this is retry.
     async def fake_generate_content(*, model, contents, config=None):
         raise RuntimeError("genai APIError body: GENAI-BODY-9 leaked digest")
@@ -111,7 +111,7 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 
 
 def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
-    # Exc in full is provider text; the class name and HTTP code from the attribute remain.
+    # exc in full is provider text; the class name and HTTP code from the attribute remain.
     async def failing_munito_text(*args, **kwargs):
         raise lumen_routes.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
 
@@ -132,7 +132,7 @@ def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
 
 
 def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
-    # The history trimming path logged str(exc) of the summarizer.
+    # the history trimming path logged str(exc) of the summarizer.
     async def failing_summarize(text):
         raise RuntimeError("TRIM-BODY-77 digest echo")
 
@@ -148,7 +148,7 @@ def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
 
 
 def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
-    # Both branches of _summarize_text (genai and Munito) printed the error body.
+    # both branches of _summarize_text (genai and Munito) printed the error body.
     async def fake_generate_content(*, model, contents, config=None):
         raise RuntimeError("SUMMARY-GENAI-BODY-88")
 
@@ -202,7 +202,7 @@ def _patch_startup(monkeypatch, tg_impl):
 
 
 def test_startup_webhook_failure_logs_drop_error_text(monkeypatch, caplog):
-    # GetMe/deleteWebhook/setWebhook logged str(RuntimeError) with the node description.
+    # getMe/deleteWebhook/setWebhook logged str(RuntimeError) with the node description.
     async def always_fail(method, *args, **kwargs):
         raise RuntimeError("NODE-DESC-14 leaked group title or message text")
 
@@ -223,7 +223,7 @@ def test_startup_webhook_failure_logs_drop_error_text(monkeypatch, caplog):
 
 
 def test_startup_commands_failure_log_drops_error_text(monkeypatch, caplog):
-    # The setMyCommands log printed str(exc) from telegram_api_call with the node description.
+    # the setMyCommands log printed str(exc) from telegram_api_call with the node description.
     async def commands_fail(method, *args, **kwargs):
         if method == "getMe":
             return {"username": "testbot"}

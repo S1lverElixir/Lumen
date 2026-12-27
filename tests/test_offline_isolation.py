@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_conftest_overrides_inherited_live_configuration():
-    # A developer shell must not turn the offline suite into a live client.
+    # a developer shell must not turn the offline suite into a live client.
     env = dict(os.environ)
     env.update({
         "BOT_TOKEN": "inherited-token-not-real",

@@ -267,7 +267,7 @@ export function resolveTarget(pathname: string, search: string): TargetResolutio
   // debugging in the project history).
   const parts = pathname.split("/");
   if (parts.length < 3 || parts[1] !== "fetch" || parts[2] === "") {
-    return { ok: false, status: 404, message: "Not found — expected path format: /fetch/<host>/<path>" };
+    return { ok: false, status: 404, message: "Not found — ожидаемый формат пути: /fetch/<host>/<путь>" };
   }
   const host = parts[2];
   if (!ALLOWED_HOSTS.has(host)) {
@@ -275,10 +275,10 @@ export function resolveTarget(pathname: string, search: string): TargetResolutio
   }
   const path = "/" + parts.slice(3).join("/");
   if (host === "api.telegram.org" && !isTelegramBotPath(path)) {
-    return { ok: false, status: 404, message: "Not found — Telegram path must match /bot<token>/<method> or /file/bot<token>/<path>" };
+    return { ok: false, status: 404, message: "Not found — путь Telegram обязан иметь форму /bot<token>/<метод> или /file/bot<token>/<путь>" };
   }
   if (host === "api.cloudflare.com" && !isCloudflareAiPath(path)) {
-    return { ok: false, status: 404, message: "Not found — only /client/v4/accounts/<account>/ai/... is allowed" };
+    return { ok: false, status: 404, message: "Not found — разрешён только путь /client/v4/accounts/<account>/ai/..." };
   }
   return { ok: true, url: `https://${host}${path}${search}` };
 }

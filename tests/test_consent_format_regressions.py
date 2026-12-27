@@ -1,4 +1,4 @@
-"""Regression tests for the bug hunt ."""
+"""Regression tests for consent migration, formatting and finalization."""
 
 import time
 from unittest.mock import patch

@@ -76,7 +76,7 @@ def _sanitize_mime_type(file_path: str | None, mime: str | None, default_fallbac
                 ".heif": "image/heif",
                 ".mp4": "video/mp4",
                 ".mov": "video/quicktime",
-                # M4v/.avi are supported by Gemini; otherwise sanitize returned a MIME type that it then rejected itself.
+                # .m4v/.avi are supported by Gemini; otherwise sanitize returned a MIME type that it then rejected itself.
                 ".m4v": "video/mp4",
                 ".avi": "video/avi",
                 ".mp3": "audio/mpeg",

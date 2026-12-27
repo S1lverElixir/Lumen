@@ -7,7 +7,7 @@ golden freezes the observed order; changing it must be an explicit, reviewed edi
 """
 
 
-# After the settings redesign and the /lang command removal: (kind, callback qualname).
+# 2026-12-08, after the settings redesign and the /lang command removal: (kind, callback qualname).
 # Order and count are the contract.
 GOLDEN = [
     ("msg", "cmd_start"),

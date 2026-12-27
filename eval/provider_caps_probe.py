@@ -90,7 +90,7 @@ def tool_payload() -> dict:
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "Web search",
+            "description": "Поиск в интернете",
             "parameters": {"type": "object", "properties": {"query": {"type": "string"}},
                            "required": ["query"]},
         },

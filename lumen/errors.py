@@ -14,7 +14,7 @@ from lumen.system_prompt import SYSTEM_PROMPT
 
 # OpenAI-compatible providers return a placeholder instead of an answer: choices is non-empty,
 # text. Prod 17.09.2026 fixed only empty choices — the literal "Empty response"
-# continued reaching the chat (backup sample 7 cases in one conversation).
+# continued reaching the chat.
 # "none"/"n/a" were removed from the set: they are valid short answers (what the function returns
 # without return) gave the model a quarantine and the user a refusal.
 _EMPTY_LIKE_TEXTS = frozenset({"empty response", "no response", "no answer"})
@@ -30,7 +30,7 @@ def _is_empty_like(text: Any) -> bool:
 log = logging.getLogger("bot")
 
 def _error_text(e: Exception) -> str:
-    # Str() and provider error properties can throw
+    # str() and provider error properties can throw
     # a non-AttributeError — the same totality class already closed in _tg_failure_text. Here a failure
     # cost more than logs: the function is called from the except tail of the chat handler, and a person
     # was left without a service response.
@@ -69,7 +69,7 @@ def _http_status_of(obj: object) -> int | None:
             code = int(val)
         except BaseException:
             continue
-        # In google-genai, .status holds the channel close code (1008),
+        # in google-genai, .status holds the channel close code (1008),
         # while the HTTP code is in .code. Without a range check, the first number encountered became
         # the status: rate_limit was lost, the cooldown was not set, the user saw a generic phrase,
         # and the same exception got a different status in bot._exception_http_status.
@@ -110,7 +110,7 @@ def _classify_model_error(status: int | None, text: str) -> str:
         return "paid"
     if status in {401, 403} or any(tok in low for tok in ("unauthorized", "forbidden", "permission", "blocked")):
         return "forbidden"
-    # A "bare" 503 from Envoy/ALB arrives without the word unavailable,
+    # a "bare" 503 from Envoy/ALB arrives without the word unavailable,
     # and the model was not parked — exactly incident 05.10.2026 from the docstring. 500 remains other.
     if status in {400, 404, 503} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
         return "unavailable"

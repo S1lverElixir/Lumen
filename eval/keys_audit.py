@@ -1,9 +1,9 @@
-"""Every key the code requests from translations
+"""Offline check of user-facing translation keys: every key the code requests
 must exist in the table. A regression like `_t(chat, "progress_foo")` would show
 a person an internal name instead of a phrase, and the table tests do not catch it (they check
 table keys, not code references).
 
-Run: python eval/keys_audit.py
+Run:  python eval/keys_audit.py
 """
 import io
 import pathlib

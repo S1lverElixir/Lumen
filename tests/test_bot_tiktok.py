@@ -331,7 +331,7 @@ def test_handle_tiktok_guest_gets_dm_hint_not_placeholder():
 
 
 def test_send_tiktok_music_filename_sanitizes_slashes_and_control_chars():
-    # Regression : slash/control characters from someone else's name in a multipart name.
+    # Regression slash/control characters from someone else's name in a multipart name.
     incoming = _FakeIncomingMessage(999602)
     incoming.message_id = 12345
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -385,8 +385,7 @@ def test_send_tiktok_music_truly_generic_original_sound_uses_localized_label():
     }
     title, artist = _run_send_tiktok_music(media_data, language_code="ru")
     assert title == "Оригинальный звук"
-    # The executor is the AUTHOR of the AUDIO in music_info (prod 22.09.2026: other people reuse the audio
-    # posts; the video author is irrelevant here).
+    # The executor is the AUTHOR of the AUDIO in music_info.
     assert artist == "SomeArtist"
 
 
@@ -432,7 +431,7 @@ def test_tiktok_dsp_song_id_extracts_from_hydration_json():
 
 
 def test_fetch_dsp_track_metadata_resolves_real_title_artist_cover(caplog):
-    # Prod 28.10.2026: TikWM called a commercial sound "original sound - handle".
+    # TikWM called a commercial sound "original sound - handle".
     # The TikTok tt2dsp -> iTunes Lookup chain yields "Dont Sleep (Interlude)" / Philos.
     import logging
     from lumen import tiktok as lumen_tiktok
@@ -555,7 +554,7 @@ def test_send_tiktok_music_prefers_dsp_track_metadata(monkeypatch):
 
 
 def test_log_safe_url_strips_user_query():
-    # Prod 29.10.2026: INFO logs received the full user URL through ?url=.
+    # INFO logs received the full user URL through ?url=.
     from lumen.tiktok import _log_safe_url
     assert _log_safe_url("https://www.tikwm.com/api/?url=https%3A//vt.tiktok.com/secret&hd=1") == "https://www.tikwm.com/<path>"
 
@@ -585,7 +584,7 @@ def test_log_safe_url_strips_private_components(url, expected):
 
 
 def test_tiktok_dsp_no_song_id_does_not_disable_future_lookups():
-    # Prod 29.10.2026: a valid page without tt2dsp (the original audio) caused
+    # a valid page without tt2dsp (the original audio) caused
     # a shared five-minute cooldown and deprived subsequent licensed tracks
     # metadata. Cooldown applies only when the page was not returned at all.
     import lumen.tiktok as lt
@@ -637,7 +636,7 @@ def test_tiktok_dsp_no_song_id_does_not_disable_future_lookups():
 
 
 def test_send_tiktok_music_does_not_take_handle_tail_for_a_title():
-    # Production 28.10.2026: "original sound - hhh31721" + nickname "Hhh" produced a trailing
+    # "original sound - hhh31721" + nickname "Hhh" produced a trailing
     # "31721" as the title and "Hhh" as the artist. The full handle must
     # subtracted to the nickname; otherwise an unnamed sound passes itself off as a track.
     media_data = {
@@ -1131,7 +1130,7 @@ def test_fetch_tikwm_media_data_throttles_between_requests():
 
 
 def test_fetch_tikwm_media_data_sends_referer_and_origin_headers():
-    # TikWM returns 403 without the proper Referer/Origin for tikwm.com (best-effort);
+    # 12.08.2026: TikWM returns 403 without the proper Referer/Origin for tikwm.com (best-effort);
     # duplicate headers do not help.
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "x"}})
     session = _FakeTikwmApiSession([resp])
@@ -1368,7 +1367,7 @@ def test_download_url_bin_ignores_malformed_content_length_header():
 
 
 def test_download_url_bin_refuses_non_http_scheme_without_fetching():
-    # Regression : URLs come from a third party's JSON — non-HTTP
+    # Regression URLs come from a third party's JSON — non-HTTP
     # The checker preserves the old behavior (if it took the wrong branch, None
     #     becomes zero).
     session = _FakeDownloadSession(_FakeDownloadResponse([b"should never be fetched"]))
@@ -1708,7 +1707,7 @@ def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
     ("music_info", []), ("music_info", "broken"), ("music_info", None),
 ])
 def test_send_tiktok_music_normalizes_malformed_nested_objects(field, value):
-    # External JSON must not turn a downloaded MP3 into loss of audio.
+    # external JSON must not turn a downloaded MP3 into loss of audio.
     media_data = {
         "music": "https://tikwm.com/song.mp3",
         "music_info": {"title": "Night Drive", "author": "Safe Artist", "cover": ""},
@@ -1732,7 +1731,7 @@ def test_send_tiktok_music_normalizes_malformed_nested_objects(field, value):
     (["bad title"], [], 789),
 ])
 def test_send_tiktok_music_ignores_non_string_metadata(title, music_author, author):
-    # Numbers/lists in title/author/cover/avatar must not break the regex,
+    # numbers/lists in title/author/cover/avatar must not break the regex,
     # MP3 tags or send_audio; the fallback remains a string.
     sent = _run_music_capturing_audio({
         "music": "https://tikwm.com/song.mp3",
@@ -1746,7 +1745,7 @@ def test_send_tiktok_music_ignores_non_string_metadata(title, music_author, auth
 
 
 def test_send_tiktok_music_unswaps_tikwm_title_author():
-    # Production 22.09.2026: TikWM sometimes puts the username in title and the track title in author.
+    # TikWM sometimes puts the username in title and the track title in author.
     sent = _run_music_capturing_audio({
         "music": "https://tikwm.com/song.mp3",
         "music_info": {"title": "milka_kicm12", "author": "Миля, ты че творишь"},
@@ -1768,7 +1767,7 @@ def test_send_tiktok_music_keeps_one_word_track_title():
 
 
 def test_send_tiktok_music_truly_unnamed_sound_gets_localized_label():
-    # Prod 22.09.2026 ([tiktok-music][diag]): raw 'original sound - account2525101295' when
+    # ([tiktok-music][diag]): raw 'original sound - account2525101295' when
     # author 'account2525101295' is the sound author's handle in the title of an UNNAMED sound, not
     # name. Previously, the remainder was treated as the name, and Telegram received
     #     title=performer=handle.
@@ -2686,7 +2685,7 @@ def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
 
 
 def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch):
-    # A 75 MB reserve per slide with 200 MB per post could consume the whole budget
+    # 08-26.10.2026: a 75 MB reserve per slide with 200 MB per post could consume the whole budget
     # the first three slides; the rest were silently skipped.
     sent_media = []
 
@@ -2751,7 +2750,7 @@ def test_group_tiktok_link_passive_only_when_mention_required(monkeypatch):
 
 
 def test_dsp_cooldown_does_not_cache_negative_result():
-    # External audit 16.11.2026: one TikTok anti-bot cached None forever,
+    # One TikTok anti-bot cached None forever,
     # and the post’s track until restart was taken from TikWM fields.
     class _NoCallSession:
         def get(self, *args, **kwargs):
@@ -2772,7 +2771,7 @@ def test_dsp_cooldown_does_not_cache_negative_result():
 
 
 def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
-    # External audit 16.11.2026: a lone video slide was sent without duration/size/
+    # A lone video slide was sent without duration/size/
     # thumbnail, that is, a raw file at 0:00.
     sent = {}
 
@@ -2813,7 +2812,7 @@ def test_single_video_slide_keeps_duration_and_thumbnail(monkeypatch):
 
 
 def test_photo_post_without_downloaded_slides_fails_honestly(monkeypatch):
-    # External audit 16.11.2026: for a photo post, play is the audio track, and an empty
+    # For a photo post, play is the audio track, and an empty
     # the slides branch downloaded it as mp4 instead of returning an honest refusal.
     async def fake_download(session, url, headers=None, cap_bytes=None):
         return None
@@ -2999,7 +2998,7 @@ def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
     assert fake_bot.sent_audio["duration"] is None, fake_bot.sent_audio["duration"]
 
 
-# TikTok audit 2026-12-12: F1, F3, F4, F5/N3, F7, F9, F11, F12, N1, N2, N4, N5
+# F1, F3, F4, F5/N3, F7, F9, F11, F12, N1, N2, N4, N5
 
 
 class _RecordingMediaBot:
@@ -3719,7 +3718,7 @@ def test_system_prompt_watermark_claim_matches_readme():
     assert "photos without watermarks by link" not in system_prompt.SYSTEM_PROMPT
 
 
-# TikTok fix review 2026-12-12 R1, R4, R5, R6, R7, F6, F12
+# TikTok fix review 2026-12-12 round 2: R1, R4, R5, R6, R7, F6, F12
 
 
 def test_single_video_unknown_delivery_reports_unconfirmed_without_second_variant(monkeypatch):
@@ -4502,7 +4501,7 @@ def test_dsp_404_does_not_cache_the_sound_for_another_video(monkeypatch):
         lt._DSP_DISABLED_UNTIL = original_disabled
 
 
-# TikTok fix review NF1, NF2, NF3, NF4
+# NF1, NF2, NF3, NF4
 
 
 def test_slideshow_unknown_delivery_uses_the_dedicated_text_and_never_resends(monkeypatch):
@@ -4973,7 +4972,7 @@ def test_music_tagging_failure_sends_the_original_bytes_once(monkeypatch):
     assert sends[0].data == b"original-bytes"
 
 
-# TikTok fix review NF2-R, NF2-D
+# NF2-R, NF2-D
 
 
 def test_music_slow_tagging_worker_keeps_the_temp_dir_and_is_observed(monkeypatch):

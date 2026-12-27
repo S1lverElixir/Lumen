@@ -10,8 +10,7 @@ _URL_LABEL_RE = re.compile(r"^(?:https?://|www\.)", re.IGNORECASE)
 
 # Provider artifacts in answer text: safety classifier labels
 # (Groq/Llama) and tool-call markup on free OR models. In a chat
-# this looks like garbage instead of an answer (05.11.2026 backup corpus: 39 characters
-# 'User Safety: safe' in full and raw <|tool_call_start|> at 167).
+# this looks like garbage instead of an answer.
 _SAFETY_LABEL_RE = re.compile(r"^[ \t]*(?:user|response|prompt) safety[ \t]*:.*$", re.IGNORECASE | re.MULTILINE)
 # Paired removal only for tool-call markers: a pair of ordinary special tokens that a
 # user asks about ("<|start|> and <|end|>") used to lose everything between them.
@@ -36,7 +35,7 @@ def _hold_back_open_tool_span(text: str) -> str:
     return text[:open_at] if open_at is not None else text
 # The group-turn labels are internal to the prompt, but a model that sees a
 # "[Lumen to @x, 21:33]" line in its own history can open the reply with that label, and the
-# person reads a marker instead of an answer (group). A line must begin with one of
+# person reads a marker instead of an answer. A line must begin with one of
 # our exact label shapes to be trimmed, so "[Meeting, 15:00] at the park" keeps its brackets.
 _INTERNAL_LABEL_LINE_RE = re.compile(
     r"^[ \t]*\[(?:@|Lumen\b|background\s+@)[^\]\n]{0,90}, \d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}\][ \t]*\n?",
@@ -257,7 +256,7 @@ _CI_NEEDLE_RE: dict[str, re.Pattern] = {}
 
 def _find_ci(text: str, needle: str, start: int) -> int:
     """Index without a text.lower() copy: lowercasing İ/ß changes the length, so
-    positions from the copy shifted (adversarial pass)."""
+    positions from the copy shifted."""
     pattern = _CI_NEEDLE_RE.get(needle)
     if pattern is None:
         pattern = re.compile(re.escape(needle), re.IGNORECASE)
@@ -440,7 +439,6 @@ def _scrub_latex(text: str, *, force_scripts: bool = False) -> str:
     """Raw LaTeX to Unicode. Call only after removing code, otherwise slashes in regexes/Windows paths are corrupted."""
     # European decimals come from the model as 6{,}25 or 1{\,}55 with no `$` or `\` anywhere else,
     # so this runs BEFORE the early return: after it the braces reached the chat literally
-    # (live group answer).
     text = re.sub(r"\{\\?,\}", ",", text)
     if "\\" not in text and "$" not in text:
         if not force_scripts:
@@ -451,7 +449,7 @@ def _scrub_latex(text: str, *, force_scripts: bool = False) -> str:
         text, held_mentions = _mask_telegram_mentions(text)
         return _restore_telegram_mentions(_scrub_math_scripts(text), held_mentions)
     # A handle is not a formula: the subscript rule below turned @The_6JluH4ik into
-    # "The₆JluH4ik", and the person could not tell who was meant (group).
+    # "The₆JluH4ik", and the person could not tell who was meant.
     text, _held_mentions = _mask_telegram_mentions(text)
     # Inline math is removed only by a tight pair "$...$"; numeric
     # content remains currency. Thus '$100, and the formula $x^2$' is not merged.
@@ -522,13 +520,11 @@ def _normalize_bullet_markers(text: str) -> str:
         lines[index] = _BULLET_MARKER_RE.sub(lambda m: m.group(1) + "• ", line)
     return "\n".join(lines)
 
-# Bullets merged into one paragraph (“• A ... • B ... • C”; production 22.09.2026: the model
-# wrote the entire comparison list on one line), so split it by lines. The
+# Bullets merged into one paragraph, so split it by lines. The
 # threshold is
-# 2+ separators (i.e. already 3 items: production showed on 26.09.2026 that exactly
-# three-item lists — the most common case, and with a threshold of 3 they were missed).
+# 2+ separators.
 # Short "tea • coffee" strings (one separator) and short paragraphs are ordinary prose; leave them alone.
-# Prod 07.10.2026: lines like “Telegram: • ...” (~140 characters) were not caught; threshold 200→120.
+# lines like “Telegram: •...” (~140 characters) were not caught; threshold 200→120.
 # A separator with optional spaces catches concatenation without spaces.
 _INLINE_BULLETS_MIN_SEPS = 2
 _INLINE_BULLETS_MIN_LEN = 120
@@ -569,8 +565,7 @@ _STRUCT_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s|>|\|)")
 def _is_structural_line(line: str) -> bool:
     return bool(_STRUCT_LINE_RE.match(line))
 
-# Numbered items merged into one paragraph ("1. ... 2. ... 3. ...", prod
-# The model put all 3 reasons the sky is blue on one line) —
+# Numbered items merged into one paragraph —
 # split across lines. Strictly: a sequence starting with 1, with 3+ items, each
 # meaningful; otherwise prose such as "see points 1. and 2. below" would be split.
 _INLINE_NUMBERED_MIN_ITEMS = 3
@@ -666,8 +661,7 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     ")" closes a parenthetical phrase, and Cyrillic continues the sentence."""
     cut = len(url)
     # A host that starts with a non-ASCII letter is an IDN and stays whole; a Cyrillic or
-    # Arabic word glued after an ASCII host is a sentence tail and is cut (review 17.11.2026,
-    # extended to every script on 14.12.2026). After the host, any non-ASCII character is a
+    # Arabic word glued after an ASCII host is a sentence tail and is cut. After the host, any non-ASCII character is a
     # tail: the Cyrillic-only rule left Arabic, Chinese and Greek words inside the link.
     scheme_end = url.find("://")
     host_start = scheme_end + 3 if scheme_end != -1 else 0
@@ -988,7 +982,7 @@ def _build_rich_table(header: list[str], rows: list[list[str]], *, split: bool =
     if not split or width <= 3:
         return render(list(range(width)), compact=width > 3)
 
-    # Production 24.11.2026: four or more columns ran past the right edge of the chat.
+    # four or more columns ran past the right edge of the chat.
     # Split into blocks of up to three columns, repeating the first as the row label.
     tables: list[str] = []
     for start in range(1, width, 2):
@@ -1126,7 +1120,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     text = _scrub_latex(text)
 
     text = _normalize_bullet_markers(text)
-    # The same separation of merged lists as in the ordinary path (Phase 1.4 6):
+    # The same separation of merged lists as in the ordinary path:
     # otherwise the stream (HTML) and final output (rich) of the same answer look different.
     text = _split_inline_bullets(text)
     text = _split_inline_numbered(text)
@@ -1148,13 +1142,13 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 
     text = text.replace(_BLOCKQUOTE_START, "<blockquote>").replace(_BLOCKQUOTE_END, "</blockquote>")
 
-    # Prod 07.10.2026: in a rich message, a bare newline is NOT a break — Telegram
+    # in a rich message, a bare newline is NOT a break — Telegram
     # joins paragraphs, and a spread-out list arrived as one blob (in normal
     # HTML paths support
-    # So the bug was visible only in the final version). Line breaks
+    # so the bug was visible only in the final version). Line breaks
     # replace them with <br/> — exactly as the docs show them for <blockquote>.
     # Moment: code/links/tables/headings are still in placeholders (without
-    #  inside),
+    # inside),
     # so multiline <pre> blocks are unaffected.
     text = text.replace("\n", "<br/>")
 
@@ -1200,8 +1194,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 def _strip_markdown(text: str) -> str:
     """Strip markdown formatting into plain text for the last line of defense when sending
     (plain text without parse_mode): otherwise, if HTML/rich formatting fails, raw
-    `**`, backticks and `[label](url)` reach the chat (production case 17.09.2026 — an answer with `**`
-    arrived as-is). It removes syntax only, not words."""
+    `**`, backticks and `[label](url)` reach the chat. It removes syntax only, not words."""
     if not text:
         return ""
     text = _sanitize_text(text)
@@ -1405,7 +1398,7 @@ def _merge_short_chunks(chunks: list[str], max_len: int) -> list[str]:
 def _split_text_chunks(text: str, max_len: int = 4096) -> list[str]:
     """Splits long text into parts no longer than max_len, preferring paragraph, line, or sentence boundaries rather than cutting through words. Messages over Telegram's limit (4096 characters) previously went unsent, so users saw nothing.
 
-Extracted from bot.py (monolith split): a pure string function with no Telegram or runtime dependencies, like _md_to_html above. The 4096 default duplicates TG_MAX_LEN from bot.py verbatim (importing that constant would create a circular import): both locations track Telegram's limit and must change with it.
+Extracted from bot.py: a pure string function with no Telegram or runtime dependencies, like _md_to_html above. The 4096 default duplicates TG_MAX_LEN from bot.py verbatim (importing that constant would create a circular import): both locations track Telegram's limit and must change with it.
 
 The limit is enforced twice: the markdown itself is split in units (non-BMP emoji count as 2), then each chunk is checked against the length of the resulting HTML. Markup expands text, so a "4095-character" chunk could otherwise get a 400 response from Telegram. Code fences are not split; long ones are divided line by line and reopened."""
     text = _sanitize_text(text)
@@ -1441,7 +1434,7 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
             md_chunks.extend(_chunk_fence_block(seg, max_len))
         else:
             # Separate stuck-together bullets BEFORE splitting: otherwise the chunker tears the list
-            # by “. ” and chunks with one marker miss the splitter threshold (production).
+            # by “. ” and chunks with one marker miss the splitter threshold.
             # Inline code is hidden meanwhile: a numbered list or bullets INSIDE a code span
             # must not be torn by inserted line breaks (_md_to_html extracts code before
             # the same splitters for exactly this reason).

@@ -180,12 +180,12 @@ jobs:
             "https://api.telegram.org/bot${STATE_ALERT_TOKEN}/sendMessage" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg c "$STATE_ALERT_CHAT" \
-                   --arg t "Lumen: daily state backup FAILED. Check the Actions tab." \
+                   --arg t "Lumen: ежедневный бэкап состояния ПРОВАЛИЛСЯ. Проверь вкладку Actions." \
                    '{chat_id:$c, text:$t}')" \
             || echo "Telegram alert failed" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report backup failure
         if: failure()
         run: |
-          echo "## State backup FAILED - check the Actions tab" >> "$GITHUB_STEP_SUMMARY"
+          echo "## State backup FAILED — проверьте вкладку Actions" >> "$GITHUB_STEP_SUMMARY"
           exit 1

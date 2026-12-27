@@ -401,7 +401,7 @@ def _tg_log_text(exc: BaseException | None) -> str:
         # its own connection error, not from the node body; TelegramEntityTooLarge, despite
         # inheritance, comes from check_response with the node's description.
         return name
-    # A structured HTTP status exists for classes whose str() is entirely
+    # a structured HTTP status exists for classes whose str() is entirely
     # owned by the node or provider — aiohttp ClientResponseError (Reason + URL with bearer
     # file token), MunitoAPIError (provider response body), genai APIError (f'{code}
     # {status}. {details}'). For these, names + number are enough; text does not go to the log. Priority
@@ -409,18 +409,18 @@ def _tg_log_text(exc: BaseException | None) -> str:
     # 3.14.5 the deprecated alias is read and DeprecationWarning occurs in production.
     struct_status = lumen_errors._exc_struct_status(exc)
     if name == "APIError" and (type(exc).__module__ or "").startswith("google.genai"):
-        # Genai returns a string code instead of a status
+        # genai returns a string code instead of a status
         # when the status is falsy, so without a number only the class name remains.
         return f"{name} HTTP {struct_status}" if struct_status else name
     if struct_status is not None:
         return f"{name} HTTP {struct_status}"
     try:
-        # Newlines inside the text turned one record into
+        # newlines inside the text turned one record into
         # multiple bot.log lines; we collapse it to one before truncation.
         detail = " ".join(str(exc).split())
     except BaseException:
         detail = ""
-    # For an exception without arguments, the colon hung at the end of the log line.
+    # for an exception without arguments, the colon hung at the end of the log line.
     text = f"{name}: {detail}" if detail else name
     if lumen_config.BOT_TOKEN:
         text = text.replace(lumen_config.BOT_TOKEN, "<TOKEN>")
@@ -443,8 +443,7 @@ def _tg_is_client_error(exc: Exception) -> bool:
         # node body both in «Content: {data}» and in «Telegram server says - {description}», while the class is already
         # chosen by HTTP status. A number like «error 403» was scraped from node bytes as text, and
         # an unparsed body or 5xx from a foreign node became definite None: slot return and
-        # retry of accepted media plus note_success() on a broken relay (
-        # ). Real 4xx are covered by types from _TG_CLIENT_ERRORS; text is not needed for them.
+        # retry of accepted media plus note_success() on a broken relay. Real 4xx are covered by types from _TG_CLIENT_ERRORS; text is not needed for them.
         return False
     # _tg_failure_text instead of str(exc): __str__ of a hostile class throws right here, and raise
     # from the except block of _tg_call deprives the call of its three states.
@@ -512,7 +511,7 @@ def _tg_is_response_parse_garbage(exc: BaseException) -> bool:
 def _tg_is_post_response_garbage(exc: Exception) -> bool:
     # The response may already have been accepted; retrying a mutation creates a duplicate.
     # Connection failures are excluded: the request was not sent, so they remain definite None.
-    # We check the root cause BEFORE substitution, otherwise the wrapper's text is lost
+    # we check the root cause BEFORE substitution, otherwise the wrapper's text is lost
     # («Response payload is not completed» lives in it), while UnicodeDecodeError and IncompleteReadError are
     # ValueError and EOFError; they are not in the _tg_relay_original whitelist, and a failure on an already sent
     # request was read as definitely not delivered with a duplicate retry.
@@ -548,7 +547,7 @@ def _tg_is_post_response_garbage(exc: Exception) -> bool:
 
 
 class _TgUnknownOutcome:
-    # Timeout/disconnect after sending the request — Telegram
+    # timeout/disconnect after sending the request — Telegram
     # could accept the mutation. None means "definitely not delivered": the caller
     # code returns the slot or retries sending, while an unknown outcome caused duplicates
     # media and free retries. False used to have the same outcome as None, so an
@@ -598,7 +597,7 @@ def _tg_cancelled_unknown(exc: asyncio.CancelledError, *methods: Any) -> bool:
 async def _tg_proxy_failure_marked(method: Any, reason: str) -> None:
     """_handle_proxy_failure awaits network work: cancellation there must still carry the
     delivery marks, otherwise the caller refunds media that may already be in the chat
-"""
+    """
     try:
         await _handle_proxy_failure(reason)
     except asyncio.CancelledError as exc:
@@ -747,7 +746,7 @@ async def _tg_call(
             if (isinstance(exc, TelegramNetworkError) or _tg_relay_original(exc)) and _tg_is_body_write_aborted(
                 _tg_relay_original(exc) or exc
             ):
-                # Body not finished — this is definite None (retry and slot
+                # body not finished — this is definite None (retry and slot
                 # return allowed), but the node is really failing. Previously the branch simply retried without
                 # a counted failure, and a relay that cuts every upload never
                 # rotated; in the disconnect branch below it was marked as unknown.
@@ -766,7 +765,7 @@ async def _tg_call(
                 failure_counted = True
                 break
             if isinstance(_tg_relay_original(exc), OSError) and not _tg_is_body_not_sent(exc):
-                # Strerror on OSError is localized (Windows development),
+                # strerror on OSError is localized (Windows development),
                 # the network failure matched no text marker and went into a blind retry
                 # with a zero relay counter — a node that cuts uploads never rotated
                 # The body is not proven unsent → outcome unknown.
@@ -797,10 +796,10 @@ async def _tg_call(
         # its bytes in ClientPayloadError, so the phrase can appear in an outcome known to be unknown.
         # Downgrading unknown to None would mean returning the slot and re-sending accepted
         # media, and note_success would zero the broken-node counter.
-        # The real «message is not modified» comes as a 400, so the phrase
+        # the real «message is not modified» comes as a 400, so the phrase
         # is read only on client errors from _TG_CLIENT_ERRORS: on 5xx the body is also the node's, and its
         # bytes must not zero the broken-relay counter and mute the warning line about the failure.
-        # For a pure 5xx the outcome was None even before the gate: the measure is the counter and log.
+        # For a pure 5xx the outcome is the counter and log, not a success.
         _tg_proxy_breaker.note_success()
         return None
     if last_exc is not None and not failure_counted and _tg_proxy_garbage(last_exc):
@@ -859,7 +858,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         # The proxy completed the round trip and returned valid JSON. Telegram's "ok: false"
         # is an API-level rejection, not a proxy-link failure, so count the breaker as success.
         _tg_proxy_breaker.note_success()
-        # Description is arbitrary node text (text of someone else's message,
+        # description is arbitrary node text (text of someone else's message,
         # a group name, a URL-encoded token fragment), and call sites print str(exc)
         # in a warning. The text retains only method, HTTP status, and numeric error_code:
         # 400/403/429 are distinguishable for startup debugging, node text goes neither into the file nor to stdout.
@@ -870,7 +869,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
             f"Telegram API {method} failed: HTTP {http_status}, error_code={code_text} "
             "(описание узла скрыто: может содержать текст чужого сообщения/осколок токена)"
         )
-        # The numbers live only in this text; there are no attributes,
+        # the numbers live only in this text; there are no attributes,
         # so a startup-log reader lost the 400/403/409/429 distinction. Status and error_code
         # travel structurally (invariant 0ab445e: the number is taken from the response, not from the body).
         if isinstance(http_status, int) and 100 <= http_status <= 599:
@@ -992,7 +991,7 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout_sec),
         ) as probe:
-            # By default aiohttp follows a 302 and
+            # by default aiohttp follows a 302 and
             # repeats custom headers to a different host - that is, gives out
             # LUMEN_PROXY_SECRET to wherever the relay was redirected. For production,
             # a redirect of an authenticated relay = node unavailable

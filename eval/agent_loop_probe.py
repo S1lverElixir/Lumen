@@ -3,7 +3,7 @@
 Measures not “whether the block arrived,” but the overlay's behavior in practice: the number of planning
 calls, the number and wording of queries, failed sources, phase time, and tokens.
 The key comes only from the environment or .env; its value is never printed.
-Run: python eval/agent_loop_probe.py
+Run:  python eval/agent_loop_probe.py
 Run variables: PROBE_EFFORT (for example, high — the level is pinned, and with
 it the search cap becomes two: this checks whether the model refines the query
 after the first result) and LUMEN_ENV_DIR (where to find .env when running from a worktree).
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-# Env lives only in the shared checkout: a worktree does not receive it (gitignore), while
+# .env lives only in the shared checkout: a worktree does not receive it (gitignore), while
 # imports come from the worktree containing the code under test.
 ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR") or ROOT) / ".env"
 
@@ -118,7 +118,7 @@ async def main() -> None:
     for question in QUESTIONS:
         # PROBE_EFFORT pins the level and the search cap: at high the
         # limit is two, and the run answers whether the model refines the
-        # query after seeing results (after the change).
+        # query after seeing results.
         effort = (os.getenv("PROBE_EFFORT", "").strip()
                   or pick_reasoning_effort(question, needs_freshness=True))
         limit = agent_max_searches(effort)

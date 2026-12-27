@@ -88,7 +88,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
                 remaining_after = lumen_transport_calls._tg_message_budget_remaining()
                 if remaining_after is not None and remaining_after <= min_stage_sec:
                     break
-                # Str/repr carried the node's Reason and URL with file_path into the log;
+                # str/repr carried the node's Reason and URL with file_path into the log;
                 # aiogram puts the node description in message. Status remains distinguishable by the name
                 # of the class (in aiogram 3.34 it is TelegramNotFound, not TelegramNotFoundError),
                 # and the pause - by retry_after=N.
@@ -101,7 +101,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
     # RuntimeError propagates up the stack to _exc_for_log, which prints str():
     # text must not be put into it, only the class and number.
     exc_str = lumen_errors._exc_struct_label(last_exc) if last_exc is not None else "unknown"
-    # The "Network error" prefix lied when the cause was not the network (empty
+    # the "Network error" prefix lied when the cause was not the network (empty
     # file_path). The class of the actual cause remains in the structural label.
     raise RuntimeError(f"Download failed in download_telegram_file_bytes: {exc_str}") from None
 

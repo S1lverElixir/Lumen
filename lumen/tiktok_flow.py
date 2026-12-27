@@ -41,10 +41,9 @@ from lumen import transport_calls as lumen_transport
 from lumen import sending as lumen_rich
 from lumen import chat_state as lumen_chat_state
 
-# Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
+# Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
-# otherwise Telegram rejects the entire group at once (external audit
-
+# otherwise Telegram rejects the entire group at once.
 _TG_PHOTO_MAX_BYTES = 10 * 1024 * 1024
 _TG_VIDEO_MAX_BYTES = 50 * 1024 * 1024
 
@@ -246,8 +245,7 @@ async def _fit_audio_thumbnail(cover_bytes: bytes) -> bytes | None:
                 stderr=asyncio.subprocess.DEVNULL,
             )
             # Do not use wait_for(proc.wait()): that left ffmpeg alive on two cores and holding
-            # an already deleted temporary file (proc.kill on timeout/cancellation can only
-            # _communicate_process — audit 01.11.2026).
+            # an already deleted temporary file.
             await _communicate_process(proc, timeout=15)
             if proc.returncode == 0 and os.path.exists(dst):
                 out = await asyncio.to_thread(_read_file_sync, dst)
@@ -315,7 +313,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          author_uniq = video_author.get("unique_id") or ""
          author_uniq_clean = author_uniq.lstrip("@")
 
-        # Check all dictionary languages (previously only ru/en — the title is generated in the video author's language, so is_original_sound falsely dropped).
+        # Check all dictionary languages.
          m_title_lower = raw_music_title.lower()
          mentions_generic_phrase = any(phrase in m_title_lower for phrase in _GENERIC_ORIGINAL_SOUND_PHRASES)
          # But "original sound" in the title is not proof that it is unnamed: TikTok
@@ -1130,7 +1128,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
               return
 
          # &hd=1 selects the hdplay field. A 403 with an empty body for a valid URL on
-         # Was an HF IP block; route through proxy.KWM_API_BASE_URL.
+         # 11-13.08.2026 was an HF IP block; route through proxy.KWM_API_BASE_URL.
          media_data = _normalize_tikwm_media_data(
               await _await_with_message_budget(
                    _fetch_tikwm_media_data_with_proxy_fallback(session, resolved_url, headers)

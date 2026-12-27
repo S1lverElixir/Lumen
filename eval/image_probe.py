@@ -5,8 +5,8 @@ nologo, while Cloudflare may refuse because of settings or a daily budget. Keys 
 the environment or .env; values are never printed.
 
 Run:
-    python eval/image_probe.py # both providers once
-    python eval/image_probe.py --repeat # Pollinations twice with one prompt (repeatability)
+    python eval/image_probe.py              # both providers once
+    python eval/image_probe.py --repeat     # Pollinations twice with one prompt (repeatability)
 """
 
 from __future__ import annotations

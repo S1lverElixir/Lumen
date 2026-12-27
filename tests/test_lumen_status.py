@@ -69,7 +69,7 @@ def test_status_message_renders_done_lines_and_timer(monkeypatch):
     assert all(kw.get("reply_markup") is status.reply_markup for kw in sent.edit_kwargs)
     text = sent.edits[-1][0]
     assert "✓ Searched the web · found 5" in text
-    # At 0 s, the live line has no number (smoke previously "Thinking… 0 seconds").
+    # At 0 s, the live line has no number.
     assert "Thinking…" in text and "0 seconds" not in text
     html_block, plain_block = status.activity_prefix()
     assert html_block.startswith("<blockquote expandable>") and html_block.endswith("</blockquote>")
@@ -158,7 +158,7 @@ def test_action_status_keeps_animation_and_live_seconds(monkeypatch):
     live = incoming.sent[0].edits[-1][0]
     assert "Taking a little longer" in live
     # At 0 s, the action counter is removed entirely, without printing "· 0 seconds"
-    # (smoke).
+
     assert "0 seconds" not in live
     from lumen import status as lumen_status
     assert live[0] in lumen_status._TRIO_FRAMES
@@ -166,7 +166,7 @@ def test_action_status_keeps_animation_and_live_seconds(monkeypatch):
 
 
 def test_start_action_unknown_send_leaves_no_status(monkeypatch):
-    # An unknown send result is a sentinel, not a Message.
+    # Review I21: an unknown send result is a sentinel, not a Message.
     # status.message must be a real message: tick and set_action call
     # edit_text directly, and the sentinel would raise AttributeError in a background task.
     incoming = _FakeIncomingMessage(999907)
@@ -181,7 +181,7 @@ def test_start_action_unknown_send_leaves_no_status(monkeypatch):
 
 
 def test_start_unknown_send_leaves_no_status(monkeypatch):
-    # I21 review: the same boundary as start_action, but on
+    # I21 round 2 review: the same boundary as start_action, but on
     # the normal search/answer status: a sentinel in status.message would deprive the stream
     # the placeholder and leave an unrenderable bubble.
     incoming = _FakeIncomingMessage(999908)
@@ -356,7 +356,7 @@ def test_status_delete_retries_after_telegram_failure(monkeypatch):
 
 
 def test_retry_phase_is_not_a_completed_step(monkeypatch):
-    # Prod 28.10.2026: the "trying again" fallback reached the final block as
+    # the "trying again" fallback reached the final block as
     # completed step and reset the "Thinking for N s" timer.
     monkeypatch.setattr(lumen_transport, "_tg_call", _passthrough)
     incoming = _FakeIncomingMessage(999901)
@@ -654,7 +654,7 @@ def test_discard_status_start_deletes_unclaimed_status_once():
 
 
 def test_done_stage_phrase_is_past_tense_in_every_language():
-    # 11.2026: the closed stage used the same key as the live one, and in 25
+    # the closed stage used the same key as the live one, and in 25
     # languages showed "✓ Viewing image" instead of the completed action.
     pairs = {
         "progress_viewing_image": "progress_image_done",
@@ -670,7 +670,7 @@ def test_done_stage_phrase_is_past_tense_in_every_language():
 
 
 def test_search_done_count_agrees_in_singular():
-    # 11.2026: “1 resultados”, “1 trouvés”, “1 trovati” — the counter
+    # “1 resultados”, “1 trouvés”, “1 trovati” — the counter
     # is a noun, and singular is needed for inflected languages.
     from lumen import lang as lumen_lang
     assert lumen_lang.t("es", "progress_search_done", count=1) == "Búsqueda en internet · 1 resultado"
@@ -685,7 +685,7 @@ def test_search_done_count_agrees_in_singular():
     "😀" * 2047,
 ])
 def test_activity_prefix_never_pushes_answer_over_telegram_limit(answer):
-    # Chunking checks the body before activity is added.
+    # chunking checks the body before activity is added.
     # At the boundary, the prefix is disabled, while the answer remains complete and valid.
     from lumen.formatting import _md_to_html, _tg_len
     status = StatusMessage(message=object(), lang="en")

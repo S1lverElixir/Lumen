@@ -319,7 +319,7 @@ _DRAW_EDIT_SYSTEM = (
 
 # A request without an artifact name (“I want to see a cat on the moon”) and a pronominal
 # ("draw this") are allowed with one short question about this chat's history;
-# NONE means "ordinary text"; no image is drawn (parity).
+# NONE means "ordinary text"; no image is drawn.
 _DRAW_CONTEXT_SYSTEM = (
     "Decide what the user wants drawn. You receive the recent conversation and the "
     "current request. If they clearly ask for a picture — on their own or together "
@@ -389,7 +389,7 @@ async def resolve_draw_request(message, request: str, state: dict, deadline: flo
 _DRAW_TRANSLATE_ASCII = str.maketrans({
     "\u201c": '"', "\u201d": '"', "\u00ab": '"', "\u00bb": '"',
     "\u2018": "'", "\u2019": "'", "\u2013": "-", "\u2014": "-", "\u2026": "...",
-    # The multiplication sign simply disappeared — «2×3 m» became «23 m», and
+    # the multiplication sign simply disappeared — «2×3 m» became «23 m», and
     # «16×9 grid» became «169 grid». It adds no letters, so the isalpha gate is not tripped.
     "\u00d7": "*", "\u00f7": "/",
 })
@@ -408,7 +408,7 @@ def _draw_prompt_ascii(text: str) -> str:
     # turned into a dozen.
     folded = folded.replace("\u2044", "/")
     folded = re.sub(r"\s+", " ", folded.encode("ascii", "ignore").decode()).strip()
-    # The previous early return «no Latin» also interfered in the opposite
+    # the previous early return «no Latin» also interfered in the opposite
     # direction: "2 × 3 = 6" and "10÷2" stayed non-ASCII, and sana rejected them; and != rolled back
     # the whole fold when NFKD ADDS LETTERS (№ → No, Ⅳ → IV). We roll back only letter loss
     # or an empty fold — "cat 16×9" stays Cyrillic; the object must not be lost.
@@ -549,9 +549,9 @@ _DRAW_CHATTER_RE = re.compile(
 # and the provider drew the interjection itself.
 _DRAW_ACK_ONLY_RE = re.compile(
     r"^(?:sure|of course|ok|okay|yes|да|конечно|без\s+проблем|разумеется"
-    # In edit mode, «Right away!» and «All set!» passed the one-word gate and became
+    # in edit mode, «Right away!» and «All set!» passed the one-word gate and became
     # a literal instruction for editing the image.
-    # The edit branch checks only the one-word gate,
+    # the edit branch checks only the one-word gate,
     # so interjections are needed here too, not only in _DRAW_CHATTER_RE.
     r"|right\s+away|all\s+set|готово|всё\s+готово|сейчас"
     r"|perfect|great|excellent|wonderful|understood|noted"
@@ -590,7 +590,7 @@ _DRAW_LABEL_MAX_PREFIX = 80
 # park» — the first object. Token boundary is mandatory.
 _DRAW_LABEL_ANCHOR_RE = re.compile(
     r"(?:^|[\s,!:;?.\-\u2014\u2013])(?:"
-    # Happy removed from the lead-in REMOVAL anchor — «Happy, colorful circus
+    # happy removed from the lead-in REMOVAL anchor — «Happy, colorful circus
     # scene» lost its mood descriptor; in the refusal search window (_DRAW_ANY_HEAD) it remains.
     r"(?:sure|of course|ok|okay|yes|right away|well|certainly|absolutely)(?![\w-])"
     r"|конечно|без\s+проблем|разумеется|да(?![\w-])"
@@ -634,15 +634,14 @@ def _strip_draw_preamble(text: str, *, require_anchor: bool = True) -> str:
     return text if not tail else tail
 
 
-# We cut the lead-in only up to the FIRST strong separator, and comma and
+# we cut the lead-in only up to the FIRST strong separator, and comma and
 # period are not in the list — «No, none of them are missing» remains a description, while
-# «The picture: NONE of them» and «Sure! NONE» are read as a refusal (corpus of 69 cases:
-# 16 errors in the code, 9 with cutting to the last NONE, 4 here).
+# «The picture: NONE of them» and «Sure! NONE» are read as a refusal.
 _DRAW_NONE_LABEL_SEPS = ":;\u2026\u2014\u2013!?"
 
 
 def _is_none_refusal(value: str) -> bool:
-    # Prefix comparison was eating real descriptions starting with the word
+    # prefix comparison was eating real descriptions starting with the word
     # "none" («Final image: none of the flags are missing, parade at dusk, 16:9 aspect ratio»).
     # A refusal is NONE with no tail or with a short tail without a list («NONE of them»).
     match = re.match(r"^NONE\b(.*)$", (value or "").upper(), re.DOTALL)
@@ -742,7 +741,7 @@ is unavailable, the answer is unusable, or no budget remains."""
     # NONE/refusal are checked after the preamble is removed: "Sure: NONE" used to pass as a
     # description and still charged the budget.
     answer = _clean_draw_answer(answer)
-    # The resolve_draw_request path did not go through _DRAW_CHATTER_RE, and
+    # the resolve_draw_request path did not go through _DRAW_CHATTER_RE, and
     # «Sure, I can do that for you right now!» became a scene description.
     if not answer or _draw_none_sentinel(answer) or _DRAW_ACK_ONLY_RE.match(answer) or _DRAW_CHATTER_RE.match(answer):
         return ""
@@ -811,7 +810,7 @@ async def _translate_for_reserve(text: str, deadline: float) -> str:
 
 async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
     """Translate non-Latin prompts into English: Pollinations/sana turns Cyrillic into '?'
-    during URL parsing (proof metadata from the finished JPEG), and the model
+    during URL parsing, and the model
     draws something random. If translation fails or times out, use the original, as before.
     """
     from lumen import route_execution as lumen_routes
@@ -952,7 +951,7 @@ async def inline_draw(
     status = None
     acquired = False
     generated = False
-    # If Telegram has already accepted the photo, generation
+    # if Telegram has already accepted the photo, generation
     # is paid, a daily-slot refund on cancellation in later awaits is not allowed.
     sent_ok = False
     # The flag is assigned only in the send branch, but terminal handlers read it:
@@ -982,8 +981,7 @@ async def inline_draw(
         session = await lumen_transport._get_http_session()
         # Do not apply the message ceiling (90 s) to an image: it would be counted only after
         # queue and preparation, and the last provider would be called on the remainder in
-        # a second, or a timeout would park Cloudflare in cooldown for everyone (review
-        # ). Drawing intentionally outlives the text route.
+        # a second, or a timeout would park Cloudflare in cooldown for everyone. Drawing intentionally outlives the text route.
         deadline = time.monotonic() + lumen_limits.DRAW_TOTAL_BUDGET_SEC
         sem = _image_semaphore()
         try:
@@ -1009,7 +1007,7 @@ async def inline_draw(
         # preserves the reference frame, so size is set only for generation.
         # Read the frame from the person words, not from a rewritten description: the
         # model
-        # could lose "16:9" or rephrase it (parity).
+        # could lose "16:9" or rephrase it.
         width, height = lumen_images.detect_image_size(prompt)
         # A ban during the status start must not spend the paid prepare.
         # The unconsumed progress bubble is deleted, not merely stopped.
@@ -1073,7 +1071,7 @@ async def inline_draw(
             calls = {"cloudflare": _edit_call}
         else:
             # Fallback is by provider, not model: classic Pollinations ignores
-            # model (measured), so iterating over five models called the same
+            # model, so iterating over five models called the same
             # endpoint five times in a row. Every provider receives the detected size.
             calls = {}
             for _name, _fn in _image_provider_calls().items():
@@ -1118,7 +1116,7 @@ async def inline_draw(
                 continue
             reserved = False
             if not lumen_chat_state._is_owner(uid):
-                # The shared daily neuron budget is reserved
+                # the shared daily neuron budget is reserved
                 # synchronously before the request. The `_image_budget_exhausted` check above ran before the network,
                 # while `_note_image_success` runs after the answer, and two concurrent images
                 # passed the gate together and exceeded the ceiling.
@@ -1199,7 +1197,6 @@ async def inline_draw(
                 txt = lumen_errors._error_text(exc).lower()
                 # A hanging host also means “do not touch for a minute”: without a pause, every
                 # next person would pay the full IMAGE_ATTEMPT_TIMEOUT_SEC
-                # (production).
                 # Relay-proxy responses ("Cloudflare HTTP 502/504") are also "do not touch
                 # minute": without a pause, every next person would pay the full timeout
 
@@ -1300,16 +1297,16 @@ async def inline_draw(
             # Any exception from here down means the request has already gone out: the slot stays
             # charged, as in the cancel branch. It is charged by sent_ok below, not by the send flag
 
-            # A network await removing the old keyboard
+            # a network await removing the old keyboard
             # moved here to the end (after marks and mark_state_dirty): previously cancellation
             # on it sent control to except with the photo already delivered, but without anchors and versions.
             sent_ok = True
             # Our own generated file enters media history through the same path as
             # sent: without this, "show me that picture" and "what is on it" found
             # only a reply, while a verbal reference to an image failed
-            # File_id was provided by Telegram, so another
+            # file_id was provided by Telegram, so another
             # no downloading.
-            # /: _TG_UNKNOWN means Telegram may have accepted the photo, but we hold
+            # /_TG_UNKNOWN means Telegram may have accepted the photo, but we hold
             # no message object. Committing state as if it were a success overwrote the previous
             # anchor with None and left draw_versions empty.
             _draw_unknown = lumen_transport._tg_outcome_unknown(sent)
@@ -1343,7 +1340,7 @@ async def inline_draw(
                     # recording the user's message id made every tap "old".
                     _state["last_drawn_message_id"] = getattr(sent, "message_id", None)
                     # Versions for "bring back the previous option": file_id is already with Telegram,
-                    # restoring does not download a file or call a provider (parity);
+                    # restoring does not download a file or call a provider;
                     # an edit changes neither the prompt nor the generation history.
                     if _vfid:
                         _versions = _state.setdefault("draw_versions", [])
@@ -1371,14 +1368,11 @@ async def inline_draw(
             # restart, 'edit this picture' did not find its photo.
             lumen_chat_state.mark_state_dirty(cid)
             # Like ChatGPT: "repeat" exists only for the last image. Remove
-            # the previous keyboard already after a successful send; otherwise a send failure
-            # left the chat without a single working button. The keyboard
-            # empty, not None: aiogram drops falsy fields, and removal depended
-            # the result would have been a silent "no field = no buttons" (the same approach as in lang/pick).
-            # The daily counter was already charged by the reservation above; in /stats,
-            # the image is
-            # received message and the sent response (otherwise, "responses" counted
-            # than "messages" — audit 01.11.2026).
+            # the previous keyboard after a successful send; otherwise a send failure
+            # leaves the chat without a working button. The keyboard is explicitly
+            # empty, not None: aiogram drops falsy fields, and removal depends on
+            # that empty object. The daily counter was already charged by the
+            # reservation above; in /stats, the image counts as an answer.
             lumen_quotas._record_stats_event("messages_received")
             lumen_quotas._record_stats_event("answers_sent")
             # With an unknown outcome, the new photo may be absent from the chat, while the old one is
@@ -1533,7 +1527,7 @@ def _draw_series_refusal_certain(message: Message) -> bool:
     if entry is None:
         # No entry — fallback will create a zero one; refusal is not guaranteed.
         return False
-    # A garbage counter reads as zero — as before, that means «do not block»,
+    # a garbage counter reads as zero — as before, that means «do not block»,
     # but Infinity no longer throws OverflowError from the series advisory check.
     used_draw = lq._daily_field(entry, "draw")
     used_total = lq._daily_field(entry, "total")
@@ -1552,7 +1546,7 @@ async def inline_draw_variants(
     count = max(1, min(int(variants or 1), 4))
     log.info("[draw] Variants request: chat=%s count=%s", message.chat.id, count)
     # Write the description once per series: N variants share one plot, while N calls
-    # the model would only add delay and quota usage (parity).
+    # the model would only add delay and quota usage.
     _remaining = lumen_streaming._msg_remaining_sec()
     _prep_deadline = time.monotonic() + (
         min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, _remaining) if _remaining is not None
@@ -1652,7 +1646,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             # duplicate delivery. A ban during the resend silences it too.
             await lumen_rich._safe_reply(message, lumen_chat_state._t(cid, "draw_err_generic"))
         return False
-    # State is written immediately after a confirmed
+    # state is written immediately after a confirmed
     # send path. Previously the version/anchor was assigned after the old keyboard was consumed,
     # and cancellation in that window left a visible returned frame with a stale
     # state: the next return duplicated the version, while "another option" hit
@@ -1847,7 +1841,7 @@ async def cmd_draw(message: Message) -> None:
                     ))
                 return
             except Exception as exc:
-                # Under this except lies the attachment upload, i.e. the node text.
+                # under this except lies the attachment upload, i.e. the node text.
                 log.warning("[draw] Edit reference resolve failed (cmd_draw): %s", lumen_errors._exc_struct_label(exc))
         # A ban during the reference resolve must not reach generation.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
@@ -1987,13 +1981,13 @@ inline_tts without a logic change — chunks follow the same path as single text
     log.info('[tts] Synthesis received from %s, mime_type=%s, bytes=%d', used_tts_model, mime_type, len(pcm_bytes))
 
     # determine the source format
-    # Mime is not the source of truth here — for a response without mime the default is
+    # mime is not the source of truth here — for a response without mime the default is
     # «audio/mp3», and raw PCM went to the chat as an unplayable speech.mp3. Magic bytes decide.
     mp3_is_guess = False
     if _looks_like_mp3(pcm_bytes):
         src_ext = ".mp3"
         raw_audio = pcm_bytes
-        # Believing in MP3 by the four frame bytes is a guess, while
+        # believing in MP3 by the four frame bytes is a guess, while
         # an ID3 tag is the encoder's intent. We separate them so a refusal on undecoded input does not
         # kill a legitimate passthrough of a file with a tag.
         mp3_is_guess = pcm_bytes[:3] != b"ID3"
@@ -2047,7 +2041,7 @@ inline_tts without a logic change — chunks follow the same path as single text
                     )
                     probe_out, _ = await _communicate_process(probe, timeout=10)
                     raw_dur = probe_out.decode().strip()
-                    # Probed was set after float(), and non-numeric stdout
+                    # probed was set after float(), and non-numeric stdout
                     # at rc=0 left the size check unexecuted. The flag is the fact that the probe ran.
                     probed = True
                     try:
@@ -2057,7 +2051,7 @@ inline_tts without a logic change — chunks follow the same path as single text
                 except Exception as probe_exc:
                     log.warning("[tts] ffprobe failed: %s", probe_exc)
                 if probed and voice_duration == 0 and len(final_audio) < _TTS_EMPTY_OGG_MAX_BYTES:
-                    # Ffmpeg returns rc=0 and a 135-byte OGG with no
+                    # ffmpeg returns rc=0 and a 135-byte OGG with no
                     # audio packet at all («Output file is empty, nothing was encoded»), ffprobe
                     # confirms the emptiness. Such a voice message went to the chat as a silent 0:00 and
                     # charged neurons; if ffprobe itself fails, we make no decision.
@@ -2082,7 +2076,7 @@ inline_tts without a logic change — chunks follow the same path as single text
         # sendVoice accepts only OGG/MP3: the WAV fallback guaranteed a send failure —
         # paid synthesis, an extra upload through relay and the same tts_err_generic, just with no
         # chance of success.
-        # Raw PCM starting with ff fb 90 64 passed
+        # raw PCM starting with ff fb 90 64 passed
         # the check below by exactly the same predicate that sent it to the mp3 branch. If ffmpeg
         # started and did not unpack the file, the guess is disproved — refusal and return of the reserve.
         if ((decode_failed and mp3_is_guess) or fallback_ext != ".mp3"
@@ -2140,7 +2134,7 @@ async def inline_tts(message: Message, text: str) -> None:
             )
             return
         _tts_entry = lumen_quotas._user_daily_peek(uid)
-        # A shared counter reader instead of int() with try/except — int()
+        # a shared counter reader instead of int() with try/except — int()
         # throws OverflowError for Infinity, which was not in the tuple, and the refusal crashed /tts entirely.
         _tts_over_total = lq._daily_field(_tts_entry, "total") + len(chunks) > lumen_quotas._user_daily_limit(uid, "total", _tts_entry)
         _tts_over_tts = lq._daily_field(_tts_entry, "tts") + len(chunks) > lumen_quotas._user_daily_limit(uid, "tts", _tts_entry)
@@ -2231,7 +2225,6 @@ async def inline_tts(message: Message, text: str) -> None:
         # Return before any await: cancellation during a status edit would otherwise consume the reserve.
         # Synthesis fails before the send loop, so the person received no file and all
         # slots are returned. Provider usage is not a person-facing slot
-        # (pass 5).
         refund = len(chunks)
         if refund:
             lumen_quotas._refund_user_daily(uid, reservation=_tts_reservation, total=refund, tts=refund)
@@ -3138,7 +3131,7 @@ def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
     return False
 
 
-# log export (owner only)
+# log export
 
 def _build_logs_attachment() -> str | None:
     """Blocking part of /logs: read the file, scrub tokens, and return the file path."""
@@ -3208,7 +3201,7 @@ async def cmd_logs(message: Message) -> None:
                 pass
 
 async def cmd_stats(message: Message) -> None:
-    """Statistics (hidden, owner only — data across all chats)."""
+    """Statistics."""
     from lumen import router_config as lumen_router_config
     from lumen import images as lumen_images
     from lumen import transport_calls as lumen_transport_calls
@@ -4206,7 +4199,7 @@ async def cmd_unban(message: Message) -> None:
         await lumen_transport._tg_call(message.reply, lumen_chat_state._t(message.chat.id, "unban_missing", user_id=target))
 
 async def cmd_banlist(message: Message) -> None:
-    """List of blocked users (owner only, private chat only)."""
+    """List of blocked users."""
     if not _is_owner_author(message):
         return
     if message.chat.type != ChatType.PRIVATE:
@@ -4504,8 +4497,7 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
         with contextlib.suppress(Exception):
             await query.answer()
         return
-    # All checks passed; take the token only inside the lock (audit
-    # ), so a busy lock or cancellation does not burn a live choice.
+    # All checks passed; take the token only inside the lock, so a busy lock or cancellation does not burn a live choice.
     # Without a message, there is nothing to attach buttons to: do not touch inline-mode taps.
     question_msg = query.message
     if question_msg is None:
@@ -4542,9 +4534,9 @@ async def handle_pick_callback(query: CallbackQuery) -> None:
         # before the token is spent (the core re-checks again on entry).
         if getattr(query, "from_user", None) is not None and lumen_chat_state._is_banned(query.from_user.id):
             return None
-        # Token spend and keyboard removal — only when
+        # token spend and keyboard removal — only when
         # the chat acquired the lock; otherwise a lock refusal left the chat with a dead button.
-        # 11.2026: get and pop are separated by awaits — without a guard, two taps
+        # get and pop are separated by awaits — without a guard, two taps
         # one button would enter the core twice (duplicate answer and charge).
         from lumen import message_core as lumen_message_core
         if lumen_limits._pending_picks.pop(token, None) is None:

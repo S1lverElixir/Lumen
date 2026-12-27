@@ -164,7 +164,7 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
 
 
 # TikWM API: throttling + retry on 403
-# Sentry: both mirrors returned 403 about 36 ms apart — TikWM has a
+# 11.08.2026, Sentry: both mirrors returned 403 about 36 ms apart — TikWM has a
 #     limit of about 1 request/sec, and one process ate 1.1 s; consecutive 403s from
 #     both mean retry after a pause, not "video unavailable".
 _TIKWM_MIN_INTERVAL_SEC = 1.1
@@ -511,7 +511,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
     cap = cap_bytes if cap_bytes is not None else TIKTOK_DOWNLOAD_MAX_BYTES
     # Parsing happens inside the guard: urlsplit raises ValueError for an address with "]" in
     # the host ("https://p16]x.com/v.mp4"), and such links come from third-party JSON.
-    # The same URL in a row indicates a bad retry, not a new track (production).
+    # The same URL in a row indicates a bad retry, not a new track.
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError as parse_exc:
@@ -732,7 +732,7 @@ async def _probe_and_thumbnail_from_bytes(video_bytes: bytes) -> tuple[int, int,
 
 
 # Check that "the short link resolved to the canonical post address"
-# Sentry: HEAD returned a URL with an empty username — require a non-empty @user segment. A strict regex with a non-empty username.
+# 12.08.2026, Sentry: HEAD returned a URL with an empty username — require a non-empty @user segment. A strict regex with a non-empty username.
 _RESOLVED_TIKTOK_POST_RE = re.compile(r"tiktok\.com/@[^/\s]+/(?:video|photo)/\d+", re.IGNORECASE)
 
 

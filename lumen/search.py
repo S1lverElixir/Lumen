@@ -49,8 +49,7 @@ _YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 _STEAM_STORE_SEARCH_URL = "https://store.steampowered.com/api/storesearch/"
 _STACKEXCHANGE_SEARCH_URL = "https://api.stackexchange.com/2.3/search/advanced"
 
-# DDG lite has returned an anomaly page for almost every query since 11.11.2026 (measurement 8/8
-# empty responses), so status 202 and this marker are an immediate failure, not data.
+# DDG lite has returned an anomaly page for almost every query since 11.11.2026, so status 202 and this marker are an immediate failure, not data.
 # Bare "blocked" was removed: an honest empty result containing that word was treated as an anomaly
 # and started a second GET.
 _DDG_BLOCKED_RE = re.compile(
@@ -398,7 +397,7 @@ def note_search_api_call() -> None:
 
 
 def _take_search_api_credit() -> tuple[str, str, int | None] | None:
-    # Check and debit in one synchronous step.
+    # check and debit in one synchronous step.
     # Previously the gate checked the counter before the request, while note was checked after the response, and two
     # concurrent searches spent the last credit together. The acquired credit
     # is returned by a release if the request fails: "a failure costs nothing" is preserved.
@@ -467,9 +466,7 @@ def route_has_live_search(route: list[tuple[str, str]]) -> bool:
 
 
 def answered_with_live_search(provenance: dict | None) -> bool:
-    """Whether the model that actually answered used live search (production 12.10.2026:
-the route plan included a grounding model, but it died on quota and a model
-without search answered — check the model that answered, not the plan)."""
+    """Whether the model that actually answered used live search."""
     if not provenance:
         return False
     if provenance.get("provider") != "gemini":
@@ -503,8 +500,7 @@ _SEARCH_MARKER_LEADING_RE = re.compile(
 
 
 # The marker token itself in any framing: a protocol service line that
-# must be invisible to anyone (review 11.11.2026: "[[SEARCH]][[SEARCH]]" left
-# fragment in the chat, while "I cannot know without [[SEARCH]]" showed the entire token).
+# must be invisible to anyone.
 _MARKER_TOKEN_RE = re.compile(r"[\s`*_~\"'“”«»([{<]*\[\s*search\s*\][\s`*_~\"'“”«»)}\],.;:!?]*", re.IGNORECASE)
 # A short lead-in before the marker ('Hmm, ', 'Wait, ') provides no answer and
 # is lost without losing meaning; a period, exclamation mark, or line break
@@ -818,7 +814,7 @@ def _looks_like_news_query(text: str) -> bool:
 def google_news_query(query: str) -> str:
     """Adds a Google News freshness filter to a news query: when:1d for
 \"today\" and when:7d for other news. Without the filter, RSS returned
-articles six months old (verified)."""
+articles six months old."""
     # The news intent also comes from the term table ("today" and its translations), not only
     # from a news keyword: without the filter a "today" question was answered from
     # articles up to 90 days old.
@@ -863,8 +859,7 @@ _WEATHER_RE = re.compile(
 )
 # Astronomy by date: the open-meteo layer provided sunrise/sunset only when
 # the question contained "weather," while "what time is sunrise in Moscow tomorrow"
-# searched for as fresh — and without a single minute in the snippets (offline measurement
-# Question 6: the model calculated time from memory).
+# searched for as fresh — and without a single minute in the snippets.
 _SKY_ASK_RE = re.compile(
     r"рассвет|закат|восход|заход\s+светил"
     r"|\bлун[аыуеой]\b|\bлунн(?:ый|ая|ое|ые|ого|ому|ым|ом|ой|ую|ых|ыми)\b"
@@ -1293,17 +1288,18 @@ async def _read_search_text(resp, cap: int = _SEARCH_BODY_MAX_BYTES) -> str:
 
 
 def url_host_is_public(url: str) -> bool:
-    """Whether this address can be shown and passed to the model as a source. Privacy
-    11.2026: the DuckDuckGo redirect target and publisher field came
-    entirely from third-party search results, and a live run sent
-    \"http://169.254.169.254/latest/meta-data\" and \"https://internal:8080/admin\"
-    to both the bubble and the prompt. The bot does not visit these addresses,
-    but readily shows them to the user and advises the model to cite them.
-    Service addresses, IP literals, ports and credentials are bait, not sources."""
+    """Whether this address can be shown and passed to the model as a source.
+
+    The DuckDuckGo redirect target and publisher field come from third-party
+    results; a live run sent private and link-local addresses to both the bubble
+    and the prompt. The bot does not visit these addresses, but must not show
+    them or advise the model to cite them. Service addresses, IP literals, ports
+    and credentials are bait, not sources.
+    """
     try:
         parts = urllib.parse.urlparse((url or "").strip())
-        # 99999 and :abc raise ValueError from .port; previously, this suppressed the entire
-        # the DDG layer.
+        # :99999 and :abc raise ValueError from .port; one bad port must not
+        # suppress the whole DDG layer.
         port = parts.port
     except ValueError:
         return False
@@ -1376,7 +1372,7 @@ def _unwrap_ddg_url(href: str) -> str:
 def _is_ddg_blocked(page: str) -> bool:
     """DDG anomaly page: HTML exists but results do not. Distinguish it from an honest \"nothing found.\""""
     # lite and HTML markup differ: without both markers, a legitimate page
-    # with an echo of the “challenge” request was considered an anomaly (pass #5).
+    # with an echo of the “challenge” request was considered an anomaly.
     return (bool(page) and bool(_DDG_BLOCKED_RE.search(page[:6000]))
             and "result-snippet" not in page and "result__a" not in page)
 
@@ -1416,7 +1412,7 @@ _MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
 
 def _rfc822_to_iso(raw: str) -> str:
     """RSS pubDate → ISO date: the model must see the date, otherwise it cannot
-confirm \"today\" and starts hedging (production)."""
+confirm \"today\" and starts hedging."""
     m = _RFC822_RE.match((raw or "").strip())
     if not m:
         return ""
@@ -1560,7 +1556,7 @@ def _content_need(query: str) -> list[str]:
 
 def _stem_hit(need_stem: str, token_stem: str) -> bool:
     """Root matching that accounts for inflections of short words: 'bank' and 'banks' are one
-name, while truncation to five letters separates them (measured)."""
+name, while truncation to five letters separates them."""
     if need_stem == token_stem:
         return True
     return (token_stem.startswith(need_stem) or need_stem.startswith(token_stem)) \
@@ -1689,7 +1685,6 @@ and one of them regularly misses."""
 # Wikimedia requires a descriptive User-Agent with contact information: an anonymous
 # browser UA
 # from one address catches 429 by the fifth request, and the reference layer silently
-# (measured).
 _WIKI_HEADERS = {
     "User-Agent": "LumenBot/1.0 (Telegram assistant; contact: https://t.me/Lumen) aiohttp",
     "Accept": "application/json",
@@ -1732,7 +1727,7 @@ def reset_reference_cache_for_tests() -> None:
 # leaders from Wikidata
 # Wikidata returns a position as a dated statement (P488 "chairperson", P6 "head of government",
 # P169 "CEO"), which search scraping and model memory do not reliably provide. Probe miss
-# "who heads the central bank" returned no chairperson name.
+# 11.11.2026: "who heads the central bank" returned no chairperson name.
 _WD_API_URL = "https://www.wikidata.org/w/api.php"
 _WD_ENTITY_URL = "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json"
 _LEADER_PROPS = {
@@ -1740,8 +1735,7 @@ _LEADER_PROPS = {
     "en": {"P488": "chairperson", "P6": "head of government", "P169": "chief executive officer"},
 }
 # The entity index is searched by organization name: "who heads the Central Bank"
-# for it—they are noise, so the role and question words are dropped (measurement
-# With the full phrase, wbsearchentities found nothing).
+# for it—they are noise, so the role and question words are dropped.
 _ROLE_WORDS_RE = re.compile(
     r"\b(?:кто|что|какой|какая|какие|какое|сейчас|ныне|теперь|возглавляет|возглавлял|возглавля"
     r"|руководит|руководил|глава|главы|председател\w*|руководител\w*|президент\w*|канцлер\w*"
@@ -1780,7 +1774,7 @@ def _lead_clause(text: str) -> str:
 
 
 def _stem_term(term: str) -> str:
-    """Inflection truncation for the Wikidata index: it does not know the full Russian forms \"banka rossii\" or \"velikobritanii\", while the stems \"bank rossi\" and \"velikob\" return exact Q806651/Q145 (measured)."""
+    """Inflection truncation for the Wikidata index: it does not know the full Russian forms \"banka rossii\" or \"velikobritanii\", while the stems \"bank rossi\" and \"velikob\" return exact Q806651/Q145."""
     out: list[str] = []
     for word in (term or "").split():
         if len(word) > 7:
@@ -1794,8 +1788,7 @@ def _stem_term(term: str) -> str:
 def _leading_entity_phrase(query: str) -> str:
     """Entity name from the very beginning of the phrase: only leading stop words are
     dropped; \"of\"/\"the\" inside the name stay. The index knows \"Central Bank of
-    Russia\" but not \"Central Bank Russia\" after keyword_form (measurement
-"""
+    Russia\" but not \"Central Bank Russia\" after keyword_form."""
     tokens = (query or "").split()
     start = 0
     while start < len(tokens) and start < 6:
@@ -2105,8 +2098,7 @@ def _hhmm(value: object) -> str:
 
 def _moon_illumination(value: object) -> int | None:
     """Percentage of the lunar disk illuminated, derived from phase (cycle fraction
-    0..1): open-meteo has phase but no illumination daily field (measurement
-"""
+    0..1): open-meteo has phase but no illumination daily field."""
     try:
         v = float(value)
     except (TypeError, ValueError):
@@ -2265,7 +2257,7 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
         # The owner is not restricted.
         log.info("[web-search] keyed provider per-user ceiling reached (%s)", provider)
         return []
-    # The credit is taken atomically BEFORE the network — previously the gate
+    # the credit is taken atomically BEFORE the network — previously the gate
     # read the counter before the request, while the charge happened after the response, and two concurrent
     # search spent their last credit together. A failed request returns the credit
     # in finally: preserve the semantics of "a failed attempt costs nothing".
@@ -2309,8 +2301,7 @@ async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, lim
             log.info("[web-search] tavily key missing in env")
             return []
         if provider == "brave" and os.getenv("BRAVE_API_KEY"):
-            # allow_redirects=False on all three key calls (audit
-            # ): on redirect, aiohttp removes only Authorization,
+            # allow_redirects=False on all three key calls: on redirect, aiohttp removes only Authorization,
             # while X-Subscription-Token and x-api-key go to someone else's domain.
             brave_query = f"site:{include_domains[0]} {query}" if include_domains else query
             async with session.get("https://api.search.brave.com/res/v1/web/search",
@@ -2410,7 +2401,7 @@ async def _google_news_snippets(session: aiohttp.ClientSession, query: str, time
 
 
 async def _bing_news_snippets(session: aiohttp.ClientSession, query: str, timeout: float, limit: int) -> list[dict]:
-    """Bing News RSS: a second news source besides Google; returns dated items (measured) when Google has nothing on the topic."""
+    """Bing News RSS: a second news source besides Google; returns dated items when Google has nothing on the topic."""
     cc = "ru" if _CYRILLIC_RE.search(query) else "en"
     budget = aiohttp.ClientTimeout(total=max(1.0, timeout))
     async with session.get(_BING_NEWS_URL, params={"q": query, "format": "rss", "cc": cc},
@@ -2790,7 +2781,7 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     Bing News for news queries), and general web (DuckDuckGo, or the configured agent provider
     when a key is present). Previously the entire message went to DDG, which returned an anomaly
     page, while Bing RSS returned an empty feed: the bot claimed to search and found nothing
-    (measured)."""
+    """
     text = (text or "").strip()[:500]
     if not text:
         return SearchResults()
@@ -2813,8 +2804,7 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     deadline = time.monotonic() + max(1.0, timeout)
     intents = detect_intents(text)
     # The same detector that decides whether to search: source selection and launch
-    # search must not diverge ('central bank key rate' is a fresh question, but
-    # news feeds were unaffected, and the layer stayed silent: measurement 11.11.2026).
+    # search must not diverge.
     wants_fresh = bool(intents["news"] or _looks_like_freshness_query(text))
     diagnostics: dict[str, int] = {}
 
@@ -2845,7 +2835,7 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
             # Wikidata candidates are built from the colloquial form: in the key, already
             # dropped "of"/"the" and the conjunction "and", which tail trimming and name preservation rely on.
             # Trying candidates must not consume the entire search budget:
-            # 8 consecutive attempts took 6.0s on a compound question (measured).
+            # 8 consecutive attempts took 6.0s on a compound question.
             _wd_deadline = min(deadline, time.monotonic() + _LEADER_BUDGET_SEC)
             jobs.append(_task("wikidata", _wikidata_leader_snippets(session, queries[0], limit, _wd_deadline)))
 
@@ -2957,7 +2947,7 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
 
 
 # DuckDuckGo's full HTML endpoint returns results where lite responds with an anomaly page:
-# 10 result__a links versus zero (measured for "which processor is best to buy").
+# 10 result__a links versus zero.
 _DDG_HTML_URL = "https://duckduckgo.com/html/"
 _DDG_HTML_LINK_RE = re.compile(
     r'<a[^<>]+class="[^"]*result__a[^"]*"[^<>]*href="([^"]+)"[^<>]*>(.{0,2000}?)</a>',
@@ -3098,7 +3088,7 @@ def _one_line(text: str) -> str:
     clean = _sub_folded_pattern(clean, _SNIPPET_MARKER_RE, "(search)")
     clean = " ".join(clean.splitlines())
     # Try the parenthesized form first, then the word itself: nesting of any depth must not
-    # rebuilds the marker from scratch (final check).
+    # rebuilds the marker from scratch.
     clean = _sub_folded_pattern(clean, _SNIPPET_FRAME_RE, " ")
     return _sub_folded_pattern(clean, _SNIPPET_FRAME_WORDS_RE, " ")
 

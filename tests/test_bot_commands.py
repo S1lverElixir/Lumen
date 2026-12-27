@@ -506,7 +506,7 @@ def test_tts_trigger_this_with_reply_voices_replied_message(rate_guard_setup):
 
 
 def test_draw_failure_replies_when_status_edit_fails(rate_guard_setup, monkeypatch):
-    # External audit: the status was removed before send_photo, so an edit after a failure hit nothing.
+    # The status was removed before send_photo, so an edit after a failure hit nothing.
     real_inline_draw = lumen_commands.inline_draw  # before fixture mocks it
     message = rate_guard_setup()
     message.text = "/draw cat"
@@ -1321,7 +1321,7 @@ def test_inline_draw_does_not_touch_chat_state(monkeypatch):
 
 
 def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
-    # 10.2026: one hung model received all 120s of the budget and
+    # one hung model received all 120s of the budget and
     # deprived the fallbacks of a chance. One attempt timeout is capped at 40 seconds.
     captured = {}
 
@@ -1470,7 +1470,7 @@ def test_inline_draw_stops_fallback_chain_when_time_budget_exceeded(monkeypatch)
 
 def test_inline_draw_falls_back_to_next_provider(monkeypatch):
     # Fallback is now by provider: cycling through five models selected nothing
-    # While Cloudflare and
+    # while Cloudflare and
     # Pollinations are genuinely different services.
     chat_id = 999431
     attempts = []
@@ -2167,7 +2167,7 @@ def test_inline_draw_one_generation_at_a_time_per_user(monkeypatch):
 
     async def scenario():
         task_first = asyncio.create_task(lumen_commands.inline_draw(first, "нарисуй кота"))
-        # Sleep(0) relied on scheduler ordering;
+        # sleep(0) relied on scheduler ordering;
         # wait until the first generation actually takes a slot.
         await asyncio.wait_for(started.wait(), 5.0)
         await lumen_commands.inline_draw(second, "нарисуй пса")
@@ -2422,7 +2422,7 @@ def test_translate_draw_prompt_keeps_original_on_failure(monkeypatch):
 
 def test_cloudflare_gets_original_prompt_and_pollinations_the_translation(monkeypatch):
     # Klein understands Russian and preserves lettering; translation is needed only for the reserve
-    # sana, which loses Cyrillic in '?' (proof).
+    # sana, which loses Cyrillic in '?'.
     chat_id = 999447
     captured = {"cloudflare": [], "pollinations": []}
 
@@ -2618,7 +2618,7 @@ def _edit_ref_message(user_id=7):
 
 
 def test_resolve_edit_references_finds_generated_image_in_bucket(monkeypatch):
-    # Prod 10.11.2026: "edit" after /draw went to the text model because
+    # "edit" after /draw went to the text model because
     # the generated image lives only in recent_media_ids, not in the general log.
     state = {
         "recent_media_ids": {"7": [("gen-fid", "image/jpeg")]},
@@ -2666,7 +2666,7 @@ def test_resolve_edit_references_strong_verb_needs_recent_photo(monkeypatch):
 
 
 def test_resolve_edit_references_weak_verb_uses_fresh_generation_only(monkeypatch):
-    # “add a star” without a reply — edit the fresh generation (production),
+    # “add a star” without a reply — edit the fresh generation,
     # but an old generation or someone else's photo does not become context.
     async def fake_fetch(fid, mime):
         return b"img-bytes", "image/jpeg"
@@ -3475,7 +3475,7 @@ def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
         asyncio.run(scenario())
         fake_core.assert_not_awaited()
         assert bot._chat_lock_waiters.get(777, 0) == 0
-        # When the chat is busy, the choice is not spent: the token
+        # when the chat is busy, the choice is not spent: the token
         # and the keyboard remain alive; another tap after release will work.
         assert "bb12cd34" in lumen_limits._pending_picks
         assert q.message.edits == []
@@ -3485,7 +3485,7 @@ def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
 
 
 def test_pick_callback_double_tap_runs_core_once(monkeypatch):
-    # 11.2026: there are awaits between token get and pop inside the lock
+    # There are awaits between token get and pop inside the lock
     # (answer, lock wait), so a second tap of the same button must not
     # send the request to the core: one-time use keeps the pop guard, not line order.
     lumen_limits._pending_picks.clear()
@@ -3658,7 +3658,7 @@ def test_pick_callback_stranger_cannot_reissue_expired_pick(monkeypatch):
         "original": "посоветуй фильм", "expires": time.monotonic() - 1,
         "lang": "ru",
     }
-    # user_id=999 is not the record owner (the owner is 111).
+    # user_id=999 is not the record owner.
     q = _make_pick_query("pick:oldtok99:1", user_id=999)
     fake_core = AsyncMock()
     monkeypatch.setattr(lumen_message_core, "_handle_message_core", fake_core)
@@ -3759,7 +3759,7 @@ def test_start_text_examples_cover_every_language():
 
 
 def test_pick_templates_have_no_foreign_cyrillic_letters():
-    # Audit: a Cyrillic letter resembling Latin "p" slipped into the Persian genre template.
+    # 29.10.2026 audit: a Cyrillic letter resembling Latin "p" slipped into the Persian genre template.
     # Check RTL languages, where there should be no Cyrillic.
     import re
     from lumen import lang as lumen_lang
@@ -3781,7 +3781,7 @@ def test_lang_table_covers_all_keys_in_all_languages():
     allowed_en_duplicates |= {("inline_answer_title", lang)
                               for lang in lumen_lang.SUPPORTED_LANGS if lang != "en"}
     # The bot name is a brand: all 25 packs use the same Latin spelling; a duplicate en
-    # is the translation here (the profile instead of BotFather).
+    # is the translation here.
     allowed_en_duplicate_keys = {"profile_name"}
     for key, table in lumen_lang.STRINGS.items():
         for lang in lumen_lang.SUPPORTED_LANGS:
@@ -3864,7 +3864,7 @@ def test_user_facing_strings_name_no_provider_or_model():
 
 
 def test_tiktok_processing_phase_matches_the_live_status_family():
-    # 11.2026: this key lives in the spinner just like status_* and
+    # this key lives in the spinner just like status_* and
     # progress_*, but downloading TikTok had no ellipsis — in one block
     # of phases activity looked different in all 25 languages.
     from lumen import lang as lumen_lang
@@ -3905,7 +3905,7 @@ def test_placeholders_match_across_all_languages():
 
 
 def test_timed_one_forms_keep_placeholders_and_supported_langs():
-    # Singular forms (smoke) live outside STRINGS; the shared
+    # Singular forms live outside STRINGS; the shared
     # the placeholder test does not see them: a lost {sec} or someone else's language code
     # would silently return a truncated line when sec == 1.
     from lumen import lang as lumen_lang
@@ -4730,7 +4730,7 @@ def test_inline_tts_cancelled_second_send_refunds_only_unstarted_chunks(monkeypa
 
 
 def test_inline_tts_send_failure_replies_with_error(monkeypatch):
-    # 10.2026: None from _tg_call used to escape as an exception, while the status
+    # None from _tg_call used to escape as an exception, while the status
     # has already been removed — the user was left without a response. Now there is an honest error.
     chat_id = 999436
     incoming = _FakeIncomingMessage(chat_id)
@@ -4871,7 +4871,7 @@ def test_cmd_selftest_first_run_after_boot_not_throttled(monkeypatch):
 
 
 def test_selftest_short_error_redacts_org_id():
-    # Prod 05.10.2026: Groq error text carried an organization ID — internal details even in a private chat.
+    # Groq error text carried an organization ID — internal details even in a private chat.
     from lumen import route_execution as lumen_routes
     err = lumen_routes._selftest_short_error(RuntimeError(
         "Request too large for model `qwen/qwen3.8-27b` in organization `org_01m321tq18eqksff96hz17m7es` service tier"))
@@ -5505,7 +5505,7 @@ def test_ban_hidden_reply_bare_word_and_short_number_are_usage(monkeypatch):
 
 
 def test_ban_negative_channel_id_as_explicit_target(monkeypatch):
-    # 100… ids (channels/supergroups) are plain numeric targets like any
+    # -100… ids (channels/supergroups) are plain numeric targets like any
     # other: typed directly, they win over a reply, and /unban mirrors it.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 226001)
     sent = _capture_replies(monkeypatch)
@@ -6985,7 +6985,7 @@ def test_chat_locked_handler_checks_the_ban_before_the_lock(monkeypatch):
     relay.guest_bot_caller_user = SimpleNamespace(id=889982)
     asyncio.run(wrapped(relay))
     assert lock_calls == []
-    # And a banned sender_chat or banned forward origin under the lock.
+    # ...and a banned sender_chat or banned forward origin under the lock.
     anon = _make_ban_message(999875, 880002, "/tts привет", group=True)
     anon.sender_chat = SimpleNamespace(id=-100889982, type="supergroup")
     lumen_chat_state._ban_user(-100889982)
@@ -8420,9 +8420,9 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
     monkeypatch.setattr(APP, "bot", real_bot)
     incoming = _FakeIncomingMessage(999807)
     sender = lumen_rich._answer_sender(incoming)
-    # Positional text, as in real _tg_call(sender, text, ...) calls:
+    # Positional text, as in real _tg_call(sender, text,...) calls:
     # partial(chat_id=...) plus a positional argument failed with "multiple values for
-    # chat_id" and disabled streaming (production).
+    # chat_id" and disabled streaming.
     asyncio.run(sender("x", parse_mode=None))
     real_bot.send_message.assert_awaited_once()
     assert real_bot.send_message.await_args.kwargs["chat_id"] == 999807
@@ -8435,7 +8435,7 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
 
 
 def test_cmd_reset_clears_media_refs_and_names(monkeypatch, caplog):
-    # Audit: /reset cleared history, but old media links
+    # 28.10.2026 audit: /reset cleared history, but old media links
     # and the names remained in state.
     from collections import deque
     from unittest.mock import AsyncMock
@@ -9099,7 +9099,7 @@ def test_draw_prompt_ascii_without_latin_returns_original():
 
 def test_repeat_trigger_without_letters_repeats_stored_prompt(rate_guard_setup, monkeypatch):
     # “another option...” with trailing dots: the remainder went to the model as a prompt and
-    # drew an abstract mess instead of the previous image (live 16:49).
+    # drew an abstract mess instead of the previous image.
     message = rate_guard_setup()
     state = _fresh_draw_state(prompt="красное яблоко")
     variants_calls = []
@@ -9317,7 +9317,7 @@ def _draw_prep_env(monkeypatch, chat_id, reply=""):
 
 def test_draw_prompt_is_rewritten_before_provider(monkeypatch):
     # A short request must reach klein as a frame description: otherwise
-    # "a cat in a hat" produced a flat random frame (parity).
+    # "a cat in a hat" produced a flat random frame.
     chat_id = 999480
     rich = "A ginger cat in a straw hat on a windowsill, soft morning light, 35 mm framing, photorealistic."
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply=rich)
@@ -9505,7 +9505,7 @@ def test_prepared_prompt_skips_second_rewrite(monkeypatch):
 
 
 def test_variants_skip_paid_prepare_when_draw_limit_hit(monkeypatch):
-    # Series whose first option is doomed to fail
+    # series whose first option is doomed to fail
     # the daily image limit, do not pay Munito for retelling before inline_draw refuses.
     chat_id, uid = 999526, 777526
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply="описание")
@@ -9794,7 +9794,7 @@ def test_register_bot_profile_writes_everything_when_reads_are_unavailable(monke
     assert len(calls) == len(bot._profile_payloads())
 
 def test_image_budget_counts_neurons_not_only_pictures():
-    # Audit: a heavy 12 MP edit costs about one third of the free
+    # 16.11.2026 audit: a heavy 12 MP edit costs about one third of the free
     # budget while remaining “one of 80.” The budget is counted in Neuron; the items remain
     # for /stats and the person's limit. An old snapshot without weight does not zero the budget.
     import json as _json
@@ -9826,7 +9826,7 @@ def test_image_budget_counts_neurons_not_only_pictures():
 
 
 def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
-    # The daily neuron budget is reserved synchronously
+    # the daily neuron budget is reserved synchronously
     # before the request (gate+charge in one asyncio-stream step). Without a reserve, two
     # concurrent drawings passed `_image_budget_exhausted` together and
     # exceeded the ceiling; an aborted request must return the fallback.
@@ -9856,7 +9856,7 @@ def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
 
 
 def test_inline_draw_holds_neuron_reserve_during_provider_call(monkeypatch):
-    # The reserve must stay alive while the provider request is in flight.
+    # Review I22: the reserve must stay alive while the provider request is in flight.
     # The pool was tested separately, but the wiring in inline_draw was not; rolling back reserve-
     # of the block passed the gate unnoticed. Here we observe pending inside the call.
     import lumen.quotas as lq
@@ -9924,7 +9924,7 @@ def test_inline_draw_falls_back_to_document_when_photo_is_rejected(monkeypatch):
 
 
 def test_bare_read_trigger_does_not_swallow_explain_requests():
-    # External audit 16.11.2026: "read the instructions and explain what to do"
+    # "read the instructions and explain what to do"
     # was voiced instead of the answer. Bare "read/recite" remains TTS only
     # without a recap verb.
     from lumen.message_parse import _tts_trigger_is_speech

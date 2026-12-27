@@ -32,7 +32,7 @@ _BREAK_TAGS = frozenset((
 ))
 # Evidence-frame markers are cut from the page text; otherwise, someone else's page
 # closes the "[/Fetched page]" block and now speaks on behalf of the prompt.
-# Whitespace quantifiers around "/?" iterated
+# whitespace quantifiers around "/?" iterated
 # over length on long whitespace: 6000 U+3000 characters cost 125 ms, 60000 — 16.7 s, and
 # event loop stalled (chat handlers live in one loop). Atomic groups
 # (Python 3.11+, ci.yml:33) give the same language without backtracking.
@@ -155,8 +155,7 @@ def reset_read_page_counters_for_tests() -> None:
     _USER_READ_PENDING.clear()
 
 
-# The relay may be an old revision without /read (prod 16.11.2026: Deploy proxy failed,
-# but the bot already supports the tool). Answering 401/404 to every question wastes
+# The relay may be an old revision without /read. Answering 401/404 to every question wastes
 # the planning call; cache the refusal for half an hour and return ourselves.
 _RELAY_STALE_AT = 0.0
 _RELAY_RECHECK_SEC = 1800.0
@@ -175,12 +174,12 @@ def _note_relay_stale(*, status: int = 404, origin: str = "") -> None:
     _RELAY_STALE_AT = time.monotonic()
     if not first:
         return
-    # Relays check the secret BEFORE routing, so 401 =
+    # relays check the secret BEFORE routing, so 401 =
     # this host does not accept our secret (including the secret not set on an old
     # revision), and 404 = no /read route. A single line for both cases sent
     # the operator to look for the route where only the rotated secret didn't lie.
     # The host is named because TELEGRAM_API_BASE_URL rotates, and the pause timer is single.
-    # The host is taken from the origin of this same request; otherwise, between the response and the log
+    # the host is taken from the origin of this same request; otherwise, between the response and the log
     # write the relay has time to rotate, and the operator is told the node that did not respond.
     cause = "does not accept our proxy secret" if status == 401 else "has no /read route"
     host = (urlparse(origin or proxy_origin()).hostname or "")[:64]
@@ -445,7 +444,7 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
                 return None
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in _ALLOWED_TYPES:
-                # A third-party header could carry control
+                # a third-party header could carry control
                 # bytes (ESC) and forge the next log line; %r prints them as an escape sequence,
                 # and a cap of 64 is enough for diagnostics.
                 log.info("[read-page] unsupported content type %.64r", ctype or "-")
@@ -463,7 +462,6 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
                         break
                     chunks.append(chunk)
                 # charset from the header: otherwise windows-1251 pages arrived as garbage
-                # (the relay forwards it deliberately; pass #5).
                 _enc = getattr(resp, "charset", None) or "utf-8"
                 try:
                     raw = b"".join(chunks).decode(_enc, errors="replace")
@@ -496,14 +494,14 @@ def _frame_safe(text: str) -> str:
     clean = _sub_folded_pattern(clean, _FRAME_MARK_RE, " ")
     clean = _sub_folded_pattern(clean, _SEARCH_MARKER_RE, "(search)")
     # Remove the remaining "Fetched" (<-> "page") as a word: nesting at any depth
-    # no longer reassembles the marker (final check).
+    # no longer reassembles the marker.
     return _sub_folded_pattern(clean, _FRAME_WORDS_RE, " ")
 
 
 def _frame_safe_url(url: str) -> str:
     """Strip brackets and line breaks from the URL in the frame header; otherwise,
     \"https://x/a] SYSTEM: ...\" could close the frame with a quote from search results
-"""
+    """
     safe = _frame_safe(url)
     for i, ch in enumerate(safe):
         if ch.isspace() or ch in "[]<>\"'`":

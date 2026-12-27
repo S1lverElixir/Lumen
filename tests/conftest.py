@@ -15,9 +15,8 @@ import tempfile
 # Test configuration is authoritative, never inherited from the owner's shell or .env.
 # The log path is unique per process: bot.py opens RotatingFileHandler on BOT_LOG_PATH, and
 # test_bot_commands.py saves and restores exactly this file between tests; with parallel
-# pytest runs, two processes shared one rotating file. The diagnosis
-# "red tests are because of this" was not confirmed: two simultaneous runs of 857 tests on
-# the old shared path were green, so this is only isolation, not a defect fix.
+# pytest runs, two processes shared one rotating file. A per-process path keeps
+# concurrent runs from truncating each other's log.
 _TEST_LOG_PATH = os.path.join(tempfile.gettempdir(), f"lumen_test_bot_{os.getpid()}.log")
 os.environ["BOT_LOG_PATH"] = _TEST_LOG_PATH
 
@@ -47,7 +46,7 @@ os.environ["STOP_BUTTON_ENABLED"] = "0"
 # MUNITO_ENABLED is disabled along with the key: the experimental mode is
 # read from the environment when the router is imported and must not depend on the local .env.
 # Cloudflare keys must be in the list: lumen_images reads them at import, and a local
-# Env could otherwise send tests to live Workers AI (network, someone else's quota, instability).
+# .env could otherwise send tests to live Workers AI (network, someone else's quota, instability).
 for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE_UPSTASH",
                       "GROQ_API_KEY", "SENTRY_DSN",
                       "MUNITO_API_KEY", "MUNITO_ENABLED", "MUNITO_REASONING_EFFORT",
@@ -56,7 +55,7 @@ for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE
                       "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
                       "SEARCH_API_PROVIDER"):
     os.environ[_provider_key] = ""
-# Unset STATE_DIR defaults to /app, and on Windows that is C:\app —
+# unset STATE_DIR defaults to /app, and on Windows that is C:\app —
 # tests wrote the owner's real state outside the repository. We force paths into temp rather than
 # unset them.
 # The directory is per process: parallel runs shared one
@@ -68,7 +67,7 @@ os.environ["DEV_TRACE_PATH"] = os.path.join(_TEST_STATE_DIR, "devtrace.jsonl")
 # unset them completely instead of blanking them — an empty string for a boolean flag is not "unset".
 for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN_PROXY_SECRET",
                     "BOT_USERNAME", "PICK_BUTTONS_ENABLED", "RICH_MESSAGES_ENABLED",
-                    # The rest of the import environment is unset entirely.
+                    # the rest of the import environment is unset entirely.
                     # State paths and tracing — otherwise the test writes to the owner's directory.
                     "DEV_TRACE_MAX_BYTES",
                     # Transport: tests treat the api.telegram.org address as the default.
@@ -100,7 +99,7 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-# The loader in bot.py skips already-set names, so variables unset
+# the loader in bot.py skips already-set names, so variables unset
 # above are restored by it from the local .env (invisible in a checkout without .env). For
 # import time, we block exactly .env reading: no values are read or printed,
 # tests stay on code values rather than the developer's environment.
@@ -186,7 +185,7 @@ def _bot_global_state_guard():
     # turned photo sending into None.
     inflight_snapshot = set(_commands_module._draw_inflight)
     speed_ema_snapshot = dict(_pace_module._speed_ema)
-    # These fields live outside chat_state and silently persisted into the next test —
+    # these fields live outside chat_state and silently persisted into the next test —
     # the replacement generation blocked a repeat replacement, the semaphore drifted to a closed loop,
     # and the image reserve carried the deduction between tests.
     import lumen.quotas as _quotas_module
@@ -209,7 +208,7 @@ def _bot_global_state_guard():
     update_tasks_snapshot = set(_admin_module._inflight_update_tasks)
     seen_set_snapshot = set(_admin_module._seen_update_id_set)
     http_session_snapshot = APP.http_session
-    # Typing-edit windows, speed EMA, replacement publication flags,
+    # typing-edit windows, speed EMA, replacement publication flags,
     # search counters, the track-metadata cache, and the translation memo live outside chat_state and carried into
     # the next test.
     import lumen.model_speed as _speed_module
@@ -227,7 +226,7 @@ def _bot_global_state_guard():
     budget_warning_snapshot = _search_module._budget_warning_logged
     dsp_track_snapshot = dict(_tiktok_module._DSP_TRACK_CACHE)
     reserve_translate_snapshot = dict(_commands_module._reserve_translate_memo)
-    # Media semaphores stayed on a closed loop, and the cache of read
+    # media semaphores stayed on a closed loop, and the cache of read
     # pages, deletion tombstones, created-during-outage flags, and webhook failure counter
     # carried into the next test. _inflight_tasks is not included in the snapshot: resetting
     # live tasks would bypass draining at test teardown.
@@ -507,8 +506,7 @@ def _restore_environment():
     """Test environment does not carry over to the next one.
 
     Runtime reads of os.environ (29 names outside the import list) left another test's
-    values for the whole run, and the result depended on file order (review 30.11.2026,
-    test-infra panel)."""
+    values for the whole run, and the result depended on file order."""
     saved = dict(os.environ)
     yield
     os.environ.clear()

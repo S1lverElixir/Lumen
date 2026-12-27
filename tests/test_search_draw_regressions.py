@@ -1,4 +1,4 @@
-"""Regression tests for the 2026-12-17 bug-hunt pass."""
+"""Regression tests for search triggers, draw parsing and TTS splitting."""
 
 from __future__ import annotations
 

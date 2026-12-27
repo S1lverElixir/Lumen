@@ -165,8 +165,7 @@ ROUTE_MODEL_TIMEOUT_SEC = _env_number("ROUTE_MODEL_TIMEOUT_SEC", 22, min_value=1
 # The slice of ROUTE_TOTAL_BUDGET_SEC that stays free for the NEXT provider in the route.
 # A provider that accepts the request and never answers used to consume the whole
 # route budget, so the reserve provider was never tried and the person got
-# "service overloaded" although the reserve was healthy (measured 24.12.2026 with
-# the production budgets: 22 s per model, 40 s per route).
+# "service overloaded" although the reserve was healthy.
 ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC = _env_number("ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC", 15, min_value=0)
 # Shared /draw budget of 120s: otherwise 5 models × 90s produced up to 7.5 minutes of a hanging "Generating" message.
 DRAW_TOTAL_BUDGET_SEC = _env_number("DRAW_TOTAL_BUDGET_SEC", 120, min_value=1)

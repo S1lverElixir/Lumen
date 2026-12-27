@@ -1,9 +1,9 @@
 """Effort grid: does automatic selection match what a human would choose.
 
-Labels are manual; no judge is needed:
+Labels are manual (a deterministic ruler, like search_trigger_corpus); no judge is needed:
 this checks the rule, not the model's taste. The success threshold is 80% agreement and zero
 misses of “needs more thinking, but low was selected.”
-Run: python eval/effort_grid.py
+Run:  python eval/effort_grid.py
 """
 from __future__ import annotations
 
@@ -55,8 +55,6 @@ CASES: list[tuple[str, str, bool, bool]] = [
     ("кратко, без пояснений: что такое JWT", "low", False, False),
     ("подумай как следует и перепроверь: улитка в колодце 30 метров", "high", False, False),
     # The person catches the model making a mistake and asks for a recheck: one level up
-    # (the 12.11.2026 grid measurement gave medium until the label was removed from
-    # the old flat rule “fewer than 40 characters”).
     ("реши ещё раз, ты не прав, перепроверь расчёт", "high", False, False),
     ("внимательно посчитай, сколько стоит 3 билета по 1290 со скидкой 15%", "high", False, False),
     # Multilingual: the same meaning phrased differently.
@@ -76,8 +74,8 @@ CASES: list[tuple[str, str, bool, bool]] = [
     ("объясни как ребёнку, что такое рефакторинг кода", "high", True, False),
     ("план на неделю по шагам для запуска сайта", "xhigh", False, False),
     ("оптимизируй этот алгоритм и доказательство приведи", "xhigh", False, False),
-    # Adversarial review blockers 12.11.2026: ordinary text must not go to the most
-    # expensive level, and a short question must not go to the cheapest.
+    # Adversarial cases: ordinary text must not go to the most expensive level,
+    # and a short question must not go to the cheapest.
     ("Планирую отпуск на месяц", "low", False, False),
     ("Планета Венера, месяц за месяцем", "medium", False, False),
     ("how does a rapid transit system work", "medium", False, False),

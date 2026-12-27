@@ -202,8 +202,7 @@ def test_persona_report_uses_saved_question_ids(monkeypatch, tmp_path):
 
 
 def test_answer_script_check_follows_the_question_language(monkeypatch):
-    # Deterministic check of the answer language (12.11.2026 measurement across all
-    # SUPPORTED_LANGS): answering in a language other than the user’s is a parity failure,
+    # Deterministic check of the answer language: answering in a language other than the user’s is a parity failure,
     # the judge does not always catch it. A separate bot-name check: "No, I
     # Lumen." — a Russian response, not a mixture of alphabets.
     # syspath_prepend cleans up after itself: the eval path does not leak into neighboring tests (F-167).
@@ -224,7 +223,7 @@ def test_answer_script_check_follows_the_question_language(monkeypatch):
     assert persona_models.answer_script_ok("ru", "") is False
 def test_sanitize_no_proxy_drops_bracketed_ipv6_only(monkeypatch):
     # The owner's global NO_PROXY containing "[::1]" breaks any httpx call used for measurement
-    # (the Gemini judge failed with InvalidURL: Invalid port). Cleanup
+    # Cleanup
     # must remove only parenthesized entries and leave ordinary rules.
     # syspath_prepend cleans up after itself: the eval path does not leak into neighboring tests (F-167).
     monkeypatch.syspath_prepend(str(REPO / "eval"))
@@ -264,7 +263,7 @@ def test_style_flags_catches_the_real_manner_defects(monkeypatch):
 
 
 def test_judge_score_parser_rejects_missing_or_ambiguous_scores(monkeypatch):
-    # Prose containing a digit or a missing score used to
+    # prose containing a digit or a missing score used to
     # fabricate a measurement; only an explicit integer in the 0..2 JSON object is valid.
     monkeypatch.syspath_prepend(str(REPO / "eval"))
     import persona_models

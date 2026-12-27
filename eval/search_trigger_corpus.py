@@ -1,6 +1,6 @@
 """Measurement of the web-search trigger on a live corpus of phrasings.
 
-Baseline measurement 11.11.2026 (production, owner's screenshots from the group): of 35 questions where
+Baseline measurement 11.11.2026: of 35 questions where
 Claude searches, the bot searched only 18 — “when Fable 5.2 came out” went to memory.
 The corpus is not a test: it is a ruler for judging changes to the detector.
 

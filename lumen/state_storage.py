@@ -159,7 +159,7 @@ def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> 
         with open(temp_path, "w", encoding="utf-8") as f:
             f.write(text)
             # fsync before rename: otherwise a hard kill lost the latest snapshot even though the file
-            # had already changed (F-048). A filesystem that cannot fsync this file is
+            # had already changed. A filesystem that cannot fsync this file is
             # tolerated; a real I/O failure is not. Suppressing every OSError meant an ENOSPC or EIO
             # still renamed a possibly empty file into place, which is the loss F-048 was about.
             try:

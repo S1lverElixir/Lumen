@@ -444,7 +444,7 @@ def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
 
 
 def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
-    # 10.2026: the “Voice synthesis” status was already removed, and send_voice returned None —
+    # the “Voice synthesis” status was already removed, and send_voice returned None —
     # previously left the user in complete silence. Now there is an honest error,
     # while an unsent chunk is returned to the daily limit.
     from lumen import commands as lumen_commands

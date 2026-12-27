@@ -22,7 +22,7 @@ from lumen.app_context import APP
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 
 
-# Search: the English conjunctions of a framed comparison ---
+# --- search: the English conjunctions of a framed comparison ---
 
 def test_framed_english_comparison_is_split_into_one_query_per_object():
     # "compare" is a documented comparison frame, but the splitter knew only the
@@ -57,7 +57,7 @@ def test_english_comparison_targets_one_manufacturer_site_per_object():
     assert targets == [("iPhone 15", ["apple.com"]), ("Galaxy S24", ["samsung.com"])]
 
 
-# Page reading: a pasted link after a colon ---
+# --- page reading: a pasted link after a colon ---
 
 def test_pasted_link_after_a_colon_counts_as_mentioned():
     assert lumen_read_page._url_mentioned("https://example.com/a", "вот:https://example.com/a")
@@ -73,7 +73,7 @@ def test_a_link_glued_to_a_word_is_not_a_mention():
     assert not lumen_read_page._url_mentioned("https://example.com/a", "https://example.co")
 
 
-# Manufacturer pages: the product name must survive ---
+# --- manufacturer pages: the product name must survive ---
 
 def test_official_search_form_keeps_the_product_name():
     assert lumen_search.official_search_form("iPhone 15 Pro") == ("iPhone 15 Pro", ["apple.com"])
@@ -90,7 +90,7 @@ def test_official_search_form_still_canonicalizes_a_brand():
     assert "hator.com" in domains
 
 
-# The search kill switches ---
+# --- the search kill switches ---
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on"])
 def test_search_switches_stay_on_for_every_truthy_value(monkeypatch, value):
@@ -108,7 +108,7 @@ def test_search_switches_go_off_for_every_falsy_value(monkeypatch, value):
     assert lumen_search.fact_apis_enabled() is False
 
 
-# The news freshness filter ---
+# --- the news freshness filter ---
 
 def test_news_filter_follows_the_news_intent_of_the_term_table():
     # "today" is a news trigger in the term table: the intent fired and the
@@ -122,7 +122,7 @@ def test_a_question_without_a_news_intent_keeps_its_query():
     assert lumen_search.google_news_query("что с ДЦ Яндекса") == "что с ДЦ Яндекса"
 
 
-# Chat state: a restored history entry is kept as it was ---
+# --- chat state: a restored history entry is kept as it was ---
 
 def test_restored_history_entry_without_media_keeps_its_whitespace():
     # The common v2 entry has no media key; copying it on every restore stripped
@@ -141,7 +141,7 @@ def test_a_legacy_entry_with_a_broken_media_list_is_still_repaired():
     assert "media" not in out[0]
 
 
-# Routing: a question about the bot's own model is not a web question ---
+# --- routing: a question about the bot's own model is not a web question ---
 
 def test_questions_about_the_bots_own_model_are_suppressed():
     # The possessive list had no instrumental form, so a question about "your model"
@@ -157,7 +157,7 @@ def test_a_question_about_some_other_model_is_still_a_web_question():
     assert lumen_message_core._wants_web_search("что нового в модели GPT-5") is True
 
 
-# Agent preamble: a bare version must not survive the name scrub ---
+# --- agent preamble: a bare version must not survive the name scrub ---
 
 def test_status_preamble_does_not_keep_a_bare_version():
     # The status line is visible to every member of a group: a leftover "V4.1"
@@ -172,7 +172,7 @@ def test_status_preamble_keeps_the_text_around_a_model_name():
     assert "for data" in lumen_agent._strip_identity_names("Searching with Gemini for data")
 
 
-# Diagnostics: the storage probe must authenticate ---
+# --- diagnostics: the storage probe must authenticate ---
 
 class _AdminRequest:
     """The /diag handler reads the admin key from the header."""
@@ -212,7 +212,7 @@ def test_diag_sends_the_upstash_token_to_the_configured_storage_host(monkeypatch
     assert captured["https://example.upstash.io"] == {"Authorization": "Bearer upstash-token"}
 
 
-# Chat state: a chat with an unreadable snapshot stays in the index ---
+# --- chat state: a chat with an unreadable snapshot stays in the index ---
 
 def test_chat_with_unreadable_snapshot_stays_in_the_index():
     # The snapshot read failed at startup: the remote copy stays authoritative
@@ -294,7 +294,7 @@ def test_a_chat_without_a_remote_key_still_gets_the_barrier():
         lumen_chat_state._recreated_chat_ids.discard(chat_id)
 
 
-# Streaming: the header must fit into the first bubble ---
+# --- streaming: the header must fit into the first bubble ---
 
 class _RecordingBot:
     def __init__(self):

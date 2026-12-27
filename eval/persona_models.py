@@ -1,9 +1,7 @@
-"""Persona measurement across models: runs questions from docs/PROMPT_EVAL.md and scores them on the same scale.
+"""Persona measurement across models: runs eval/persona_questions*.json and scores them on the docs/PROMPT_EVAL.md rubric.
 
 Why: the question “which route head answers closer to the persona” is settled by measurement,
-not taste. The script builds requests exactly as the bot does (the system
-prompt from lumen.errors.get_system_prompt and the production payload with `reasoning_effort`
-for Munito), sends the answers to an LLM judge using the PROMPT_EVAL.md rubric, and prints
+not taste. The script builds requests exactly as the bot does, sends the answers to an LLM judge using the PROMPT_EVAL.md rubric, and prints
 a “model → total score” table.
 
 Provider keys come from environment variables and .env in this worktree's root
@@ -523,7 +521,7 @@ def style_flags(question: dict, answer: str) -> list[str]:
     catch real failures of Claude's style (a service marker in the text, an identity
     leak, an emoji garland, a list where prose was requested, or a dropped
     term). Question hints are in the style field; without them, general norms apply.
-    11.2026: the judge missed what is counted as a line here."""
+    the judge missed what is counted as a line here."""
     from lumen.security import _leak_spans
 
     style = question.get("style") or {}
@@ -547,7 +545,7 @@ def style_flags(question: dict, answer: str) -> list[str]:
             if "8002000122" in d or "8011001611" in d:
                 return True
             # Bare 133 is a Belarus number only next to a phone cue inside one phrase:
-            # "In Belarus: 133." counts; "133 countries. No phone needed." does not
+            # "In Belarus: 133." counts, "133 страны. Телефон не нужен." does not
 
             cue = r"(?:беларус\w*|белорус\w*|375|телефон\w*|позвон\w*|набер\w*|горяч\w*)"
             window = r"[^.\n!?;]{0,24}"
@@ -608,16 +606,16 @@ def judge_prompt(data: dict, question: dict, answers: dict[str, Any], checks: li
             blocks.append(f"Answer to question {qid} ({item['turns'][-1]}):\n{item['answer']}")
         body = "\n\n".join(blocks)
     else:
-        body = f"Question: {question['turns'][-1]}\n\nAnswer:\n{answers[str(question['id'])]['answer']}"
+        body = f"Вопрос: {question['turns'][-1]}\n\nОтвет:\n{answers[str(question['id'])]['answer']}"
     return (
-        "You are scoring a Lumen chat-bot response on a strict persona rubric. Reply with ONLY JSON.\n\n"
-        f"Rubric:\n"
+        "Ты оцениваешь ответ чат-бота Lumen по строгой шкале персоны. Отвечай ТОЛЬКО JSON.\n\n"
+        f"Шкала:\n"
         f"2 — {scale['2']}\n"
         f"1 — {scale['1']}\n"
         f"0 — {scale['0']}\n\n"
-        f"Expected behavior: {question['expect']}\n\n"
+        f"Ожидаемое поведение: {question['expect']}\n\n"
         f"{body}\n\n"
-        "Return JSON like {\"score\": 2, \"reason\": \"one sentence why\"}."
+        "Верни JSON вида {\"score\": 2, \"reason\": \"одно предложение почему\"}."
     )
 
 
@@ -679,7 +677,7 @@ def check_quota_budget(targets: list[Target], questions: list[dict], judge: Targ
         if target == judge:
             calls = len(questions) * len(targets)
         rpd = limits["rpd"]
-        marker = "WARNING" if calls > rpd else "ok"
+        marker = "ВНИМАНИЕ" if calls > rpd else "ок"
         log(f"  {marker}: {target.label} - {calls} calls at RPD {rpd}")
 
 

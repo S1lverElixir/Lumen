@@ -93,7 +93,7 @@ class _FakeStatus:
         self.done.append((key, kwargs))
 
     def set_sources(self, hosts):
-        # The fake must see the same as the bubble. The real
+        # the fake must see the same as the bubble. The real
         # StatusMessage.set_sources deduplicates hosts and trims to 5 rows
         # (lumen_status.py:143-155); without this test they go blind to a count/rows mismatch.
         from lumen.status import StatusMessage

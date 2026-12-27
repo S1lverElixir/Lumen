@@ -97,7 +97,7 @@ def test_revert_resends_previous_photo_without_provider(revert_env, monkeypatch)
 
 
 def test_revert_state_survives_cancellation_during_keyboard_strip(revert_env, monkeypatch):
-    # The photo is already in the chat, and cancellation happened during removal
+    # the photo is already in the chat, and cancellation happened during removal
     # of the old keyboard; the state must be persisted before this await,
     # otherwise the visible frame survives with stale versions/anchor.
     import asyncio as _aio
@@ -126,7 +126,7 @@ def test_revert_state_survives_cancellation_during_keyboard_strip(revert_env, mo
 
 
 def test_revert_unknown_delivery_does_not_commit_state(revert_env, monkeypatch):
-    # A false _TG_UNKNOWN on send — delivery
+    # a false _TG_UNKNOWN on send — delivery
     # unknown; rollback must not commit versions and the anchor, or
     # last_drawn_message_id will point to a message that may not exist.
     message, sent = revert_env
@@ -190,7 +190,7 @@ def test_failed_resend_keeps_the_version_lists(revert_env, monkeypatch):
 
 @pytest.mark.parametrize("failure", ["sentinel", "json"])
 def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure):
-    # Unknown delivery is not None. On None, draw returned
+    # unknown delivery is not None. On None, draw returned
     # the purchased slot and forwarded the same photo as a document; both a timeout
     # and a post-response decode failure must keep the slot without a duplicate.
     chat_id = 999504
@@ -287,7 +287,7 @@ def test_generation_records_versions_and_caps_at_five(monkeypatch):
 
 
 def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
-    # Cancellation during the network await for removing the old keyboard
+    # cancellation during the network await for removing the old keyboard
     # must not consume a slot or erase anchors of an already sent photo: markers and
     # mark_state_dirty are written before this await, while the return sees sent_ok.
     chat_id = 999503
@@ -343,7 +343,7 @@ def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
 
 def test_reset_forgets_versions(monkeypatch):
     # /reset clears chat memory: afterward, "restore the previous version" must not
-    # fetch a picture from forgotten history (parity).
+    # fetch a picture from forgotten history.
     chat_id = 999502
     state = _versions_state(3)
     state["draw_redo"] = [{"file_id": "x"}]

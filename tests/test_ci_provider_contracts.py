@@ -9,7 +9,7 @@ import yaml
 
 _WORKFLOW_DIR = Path(__file__).parents[1] / ".github" / "workflows"
 
-# Persona-eval used default munito targets without passing
+# persona-eval used default munito targets without passing
 # MUNITO_API_KEY, and eval failed on the very first target. Every provider from default
 # must have its own key in the step env.
 _PROVIDER_KEY_ENV = {"gemini": "GEMINI_API_KEY", "munito": "MUNITO_API_KEY"}
@@ -81,7 +81,7 @@ def test_trace_backup_retention_uses_month_names_not_clone_mtime():
 
 
 def _docker_ignored(path: str) -> bool:
-    # Check the simple Docker include rules used here without
+    # check the simple Docker include rules used here without
     # an external matcher; nested devtrace is covered by a separate ** pattern.
     patterns = [
         line.strip() for line in

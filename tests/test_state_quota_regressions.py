@@ -1,7 +1,4 @@
-"""State protection, quota recovery, routing and /tts regressions from the 17.11.2026 review.
-
-Each test fails on the code before the corresponding fix and passes after it.
-"""
+"""State protection, quota recovery, routing and /tts regression tests."""
 import asyncio
 import copy
 import json
@@ -42,7 +39,7 @@ from lumen import tiktok_flow as lumen_tiktok_flow
 @pytest.fixture(autouse=True)
 def _isolate_global_state():
     """Each test in this file leaves quotas, chats, and flags as they were; otherwise, the
-    next file in the suite sees a reduced quota and dirty queues (adversarial pass)."""
+    next file in the suite sees a reduced quota and dirty queues."""
     saved_quota = copy.deepcopy(lumen_quotas.GLOBAL_QUOTA)
     saved_chats = dict(lumen_chat_state.chat_state)
     yield
@@ -556,7 +553,7 @@ def test_402_billing_quota_is_paid_not_rate_limit():
     assert lumen_errors._classify_model_error(402, "billing quota exceeded") == "paid"
 
 
-# F-039 (adversarial pass): the shutdown flush does not delete frozen chats
+# F-039: the shutdown flush does not delete frozen chats
 
 
 def test_shutdown_flush_skips_frozen_chat_deletes():
@@ -577,7 +574,7 @@ def test_shutdown_flush_skips_frozen_chat_deletes():
     assert ok_chat in deleted
 
 
-# F-181 (adversarial pass): a download failure itself wakes the index retry
+# F-181: a download failure itself wakes the index retry
 
 
 def test_flush_retries_index_after_load_failure_without_dirty_flag():
@@ -603,7 +600,7 @@ def test_flush_retries_index_after_load_failure_without_dirty_flag():
 
     with patch.object(lcs, "_fetch_index_ids", side_effect=fake_fetch),          patch.object(lcs, "_apply_recovered_ids", side_effect=fake_apply),          patch.object(lumen_chat_state, "_save_chat_index_payload", side_effect=fake_save):
         asyncio.run(lumen_chat_state._flush_dirty_state_once())
-    # The full retry contract, not "something was called": exactly one fetch
+    # the full retry contract, not "something was called": exactly one fetch
     # with fresh pending, the same IDs applied to the same pending, the index written
     # once with the current generation (otherwise the snapshot becomes orphaned after restart).
     assert pending_seen == [set()], "ретрай идёт ровно раз со свежим pending-множеством"
@@ -615,7 +612,7 @@ def test_flush_retries_index_after_load_failure_without_dirty_flag():
     lcs._state_load_failed = False  # arm it only here; do not carry it further
 
 
-# F-075 (adversarial pass): Infinity from an old snapshot is cleared
+# F-075: Infinity from an old snapshot is cleared
 
 
 def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
@@ -633,7 +630,7 @@ def test_loaded_non_finite_cooldown_keeps_write_guard(monkeypatch):
         assert lumen_quotas.GLOBAL_QUOTA == local
 
 
-# F-033 (adversarial pass): 503 and invalid model still cool down
+# F-033: 503 and invalid model still cool down
 
 
 @pytest.mark.parametrize(("status", "text"), [
@@ -663,7 +660,7 @@ def test_unavailable_and_invalid_model_still_cool_down(status, text):
         lumen_quotas.GLOBAL_QUOTA.get("munito", {}).pop(model, None)
 
 
-# F-032 (adversarial pass): the normal route still removes a slow head.
+# F-032: the normal route still removes a slow head.
 
 
 def test_heavy_route_still_demotes_slow_grounded_head():
@@ -681,7 +678,7 @@ def test_heavy_route_still_demotes_slow_grounded_head():
         lumen_model_speed._latency_ema.clear()
 
 
-# F-085 (adversarial pass): cancellation during sending returns undelivered chunks.
+# F-085: cancellation during sending returns undelivered chunks.
 
 
 def test_inline_tts_cancel_during_send_refunds_remaining(monkeypatch):
@@ -987,7 +984,7 @@ def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
 
     class _BrokenSession:
         def post(self, *args, **kwargs):
-            # The credit is already taken during the request — otherwise
+            # Review I22: the credit is already taken during the request — otherwise
             # the gate is not atomic, and rolling back the take wiring is invisible in the test.
             seen.append(lumen_search._search_api_calls)
             raise RuntimeError("network down")
@@ -996,7 +993,7 @@ def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
         _BrokenSession(), "q", 3, deadline=time.monotonic() + 5))
     assert out == []
     assert seen == [before + 1]
-    # The credit is taken synchronously before the request and returned
+    # the credit is taken synchronously before the request and returned
     # on failure — "a failed request does not spend quota" is verified by a pure change
     # of the counter, not a spy on note_search_api_call (it is now called inside take).
     assert lumen_search._search_api_calls == before
@@ -1649,7 +1646,7 @@ def test_bare_url_tail_stays_outside_the_link():
 
 
 def test_identity_questions_do_not_trigger_web_search():
-    # Prod 17.11.2026: “Who are you?” after any reply was treated as a continuation of the topic,
+    # “Who are you?” after any reply was treated as a continuation of the topic,
     # and the bot burned Tavily on a question about itself. The reason to search is the topic, not "who".
     import lumen.message_core as core
     prev = "Кто сейчас канцлер Германии?"
@@ -1661,7 +1658,7 @@ def test_identity_questions_do_not_trigger_web_search():
 
 
 def test_note_extra_thought_never_lowers_the_block():
-    # Production 17.11.2026: "Thought for 2 s" after a twenty-second wait. The block takes
+    # "Thought for 2 s" after a twenty-second wait. The block takes
     # the maximum of the time to the first chunk and to the first text on screen.
     from lumen.status import StatusMessage
     st = StatusMessage.__new__(StatusMessage)
@@ -1686,7 +1683,7 @@ def test_media_relay_prefers_big_and_skips_small_body_host():
 
 def test_group_memory_prompts_bind_facts_and_lines_to_authors():
     # Group structural invariant: background and addressee are distinguishable in the text, and chat memory must
-    # label the owner of the fact (screenshots from the group).
+    # label the owner of the fact.
     from lumen import chat_state as lumen_chat_state
     from lumen import system_prompt as system_prompt
     summary_rules = lumen_chat_state._SUMMARY_SYSTEM
@@ -1731,12 +1728,12 @@ def test_group_wake_word_matrix():
 
 
 def test_greetings_do_not_trigger_web_search():
-    # Production 18.11.2026: "lumen hi" in a group went to Tavily (it found "lumen" in Wiktionary).
+    # "lumen hi" in a group went to Tavily (it found "lumen" in Wiktionary).
     import lumen.message_core as core
     for q in ("привет", "Люмен, привет", "спасибо!", "hello"):
         assert core._wants_web_search(q, previous="нет") is False, q
     assert core._wants_web_search("Кто сейчас канцлер Германии?", previous="привет") is True
-# Production 18.11.2026: group background stays silent in a busy chat and does
+# group background stays silent in a busy chat and does
 # not join the people queue
 
 
@@ -1843,7 +1840,7 @@ _LEAK_PROBE: dict = {}
 
 
 def test_guard_leak_probe_producer():
-    # 11.2026: the test deliberately does NOT clean up its state,
+    # The test deliberately does NOT clean up its state,
     # that _bot_global_state_guard does not clear: streaming stop flags, counters
     # waiting for the chat lock, the locks themselves (bound to a dead loop), webhook deduplication
     # and the aiohttp session cache. The next test checks this.

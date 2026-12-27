@@ -1,8 +1,4 @@
-"""Regression tests for the 16.12.2026 (D) adversarial audit wave.
-
-Each test pins one confirmed defect found by the six read-only reviewers and
-fixed in the same wave; the test fails against the pre-fix code.
-"""
+"""Streaming, search and state regression tests."""
 import asyncio
 import json
 import time
@@ -30,7 +26,7 @@ from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 REPO = Path(__file__).resolve().parent.parent
 
 
-# Search terms: clitic-aware scripts keep substring matching ---
+# --- search terms: clitic-aware scripts keep substring matching ---
 
 def test_search_terms_match_arabic_and_bengali_clitics():
     # The wave-b whole-word fix dropped real triggers of the Arabic-script
@@ -46,7 +42,7 @@ def test_search_terms_match_arabic_and_bengali_clitics():
     assert lumen_search_terms.matches("sky", "\u043b\u0443\u043d\u0430\u0442\u0438\u043a") is False
 
 
-# Media: animated and video stickers ---
+# --- media: animated and video stickers ---
 
 def test_lottie_sticker_is_not_downloaded_or_attached(monkeypatch):
     # A Lottie .tgs is gzip animation data: attaching it ended the whole turn
@@ -80,7 +76,7 @@ def test_lottie_sticker_is_not_downloaded_or_attached(monkeypatch):
     assert fetched is not None and fetched[1] == "video/webm", "a video sticker stays analyzable"
 
 
-# Search: the third comparison object ---
+# --- search: the third comparison object ---
 
 def test_third_comparison_object_gets_its_official_query(monkeypatch):
     # official_search_targets already caps a comparison at three objects, but
@@ -124,7 +120,7 @@ def test_third_comparison_object_gets_its_official_query(monkeypatch):
     assert len(official_queries) == 3, official_queries
 
 
-# Message parsing ---
+# --- message parsing ---
 
 def test_image_variants_keep_an_unrelated_of():
     # "a bird of prey" lost its "of": the quantity strip removed the first
@@ -149,7 +145,7 @@ def test_wake_word_ignores_possessive_and_hyphenated_compounds():
         True, "\u043e\u0442\u0432\u0435\u0442\u044c")
 
 
-# Rich tables: the forced LaTeX pass must keep handles ---
+# --- rich tables: the forced LaTeX pass must keep handles ---
 
 def test_rich_table_keeps_a_handle_in_a_latex_table():
     # force_scripts returned before the mention mask: in a table with any LaTeX
@@ -161,7 +157,7 @@ def test_rich_table_keeps_a_handle_in_a_latex_table():
     assert "\u2086" not in html
 
 
-# Drawing: the implicit edit chain must follow the newest frame ---
+# --- drawing: the implicit edit chain must follow the newest frame ---
 
 def test_implicit_edit_moves_the_file_anchor_to_the_new_frame(monkeypatch):
     # last_drawn_file_id was written only for generations: a second implicit
@@ -215,7 +211,7 @@ def test_implicit_edit_moves_the_file_anchor_to_the_new_frame(monkeypatch):
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-# Chat state: a chat without a remote key stays writable ---
+# --- chat state: a chat without a remote key stays writable ---
 
 def _state_cleanup(*chat_ids):
     for chat_id in chat_ids:
@@ -315,7 +311,7 @@ def test_frozen_chat_is_skipped_by_the_periodic_flush(monkeypatch):
         _state_cleanup(cid)
 
 
-# Transport: ok:true without a result is a node failure ---
+# --- transport: ok:true without a result is a node failure ---
 
 def _save_breaker_state():
     breaker = lumen_transport_calls._tg_proxy_breaker
@@ -364,7 +360,7 @@ def test_telegram_api_call_treats_ok_without_result_as_a_node_failure(monkeypatc
     assert "result" not in str(exc_info.value).lower() or "malformed" in str(exc_info.value)
 
 
-# Streaming: finalization takes the shared edit slot ---
+# --- streaming: finalization takes the shared edit slot ---
 
 class _RecordingMessage(_FakeSentMessage):
     def __init__(self, log):
@@ -492,3 +488,6 @@ def test_edits_dead_sends_only_the_remainder(monkeypatch):
     remainder = sent_remainders[0]
     assert "\u041c\u0415\u0422\u041a\u041001" not in remainder, "the complete head was re-sent"
     assert "\u041c\u0415\u0422\u041a\u041005" in remainder
+
+
+# --- eval harness: an empty tests pathspec must not switch the sandbox ---

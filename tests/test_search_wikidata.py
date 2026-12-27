@@ -187,7 +187,7 @@ def test_entity_candidates_cover_case_compound_and_of():
 
 
 def test_wikidata_navigates_around_declined_term():
-    # Prod 11.11.2026: the index has unknown “bank of Russia,” while the slice “bank russi” gives
+    # the index has unknown “bank of Russia,” while the slice “bank russi” gives
     # Q806651: the layer must reach the slice rather than stop at an inflected
     # form.
     lumen_search.reset_reference_cache_for_tests()
@@ -200,7 +200,7 @@ def test_wikidata_navigates_around_declined_term():
 
 
 def test_wikidata_cuts_compound_question_tail():
-    # Production 11.11.2026: “...and what is the key rate” — a second fact, the index with it
+    # “...and what is the key rate” — a second fact, the index with it
     # finds nothing; the tail after the conjunction is cut off as a separate candidate.
     lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(
@@ -212,7 +212,7 @@ def test_wikidata_cuts_compound_question_tail():
 
 
 def test_wikidata_keeps_prepositions_in_english_names():
-    # Prod 11.11.2026: the index does not know "Central Bank Russia", while "Central Bank of
+    # the index does not know "Central Bank Russia", while "Central Bank of
     # Russia" — it knows; prepositions in names are not discarded.
     lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(
@@ -225,7 +225,7 @@ def test_wikidata_keeps_prepositions_in_english_names():
 
 
 def test_wikidata_takes_entity_with_leader_claim_not_first_hit():
-    # Production 11.11.2026: "United Kingdom" produces a news headline without statements —
+    # "United Kingdom" produces a news headline without statements —
     # take the Q with an open P488/P6/P169, not the first one found.
     lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession(

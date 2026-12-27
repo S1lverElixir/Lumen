@@ -432,7 +432,7 @@ def test_get_http_session_connector_ipv4_limit_and_public_resolver(monkeypatch):
     # slideshow fetch up to 35 slides through gather; AF_INET matches the
     # container's lack of IPv6. _PublicOnlyResolver blocks non-public IPs on every
     # resolution, guarding all external requests in this session against DNS rebinding.
-    # Pin the arguments of our TCPConnector call, not private fields
+    # pin the arguments of our TCPConnector call, not private fields
     # aiohttp (connector._resolver) is a private name that may disappear on upgrade,
     # and the test will turn red even with healthy prod.
     import aiohttp
@@ -479,7 +479,7 @@ def test_tg_call_does_not_retry_send_after_timeout(monkeypatch):
 
     saved = _save_breaker_state()
     try:
-        # A timeout must not look like definite non-delivery.
+        # a timeout must not look like definite non-delivery.
         # The falsy _TG_UNKNOWN sentinel stops draw/TTS refunds and TikTok duplicate sends
         # when Telegram may already have accepted the media.
         res = asyncio.run(lumen_transport._tg_call(flaky_send, retries=1))
@@ -521,7 +521,7 @@ def test_tg_call_cancellation_preserves_unknown_method_outcome():
 
 
 def test_tg_call_reset_after_send_is_unknown_without_retry():
-    # A disconnect after sending the request — outcome unknown;
+    # a disconnect after sending the request — outcome unknown;
     # retrying a mutation (send_photo) would create a duplicate, so make one call and use _TG_UNKNOWN.
     from aiogram.exceptions import TelegramNetworkError
     calls = []
@@ -667,7 +667,7 @@ def test_tg_call_does_not_retry_client_errors(monkeypatch, exc_cls):
 
     saved = _save_breaker_state()
     try:
-        # 11.2026: valid JSON from Telegram is a sign of a live proxy.
+        # valid JSON from Telegram is a sign of a live proxy.
         # Without resetting the counter, the next single proxy delay would silence all chats.
         lumen_transport_calls._tg_proxy_breaker.note_failure()
         lumen_transport_calls._tg_proxy_breaker.note_failure()
@@ -734,7 +734,7 @@ def test_telegram_api_call_network_error_keeps_cause(monkeypatch):
 
 
 def test_telegram_api_call_ok_false_hides_node_text(monkeypatch):
-    # Previously the text contained the node's code+description; description is
+    # previously the text contained the node's code+description; description is
     # arbitrary node text that callers print in a warning. Now
     # only method, HTTP status, and numeric error_code remain.
     body = {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
@@ -773,7 +773,7 @@ def test_telegram_api_call_ok_false_hides_node_text(monkeypatch):
 
 
 def test_telegram_api_call_ok_false_no_node_text_in_log_records(monkeypatch):
-    # A hostile node on loopback puts another message's text into description
+    # a hostile node on loopback puts another message's text into description
     # and a URL-encoded fragment of BOT_TOKEN; call sites (bot.py try_setup,
     # lumen_rich._answer_guest_text) print str(exc) to log.warning. We check the whole chain:
     # node body -> RuntimeError -> log record formatted by the standard formatters.
@@ -870,7 +870,7 @@ def test_handle_message_sets_and_resets_message_deadline(monkeypatch):
 
 
 def test_proxy_middleware_sends_secret_to_the_read_route():
-    # 11.2026: /read was sent without a secret, the proxy returned 401, page reading
+    # /read was sent without a secret, the proxy returned 401, page reading
     # was entirely dead. The secret must reach /read on the same origin.
     _, _, seen = _run_proxy_middleware(
         "https://proxy.example/read?url=https%3A%2F%2Fexample.com%2F",

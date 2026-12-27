@@ -25,8 +25,7 @@ _ARRIVAL_ALPHA = 0.5
 
 _speed_ema: dict[str, float] = {}
 
-# Hard cap for one catch-up frame: 120 was too large (a tail of 300+ chars arrived in
-# three jumps of 100+, prod 11.11.2026), and 60 keeps the reveal smooth when the tick
+# Hard cap for one catch-up frame: 120 was too large, and 60 keeps the reveal smooth when the tick
 # budget can hold it. If a tail cannot be shown within max_ticks at <=60 chars per
 # frame, the animation is skipped and the final edit shows the answer at once instead of
 # painting visibly oversized frames.
@@ -90,10 +89,7 @@ def catchup_tick_budget(catchup_sec: float, step_sec: float) -> int:
     """Return how many tail-display pauses fit in the remaining budget.
 
     A step is a pause plus an edit; otherwise the budget would count only sleep.
-    No time means no pause: the final edit shows the tail (review 11.11.2026:
-    max(1, ...) slept one more tick past the deadline, while
-    STREAM_TYPING_TICK_SEC=0 caused ZeroDivisionError and marked the entire
-    answer "Connection interrupted").
+    No time means no pause: the final edit shows the tail.
     """
     if step_sec <= 0 or catchup_sec <= 0:
         return 0
@@ -142,8 +138,7 @@ def display_speed_for(arrival_ewma: float | None, pace_key: str) -> float:
     global EMA (seeded for the first chunks). Display speed is bounded below by
     Claude-like human typing: the measured SSE arrival rate for chunks of 200+
     characters outpaces the buffer, the typing boundary catches up with the
-    entire text, and frames collapse into 1-3 edits (prod 11.11.2026: frames=1
-    max_step=2 chars=322 instead of smooth typing).
+    entire text, and frames collapse into 1-3 edits.
     """
     speed = (max(MIN_CHARS_PER_SEC, min(MAX_CHARS_PER_SEC, arrival_ewma))
              if arrival_ewma is not None else get_typing_speed(pace_key))

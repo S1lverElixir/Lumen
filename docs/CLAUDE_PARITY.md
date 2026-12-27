@@ -59,8 +59,8 @@ summary, not raw chain-of-thought.
 
 Lumen maps message signals to a bounded effort level, defaults to a balanced
 level, and raises effort for corrections or long tasks. Effort is not used to
-control response length; the prompt does that. The reserve model receives the
-equivalent of a single reasoning mode rather than a separate heavy chain.
+control response length; the prompt does that. The Gemini reserve uses a
+dedicated search chain for freshness questions and the general heavy chain otherwise.
 
 ### Images and documents
 

@@ -1,4 +1,4 @@
-"""lumen/tts.py — TTS: Gemini TTS (the only branch since the Fish Audio mirror on OpenRouter was removed with the provider), plus pcm_to_wav.
+"""lumen/tts.py — TTS: Gemini TTS, plus pcm_to_wav.
 
 Extracted from bot.py. External state (session, keys, client, quota, error classification) is not duplicated — it is passed as parameters and callbacks; bot.py keeps thin wrappers with the same names, and the interface and tests are unchanged.
 """
@@ -68,7 +68,7 @@ def _looks_like_mp3(buf: bytes) -> bool:
     # 0000/1111, sample rate is not 11.
     if len(buf) < 4 or buf[0] != 0xFF or (buf[1] & 0xE0) != 0xE0:
         return False
-    # Sync requires bits7-5=111, so the previous version from
+    # sync requires bits7-5=111, so the previous version from
     # bits6-5 was identically 3, and the layer was not read from bits4-3. As a result, MPEG 2.5 (version=00)
     # was rejected as non-MP3, and layer bits were never checked: ADTS passed as MP3.
     version = (buf[1] >> 3) & 0x03
@@ -147,7 +147,7 @@ def _tts_audio_from_response(resp: Any) -> tuple[bytes, str] | None:
                 # as a click instead of speech.
                 _payload = _wav_payload_bytes(pcm_bytes)
                 _declared = _wf.getnframes() * _wf.getsampwidth() * _wf.getnchannels()
-                # Len(pcm_bytes) is the whole file including the RIFF header,
+                # len(pcm_bytes) is the whole file including the RIFF header,
                 # so a header that lied by exactly the header size (44 declared bytes with
                 # an empty body) passed and went to chat as a silent 0:00 after paid synthesis.
                 # 0xFFFFFFF0+ is not a lie, but an ffmpeg streaming write into
@@ -199,7 +199,7 @@ async def _gemini_tts_bytes(
                     # Lowercase: the API replies "'AUDIO' is not supported" and expects 'audio'.
                     response_modalities=["audio"],
                     # v1 responds "response_modalities is only available in v1beta"
-                    # (production): audio lives only on beta.
+                    # audio lives only on beta.
                     api_version="v1beta",
                 )
             except (AttributeError, TypeError) as exc:

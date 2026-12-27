@@ -112,7 +112,7 @@ def test_cloudflare_is_primary_only_when_configured(monkeypatch):
     ("город 16x9", (1344, 768)),
     # Digit boundaries are mandatory: "13x45" contains "3x4".
     ("встреча в 13x45", (1024, 1024)),
-    # Format from human wording and from the artifact type (parity).
+    # Format from human wording and from the artifact type.
     ("котик 21:9", (1344, 576)),
     ("картинка 3:2", (1248, 832)),
     ("постер 3х2", (1248, 832)),
@@ -204,7 +204,7 @@ def test_pollinations_url_carries_seed_safe_and_nologo(monkeypatch):
     assert "safe=true" in url and "nologo=true" in url and "enhance=false" in url
     query = urllib.parse.parse_qs(url.split("?", 1)[1])
     assert int(query["seed"][0]) > 0
-    # Comparing two legitimate draws could normally collide;
+    # comparing two legitimate draws could normally collide;
     # patch the secrets seam in lumen_images and verify that every call gets a fresh
     # randbelow and puts exactly that value +1 in the URL, with no dependence on
     # luck.
@@ -231,7 +231,7 @@ def test_pollinations_truncates_prompt_to_cap():
 
 def test_pollinations_refuses_untranslated_cyrillic_prompt():
     # sana receives Cyrillic as '?' during URL parsing and draws random
-    # (proof); the request still consumed the daily budget.
+    # the request still consumed the daily budget.
     captured = {}
     with pytest.raises(lumen_images.ImageProviderError):
         asyncio.run(lumen_images._pollinations_text_to_image(
@@ -273,7 +273,7 @@ def test_pollinations_429_and_500_are_classified_apart():
 
 
 def test_accepts_jpeg_by_magic_bytes_when_content_type_lies():
-    # Regression : JPEG without an image/* Content-Type was rejected as a non-image.
+    # Regression JPEG without an image/* Content-Type was rejected as a non-image.
     resp = _FakeResp(status=200, headers={"Content-Type": "application/octet-stream"}, chunks=(JPEG,))
     body = asyncio.run(lumen_images._pollinations_text_to_image(_FakeSession(resp), "cat"))
     assert body[:3] == b"\xff\xd8\xff"
@@ -337,7 +337,7 @@ def _cf_ok_session(captured=None):
 
 
 def test_cloudflare_generation_is_multipart_with_prompt(cf_configured):
-    # Measurement 10.11.2026: flux-2-klein accepts multipart only; seed and size
+    # flux-2-klein accepts multipart only; seed and size
     # go as form fields, not JSON.
     captured = {}
     session = _cf_ok_session(captured)
@@ -376,7 +376,7 @@ def test_cloudflare_edit_sends_two_references(cf_configured):
 
 
 def test_cloudflare_moderation_rejection_is_not_retryable(cf_configured):
-    # Measurement 10.11.2026: an NSFW prompt gets 400 code 3030 "output has been
+    # an NSFW prompt gets 400 code 3030 "output has been
     # flagged". This is not overload: policy must not enable cooldown.
     body = json.dumps({"success": False, "errors": [
         {"code": 3030, "message": "AiError: Your output has been flagged. Please choose another prompt / input image combination"}]}).encode()
@@ -505,7 +505,7 @@ def test_error_strings_never_carries_the_image_blob(cf_configured):
     {"result": {"image": "A" * 4096, "note": [], "code": {}, "message": 123}},
 ])
 def test_error_strings_ignores_malformed_containers_and_scalars(payload):
-    # A provider error must not leak as a TypeError because of a field's type.
+    # a provider error must not leak as a TypeError because of a field's type.
     assert lumen_images._error_strings(payload) == ""
     assert len(lumen_images._error_strings(payload, cap=10)) <= 10
 
@@ -534,7 +534,7 @@ def test_error_strings_accepts_single_error_object_and_keeps_detail_cap():
     },
 ])
 def test_malformed_moderation_payload_with_marker_is_terminal(cf_configured, payload):
-    # A valid marker among corrupted fields must stop the fallback,
+    # a valid marker among corrupted fields must stop the fallback,
     # and base64 from result must appear neither in detail nor in the exception.
     blob = payload.get("result", {}).get("image") if isinstance(payload.get("result"), dict) else None
     with pytest.raises(lumen_images.ImageModerationError) as exc:

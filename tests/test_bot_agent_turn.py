@@ -427,7 +427,7 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
 
 
 def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup, monkeypatch):
-    # There are no snippets, but the loop read a page.
+    # there are no snippets, but the loop read a page.
     # The model gets its text and cites the address, while the bubble said "found nothing".
     from types import SimpleNamespace
 
@@ -460,7 +460,7 @@ def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup
 
 
 def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monkeypatch):
-    # The loop ran no search at all
+    # the loop ran no search at all
     # (queries=0, searches=0), only read a page at the address from the bot's response.
     # "Web search · found N" lies about the action; the stage closes as
     # "Link read", while the sources stay in the bubble.
@@ -601,7 +601,7 @@ def test_search_loop_failure_closes_the_step_once(rate_guard_setup, monkeypatch)
 
 
 def test_group_chat_gets_the_agent_status_bubble(rate_guard_setup, monkeypatch):
-    # Complaints about weak search arrived as screenshots
+    # Owner decision 12.11.2026: complaints about weak search arrived as screenshots
     # from a group, so the live stage must also run where the chat is not private.
     message = rate_guard_setup()
     message.chat = SimpleNamespace(id=123, type=bot.ChatType.GROUP)
@@ -1004,7 +1004,7 @@ def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setu
 
 
 def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch):
-    # 11.2026: /stop during the search phase still triggered a reserve request
+    # /stop during the search phase still triggered a reserve request
     # on the raw phrase (up to 6s and one counted search) before checking the flag.
     message = rate_guard_setup()
     message.text = "какая сейчас ключевая ставка"
@@ -1042,7 +1042,7 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
 
 
 def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):
-    # 11.2026: in the Gemini branch, deadline was None, and three loop steps
+    # in the Gemini branch, deadline was None, and three loop steps
     # could reach 66 seconds instead of 45. The phase deadline is computed once.
     message = rate_guard_setup()
     message.text = "кто сейчас канцлер Германии?"

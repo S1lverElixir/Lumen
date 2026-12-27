@@ -59,8 +59,7 @@ def _install(monkeypatch, replies, snippets_by_query=None):
         queries.append(text)
         # The only point where the loop's parallel fetches actually interleave:
         # without it, gather would run strictly sequentially and the test would not catch
-        # request serialization (unlike decorative sleep(0) calls in route mocks,
-        # which were removed on 12.11.2026 as noise).
+        # request serialization.
         await asyncio.sleep(0)
         return table.get(text, [{"title": text + " news", "url": "https://example.org/" + text[:16],
                                  "snippet": "facts", "publisher": "example.org"}])
@@ -360,7 +359,7 @@ def test_planning_call_sends_effort_and_headroom_timeout(monkeypatch):
 
     asyncio.run(scenario())
     assert calls[0]["json"]["reasoning_effort"] == "xhigh"
-    # Production 13.11.2026: the cap for one planning call was 8s, and two calls out of five
+    # the cap for one planning call was 8s, and two calls out of five
     # were hitting the limit before they could search. Now the phase itself calculates its share: a call may
     # take the remainder minus network time, but no more than _STEP_CALL_MAX_SEC.
     assert calls[0]["deadline"] > time.monotonic() + lumen_agent._STEP_CALL_TIMEOUT_SEC
@@ -576,7 +575,7 @@ def test_parse_query_accepts_string_and_dict_forms():
 
 
 def test_max_searches_counts_searches_not_steps(monkeypatch):
-    # 11.2026: one step with three parallel tool_calls consumed
+    # one step with three parallel tool_calls consumed
     # "one-search limit" entirely. Now the limit counts requests: extra
     # model calls are not executed, but the step is still counted.
     calls, queries = _install(
@@ -674,7 +673,7 @@ def test_evidence_phase_budget_is_bounded_by_steps():
     assert many == lumen_agent._PHASE_HARD_CAP_SEC
 
 def test_model_query_is_cleaned_before_it_reaches_the_bubble():
-    # Privacy review 12.11.2026: the model writes the query, and it includes a name
+    # The model writes the query, and it includes a name
     # the model, invisible characters, and an entire self-identification phrase. In a group, the line
     # of the stage are visible to all participants.
     assert lumen_agent._safe_query_text("цена подписки gemini-2.5-pro") == "цена подписки"
@@ -694,8 +693,8 @@ def test_evidence_trace_cannot_break_its_own_frame():
     assert lumen_agent.evidence_trace([]) == ""
 
 def test_status_query_never_keeps_model_name_version_or_debris():
-    # Privacy review 12.11.2026: partial scrubbing left fragments
-    # "Searching: 2.5 Pro data", "a model from Google", empty parentheses. The string
+    # Partial scrubbing left fragments
+    # — "Searching: 2.5 Pro data", "a model from Google", empty parentheses. The string
     # of the stage is visible to everyone in the group, so the family name, company, version, and
     # garbage left after their removal must not remain at all.
     cases = {
@@ -730,7 +729,7 @@ def _read_page_message(url: str) -> dict:
 
 
 def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
-    # 11.2026: page reading is a separate evidence channel. The URL must
+    # page reading is a separate evidence channel. The URL must
     # appear in the person's message, while the read text goes into result.pages.
     from lumen import read_page as lumen_read_page
 

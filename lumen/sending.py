@@ -58,7 +58,7 @@ async def _answer_guest_text(message: Message, text: str) -> None:
     payload = _truncate_html_to_fit(text, lumen_limits.TG_MAX_LEN)
     res_id = hashlib.sha1(payload.encode("utf-8", errors="ignore")).hexdigest()[:32]
     res_art = InlineQueryResultArticle(
-        # Language is taken via _t_no_create - the regular _t triggers
+        # language is taken via _t_no_create - the regular _t triggers
         # get_state and creates a chat record, i.e. a denial to a guest returned exactly the
         # garbage index that _t_no_create was introduced to prevent.
         id=res_id, title=lumen_chat_state._t_no_create(message.chat.id, "inline_answer_title"),
@@ -109,7 +109,7 @@ def _answer_sender(message: Message):
         async def _send(text: str, **kwargs: Any):
             # Text as a separate kwarg: partial(chat_id=...) + positional text
             # caused "multiple values for argument 'chat_id'" and killed the stream
-            # with responses in DMs (production).
+            # with responses in DMs.
             return await APP.bot.send_message(
                 chat_id=chat.id, text=text, **lumen_transport._reply_context(message), **kwargs,
             )

@@ -495,7 +495,7 @@ print("FRAMES=leaky")
     assert "FRAMES=leaky" in _run_sentry_probe(script, tmp_path)
 
 
-# Voice/image refund arithmetic, proxy state machine, quota days
+# voice/image refund arithmetic, proxy state machine, quota days
 
 _WAV_STUB = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 64
 
@@ -600,7 +600,7 @@ def test_inline_tts_cancel_during_error_reply_keeps_delivered_chunks(monkeypatch
 
 
 def test_inline_tts_over_limit_text_is_refused_before_any_spend(monkeypatch):
-    # The previous test repeated its neighbor and pinned nothing. Here —
+    # critic F4: the previous test repeated its neighbor and pinned nothing. Here —
     # the TTS_MAX_PARTS contract: nine chunks are rejected BEFORE generation, and the user does not pay
     # for text the bot never even started voicing.
     from lumen import commands as lumen_commands
@@ -945,8 +945,7 @@ def test_clean_draw_answer_strips_preamble_but_keeps_the_subject():
         "Sure, a ginger cat holding a sign that reads: HELP THE BIRDS"
     )
     # The lead-in is stripped up to a strong separator; the subject after it remains intact:
-    # older rule cut at the first colon and left only "HELP THE BIRDS" (review 30.11.2026,
-    # V1 + panel).
+    # older rule cut at the first colon and left only "HELP THE BIRDS".
     assert kept == "a ginger cat holding a sign that reads: HELP THE BIRDS", kept
     for source, expected in (
         # The label starts with a marker and contains the whole subject inside — it must not be stripped.
@@ -1357,7 +1356,7 @@ def test_safe_exception_is_total_against_hostile_properties():
         bot._safe_exception(_CancelProp(), "Tick")
 
 
-# (draw), (revert), (TTS), (transport), quotas
+# panel 1 (draw), panel 2 (revert), panel 3 (TTS), panel 4 (transport), quotas
 
 
 def test_draw_none_sentinel_sees_a_line_break_and_a_long_preamble():
@@ -1836,7 +1835,7 @@ def test_stats_event_settles_a_stale_day_while_the_check_is_throttled(monkeypatc
     snapshot = {k: lumen_quotas.GLOBAL_QUOTA.get(k) for k in ("quota_day", "stats", "user_daily")}
     throttle = (lumen_quotas._last_quota_check_monotonic, lumen_quotas._quota_rollover_due_mono)
     monkeypatch.setattr(lumen_chat_state, "mark_quota_dirty", lambda *a, **k: None)
-    # Comparing two live calls is a self-check that drifts exactly
+    # critic F6: comparing two live calls is a self-check that drifts exactly
     # at midnight. We fix the day; the expected value is a literal.
     monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-11-30")
     try:
@@ -1910,7 +1909,7 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
 
     import lumen.commands as lc
 
-    # Without a token boundary «nothing» was read both as no+thing and as one
+    # without a token boundary «nothing» was read both as no+thing and as one
     # word; enumerating all splits on 177 characters took over 12 seconds in the shared
     # webhook process, meaning one model response hung all chats.
     soup = "nothing " * 22 + "x"
@@ -1925,7 +1924,7 @@ def test_draw_chatter_gate_is_linear_and_catches_modern_filler(monkeypatch):
 
         monkeypatch.setattr(lc, "_draw_llm_description", fake)
 
-    # Panel: the model replies with these phrases too, and the length gate let them through as a description.
+    # panel: the model replies with these phrases too, and the length gate let them through as a description.
     for answer in (
         "Sure, anything else?",
         "No problem, coming up!",
@@ -1966,7 +1965,7 @@ def test_draw_refusal_and_none_sentinel_survive_a_leading_interjection(monkeypat
 
         monkeypatch.setattr(lumen_routes, "_munito_request", fake_request)
 
-    # A refusal with an English label or an interjection at
+    # a refusal with an English label or an interjection at
     # the start was not counted as a refusal, and the paid slot drew the model's phrase instead of the subject.
     for answer in (
         "Result: NONE",
@@ -2059,7 +2058,7 @@ def test_gemini_tts_reports_the_last_model_failure_not_a_stale_one():
 
 
 
-# Flat RuntimeError relay, release without reservation, loading flag isolation
+# flat RuntimeError relay, release without reservation, loading flag isolation
 
 
 def _r9_relay_flattened(source):
@@ -2359,7 +2358,7 @@ def test_sentry_chain_caps_agree_for_a_long_cause_chain():
 def test_conftest_neutralizes_every_import_time_env_read():
     """bot.py and lumen/*.py do not read the environment at import time outside tests/conftest.py.
 
-    Tests must produce the same result in the owner's shell and in CI.
+    tests must produce the same result in the owner's shell and in CI.
     Top-level variables (state paths, transport, limits) enter the code before the first
     fixture, so the only way to neutralize them is to unset them in conftest before importing bot."""
     import ast
@@ -2405,7 +2404,7 @@ def test_conftest_neutralizes_every_import_time_env_read():
 
 
 def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
-    # Str(exc) on a partially constructed aiohttp exception
+    # str(exc) on a partially constructed aiohttp exception
     # raises AttributeError directly from __str__, and _tg_call escaped as an exception instead of
     # the "result / None / _TG_UNKNOWN" contract.
     import lumen.transport_calls as tx
@@ -2425,7 +2424,7 @@ def test_tg_call_survives_an_exception_with_a_hostile_str(monkeypatch):
 
 def test_tts_rejects_a_wav_header_lying_by_exactly_its_header_size():
     from lumen.tts import _tts_audio_from_response
-    # A 44-byte RIFF declaring 44 audio bytes with an empty body,
+    # a 44-byte RIFF declaring 44 audio bytes with an empty body,
     # passed the «declared > len(file)» check (44 > 44 is false) and went to chat as silent 0:00.
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(44, b""))) is None
     assert _tts_audio_from_response(_r10_inline_resp(_r10_wav(8, b"\x00" * 8))) is not None
@@ -2478,7 +2477,7 @@ def test_upload_aborted_body_is_a_definite_non_delivery(monkeypatch):
     # The body did not go out completely: Telegram could not accept the mutation, and «unknown» forbade both retry
     # and slot return — a paid drawing vanished without a single attempt.
     assert asyncio.run(lumen_transport._tg_call(method, chat_id=1, retries=1)) is None
-    # A node failure counts (otherwise an always-aborting relay would never
+    # a node failure counts (otherwise an always-aborting relay would never
     # rotate), and retry is useless — the body did not go out, the response would not come faster.
     assert len(attempts) == 1
     assert reasons == ["вызове (тело запроса не отправлено)"]
@@ -2580,7 +2579,7 @@ def test_tts_rejects_a_packetless_ogg_that_ffprobe_reports_as_empty(monkeypatch)
 
 
 def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
-    # Rejection based on voice_duration == 0 alone also fired on a valid
+    # rejection based on voice_duration == 0 alone also fired on a valid
     # container if ffprobe was silent (rc!=0, empty stdout). Now an empty file is distinguished from
     # a silent probe by size: 451 B is real voiceover at 1 ms.
     import lumen.commands as lc
@@ -2617,7 +2616,7 @@ def test_tts_keeps_a_real_voice_when_ffprobe_prints_nothing(monkeypatch):
 
 
 def test_falsy_exception_group_child_keeps_its_place_in_the_chain():
-    # Event_from_exception puts EVERY member of the group
+    # event_from_exception puts EVERY member of the group
     # into exception.values regardless of truthiness (checked on this vendor's SDK: ValueError, Falsy,
     # ExceptionGroup), while scrub matches original types by index. Filtering by `if child`
     # produced a shorter chain and shifted the status.
@@ -2671,7 +2670,7 @@ def test_chat_error_reply_survives_a_cancelled_exception_sanitizer(rate_guard_se
 
 
 def test_main_finishes_cleanup_even_when_its_task_is_cancelled(monkeypatch):
-    # Suggested letting hard cancellation of the main() task escape: that
+    # suggested letting hard cancellation of the main() task escape: that
     # would come back as a failure because the finally tail — final state reset and closing
     # sessions — would stop running (LUMEN-2, comment about server.capture_signals).
     # Broad suppression here is intentional: we requested the flush_task cancellation ourselves on the line above.
@@ -2771,7 +2770,7 @@ def test_service_error_reply_survives_a_hostile_error_text(rate_guard_setup, mon
 
 
 def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup, monkeypatch):
-    # The stop flag was cleared only on the success path, and after
+    # the stop flag was cleared only on the success path, and after
     # a failure the next full response was marked interrupted, while a continuation resumed the wrong turn.
     from unittest.mock import AsyncMock
 
@@ -2790,7 +2789,7 @@ def test_stopped_by_user_flag_does_not_leak_after_a_failed_turn(rate_guard_setup
 
 def test_clean_draw_answer_keeps_a_noun_label_that_starts_the_description():
     from lumen import commands as lumen_commands
-    # Noun labels from _DRAW_FILLER were stripped as a lead-in.
+    # noun labels from _DRAW_FILLER were stripped as a lead-in.
     for text in (
         "Portrait: woman in red dress",
         "Scene: a red fox in snow, golden hour",
@@ -2803,10 +2802,10 @@ def test_clean_draw_answer_keeps_a_noun_label_that_starts_the_description():
 
 def test_draw_none_sentinel_reads_a_refusal_behind_a_noun_label():
     from lumen import commands as lumen_commands
-    # The broad slice lives only in failure search.
+    # the broad slice lives only in failure search.
     for text in ("Portrait: NONE", "The picture: NONE", "Scene: NONE", "Sure: NONE"):
         assert lumen_commands._draw_none_sentinel(text), text
-    # The same slice must not eat the refusal itself.
+    # the same slice must not eat the refusal itself.
     for text in ("NONE. Nothing more in the frame", "NONE. I can't draw that",
                  "**NONE**\nNothing else in the scene"):
         assert lumen_commands._draw_none_sentinel(text), text
@@ -2831,7 +2830,7 @@ def test_draw_prompt_ascii_keeps_a_fraction_attached_to_its_integer():
 
 
 def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
-    # The loader in bot.py inserts back exactly the names that
+    # the loader in bot.py inserts back exactly the names that
     # conftest removed, and in a checkout with .env tests saw transport and paths from the developer's
     # environment (in CI the file is absent, so the degradation is invisible). Check in a subprocess:
     # in the test process itself bot is already imported.
@@ -2859,7 +2858,7 @@ def test_conftest_env_guard_ignores_a_local_dotenv_file(tmp_path):
 
 
 def test_tts_needs_a_full_frame_header_to_call_bytes_mp3():
-    # Two sync-word bytes are not enough — raw PCM with such a start went
+    # two sync-word bytes are not enough — raw PCM with such a start went
     # to chat as unreadable speech.mp3.
     from lumen.tts import _looks_like_mp3, _tts_container_ext
 
@@ -2900,7 +2899,7 @@ def test_tts_routes_a_compressed_container_instead_of_wrapping_pcm(monkeypatch):
 
 
 def test_tts_accepts_a_streaming_wav_with_an_unknown_size():
-    # Ffmpeg writing to a non-seekable stream writes data size 0xFFFFFFFF with
+    # ffmpeg writing to a non-seekable stream writes data size 0xFFFFFFFF with
     # a fully valid body — previously such synthesis was discarded as "empty".
     import struct
 
@@ -3037,7 +3036,7 @@ def _r14_guard_probe_containers():
 
 
 def test_r14_guard_pair_plants_containers_outside_chat_state():
-    """Seeding — the next test checks rollback."""
+    """seeding — the next test checks rollback."""
     containers = _r14_guard_probe_containers()
     for container, key in containers:
         if isinstance(container, set):
@@ -3074,14 +3073,14 @@ def test_tg_call_relay_http_error_status_still_retries_next_host(monkeypatch):
 
 def test_scrub_event_survives_a_non_dict_value_entry():
     import bot
-    # A non-dict as the last element of values crashed scrub, and the event
+    # a non-dict as the last element of values crashed scrub, and the event
     # was lost entirely — exactly what the list was already guarded against in the loop.
     event = {"exception": {"values": [{"type": "ValueError", "value": "raw user text"}, None,
                                        "сырой текст из интеграции"]},
              "logentry": {"message": "raw user text", "params": ["x"]}}
     out = bot._scrub_event_secrets(event, {})
     assert out is not None
-    # A non-dict could not simply be skipped — the serializer would send
+    # a non-dict could not simply be skipped — the serializer would send
     # it as is, and raw text would go to Sentry.
     shipped = out["exception"]["values"]
     assert all(isinstance(entry, dict) for entry in shipped)
@@ -3093,7 +3092,7 @@ def test_scrub_event_survives_a_non_dict_value_entry():
 def test_scrub_event_aligns_originals_from_the_root():
     import bot
     from sentry_sdk.utils import event_from_exception
-    # With a wide group, values is longer than our traversal, and the previous
+    # with a wide group, values is longer than our traversal, and the previous
     # head-based matching assigned a type and HTTP status to the wrong node.
     kids = []
     for i in range(60):
@@ -3120,7 +3119,7 @@ def test_scrub_event_aligns_originals_from_the_root():
 
 def test_exception_group_children_iterates_any_exceptions_container():
     import bot
-    # The SDK expands a generator and a mixed list, while our traversal
+    # the SDK expands a generator and a mixed list, while our traversal
     # saw only a list/tuple entirely of exceptions and lost the sub-entry.
     class GenGroup(Exception):
         @property
@@ -3146,7 +3145,7 @@ def test_exception_group_children_iterates_any_exceptions_container():
 
 def test_draw_bare_ack_never_becomes_a_prompt():
     import lumen.commands as lc
-    # A 20+ character interjection passed the length gate and
+    # a 20+ character interjection passed the length gate and
     # became a prompt; the edit branch checks only the one-word gate.
     for ack in ("Perfect! Here you go.", "Sounds good, coming up!", "Great!", "Understood.",
                 "Noted.", "Хорошо.", "Ладно, сделано", "Any time!"):
@@ -3160,7 +3159,7 @@ def test_draw_bare_ack_never_becomes_a_prompt():
 
 def test_draw_happy_scene_keeps_its_adjective():
     import lumen.commands as lc
-    # Happy was in the stripping anchor, and «Happy, colorful circus scene»
+    # happy was in the stripping anchor, and «Happy, colorful circus scene»
     # lost its mood descriptor. The interjection-based slice remains.
     assert lc._strip_draw_preamble(
         "Happy, colorful circus scene with balloons") == "Happy, colorful circus scene with balloons"
@@ -3186,7 +3185,7 @@ def test_draw_prompt_ascii_folds_glyphs_without_losing_letters():
 def test_draw_filler_words_cannot_blow_up_the_regexes():
     import time
     import lumen.commands as lc
-    # The stopword list participates in three regexes; the token boundary must remain,
+    # the stopword list participates in three regexes; the token boundary must remain,
     # otherwise the webhook process (one for all) hangs on exponential backtracking.
     for probe in (("good " * 120) + "x", ("sounds good " * 60) + "!", "хорошо " * 120):
         started = time.monotonic()
@@ -3198,7 +3197,7 @@ def test_draw_filler_words_cannot_blow_up_the_regexes():
 
 def test_error_status_skips_a_non_http_close_code():
     import lumen.errors as le
-    # Genai puts the websocket close code (1008) in .status, while it keeps the HTTP code
+    # genai puts the websocket close code (1008) in .status, while it keeps the HTTP code
     # in .code — the previous first int encountered gave 1008 and lost rate_limit.
     class GenaiLike(Exception):
         status = 1008
@@ -3226,7 +3225,7 @@ def test_tg_call_hostile_exception_fields_keep_the_tri_state(monkeypatch):
     import asyncio
     import lumen.transport_calls as tc
 
-    # A network exception's property or __str__ may throw,
+    # a network exception's property or __str__ may throw,
     # and then _tg_call escapes instead of returning result / None / _TG_UNKNOWN.
     class BoomRetryAfter(Exception):
         @property
@@ -3268,7 +3267,7 @@ def test_falsy_exception_node_ships_no_cause_or_children():
     import bot
     from sentry_sdk.utils import event_from_exception
 
-    # The SDK reads the cause and children only from a truthy node
+    # the SDK reads the cause and children only from a truthy node
     # (`exc_value and ...`) and drops a falsy link (`if causing_exception:`).
     class FalsyWithChildren(Exception):
         def __bool__(self):
@@ -3345,7 +3344,7 @@ def test_draw_none_sentinel_cuts_a_label_only_at_a_strong_separator():
 
 def test_sentry_scrub_keeps_sdk_types_when_the_chain_diverges():
     import bot
-    # If our traversal lost a node in the middle of the tree, tail
+    # if our traversal lost a node in the middle of the tree, tail
     # alignment attributed someone else's type and HTTP status. Then we keep the SDK labels;
     # the text is still redacted.
     event = {"exception": {"values": [
@@ -3402,7 +3401,7 @@ def test_tts_refuses_a_container_ffmpeg_could_not_decode(monkeypatch):
         asyncio.run(lc._synthesize_tts_voice("текст"))
 
 
-# Broken HTTP parsing and classifier totality
+# panel F: broken HTTP parsing and classifier totality
 
 def _r16_wire(monkeypatch, reply: bytes, *, rst: bool):
     """How many POSTs the node received and which of the three states _tg_call returned. Only 127.0.0.1."""
@@ -3473,7 +3472,7 @@ def test_tg_call_node_replies_non_http_is_unknown_not_duplicate(monkeypatch):
 
 
 def test_tg_call_http_502_json_stays_retryable(monkeypatch):
-    # A structural marker must not break failover. An HTTP response with JSON
+    # a structural marker must not break failover. An HTTP response with JSON
     # has no HttpProcessingError in its cause, and the request must be retried on the next node.
     body = b'{"ok":false,"error_code":502,"description":"Bad Gateway"}'
     head = ("HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nConnection: close\r\n"
@@ -3485,7 +3484,7 @@ def test_tg_call_http_502_json_stays_retryable(monkeypatch):
 
 def test_tg_call_plain_text_relay_page_stays_unknown():
     # legacy: non-JSON from a node after a response
-    # = unknown outcome, slot is not returned. A retry would duplicate media, so the fix
+    # = unknown outcome, slot is not returned. A retry would duplicate media, so the panel F fix
     # had to leave this branch untouched.
     import aiohttp
     import lumen.transport_calls as tc
@@ -3573,7 +3572,7 @@ def test_tg_call_proxy_garbage_unknown_still_logs_the_failure(caplog, monkeypatc
 
 
 def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog):
-    # Aiohttp embeds the node's raw bytes into the ClientPayloadError text, and the phrase
+    # aiohttp embeds the node's raw bytes into the ClientPayloadError text, and the phrase
     # «message is not modified» from the tail of _tg_call turned unknown into definite None and also zeroed
     # the relay counter: the slot was returned while media accepted by the node could be sent again.
     import aiohttp
@@ -3606,14 +3605,14 @@ def test_tg_call_unknown_outcome_beats_node_controlled_text(monkeypatch, caplog)
 
 
 def test_tg_call_decode_error_with_digit_relay_page_is_unknown(monkeypatch):
-    # Aiogram ClientDecodeError prints the raw response body in «Content:»,
+    # aiogram ClientDecodeError prints the raw response body in «Content:»,
     # and its MRO passes under neither TelegramNetworkError nor aiohttp.ClientError. The number from
     # the relay page («error 403») was scraped by text, the client error branch fired before
     # the garbage branch, and the outcome "body not parsed" turned into definite None: slot return and
     # retry of media already accepted by the node.
     from aiogram.exceptions import ClientDecodeError
 
-    # The text matcher _looks_like_proxy_garbage also saw «decode»
+    # the text matcher _looks_like_proxy_garbage also saw «decode»
     # and gave unknown without an isinstance guard, so the test did not pin the fix itself. The guard
     # remains the only path to unknown.
     import lumen.transport_calls as tc
@@ -3647,7 +3646,7 @@ def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
     # Positive control on a real loopback node: POST accepted, response is 200 + html page
     # «error 403», and aiogram raises specifically ClientDecodeError. Without parsing this would look like
     # a client error 403 -> definite None -> slot return and media duplicate.
-    # The text matcher _looks_like_proxy_garbage also saw «decode»
+    # the text matcher _looks_like_proxy_garbage also saw «decode»
     # and gave unknown without an isinstance guard, so the test did not pin the fix itself. The guard
     # remains the only path to unknown.
     import lumen.transport_calls as tc
@@ -3662,7 +3661,7 @@ def test_tg_call_wire_relay_error_page_with_digits_is_unknown(monkeypatch):
 
 
 def test_tg_call_wire_deserialize_error_body_is_unknown_single_post(monkeypatch):
-    # The body parses as JSON but does not fit the Telegram response
+    # the body parses as JSON but does not fit the Telegram response
     # model, and aiogram raises ClientDecodeError with the text «Failed to deserialize object» —
     # without the word «decode», text matching did not see it, and the mutation went into a blind retry: two
     # POSTs for one message and the broken-node counter untouched.
@@ -3676,7 +3675,7 @@ def test_tg_call_wire_deserialize_error_body_is_unknown_single_post(monkeypatch)
 
 
 def test_tg_is_client_error_never_scrapes_aiogram_typed_text():
-    # Aiogram already chose the class by HTTP status, and its str() = description
+    # aiogram already chose the class by HTTP status, and its str() = description
     # from the node's body. A number like «error 403» in this description was scraped from text, and a 5xx from a foreign
     # node was considered a client error: definite None (slot return, retry of accepted media) plus
     # note_success() on a broken relay. Real 4xx are covered by types; text is not needed for them.
@@ -3694,7 +3693,7 @@ def test_tg_is_client_error_never_scrapes_aiogram_typed_text():
 
 
 def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
-    # Pydantic truncates the repr of the response body in the middle, so replacing the whole
+    # pydantic truncates the repr of the response body in the middle, so replacing the whole
     # BOT_TOKEN in _tg_log_text does not find the value, and a token fragment (along with the message text and
     # the group name from the body) goes into the Space log. For ClientDecodeError we print only the class name
     # and the service field message: the raw body belongs to the node and is not needed for diagnostics.
@@ -3734,8 +3733,7 @@ def test_tg_call_decode_error_body_never_reaches_log(monkeypatch, caplog):
 def test_reserve_user_daily_survives_garbage_counters(monkeypatch):
     # A broken counter field in a restored snapshot must not leave a person without an answer:
     # peek returns a dict without normalizing _user_daily_entry, and a bare int() threw ValueError
-    # from _reserve_user_daily even before the try in the chat handler (; the file's
-    # convention is «each conversion is wrapped in try/except»).
+    # from _reserve_user_daily even before the try in the chat handler.
     import lumen.quotas as lq
 
     uid = 999888601
@@ -3790,7 +3788,7 @@ def test_quota_rollover_throttle_falls_back_on_bad_reset_helper(monkeypatch):
     assert before <= due <= before + lq._QUOTA_CHECK_THROTTLE_SEC + 1.0
 
 def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
-    # Coverage: the previous test checked only that the token survived, but not that
+    # coverage: the previous test checked only that the token survived, but not that
     # the delayed return landed exactly once when the record came back. Otherwise the slot is burned
     # until midnight for a response that never happened.
     import lumen.quotas as lq
@@ -3815,10 +3813,10 @@ def test_deferred_user_daily_refund_lands_once_when_entry_returns(monkeypatch):
     assert (bucket[str(uid)]["total"], bucket[str(uid)]["tts"], bucket[str(uid)]["draw"]) == (0, 0, 0)
 
 def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog):
-    # Aiogram builds TelegramBadRequest/ServerError from the response
+    # aiogram builds TelegramBadRequest/ServerError from the response
     # body's description (check_response), so «TelegramAPIError: …» in the Space log is raw node bytes:
     # a URL-encoded token fragment, group name, message text. The ClientDecodeError branch
-    # was closed in ; the other API errors remained.
+    # was closed in round 17; the other API errors remained.
     from urllib.parse import quote
 
     from aiogram.exceptions import TelegramServerError
@@ -3845,7 +3843,7 @@ def test_tg_call_api_error_description_never_reaches_the_log(monkeypatch, caplog
 
 
 def test_tg_call_network_error_keeps_its_own_message(monkeypatch, caplog):
-    # The TelegramAPIError guard must not swallow TelegramNetworkError —
+    # the TelegramAPIError guard must not swallow TelegramNetworkError —
     # its message is assembled by aiohttp from its own connection error, not from the node body, and by this
     # text the node is distinguished. (TelegramEntityTooLarge inherits from it, but comes from
     # check_response with the node's description and is therefore swallowed intentionally.)
@@ -3862,7 +3860,7 @@ def test_tg_call_network_error_keeps_its_own_message(monkeypatch, caplog):
 
 
 def test_tg_breaker_not_reset_by_node_text_in_server_error(monkeypatch):
-    # The _tg_call tail reads «message is not modified» from the node text without
+    # the _tg_call tail reads «message is not modified» from the node text without
     # a type guard, so a 5xx with such a phrase zeroed the broken relay counter and downgraded the result to
     # definite None: the slot was returned, media accepted by the node was sent again, and the node was not rotated.
     from aiogram.exceptions import TelegramServerError
@@ -3902,7 +3900,7 @@ def test_tg_breaker_still_reset_by_genuine_client_noop(monkeypatch):
     assert br.consecutive_failures == 0
 
 def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
-    # Int(float("inf")) raises OverflowError, which was not in
+    # int(float("inf")) raises OverflowError, which was not in
     # the counter readers' except tuple, and a raw negative peek turned tts/draw into a negative
     # and produced about 10000 extra attempts per day.
     import lumen.quotas as lq
@@ -3919,7 +3917,7 @@ def test_daily_counters_survive_infinity_and_negative_balance(monkeypatch):
     assert (entry["total"], entry["tts"], entry["draw"]) == (1, 1, 1)
 
 
-# Non-numbers in the storage snapshot
+# non-numbers in the storage snapshot
 # Decisive vote: "the bot itself writes NaN to quota" was disproved — quota writers already have
 # allow_nan=False, and load rejects literals. What remains is defense-in-depth: chat snapshot
 # dumps and int()/float() readers. Reachable through external storage corruption (low severity),
@@ -3997,7 +3995,7 @@ def test_corrupt_quota_file_rejected_and_export_asks_retry(monkeypatch):
     assert asyncio.run(lumen_admin.export_state(_AdminReq())).status_code == 503
 
 def test_cloudflare_error_status_is_structural_not_text():
-    # The body «upstream status 503» with an honest
+    # the body «upstream status 503» with an honest
     # HTTP 200 was read as a status, and the provider got parked on a false 503.
     import lumen.images as li
 
@@ -4014,13 +4012,13 @@ def test_cloudflare_error_status_is_structural_not_text():
         assert bot._exception_http_status(exc) == 429
 
 
-# Two closed fixes without regression
+# two closed Round 18 fixes without regression
 # Panel measurement: reverting the counter reads in lumen_commands.py and removing
 # max(0, ...) in lumen_quotas._daily_field leave the entire gate green. Below are tests that
 # are red on exactly these two mutations.
 
 def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
-    # The advisory series check read peek with a bare int(...), and int(float("inf"))
+    # the advisory series check read peek with a bare int(...), and int(float("inf"))
     # raises OverflowError, which was not in the except tuple — the whole incoming update crashed,
     # not just the image rejection. Garbage must read as zero: "do not block", as before.
     from lumen import commands as lumen_commands
@@ -4045,7 +4043,7 @@ def test_draw_series_refusal_certain_survives_poisoned_peek(monkeypatch):
 
 
 def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
-    # Second location: in the /tts rejection branch the counter was read with the same bare int().
+    # second location: in the /tts rejection branch the counter was read with the same bare int().
     # Infinity crashed the whole TTS, and -9999 under a tight limit looked like "room left" and went
     # into synthesis instead of rejection. Expected: one chat reply, no voice sent.
     import lumen.chat_state as lcs
@@ -4082,7 +4080,7 @@ def test_inline_tts_denies_poisoned_peek_without_crash(monkeypatch):
 
 
 def test_daily_field_negative_counter_is_zero():
-    # The clamp itself in _daily_field. The test goes through _reserve_user_daily,
+    # the clamp itself in _daily_field. The Round 18 test goes through _reserve_user_daily,
     # where the entry first normalizes _user_daily_entry, so removing max(0, ...) does not make the gate
     # red — here the clamp is pinned directly, without normalization at the input.
     assert lq._daily_field({"tts": -9999}, "tts") == 0
@@ -4097,7 +4095,7 @@ def test_daily_field_negative_counter_is_zero():
 
 
 def test_negative_daily_balance_does_not_grant_extra_attempts(monkeypatch):
-    # Through live peek: without the clamp in _daily_field the reservation check
+    # through live peek: without the clamp in _daily_field the reservation check
     # (-9999 + 2 > 1) reads as "room left", and the person gets thousands of extra attempts plus
     # a quota charge for TTS that the tight limit had already closed.
     import lumen.chat_state as lcs

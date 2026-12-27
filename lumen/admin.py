@@ -60,7 +60,7 @@ def _check_admin_key(request: Request) -> bool:
 
 _ADMIN_DENIED_LOG_INTERVAL_SEC = 60.0
 _admin_denied_count = 0
-# 1e9 rather than 0: on a fresh host monotonic() starts below 60, so the first burst
+# -1e9 rather than 0: on a fresh host monotonic() starts below 60, so the first burst
 # would stay silent for a minute — the same bug class as the webhook counter.
 _admin_denied_last_log = -1e9
 
@@ -100,7 +100,7 @@ def _safe_audit_since(value: str) -> str:
 
 
 def _log_admin_success(request: Request, action: str, **fields: Any) -> None:
-    """One audit line per successful privileged read; never the returned secrets or texts."""
+    """One log line per successful privileged read; never the returned secrets or texts."""
     host = _safe_log_field(getattr(getattr(request, "client", None), "host", "?"))
     tail = " ".join(f"{key}={_safe_log_field(value)}" for key, value in fields.items())
     log.info("[admin] %s allowed from %s%s", action, host, f" {tail}" if tail else "")
@@ -173,7 +173,7 @@ def _discard_update_task(task: Any) -> None:
 # Log secret/cap rejections in aggregate, not one by one.
 _WEBHOOK_DENIED_LOG_INTERVAL_SEC = 60.0
 _webhook_denied_count = 0
-# 1e9, not 0: on a fresh host, monotonic() < 60, and the first rejection
+# -1e9, not 0: on a fresh host, monotonic() < 60, and the first rejection
 # waited a minute for the log line.
 _webhook_denied_last_log = -1e9
 # Telegram may deliver the same update_id twice (a retry after a timeout).
@@ -261,8 +261,8 @@ async def webhook_handler(request: Request) -> Any:
             return JSONResponse(status_code=503, content={"ok": False, "retry": True})
         # The cap recheck comes BEFORE deduplication:
         # after a 503 refusal, Telegram will retry the update, and the retry must not burn
-        # as a duplicate. Awaits between rechecking, deduplication, and create_task
-        # no, so the race window from the 16.11.2026 audit remains closed.
+        # as a duplicate. There are no awaits between rechecking, deduplication,
+        # and create_task, so the race window stays closed.
         if len(_inflight_update_tasks) >= WEBHOOK_MAX_INFLIGHT_TASKS:
             log.warning("[webhook] In-flight cap reached after body read (%d), asking Telegram to retry",
                         len(_inflight_update_tasks))
@@ -304,7 +304,7 @@ async def probe_url(
     try:
         async with session.get(
             url, timeout=aiohttp.ClientTimeout(total=timeout_sec), headers=headers or None,
-            # Aiohttp repeats custom headers to a different host already, so
+            # aiohttp repeats custom headers to a different host already, so
             # here is the same gate as in lumen_transport_calls._probe_telegram_base; 3xx stays green
             # by the formula above. Masking registry secrets in the error text was not added:
             # the middle vote of the panel (r33Dc2/r33Dc3) is duplication of log masking and Sentry scrubbing.

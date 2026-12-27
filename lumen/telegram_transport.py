@@ -24,7 +24,6 @@ log = logging.getLogger("bot")
 
 
 # The switch's scattered globals are consolidated into a class (behavior/formulas unchanged).
-
 # An outage always means cooldown, not model quarantine: when fallbacks exist,
 # the next request tries the reserve first.
 class _TelegramProxyCircuitBreaker:
@@ -210,10 +209,10 @@ def proxy_auth_middlewares(
             if authenticated:
                 # Do not break the chain (from exc) + include the root-cause type in the text
                 # for Sentry.
-                # Aiogram wraps only its own errors in TelegramNetworkError,
-                # while this RuntimeError propagates out flat, and the outcome classification was lost: a body
-                # truncation after headers was counted as an ordinary retry (media duplicate). We put the root cause
-                # into original, as TelegramNetworkError does.
+                # aiogram wraps only its own errors in TelegramNetworkError, while this
+                # RuntimeError propagates out flat, so a body truncation after headers was
+                # classified as an ordinary retry. Put the root cause into original, as
+                # TelegramNetworkError does.
                 relay_error = RuntimeError(f"Authenticated proxy request failed: {type(exc).__name__}")
                 relay_error.original = exc
                 raise relay_error from exc

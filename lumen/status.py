@@ -21,7 +21,7 @@ from lumen import sending as lumen_rich
 # Telegram font. Full cycle: up → superscript → horizontal row along
 # center → tilt → down → tilt → centered row → tilt. The sequence is
 # symmetric around the loop seam; intermediate tilts matter — without them,
-# rotation looks like flickering up/down (checked against Claude video).
+# rotation looks like flickering up/down.
 _TRIO_FRAMES = ("∴", "⋰", "⋯", "⋱", "∵", "⋱", "⋯", "⋰")
 
 
@@ -196,7 +196,7 @@ class StatusMessage:
         status._literal_timed = True
         sent = await _send_status_message(reply_to, status._render(0))
         if sent is None or lumen_transport._tg_outcome_unknown(sent):
-            # Status.message must be a real Message —
+            # Review I21: status.message must be a real Message —
             # the tick, and edits call edit_text directly. Unknown outcome = no status.
             return None
         status.message = sent
@@ -265,7 +265,7 @@ class StatusMessage:
 
     def _elapsed_seconds(self) -> int:
         # Measure duration from the start of thinking, not from the last phase:
-        # the "trying again" fallback reset the timer to 0 (production).
+        # the "trying again" fallback reset the timer to 0.
         start = self._thinking_started or self._created
         return max(0, int(time.monotonic() - start))
 
@@ -308,7 +308,7 @@ class StatusMessage:
             return None, answer_md, "no_prefix"
         composed_html = html_block + "\n\n" + _md_to_html(answer_md)
         composed_plain = plain_block + "\n\n" + answer_md
-        # Chunking checks the body before the activity prefix.
+        # chunking checks the body before the activity prefix.
         # At the boundary, disable only the prefix without cutting off or losing the answer.
         if _tg_len(composed_html) > lumen_limits.TG_MAX_LEN or _tg_len(composed_plain) > lumen_limits.TG_MAX_LEN:
             return None, answer_md, "overflow"
@@ -317,7 +317,7 @@ class StatusMessage:
     def paint_header_md(self) -> str:
         """A short activity line above the body during streaming (markdown, one line): with
         Claude it appears from the first character and does not disappear
-        When sec < 1, it is absent entirely. The full stage
+        when sec < 1, it is absent entirely. The full stage
         block is placed only at the end."""
         thought = self._thought_seconds if self._thought_seconds is not None else self._elapsed_seconds()
         if thought < 1:
@@ -340,7 +340,7 @@ class StatusMessage:
             line = glyph + " " + self._literal
             if self._literal_timed:
                 elapsed = max(0, int(time.monotonic() - self._created))
-                # At 0 s, do not show the counter at all, just like Claude (smoke).
+                # At 0 s, do not show the counter at all, just like Claude.
                 if elapsed:
                     line += " · " + _lang_t(self.lang, "progress_seconds", sec=elapsed)
             lines.append(line)

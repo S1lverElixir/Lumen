@@ -79,7 +79,7 @@ def test_sanitize_mime_type(filename, mime, expected):
 
 
 def test_sanitize_mime_type_maps_containers_to_supported_mimes():
-    # M4v/.avi previously produced video/x-m4v/x-msvideo, which
+    # .m4v/.avi previously produced video/x-m4v/x-msvideo, which
     # _is_gemini_supported_mime rejected it immediately. On Linux, mimetypes
     # guesses x-msvideo itself (not on Windows), so normalization
     # is verified deterministically, independent of the platform.
@@ -90,7 +90,7 @@ def test_sanitize_mime_type_maps_containers_to_supported_mimes():
 
 
 def test_mime_suffix_maps_audio_video_subtypes_honestly():
-    # Regression : it was ".mp3 for any audio"; the extension was misleading.
+    # Regression it was ".mp3 for any audio"; the extension was misleading.
     assert lumen_media._mime_suffix("audio/ogg", "") == ".ogg"
     assert lumen_media._mime_suffix("audio/mpeg", "") == ".mp3"
     assert lumen_media._mime_suffix("audio/wav", "") == ".wav"
@@ -100,7 +100,7 @@ def test_mime_suffix_maps_audio_video_subtypes_honestly():
 
 
 def test_ensure_prompt_text_matches_media_kind_and_chat_language():
-    # 10.2026: unlabeled Russian prompts diverted answers in non-RU chats
+    # unlabeled Russian prompts diverted answers in non-RU chats
     # into Russian. The internal prompt is English + an explicit response language.
     gif = lumen_media._ensure_prompt_text(None, "image/gif", "de")
     assert "animation" in gif
@@ -113,7 +113,7 @@ def test_ensure_prompt_text_matches_media_kind_and_chat_language():
 
 
 def test_media_prompt_lang_prefers_saved_language_then_telegram_client():
-    # 10.2026: without a saved language, language came only from the Telegram client—
+    # without a saved language, language came only from the Telegram client—
     # the user's choice must take precedence over the interface language.
     from lumen.message_core import _media_prompt_lang
     msg = SimpleNamespace(from_user=SimpleNamespace(language_code="uk-UA"))
@@ -199,7 +199,7 @@ def test_settings_rate_limit_is_separate_from_chat_messages():
 
 
 def test_rate_limit_dict_evicts_stale_keys_when_over_capacity():
-    # Regression : on overflow, the new key evicts stale ones.
+    # Regression on overflow, the new key evicts stale ones.
     original_max = lumen_limits.MAX_RATE_LIMIT_KEYS
     lumen_limits.MAX_RATE_LIMIT_KEYS = 2
     lumen_limits.user_rate_limits.clear()
@@ -216,7 +216,7 @@ def test_rate_limit_dict_evicts_stale_keys_when_over_capacity():
 
 
 def test_evict_orphan_chat_locks_keeps_live_and_held_locks():
-    # Regression : orphaned locks are removed; live and busy ones remain.
+    # Regression orphaned locks are removed; live and busy ones remain.
     # First clean up other orphaned locks (other tests create locks without chat_state) —
     # otherwise the result depends on the file execution order.
     lumen_chat_state._evict_orphan_chat_locks()
@@ -246,7 +246,7 @@ def test_evict_orphan_chat_locks_keeps_live_and_held_locks():
 
 
 def test_enforce_pending_picks_cap_evicts_closest_to_expiry():
-    # Regression : those closest to expiring are removed first when over the limit.
+    # Regression those closest to expiring are removed first when over the limit.
     original_max = lumen_limits.MAX_PENDING_PICKS
     original_picks = dict(lumen_limits._pending_picks)
     lumen_limits.MAX_PENDING_PICKS = 3
@@ -563,7 +563,7 @@ def test_flush_quota_failure_counts_and_delays_recovery(monkeypatch, caplog):
 
 
 def test_flush_dirty_state_once_requeues_failed_saves():
-    # CRITICAL REGRESSION found during code review: previously _dirty_chat_ids
+    # Previously _dirty_chat_ids
     # was cleared BEFORE the entry was actually saved, and a failed
     #     _save_chat_to_storage
     # merely logged the exception and returned None — the chat "disappeared" from the queue
@@ -592,7 +592,7 @@ def test_flush_dirty_state_once_requeues_failed_saves():
             asyncio.run(lumen_chat_state._flush_dirty_state_once())
             # A successfully saved chat must be removed from the queue...
             assert ok_chat not in lumen_chat_state._dirty_chat_ids
-            # While the failed one remains for a retry on the next cycle.
+            # ...while the failed one remains for a retry on the next cycle.
             assert fail_chat in lumen_chat_state._dirty_chat_ids
         finally:
             lumen_chat_state.chat_state.pop(ok_chat, None)
@@ -785,7 +785,7 @@ def test_new_chat_snapshot_precedes_index_and_failed_publication_keeps_journal(
 
 
 def test_flush_dirty_state_once_keeps_dirty_index_and_quota_on_write_failure():
-    # External audit: flags were reset BEFORE a confirmed write — a failed index/quota
+    # Flags were reset BEFORE a confirmed write — a failed index/quota
     # silently lost before the next mutation. Now the flag lives until success.
     lumen_chat_state._dirty_chat_ids.clear()
     lumen_chat_state._pending_chat_deletions.clear()
@@ -883,7 +883,7 @@ def test_shutdown_quota_write_cannot_be_overwritten_by_queued_periodic_write():
 
 
 def test_flush_cancel_requeues_dirty_chats():
-    # 10.2026: the flush removed chats from the queue before await; cancellation (shutdown)
+    # the flush removed chats from the queue before await; cancellation (shutdown)
     # lost them without a write. Now the ids are returned to the queue.
     import lumen.chat_state as lcs
     cid = 999712
@@ -916,7 +916,7 @@ def test_flush_cancel_requeues_dirty_chats():
 
 
 def test_load_state_falls_back_to_legacy_blob_on_corrupt_index():
-    # External audit: a corrupt index wiped out recovery even though the per-chat files were intact.
+    # A corrupt index wiped out recovery even though the per-chat files were intact.
     import json
     legacy = {"4242": {"history": [{"role": "user", "content": "привет"}], "lang": "ru"}}
 
@@ -944,7 +944,7 @@ def test_load_state_falls_back_to_legacy_blob_on_corrupt_index():
 
 
 def test_load_state_does_not_rewrite_legacy_blob_when_index_read_fails():
-    # 11.2026: a transient failure READING the index (429 on one request)
+    # a transient failure READING the index (429 on one request)
     # moved loading into a legacy blob, the blob was marked dirty, and the first flush
     # overwrote per-chat keys with an old snapshot — loss of fresh history.
     import json
@@ -1648,7 +1648,7 @@ def test_load_state_clean_on_first_start_without_index_or_legacy():
 
 
 def test_index_recovery_merges_remote_ids_instead_of_replacing(monkeypatch):
-    # 11.2026: after an index read failure, a new chat received a per-chat key,
+    # after an index read failure, a new chat received a per-chat key,
     # but was not indexed and remained orphaned after restart. Reading again
     # merges deleted ids with ours rather than replacing them.
     import json as _json
@@ -1683,7 +1683,7 @@ def test_index_recovery_merges_remote_ids_instead_of_replacing(monkeypatch):
 
 
 def test_startup_chat_reads_run_in_parallel(monkeypatch):
-    # 11.2026: walking thousands of chats sequentially with one HTTPS request
+    # walking thousands of chats sequentially with one HTTPS request
     # apiece
     # caused minutes of cold startup and 503 on the webhook. Reads run in a pool; assembly
     # state — still in one thread.
@@ -1721,7 +1721,7 @@ def test_startup_chat_reads_run_in_parallel(monkeypatch):
             lcs._chat_snapshot_unloaded.discard(cid)
 
 
-def test_load_state_does_not_overwrite_chat_whose_snapshot_was_not_restored():    # A transient failure reading one chat at startup left
+def test_load_state_does_not_overwrite_chat_whose_snapshot_was_not_restored():    # Audit run-2 regression: a transient failure reading one chat at startup left
     # outside memory, while the first flush after a new message overwrote the entire deleted
     # history with a one-line snapshot — the loss was irreversible and silent.
     good, broken = 999721, 999722
@@ -1792,7 +1792,7 @@ def test_flush_concurrency_falls_back_on_garbage(monkeypatch, env_value, expecte
 
 
 def test_load_global_quota_restores_groq_and_munito():
-    # External audit: groq counters were saved but lost on load. The same
+    # Groq counters were saved but lost on load. The same
     # for munito, the text-route head since 05.11.2026: its counter
     # must survive a restart. Groq appears in the snapshot only for Whisper (chat models removed).
     import json
@@ -2362,7 +2362,7 @@ def test_successful_startup_load_keeps_index_and_quota_writes():
 
 
 def test_trim_history_plain_cuts_when_summarizer_over_budget(monkeypatch):
-    # External audit: summarization held the chat lock outside the budget — now there is a cap,
+    # Summarization held the chat lock outside the budget — now there is a cap,
     # and old messages are not silently discarded; they wait for summarization in memory_pending.
     async def hanging_summarize(text):
         await asyncio.sleep(3600)
@@ -3160,7 +3160,6 @@ def test_process_media_group_buffers_skips_download_when_rate_limited(monkeypatc
     # Regression: album files were downloaded BEFORE the limit check —
     # an over-limit user (or a random album in a group) still
     # consumed proxy traffic and memory on nine files.
-
     # Store in TWO messages: only the second and later ones are downloaded (messages[1:]), so
     # with one message in the buffer, the check was vacuous and always passed
 
@@ -4169,7 +4168,7 @@ def test_core_ban_at_final_block_deletes_unconsumed_bubble(rate_guard_setup, mon
 
 def test_album_processor_drops_other_bot_caption_from_owner(monkeypatch):
     # The processor backstops the entry gate: an other-bot owner-command
-    # caption (the owner's own, so not "foreign") drops the whole album
+    # caption drops the whole album
     # even if the caption item somehow reached the buffer.
     chat_id = 999970
     user = SimpleNamespace(id=889995)
@@ -4211,7 +4210,7 @@ def test_album_processor_drops_other_bot_caption_from_owner(monkeypatch):
 
 
 def test_process_media_group_buffers_refused_when_chat_has_too_many_waiters(monkeypatch):
-    # 11.2026: albums bypassed the concurrent lock-wait cap, so a batch
+    # albums bypassed the concurrent lock-wait cap, so a batch
     # albums from one chat occupied all in-flight slots, leaving other chats
     # responded with 503. The same cap as for an ordinary message must apply here too.
     chat_id = 999967
@@ -4242,7 +4241,7 @@ def test_process_media_group_buffers_refused_when_chat_has_too_many_waiters(monk
 
 
 def test_process_media_group_buffers_checks_daily_total_before_downloading(monkeypatch):
-    # 10.2026: album extras downloaded until the shared daily limit was exhausted.
+    # album extras downloaded until the shared daily limit was exhausted.
     chat_id = 999967
     user_id = 999968
 
@@ -4280,7 +4279,7 @@ def test_process_media_group_buffers_checks_daily_total_before_downloading(monke
     monkeypatch.setattr(lumen_quotas, "_user_daily_limit", lambda uid, kind, entry: 100)
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_safe_reply)
     monkeypatch.setattr(lumen_chat_state, "_t", lambda chat_id, key, **kwargs: key)
-    # The daily-limit rejection goes through _t_no_create; otherwise
+    # the daily-limit rejection goes through _t_no_create; otherwise
     # the real text from the language pack lands in replied instead of the key.
     monkeypatch.setattr(lumen_chat_state, "_t_no_create", lambda chat_id, key, **kwargs: key)
     bot._mg_buffers["mgquota"] = msgs
@@ -4427,7 +4426,7 @@ def test_process_media_group_buffers_records_extra_photos_to_recent_media(monkey
 def test_process_media_group_buffers_holds_chat_lock(monkeypatch):
     # Preserve subscribers: a quota failure must not wipe history/ctx.
     monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
-    # External audit: the album background task and a fresh question raced on history/ctx without a lock.
+    # The album background task and a fresh question raced on history/ctx without a lock.
     chat_id = 999962
     user = SimpleNamespace(id=779)
     photo = SimpleNamespace(file_id="file_X", mime_type=None, file_name=None)
@@ -5159,7 +5158,7 @@ def test_stream_interrupted_survives_successful_answer(rate_guard_setup, monkeyp
 
 def test_output_cap_answer_marked_incomplete(rate_guard_setup, monkeypatch):
     # What it protects: an answer cut off by the provider's output cap. Regression
-    # Truncated text was sent as final, markers
+    # truncated text was sent as final, markers
     # and there was no "continue" flag.
     message = rate_guard_setup()
     state = _continue_state()
@@ -5204,7 +5203,7 @@ def test_attachment_download_failure_replies_with_fallback(rate_guard_setup, mon
 
 
 def test_oversized_attachment_with_caption_refuses_instead_of_answering(rate_guard_setup, monkeypatch):
-    # 10.2026: with a caption, a size refusal was lost — the model replied
+    # with a caption, a size refusal was lost — the model replied
     # as if the file had been read. Now an honest refusal before routing.
     message = rate_guard_setup()
     message.text = "что тут на фото?"
@@ -5391,7 +5390,7 @@ def test_ordinary_question_gets_no_file_notice(rate_guard_setup, monkeypatch):
 
 
 def test_rate_limit_dict_has_hard_cap_on_fresh_flood(monkeypatch):
-    # External audit: cleanup removed only stale entries — flooding with fresh IDs grew the dictionary without a cap.
+    # Cleanup removed only stale entries — flooding with fresh IDs grew the dictionary without a cap.
     import time as _time
     from lumen import limits as lumen_limits
     monkeypatch.setattr(lumen_limits, "MAX_RATE_LIMIT_KEYS", 5)
@@ -5583,7 +5582,7 @@ def test_message_core_sends_typing_indicator(rate_guard_setup, monkeypatch):
 
 
 def test_typing_starts_before_media_download(rate_guard_setup, monkeypatch):
-    # 10.2026: "typing" appeared only after the attachment was downloaded —
+    # "typing" appeared only after the attachment was downloaded —
     # a large video looked like silence for several seconds.
     message = rate_guard_setup()
     message.text = "что на фото?"
@@ -5648,7 +5647,7 @@ def test_history_user_text_strips_one_shot_service_note():
 
 
 def test_clean_history_entry_drops_legacy_service_blocks_and_placeholders():
-    # Regression (backup sample): chats written before 30.10.2026
+    # Regression: chats written before 30.10.2026
     # store the date block and search output inside replies — up to 68% of user context,
     # plus placeholders instead of the answer. This must not go into the prompt.
     dated = {"role": "user", "content": "кто премьер венгрии\n\n[Context: today is 28 October 2026, Wednesday (Europe/Moscow).]"}
@@ -5830,7 +5829,7 @@ def test_looks_like_media_reference_no_false_positive_on_common_words():
     assert lumen_message_parse._looks_like_media_reference("раньше было по-другому") is False
     assert lumen_message_parse._looks_like_media_reference("покажи пример кода") is False
     assert lumen_message_parse._looks_like_media_reference("до этого мы говорили про политику") is False
-    # 10.2026: compound words with a media root are not attachment requests.
+    # compound words with a media root are not attachment requests.
     assert lumen_message_parse._looks_like_media_reference("объясни фотосинтез") is False
     assert lumen_message_parse._looks_like_media_reference("как работает видеокарта") is False
     assert lumen_message_parse._looks_like_media_reference("посоветуй аудиокнигу") is False
@@ -6065,7 +6064,6 @@ def test_reset_quota_if_new_day_throttles_repeated_calls():
     # several per model attempt). Verify that a repeated call immediately
     # after the first does not run a second date check — if throttling did not
     # worked, _current_quota_day() would be called three times instead of once.
-
     # See the comment in test_reset_quota_if_new_day_clears_used_and_exhausted_on_day_rollover.
     # about why the reset is relative to time.monotonic() rather than literally 0.0.
     original_throttle = lq._last_quota_check_monotonic
@@ -6136,8 +6134,7 @@ def test_stats_counters_reset_on_new_day():
 def test_quota_and_stats_counters_survive_restart_roundtrip(monkeypatch):
     # What this protects: GLOBAL_QUOTA persistence as a whole (providers +
     # user_daily
-    # + stats) across a restart. Regression: the field is written but not read (as was
-    # with groq to an external audit) — /stats resets on every deploy. The old test
+    # + stats) across a restart. Regression: the field is written but not read — /stats resets on every deploy. The old test
     # covers only groq restoration.
     import lumen.chat_state as lcs
     orig_throttle = lq._last_quota_check_monotonic
@@ -6657,7 +6654,7 @@ def test_passive_group_message_does_not_consume_quota(rate_guard_setup, monkeypa
 
 
 def test_group_wake_word_activates_like_a_mention(rate_guard_setup, monkeypatch):
-    # In groups, "Lumen, ..." works like an @mention,
+    # Owner request 18.11.2026: in groups, "Lumen, ..." works like an @mention,
     # but only at the start of the phrase and with a request after the name.
     message = rate_guard_setup()
     message.chat.type = bot.ChatType.GROUP
@@ -7013,7 +7010,7 @@ def _photo_core_message(rate_guard_setup):
 
 def test_photo_without_caption_uses_pending_instruction(rate_guard_setup, monkeypatch):
     # "I will send a photo now, what suits me?" means a photo without a caption answers the request,
-    # instead of receiving the service prompt "describe in detail" (owner scenario).
+    # instead of receiving the service prompt "describe in detail".
     message = _photo_core_message(rate_guard_setup)
     state = {
         "history": [
@@ -7162,7 +7159,7 @@ def test_resolve_incoming_media_saves_reply_attachment_to_history():
 
 
 def test_resolve_incoming_media_reply_to_foreign_photo_lands_in_owner_bucket():
-    # Replying to someone else's photo put the file_id in the responder's basket, and
+    # replying to someone else's photo put the file_id in the responder's basket, and
     # a subsequent "add a star" without a reply edited someone else's photo.
     chat_id = 999963
     state = lumen_chat_state.get_state(chat_id)
@@ -7429,7 +7426,7 @@ def test_download_retry_warning_redacts_bot_token(monkeypatch, caplog):
         with pytest.raises(RuntimeError):
             asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid", retries=1))
     assert token not in caplog.text
-    # Retry and final error print only the class name, so
+    # retry and final error print only the class name, so
     # the patch marker disappears from the log. If the marker returns, it means the exception text
     # leaked into WARNING again, and this test must turn red.
     assert "<TOKEN>" not in caplog.text
@@ -7583,7 +7580,7 @@ def test_user_daily_refund_cannot_exceed_its_reservation(monkeypatch):
 
 
 def test_user_daily_capacity_rejects_new_used_bucket_without_resetting_quota(monkeypatch):
-    # Evicting used entries would restore a full daily allowance to abusers.
+    # evicting used entries would restore a full daily allowance to abusers.
     monkeypatch.setattr(lq, "MAX_USER_DAILY_KEYS", 2)
     monkeypatch.setitem(lumen_quotas.GLOBAL_QUOTA, "quota_day", lumen_state_storage._current_quota_day())
     bucket = {
@@ -7828,7 +7825,7 @@ def test_quota_recovery_reclaims_idle_entries_in_one_scan(monkeypatch):
 
 
 def test_user_daily_reserve_is_atomic_and_refundable(monkeypatch):
-    # 10.2026: check-then-charge allowed concurrent /tts
+    # check-then-charge allowed concurrent /tts
     # the daily limit. The reserve must reject the second call immediately.
     monkeypatch.setattr(bot, "DAILY_USER_TTS_LIMIT", 5)
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 20)
@@ -7846,7 +7843,7 @@ def test_user_daily_reserve_is_atomic_and_refundable(monkeypatch):
 
 
 def test_bound_user_daily_reservation_counts_total_and_gemini_once(monkeypatch):
-    # Deep route success hooks may run again on retries without spending the reserved slot twice.
+    # deep route success hooks may run again on retries without spending the reserved slot twice.
     uid = 999888776
     monkeypatch.setattr(bot, "DAILY_USER_MESSAGE_LIMIT", 1)
     lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop(str(uid), None)
@@ -8203,7 +8200,7 @@ def test_combined_memory_keeps_background_next_to_addressed():
 
 
 def test_media_download_slot_limits_global_concurrency(monkeypatch):
-    # 10.2026: without an overall limit, albums and TikToks from different chats
+    # without an overall limit, albums and TikToks from different chats
     # accumulated in memory without bound.
     import asyncio
     monkeypatch.setattr(bot, "MEDIA_GLOBAL_CONCURRENCY", 1)
@@ -8379,7 +8376,7 @@ def test_draw_context_restart_quarantines_dirty_types(field, raw):
 
 
 def test_successful_auto_continuation_does_not_mark_answer_interrupted(rate_guard_setup, monkeypatch):
-    # After a successful auto-append, stream_interrupted survived to the final
+    # after a successful auto-append, stream_interrupted survived to the final
     # block, and the complete answer was marked interrupted — a continuation was offered for ready text.
     message = rate_guard_setup()
     message.text = "расскажи про устройство ФРС"
@@ -8521,7 +8518,7 @@ def test_daily_refusals_do_not_create_chat_state(monkeypatch):
     # The invariant "a refusal does not create a chat" for
     # rate-limit is enforced via _t_no_create, while daily rejections called lumen_chat_state._t and
     # created an entry for every new chat: a user with exhausted quota
-    # bloated state and evicted live chats from the LRU (regression).
+    # bloated state and evicted live chats from the LRU.
     import lumen.message_core as core
 
     replies = []
@@ -8549,8 +8546,8 @@ def test_daily_refusals_do_not_create_chat_state(monkeypatch):
 
 
 def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
-    # Prod 11.11.2026: the smoke chat received a refusal, and the Space logs contained no line
-    # "the bot did not answer" and "the bot refused due to the limit" could not be distinguished. We log
+    # the smoke chat received a refusal, and the Space logs contained no line
+    # — "the bot did not answer" and "the bot refused due to the limit" could not be distinguished. We log
     # counters only: no person identifiers or text in the line.
     import lumen.message_core as core
 
@@ -8598,7 +8595,7 @@ def test_daily_refusals_leave_a_log_line(monkeypatch, caplog):
 
 
 def test_quota_failure_is_not_lifted_by_an_index_recovery():
-    # 11.2026: a successful index retry cleared the global flag and reopened writes
+    # a successful index retry cleared the global flag and reopened writes
     # empty quota over bans and daily counters. The flags must remain separate.
     import lumen.chat_state as lcs
 
@@ -8654,7 +8651,7 @@ def test_index_recovery_keeps_the_guard_when_the_read_returns_no_body():
 
 
 def test_index_keeps_the_id_of_an_unreadable_chat(replacement_store, monkeypatch):
-    # Second audit pass 16.11.2026: an unread chat id dropped out of the index,
+    # An unread chat id dropped out of the index,
     # and its per-chat key remained orphaned forever.
     import lumen.chat_state as lcs
 
@@ -8678,7 +8675,7 @@ def test_index_keeps_the_id_of_an_unreadable_chat(replacement_store, monkeypatch
     assert json.loads(replacement_store[lcs.CHAT_REPLACEMENTS_KEY])["pending"] == {}
 
 def test_quota_none_body_keeps_the_write_guard():
-    # 11.2026 (second pass): None means both "no key" and "the gateway replied without
+    # (second pass): None means both "no key" and "the gateway replied without
     # result". After a failure, the flag must remain; otherwise an empty quota overwrites bans.
     import lumen.chat_state as lcs
 
@@ -8696,7 +8693,7 @@ def test_quota_none_body_keeps_the_write_guard():
 
 
 def test_index_recovery_freezes_only_unread_chats():
-    # Second audit pass, 16.11.2026: recovery left a permanent write ban
+    # Recovery left a permanent write ban
     # to ALL ids in the index, including live chats with a conversation in memory.
     import lumen.chat_state as lcs
 
@@ -8723,7 +8720,7 @@ def test_index_recovery_freezes_only_unread_chats():
 
 
 def test_index_outage_blocks_all_chat_writes_until_recovery():
-    # Third audit pass 16.11.2026: with an unreadable index, the first message in
+    # With an unreadable index, the first message in
     # the old chat overwrote history before the retry could list ids.
     import lumen.chat_state as lcs
 
@@ -10344,7 +10341,7 @@ def test_malformed_valid_snapshot_is_preserved_and_the_chat_continues(broken_sna
         assert lumen_chat_state.chat_state[good]["history"] == [{"role": "user", "content": "keep"}]
         # The unreadable history is not restored ...
         assert broken not in lumen_chat_state.chat_state
-        # But the chat is not frozen either: it keeps its place in the index
+        # ... but the chat is not frozen either: it keeps its place in the index
         # and a fresh snapshot is written for it.
         assert broken not in lcs._chat_snapshot_unloaded
         assert broken in lcs._index_extra_ids
@@ -10375,7 +10372,7 @@ def test_malformed_valid_snapshot_is_preserved_and_the_chat_continues(broken_sna
 
 
 def test_relay_probe_never_follows_redirects(monkeypatch):
-    # Aiohttp followed 302 on its own and repeated
+    # aiohttp followed 302 on its own and repeated
     # X-Lumen-Proxy-Secret to a different host, while a page that returned 200 after
     # the redirect was counted as a "live" media relay.
     from aiohttp import web
@@ -10417,7 +10414,7 @@ def test_relay_probe_never_follows_redirects(monkeypatch):
     assert ok is False, "редирект релея не считается здоровым узлом"
     assert "headers" not in seen, f"секрет уехал на чужой адрес: {seen}"
 def test_tagged_prompt_puts_the_request_last_in_a_group():
-    # Search snippets followed the question, and the last tokens the model
+    # 02.12.2026: search snippets followed the question, and the last tokens the model
     # read were someone else's web text — the answer drifted to the previous thread topic.
     import lumen.message_core as mc
     state = {"history": [], "user_names": {}}
@@ -10510,7 +10507,7 @@ def test_previous_user_text_skips_group_background():
 
 def test_note_sender_disambiguates_equal_display_names():
     # Two people without @username and with the same name got the same label — and their facts
-    # were mixed into one profile (group).
+    # were mixed into one profile.
     state = {"user_names": {}}
     first = lumen_chat_state._note_sender(state, 11112222, None, "M1st")
     second = lumen_chat_state._note_sender(state, 33334444, None, "M1st")
@@ -10548,7 +10545,7 @@ def test_provider_prompts_carry_background_and_addressee_marks():
         lumen_chat_state.chat_state.pop(chat_id, None)
 def test_resolve_nick_stays_silent_when_a_nickname_is_ambiguous():
     # The hint "whoever — is @X" pointed to whoever came first: with two bearers of
-    # the name, the answer went to the wrong person (group).
+    # the name, the answer went to the wrong person.
     from lumen.chat_state import _resolve_nick
     unique = {"user_names": {"1": {"username": "kochanik", "first_name": "Коч"}}}
     assert _resolve_nick(unique, "коч") == "@kochanik (Коч)"
