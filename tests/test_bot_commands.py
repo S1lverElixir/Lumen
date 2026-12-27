@@ -3785,9 +3785,8 @@ def test_lang_table_covers_all_keys_in_all_languages():
     allowed_en_duplicate_keys = {"profile_name"}
     for key, table in lumen_lang.STRINGS.items():
         for lang in lumen_lang.SUPPORTED_LANGS:
-            explicit = lumen_lang.LANG_PACKS.get(lang, {}).get(key) or table.get(lang)
-            # English fallback hid translation gaps; now every
-            # the key must have an explicit translation in all 25 languages (audit 28.10.2026).
+            explicit = table.get(lang)
+            # Every key must be explicitly translated in all 25 languages.
             assert explicit, f"missing translation {key}[{lang}]"
             assert explicit != key, f"value equals key {key}[{lang}]"
             assert "\u00ad" not in explicit, f"soft hyphen {key}[{lang}]"
@@ -3809,8 +3808,7 @@ def test_lang_table_covers_all_keys_in_all_languages():
     for key in lumen_lang.STRINGS:
         expected_ph = _placeholders(lumen_lang.t("en", key))
         for lang in lumen_lang.SUPPORTED_LANGS:
-            explicit = (lumen_lang.LANG_PACKS.get(lang, {}).get(key)
-                        or lumen_lang.STRINGS[key].get(lang) or "")
+            explicit = lumen_lang.STRINGS[key].get(lang, "")
             assert _placeholders(explicit) == expected_ph, f"placeholder mismatch {key}[{lang}]"
     for lang in lumen_lang.SUPPORTED_LANGS:
         for scenario in ("film", "series", "music", "books", "games"):
@@ -3837,8 +3835,7 @@ _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u2764]")
 
 
 def _string_value(lumen_lang, key, lang):
-    return (lumen_lang.LANG_PACKS.get(lang, {}).get(key)
-            or lumen_lang.STRINGS[key].get(lang) or "")
+    return lumen_lang.STRINGS[key].get(lang, "")
 
 
 def _is_user_facing(key):
@@ -3872,8 +3869,7 @@ def test_tiktok_processing_phase_matches_the_live_status_family():
     # of phases activity looked different in all 25 languages.
     from lumen import lang as lumen_lang
     for lang in lumen_lang.SUPPORTED_LANGS:
-        v = (lumen_lang.LANG_PACKS.get(lang, {}).get("tiktok_processing")
-             or lumen_lang.STRINGS["tiktok_processing"][lang])
+        v = lumen_lang.STRINGS["tiktok_processing"][lang]
         assert "…" in v, (lang, v)
         assert not v.rstrip().endswith((".", "।", "۔", "。")), (lang, v)
 
