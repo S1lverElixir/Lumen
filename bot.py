@@ -1661,7 +1661,7 @@ async def _register_bot_profile(limit: int | None = None) -> int:
     if not _profile_queue:
         _profile_queue = await _profile_pending_payloads()
         if not _profile_queue:
-            log.info("[webhook] Bot profile already matches lumen/lang.py: nothing to write.")
+            log.info("[webhook] Bot profile already matches lumen/locales: nothing to write.")
             return 0
 
     done = 0
@@ -1670,8 +1670,8 @@ async def _register_bot_profile(limit: int | None = None) -> int:
         try:
             # retries=0: a 429 is a definite non-delivery and _tg_call gives it one bounded
             # Retry-After retry; other failures are not retried here (profile writes are
-            # idempotent and rescheduled on the next startup). an
-            # unknown result is not success either.
+            # idempotent and rescheduled on the next startup). An unknown result
+            # is not success either.
             _profile_res = await lumen_transport._tg_call(getattr(lumen_app_context.APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:

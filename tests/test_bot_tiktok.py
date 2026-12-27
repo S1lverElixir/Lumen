@@ -652,8 +652,8 @@ def test_send_tiktok_music_does_not_take_handle_tail_for_a_title():
 def test_send_tiktok_music_named_original_sound_preserves_real_title_and_author():
     # REGRESSION (a real discovered case): "original sound - Night, Blooming
     # Jasmine." — TikTok lets users name the original sound, and TikWM still
-    # prefixes "original sound - " before this real title. After
-    # after subtracting the generic phrase remains "Night, Blooming Jasmine." — this is a MEANINGFUL
+    # prefixes "original sound - " before this real title. After subtracting the
+    # generic phrase remains "Night, Blooming Jasmine." — this is a MEANINGFUL
     # remainder, it means the sound is actually named, and replacing it with generic-
     # a caption is not allowed: the real title/author must be preserved as-is.
     media_data = {
@@ -1184,8 +1184,8 @@ def test_fetch_tikwm_media_data_proxy_still_retries_once_on_403():
 
 
 def test_fetch_tikwm_media_data_without_proxy_still_uses_both_direct_mirrors():
-    # Backward-compatibility regression: proxy_base_url="" (the value set by
-    # by default, as before when TIKWM_API_BASE_URL was unset in env) should
+    # Backward-compatibility regression: proxy_base_url="" (the default, as before
+    # when TIKWM_API_BASE_URL was unset in env) should
     # preserve the old behavior: both direct mirrors, without a single change.
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "direct"}})
     session = _FakeTikwmApiSession([resp])

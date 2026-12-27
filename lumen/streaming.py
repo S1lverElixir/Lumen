@@ -856,10 +856,10 @@ async def _run_streaming_reply(
                 **send_kwargs,
             )
         if lumen_transport._tg_outcome_unknown(placeholder):
-            # Review I21: the bubble continues to live as a Message; it is edited
-            # and delete it. With an unknown outcome this is AttributeError on the sentinel, so
-            # here it collapses to None (as before ): a repeated bubble
-            # cheaper than a stream failure; duplicate bubbles are harmless to the text.
+            # The bubble continues to live as a Message and is edited/deleted through
+            # it. With an unknown outcome this would be AttributeError on the sentinel,
+            # so collapse to None (as before): a repeated bubble is cheaper than a
+            # stream failure, and duplicate bubbles are harmless to the text.
             placeholder = None
         if placeholder is None:
             return None, None

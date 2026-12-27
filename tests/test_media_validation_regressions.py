@@ -1,4 +1,4 @@
-"""Regression tests for media validation and delivery behavior."""
+"""Regression tests for media, devtrace, headless and validation behavior."""
 from __future__ import annotations
 
 import pytest

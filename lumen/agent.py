@@ -759,8 +759,8 @@ async def run_search_turn(
         pages_left -= len(planned_read)
         result.searches += len(fresh)
         result.snippets = list(result.by_url.values())
-        # The caller prints the completed stage once: cumulative lines at
-        # at each step showed both "found 0" and "found 4".
+        # The caller prints the completed stage once: cumulative lines at each
+        # step showed both "found 0" and "found 4".
 
     # Snippets are sometimes just titles. One top page read gives the answer
     # real detail without letting the tool burn the whole phase: it runs only

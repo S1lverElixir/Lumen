@@ -1,4 +1,4 @@
-﻿"""Offline coverage for search triggers, comparison parsing and official-site detection.
+"""Offline coverage for search triggers, comparison parsing and official-site detection.
 
 No network and no keys: this checks the deterministic layer that decides whether
 to search, which objects a comparison has, and which manufacturer domains a

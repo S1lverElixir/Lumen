@@ -910,7 +910,7 @@ async def ask_gemini(
                     log.warning("[gemini] All Gemini models in route exhausted their quota (429): %s", ", ".join(quota_exhausted_models))
                     raise lumen_errors.GeminiAllModelsExhaustedError(quota_exhausted_models) from exc
                 # Per-minute spikes only: there was no daily exhaustion — return
-                # return the last 429 as-is, not an empty "everything exhausted".
+                # the last 429 as-is, not an empty "everything exhausted".
                 log.warning("[gemini] All Gemini models in route rate-limited (429), no daily exhaustion.")
                 raise
 

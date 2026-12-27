@@ -137,11 +137,12 @@ def log(msg: str) -> None:
 
 
 def sanitize_no_proxy() -> list[str]:
-    """The owner's global NO_PROXY contains “[::1]”, so any httpx client
-    (and through it the Gemini judge call) fails with InvalidURL: Invalid port
+    """Clean NO_PROXY entries that are bracketed IP literals.
 
-    Bracketed loopback addresses are useless here; proxy rules remain.
-    Returns the list of variables that had to be cleaned."""
+    A global NO_PROXY containing "[::1]" makes httpx fail with InvalidURL:
+    Invalid port. Bracketed addresses are useless here; ordinary proxy rules
+    stay. Return the names of variables that were cleaned.
+    """
     touched: list[str] = []
     for name in ("NO_PROXY", "no_proxy"):
         raw = os.environ.get(name)
@@ -677,7 +678,7 @@ def check_quota_budget(targets: list[Target], questions: list[dict], judge: Targ
         if target == judge:
             calls = len(questions) * len(targets)
         rpd = limits["rpd"]
-        marker = "ВНИМАНИЕ" if calls > rpd else "ок"
+        marker = "WARNING" if calls > rpd else "ok"
         log(f"  {marker}: {target.label} - {calls} calls at RPD {rpd}")
 
 

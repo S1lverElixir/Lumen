@@ -307,7 +307,7 @@ async def probe_url(
             # aiohttp repeats custom headers to a different host already, so
             # here is the same gate as in lumen_transport_calls._probe_telegram_base; 3xx stays green
             # by the formula above. Masking registry secrets in the error text was not added:
-            # the middle vote of the panel (r33Dc2/r33Dc3) is duplication of log masking and Sentry scrubbing.
+            # log masking and Sentry scrubbing already cover these values.
             allow_redirects=False,
         ) as resp:
             status = int(resp.status)

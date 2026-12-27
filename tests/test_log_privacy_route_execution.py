@@ -1,4 +1,4 @@
-"""tests/test_log_privacy_routes.py — log as a publication (AGENTS.md).
+"""Log publication: route execution and provider error handling.
 
 Lines about model/node failures must not carry free-form provider text: in google-genai
 ``str(APIError)`` equals ``"{code} {status}. {details}"``, where details is the raw response body,

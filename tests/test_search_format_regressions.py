@@ -1,4 +1,4 @@
-"""Regression tests for the bug hunt of 2026-12-23."""
+"""Regression tests for search, formatting, devtrace and read-page behavior."""
 from __future__ import annotations
 
 

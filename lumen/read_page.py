@@ -45,8 +45,8 @@ _TAG_NAME_RE = re.compile(r"<([a-z][a-z0-9]*)")
 
 _READ_DAY = ""
 _READ_CALLS = 0
-# One person's share of the overall daily cap: without it, 38 messages from one
-# one user's requests exhausted all 75 reads and left none for others.
+# One person's share of the overall daily cap: without it, one user's requests
+# exhausted all 75 reads and left none for others.
 _USER_READS: dict[str, int] = {}
 _USER_READ_PENDING: dict[str, int] = {}
 

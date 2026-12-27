@@ -543,9 +543,9 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
                     continue
                 if resp.status != 200:
                     return _DownloadResult(b"", "transient")
-                # Test stubs may lack .url; a real response with
-                # with author redirects disabled, this is the current URL, and each hop is already
-                # checked above. Keep the check as the last line of defense.
+                # Test stubs may lack .url; a real response with author redirects
+                # disabled has the current URL here, and each hop is already checked
+                # above. Keep the check as the last line of defense.
                 final_url = getattr(resp, "url", None)
                 final_host = urllib.parse.urlsplit(str(final_url)).hostname if final_url is not None else None
                 if final_host is not None and not await asyncio.to_thread(_host_resolves_to_public, final_host):

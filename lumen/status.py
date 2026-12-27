@@ -196,8 +196,8 @@ class StatusMessage:
         status._literal_timed = True
         sent = await _send_status_message(reply_to, status._render(0))
         if sent is None or lumen_transport._tg_outcome_unknown(sent):
-            # Review I21: status.message must be a real Message —
-            # the tick, and edits call edit_text directly. Unknown outcome = no status.
+            # status.message must be a real Message — the ticker and edits call
+            # edit_text directly. Unknown outcome means no status.
             return None
         status.message = sent
         status._task = asyncio.create_task(status._tick())
