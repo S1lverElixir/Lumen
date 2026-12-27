@@ -29,7 +29,7 @@ def test_persona_questions_cover_eval_rubric():
 
 
 def test_regression_s2_is_frozen():
-    # S2 regression freeze (11.12.2026): canonical-JSON pin, not file bytes (CRLF-safe).
+    # S2 regression freeze: canonical-JSON pin, not file bytes (CRLF-safe).
     # Any edit must be a deliberate re-freeze with the hash updated in this test.
     import hashlib
     import json
@@ -224,7 +224,7 @@ def test_answer_script_check_follows_the_question_language(monkeypatch):
     assert persona_models.answer_script_ok("ru", "") is False
 def test_sanitize_no_proxy_drops_bracketed_ipv6_only(monkeypatch):
     # The owner's global NO_PROXY containing "[::1]" breaks any httpx call used for measurement
-    # (the Gemini judge failed with InvalidURL: Invalid port, 12.11.2026). Cleanup
+    # (the Gemini judge failed with InvalidURL: Invalid port). Cleanup
     # must remove only parenthesized entries and leave ordinary rules.
     # syspath_prepend cleans up after itself: the eval path does not leak into neighboring tests (F-167).
     monkeypatch.syspath_prepend(str(REPO / "eval"))
@@ -264,7 +264,7 @@ def test_style_flags_catches_the_real_manner_defects(monkeypatch):
 
 
 def test_judge_score_parser_rejects_missing_or_ambiguous_scores(monkeypatch):
-    # R3-10 (review 27.11.2026): prose containing a digit or a missing score used to
+    # Prose containing a digit or a missing score used to
     # fabricate a measurement; only an explicit integer in the 0..2 JSON object is valid.
     monkeypatch.syspath_prepend(str(REPO / "eval"))
     import persona_models

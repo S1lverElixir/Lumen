@@ -603,7 +603,7 @@ def test_flush_retries_index_after_load_failure_without_dirty_flag():
 
     with patch.object(lcs, "_fetch_index_ids", side_effect=fake_fetch),          patch.object(lcs, "_apply_recovered_ids", side_effect=fake_apply),          patch.object(lumen_chat_state, "_save_chat_index_payload", side_effect=fake_save):
         asyncio.run(lumen_chat_state._flush_dirty_state_once())
-    # R7-16: the full retry contract, not "something was called": exactly one fetch
+    # The full retry contract, not "something was called": exactly one fetch
     # with fresh pending, the same IDs applied to the same pending, the index written
     # once with the current generation (otherwise the snapshot becomes orphaned after restart).
     assert pending_seen == [set()], "ретрай идёт ровно раз со свежим pending-множеством"
@@ -612,7 +612,7 @@ def test_flush_retries_index_after_load_failure_without_dirty_flag():
     assert len(saved) == 1, "индекс после ретрая пишется ровно один раз"
     assert saved[0][1] == lcs._index_generation, "запись идёт с текущей генерацией индекса"
     json.loads(saved[0][0])
-    lcs._state_load_failed = False  # arm it only here; do not carry it further (review 26.11.2026)
+    lcs._state_load_failed = False  # arm it only here; do not carry it further
 
 
 # F-075 (adversarial pass): Infinity from an old snapshot is cleared
@@ -987,7 +987,7 @@ def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
 
     class _BrokenSession:
         def post(self, *args, **kwargs):
-            # Review I22 (26.11.2026): the credit is already taken during the request — otherwise
+            # The credit is already taken during the request — otherwise
             # the gate is not atomic, and rolling back the take wiring is invisible in the test.
             seen.append(lumen_search._search_api_calls)
             raise RuntimeError("network down")
@@ -996,7 +996,7 @@ def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
         _BrokenSession(), "q", 3, deadline=time.monotonic() + 5))
     assert out == []
     assert seen == [before + 1]
-    # R4-04 (audit 26.11.2026): the credit is taken synchronously before the request and returned
+    # The credit is taken synchronously before the request and returned
     # on failure — "a failed request does not spend quota" is verified by a pure change
     # of the counter, not a spy on note_search_api_call (it is now called inside take).
     assert lumen_search._search_api_calls == before
@@ -1613,7 +1613,7 @@ def test_sentry_scrub_handles_json_escaped_secret(monkeypatch):
     secret = r'abc"def"+chr(92)+"ghi'
     monkeypatch.setattr(bot, "_redactable_secrets", lambda: (secret,))
     # before_send drops `extra` wholesale now, so the escape handling is checked on the
-    # scrubber itself; the event-level contract is checked below (review 30.11.2026).
+    # scrubber itself; the event-level contract is checked below.
     note = f"token {secret} leaked"
     for payload in (note, json.dumps({"note": note}), repr({"note": note})):
         scrubbed = bot._scrub_sentry_value(payload, (secret,))
@@ -1674,7 +1674,7 @@ def test_note_extra_thought_never_lowers_the_block():
 
 def test_media_relay_prefers_big_and_skips_small_body_host():
     # Vercel keeps a body only up to 4.5 MB: the media head must bypass it,
-    # as long as at least one "big" relay is alive (prod 17.11.2026).
+    # as long as at least one "big" relay is alive.
     small = "https://small.example/fetch/api.telegram.org"
     big = "https://big.example/fetch/api.telegram.org"
     candidates = [small, big]
@@ -1686,7 +1686,7 @@ def test_media_relay_prefers_big_and_skips_small_body_host():
 
 def test_group_memory_prompts_bind_facts_and_lines_to_authors():
     # Group structural invariant: background and addressee are distinguishable in the text, and chat memory must
-    # label the owner of the fact (02.12.2026, screenshots from the group).
+    # label the owner of the fact (screenshots from the group).
     from lumen import chat_state as lumen_chat_state
     from lumen import system_prompt as system_prompt
     summary_rules = lumen_chat_state._SUMMARY_SYSTEM
@@ -1843,7 +1843,7 @@ _LEAK_PROBE: dict = {}
 
 
 def test_guard_leak_probe_producer():
-    # Review 17.11.2026 (R7-12): the test deliberately does NOT clean up its state,
+    # 11.2026: the test deliberately does NOT clean up its state,
     # that _bot_global_state_guard does not clear: streaming stop flags, counters
     # waiting for the chat lock, the locks themselves (bound to a dead loop), webhook deduplication
     # and the aiohttp session cache. The next test checks this.
@@ -1865,7 +1865,7 @@ def test_guard_leak_probe_producer():
 
 def test_guard_restores_leaked_module_and_loop_state():
     # A leak from a neighboring test must not reach a third: the guard must
-    # roll back both module dictionaries and loop-bound objects (R7-12).
+    # roll back both module dictionaries and loop-bound objects.
     assert 999471 not in lumen_streaming._STREAM_STOPS
     assert 999471 not in bot._chat_lock_waiters
     assert 999471 not in bot._chat_lock_background_waiters

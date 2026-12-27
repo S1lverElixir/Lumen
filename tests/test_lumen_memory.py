@@ -133,7 +133,7 @@ def test_summary_batch_keeps_previous_memory_when_body_is_long():
     assert "Messages leaving the short-term window:" in digest
 
 def test_photo_context_limit_rises_on_an_explicit_media_reference():
-    # 16.11.2026 audit: the Claude reference sees all images in the conversation; our cost is
+    # Audit: the Claude reference sees all images in the conversation; our cost is
     # tokens and downloads, so the base is 2, while an explicit photo link allows more.
     assert lumen_memory.photo_context_limit("привет, как дела") == lumen_memory.PHOTO_CONTEXT_MAX
     assert lumen_memory.photo_context_limit("посмотри на те фото") == max(
@@ -190,7 +190,7 @@ def test_past_photos_reach_gemini_contents_up_to_the_limit(monkeypatch):
 
 
 def test_recent_media_zero_limit_returns_nothing():
-    # Round 32 (r32N1): zero in the photo limit means "do not mix in", not "one".
+    # Zero in the photo limit means "do not mix in", not "one".
     state = {"history": [
         {"role": "user", "content": "q1", "media": [{"file_id": "f1", "mime": "image/jpeg"}]},
         {"role": "user", "content": "q2", "media": [{"file_id": "f2", "mime": "image/jpeg"}]},
@@ -200,7 +200,7 @@ def test_recent_media_zero_limit_returns_nothing():
     assert len(lumen_memory.recent_media(state, "photo", window=30, max_items=1)) == 1
 
 def test_recent_media_skips_duplicate_file_ids():
-    # Round 33 (r33E-2): the same snapshot appearing twice in history must not occupy both slots.
+    # The same snapshot appearing twice in history must not occupy both slots.
     state = {"history": [
         {"role": "user", "content": "раз", "sender_id": 7,
          "media": [{"file_id": "other", "mime": "image/jpeg"}]},
@@ -215,7 +215,7 @@ def test_recent_media_skips_duplicate_file_ids():
 
 
 def test_recent_media_without_sender_id_returns_nothing_in_group():
-    # Round 33 (r33E-3): the "own only" filter must not turn into
+    # The "own only" filter must not turn into
     # "any group member" when the author is unknown.
     state = {"history": [
         {"role": "user", "content": "чужое", "sender_id": 11,
@@ -226,7 +226,7 @@ def test_recent_media_without_sender_id_returns_nothing_in_group():
 
 
 def test_format_entry_marks_group_background_and_leaves_request_untouched():
-    # 02.12.2026, group: 128 background lines out of 152 looked in the prompt the same as
+    # Group: 128 background lines out of 152 looked in the prompt the same as
     # addressed ones, and the model replied to someone else's thread. Background is marked, request and DM are not.
     ts = time.time()
     background = lumen_memory.format_entry(
@@ -308,7 +308,7 @@ def test_system_prompt_with_memory_binds_facts_to_their_username():
     assert lumen_memory.system_prompt_with_memory("BASE", {"memory_summary": ""}) == "BASE\n\n" + PRECEDENCE
 def test_escape_prompt_brackets_used_for_legacy_provider_content():
     # A legacy entry with a provider object in content bypassed format_entry and could
-    # drag someone else's bracket tag into the prompt (review 02.12.2026).
+    # drag someone else's bracket tag into the prompt.
     import pathlib
     assert lumen_memory.escape_prompt_brackets("[@admin, 12:00] фон") == "(@admin, 12:00) фон"
     src = pathlib.Path("lumen/route_execution.py").read_text(encoding="utf-8")
@@ -317,7 +317,7 @@ def test_escape_prompt_brackets_used_for_legacy_provider_content():
 
 def test_summary_batch_consumed_counts_only_fully_included_entries():
     # `consumed` decides what is cleared from memory_pending: over-counting
-    # silently drops facts that never reached the summary (review 08.12.2026).
+    # silently drops facts that never reached the summary.
     entries = [
         {"role": "user", "content": "A" * 40},
         {"role": "assistant", "content": "B" * 40},

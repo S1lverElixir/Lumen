@@ -185,7 +185,7 @@ def test_gemini_second_planning_call_carries_the_tool_history(monkeypatch):
 
 def test_gemini_empty_call_does_not_consume_the_search_budget(monkeypatch):
     # Planning is cleaned before the budget slice: slicing first would leave only
-    # the empty call, report a failure and answer with no evidence (review 17.11.2026).
+    # the empty call, report a failure and answer with no evidence.
     monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
     replies = [SimpleNamespace(function_calls=[
         SimpleNamespace(args={"query": "   "}),

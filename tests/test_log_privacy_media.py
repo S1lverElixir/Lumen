@@ -128,7 +128,7 @@ def test_media_log_sites_do_not_pass_bare_exception():
     assert 'exc_str = str(last_exc)' not in media
 
 
-# Round 25, package C: structured status => class name + number, without node text
+# Package C: structured status => class name + number, without node text
 def test_tg_log_text_hides_network_error_response_bytes():
     import aiohttp
     from aiogram.exceptions import TelegramNetworkError
@@ -175,7 +175,7 @@ def test_routes_provider_status_is_structured_only():
     assert "_exc_status = bot._exception_http_status(exc)" not in src
 
 
-# Round 26, package E: the label preserves the 429 pause and does not take text from an attribute
+# Package E: the label preserves the 429 pause and does not take text from an attribute
 def test_exc_struct_label_keeps_retry_after_number():
     from aiogram.exceptions import TelegramRetryAfter
 

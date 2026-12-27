@@ -98,7 +98,7 @@ def test_validation_summary_keeps_field_path_and_error_type():
 
 def test_non_validation_exception_text_is_preserved():
     # The fix must not strip color from network and runtime error diagnostics.
-    # Round 23 (critics Y1/Y2): the summary goes through the transport _tg_log_text and adds the
+    # The summary goes through the transport _tg_log_text and adds the
     # class name — the text is preserved, the format matches "[telegram] call failed".
     assert lumen_message_core._exc_for_log(RuntimeError("proxy 502")) == "RuntimeError: proxy 502"
 
@@ -116,7 +116,7 @@ def test_exc_for_log_strips_ansi_and_c0():
 
 
 def test_log_formatters_survive_cleared_globals(monkeypatch):
-    # Round 30 (r30L1/r30L2): during interpreter finalization the module dict is cleared,
+    # During interpreter finalization the module dict is cleared,
     # and the formatter failed itself - handleError prints Message: ... without masking secrets.
     import logging
 
@@ -141,7 +141,7 @@ def test_log_formatters_survive_cleared_globals(monkeypatch):
 
 
 def test_logging_revives_after_stop_and_setup():
-    # Round 32: _setup_logging reuses the same queue handler; if
+    # _setup_logging reuses the same queue handler; if
     # the stop filter remained after _stop_logging, a second run silences the log without error.
     handler = bot._LOG_QUEUE_HANDLER
     bot._stop_logging()
@@ -152,7 +152,7 @@ def test_logging_revives_after_stop_and_setup():
 
 
 def test_log_formatter_keeps_the_reason_of_failure():
-    # Round 32 (r32K1b/K1c): the stub without an exception name hid a broken
+    # The stub without an exception name hid a broken
     # formatter; on a valid (msg, args) pair it must not be there.
     rec = logging.LogRecord("bot", logging.WARNING, __file__, 1,
                             "token=abcd1234 chat 123456789", (), None)

@@ -1,7 +1,7 @@
 """Image versions: restoring a previous version without a provider call or a
     slot charge.
 
-Protects parity with Undo/Redo in ChatGPT (10.11.2026): \"restore the previous
+Protects parity with Undo/Redo in ChatGPT: \"restore the previous
 version\" must resend the finished photo rather than draw a new one; a canceled
 version is restored through redo; another user group image cannot be
 restored; /reset forgets version history.
@@ -97,7 +97,7 @@ def test_revert_resends_previous_photo_without_provider(revert_env, monkeypatch)
 
 
 def test_revert_state_survives_cancellation_during_keyboard_strip(revert_env, monkeypatch):
-    # R3-03 (audit 26.11.2026): the photo is already in the chat, and cancellation happened during removal
+    # The photo is already in the chat, and cancellation happened during removal
     # of the old keyboard; the state must be persisted before this await,
     # otherwise the visible frame survives with stale versions/anchor.
     import asyncio as _aio
@@ -126,7 +126,7 @@ def test_revert_state_survives_cancellation_during_keyboard_strip(revert_env, mo
 
 
 def test_revert_unknown_delivery_does_not_commit_state(revert_env, monkeypatch):
-    # R3-06 (I23 review, 26.11.2026): a false _TG_UNKNOWN on send — delivery
+    # A false _TG_UNKNOWN on send — delivery
     # unknown; rollback must not commit versions and the anchor, or
     # last_drawn_message_id will point to a message that may not exist.
     message, sent = revert_env
@@ -190,7 +190,7 @@ def test_failed_resend_keeps_the_version_lists(revert_env, monkeypatch):
 
 @pytest.mark.parametrize("failure", ["sentinel", "json"])
 def test_draw_unknown_delivery_keeps_slot_and_no_duplicate(monkeypatch, failure):
-    # R4-03 (audit 26.11.2026): unknown delivery is not None. On None, draw returned
+    # Unknown delivery is not None. On None, draw returned
     # the purchased slot and forwarded the same photo as a document; both a timeout
     # and a post-response decode failure must keep the slot without a duplicate.
     chat_id = 999504
@@ -287,7 +287,7 @@ def test_generation_records_versions_and_caps_at_five(monkeypatch):
 
 
 def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
-    # R3-02 (audit 26.11.2026): cancellation during the network await for removing the old keyboard
+    # Cancellation during the network await for removing the old keyboard
     # must not consume a slot or erase anchors of an already sent photo: markers and
     # mark_state_dirty are written before this await, while the return sees sent_ok.
     chat_id = 999503
@@ -343,7 +343,7 @@ def test_draw_cancellation_after_send_keeps_marks_and_slot(monkeypatch):
 
 def test_reset_forgets_versions(monkeypatch):
     # /reset clears chat memory: afterward, "restore the previous version" must not
-    # fetch a picture from forgotten history (parity 10.11.2026).
+    # fetch a picture from forgotten history (parity).
     chat_id = 999502
     state = _versions_state(3)
     state["draw_redo"] = [{"file_id": "x"}]
@@ -398,7 +398,7 @@ def test_core_routes_redo(rate_guard_setup, monkeypatch):
 
 
 def test_versions_survive_serialize_and_restore():
-    # REGRESSION (review 10.11.2026): the serializer wrote only last_draw*,
+    # REGRESSION: the serializer wrote only last_draw*,
     # so after the very first deploy, "restore the previous version" replied
     # "no versions", although the images remained in the chat.
     from lumen import chat_state as lumen_chat_state
@@ -434,7 +434,7 @@ def test_restore_drops_broken_version_entries():
 
 def test_revert_keeps_author_of_the_restored_version(revert_env, monkeypatch):
     # The frame author owns the context: otherwise the owner returning someone else's version
-    # passed weak edit verbs to the wrong person (review 10.11.2026).
+    # passed weak edit verbs to the wrong person.
     message, _sent = revert_env
     monkeypatch.setattr(lumen_chat_state, "_is_owner", lambda uid: True)
     state = _versions_state(3, user=456)
@@ -445,12 +445,12 @@ def test_revert_keeps_author_of_the_restored_version(revert_env, monkeypatch):
 
 def test_redo_without_undo_stack_answers_no_versions(revert_env):
     # Redo with an empty canceled stack must not return an image from
-    # history baskets or crash; the person hears an honest answer (review 10.11.2026).
+    # history baskets or crash; the person hears an honest answer.
     message, sent = revert_env
     state = _versions_state(2)
     assert asyncio.run(lumen_commands.revert_draw_version(message, state, redo=True)) is False
     assert not sent
-    # Specifically the "no versions" key, not an adjacent refusal (review 17.11.2026).
+    # Specifically the "no versions" key, not an adjacent refusal.
     assert lumen_rich._safe_reply.await_args.args[1] == lumen_chat_state._t(999500, "draw_no_versions")
 
 
@@ -488,7 +488,7 @@ def test_revert_consumes_no_daily_slot(revert_env, monkeypatch):
 def test_revert_with_trailing_words_goes_to_text(rate_guard_setup, monkeypatch):
     # "restore the previous translation version" — about text. The version resolver must
     # yield, otherwise a letter after the trigger turned a text request into
-    # forwarding the image (review 10.11.2026).
+    # forwarding the image.
     message = rate_guard_setup()
     message.text = "верни предыдущий вариант перевода"
     state = _versions_state(3)
@@ -546,7 +546,7 @@ def test_core_revert_does_not_also_run_the_text_route(rate_guard_setup, monkeypa
 
 def test_revert_after_politeness_still_reverts(rate_guard_setup, monkeypatch):
     # "return the previous version, please" is still a return: previously
-    # a polite word turned the request into a text response (review 10.11.2026).
+    # a polite word turned the request into a text response.
     for text in ("верни предыдущий вариант, пожалуйста", "верни картинку", "undo please"):
         message = rate_guard_setup()
         message.text = text

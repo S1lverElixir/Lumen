@@ -1,4 +1,4 @@
-"""bot_test_helpers.py — shared fakes and harnesses for test_bot_*.py (split out of test_bot.py, P2 audit). Contains no tests.
+"""bot_test_helpers.py — shared fakes and harnesses for test_bot_*.py. Contains no tests.
 """
 from types import SimpleNamespace
 import asyncio
@@ -93,7 +93,7 @@ class _FakeStatus:
         self.done.append((key, kwargs))
 
     def set_sources(self, hosts):
-        # Round 31 (critic S2): the fake must see the same as the bubble. The real
+        # The fake must see the same as the bubble. The real
         # StatusMessage.set_sources deduplicates hosts and trims to 5 rows
         # (lumen_status.py:143-155); without this test they go blind to a count/rows mismatch.
         from lumen.status import StatusMessage
@@ -414,14 +414,14 @@ class _FakeTikTokSession:
 
     Raise alone is not a safeguard: production wraps get() in except
     Exception, so without an assert on session.requests extra requests would
-    become invisible again (review 17.11.2026). The test must check the exact sequence of
+    become invisible again. The test must check the exact sequence of
     requests; for the 403 fallback and multiple responses, use the strict _FakeTikwmApiSession."""
     def __init__(self, tikwm_json: dict):
         self._tikwm_json = tikwm_json
         self.requests: list[str] = []
 
     def get(self, url, *args, **kwargs):
-        # Request accounting (review 17.11.2026): the fake used to repeat one payload any
+        # Request accounting: the fake used to repeat one payload any
         # number of times and allow foreign hosts, making extra network calls invisible in
         # E2E tests. A repeated TikWM call or an unknown host is now an error.
         self.requests.append(url)

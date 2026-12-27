@@ -5,8 +5,8 @@ nologo, while Cloudflare may refuse because of settings or a daily budget. Keys 
 the environment or .env; values are never printed.
 
 Run:
-    python eval/image_probe.py              # both providers once
-    python eval/image_probe.py --repeat     # Pollinations twice with one prompt (repeatability)
+    python eval/image_probe.py # both providers once
+    python eval/image_probe.py --repeat # Pollinations twice with one prompt (repeatability)
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def _env(name: str, default: str = "") -> str:
     if value:
         return value
     # Like the other probes: in a worktree, get keys from the location specified by
-    # LUMEN_ENV_DIR (review 17.11.2026).
+    # LUMEN_ENV_DIR.
     env_file = Path(os.getenv("LUMEN_ENV_DIR") or ROOT) / ".env"
     if not env_file.exists():
         return default
@@ -48,8 +48,8 @@ def _env(name: str, default: str = "") -> str:
 
 def _digest(body: bytes) -> str:
     """Short response fingerprint: format from bytes plus size, for a repeat check."""
-    ext = lumen_images.image_filename(body) or "не-картинка"
-    return f"{ext} {len(body)} Б"
+    ext = lumen_images.image_filename(body) or "not-an-image"
+    return f"{ext} {len(body)} B"
 
 
 def _meta(body: bytes) -> str:
@@ -60,7 +60,7 @@ def _meta(body: bytes) -> str:
 
 
 async def _probe_pollinations(session: aiohttp.ClientSession, *, twice: bool) -> None:
-    print("== Pollinations (каталог) ==")
+    print("== Pollinations (catalog) ==")
     async with session.get("https://image.pollinations.ai/models", timeout=aiohttp.ClientTimeout(total=15)) as resp:
         print(f"  GET /models -> HTTP {resp.status}: {(await resp.text())[:200]}")
 
@@ -68,15 +68,15 @@ async def _probe_pollinations(session: aiohttp.ClientSession, *, twice: bool) ->
         start = time.monotonic()
         try:
             body = await lumen_images._pollinations_text_to_image(session, PROMPT, timeout_sec=90.0)
-            print(f"  {tag}: {_digest(body)} за {time.monotonic() - start:.1f}s | {_meta(body)}")
+            print(f"  {tag}: {_digest(body)} in {time.monotonic() - start:.1f}s | {_meta(body)}")
         except Exception as exc:
-            print(f"  {tag}: {type(exc).__name__}: {exc} за {time.monotonic() - start:.1f}s")
+            print(f"  {tag}: {type(exc).__name__}: {exc} in {time.monotonic() - start:.1f}s")
 
-    await one("генерация")
+    await one("generation")
     if twice:
-        print("  (жду 47с лимита 1 картинка/45с на IP)")
+        print("  (waiting 47s for the 1 image / 45s per IP limit)")
         await asyncio.sleep(47)
-        await one("тот же промпт")
+        await one("same prompt")
 
 
 async def _probe_cloudflare(session: aiohttp.ClientSession) -> None:
@@ -84,17 +84,17 @@ async def _probe_cloudflare(session: aiohttp.ClientSession) -> None:
     account = _env("CLOUDFLARE_ACCOUNT_ID")
     token = _env("CLOUDFLARE_API_TOKEN")
     if not account or not token:
-        print("  пропущено: нет CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN")
+        print("  skipped: CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN not set")
         return
     lumen_images.CLOUDFLARE_ACCOUNT_ID = account
     lumen_images.CLOUDFLARE_API_TOKEN = token
-    print(f"  модель: {lumen_images.CLOUDFLARE_IMAGE_MODEL}, аккаунт настроен")
+    print(f"  model: {lumen_images.CLOUDFLARE_IMAGE_MODEL}, account configured")
     start = time.monotonic()
     try:
         body = await lumen_images._cloudflare_text_to_image(session, PROMPT, timeout_sec=90.0)
-        print(f"  генерация: {_digest(body)} за {time.monotonic() - start:.1f}s")
+        print(f"  generation: {_digest(body)} in {time.monotonic() - start:.1f}s")
     except Exception as exc:
-        print(f"  генерация: {type(exc).__name__}: {exc} за {time.monotonic() - start:.1f}s")
+        print(f"  generation: {type(exc).__name__}: {exc} in {time.monotonic() - start:.1f}s")
 
 
 async def main() -> int:
@@ -103,7 +103,7 @@ async def main() -> int:
     async with aiohttp.ClientSession(connector=connector) as session:
         await _probe_cloudflare(session)
         await _probe_pollinations(session, twice=twice)
-    print("\nПромпт зонда фиксированный, приватных данных нет. Ответы провайдеров — в stdout.")
+    print("\nThe probe prompt is fixed and contains no private data. Provider responses go to stdout.")
     return 0
 
 

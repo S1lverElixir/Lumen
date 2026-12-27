@@ -3,7 +3,7 @@
 Measures not “whether the block arrived,” but the overlay's behavior in practice: the number of planning
 calls, the number and wording of queries, failed sources, phase time, and tokens.
 The key comes only from the environment or .env; its value is never printed.
-Run:  python eval/agent_loop_probe.py
+Run: python eval/agent_loop_probe.py
 Run variables: PROBE_EFFORT (for example, high — the level is pinned, and with
 it the search cap becomes two: this checks whether the model refines the query
 after the first result) and LUMEN_ENV_DIR (where to find .env when running from a worktree).
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-# .env lives only in the shared checkout: a worktree does not receive it (gitignore), while
+# Env lives only in the shared checkout: a worktree does not receive it (gitignore), while
 # imports come from the worktree containing the code under test.
 ENV_FILE = Path(os.getenv("LUMEN_ENV_DIR") or ROOT) / ".env"
 
@@ -65,7 +65,7 @@ def _payload_stats() -> dict:
 async def main() -> None:
     key = _env("MUNITO_API_KEY")
     if not key:
-        print("НЕТ КЛЮЧА MUNITO_API_KEY — выхожу")
+        print("MUNITO_API_KEY is not set; exiting")
         return
 
     import aiohttp
@@ -113,12 +113,12 @@ async def main() -> None:
     lumen_routes._build_openai_turn_messages = fake_build
 
     head = _MUNITO_ORDER[0]
-    print(f"голова: {head} · хост {base} · вопросов {len(QUESTIONS)}")
+    print(f"head: {head} · host {base} · questions {len(QUESTIONS)}")
     rows = []
     for question in QUESTIONS:
         # PROBE_EFFORT pins the level and the search cap: at high the
         # limit is two, and the run answers whether the model refines the
-        # query after seeing results (after the 12.11.2026 change).
+        # query after seeing results (after the change).
         effort = (os.getenv("PROBE_EFFORT", "").strip()
                   or pick_reasoning_effort(question, needs_freshness=True))
         limit = agent_max_searches(effort)
@@ -134,22 +134,22 @@ async def main() -> None:
             "searches": turn.searches, "queries": turn.queries, "snippets": len(turn.snippets),
             "failed": turn.failed, "preambles": turn.preambles,
         })
-        print(f"  {dt:5.2f}s effort={effort:6s} поиск={turn.searches} источников={len(turn.snippets):2d} "
-              f"failed={turn.failed!s:5s} запросы={turn.queries}")
+        print(f"  {dt:5.2f}s effort={effort:6s} searches={turn.searches} sources={len(turn.snippets):2d} "
+              f"failed={turn.failed!s:5s} queries={turn.queries}")
         await asyncio.sleep(1.5)
 
-    print("\n=== сводка фазы ===")
+    print("\n=== phase summary ===")
     total = sum(r["sec"] for r in rows)
     searched = sum(1 for r in rows if r["searches"])
     with_sources = sum(1 for r in rows if r["snippets"])
     multi = sum(1 for r in rows if r["searches"] > 1)
-    print(f"вопросов {len(rows)} · цикл сработал на {searched} · источники есть на {with_sources} "
-          f"· больше одного поиска на {multi}")
-    print(f"суммарное время фазы {total:.1f}s · среднее {total / len(rows):.2f}s на вопрос")
-    print(f"запросов к провайдеру {stats['requests']} · ошибок {stats['errors']} · "
-          f"токены in={stats['prompt']} out={stats['completion']} thinking={stats['thinking']}")
+    print(f"questions {len(rows)} · loop ran on {searched} · sources on {with_sources} "
+          f"· more than one search on {multi}")
+    print(f"total phase time {total:.1f}s · average {total / len(rows):.2f}s per question")
+    print(f"provider requests {stats['requests']} · errors {stats['errors']} · "
+          f"tokens in={stats['prompt']} out={stats['completion']} thinking={stats['thinking']}")
     per_request = (stats["prompt"] + stats["completion"]) // max(1, stats["requests"])
-    print(f"средний токенов на запрос: {per_request}")
+    print(f"average tokens per request: {per_request}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """Drawing-route matrix: which phrases produce an image and which do not.
 
-Protects parity with ChatGPT (10.11.2026): a request to draw must be recognized even
+Protects parity with ChatGPT: a request to draw must be recognized even
 without a trigger in the first word, but a question or auxiliary verb must not cause
 unwanted generation. It fails if triggers are narrowed, the edit scaffolding is removed
 along with the edit pronoun, or "make a picture" is confused with "make this picture".
@@ -87,13 +87,13 @@ DRAW_INTENTS = [
     "illustrate this scene",
     "picture of a cat on a fence",
     # There is no request verb, but the artifact is the first word: this is how people ask for a poster,
-    # a logo and layout in ChatGPT as well (review 10.11.2026).
+    # a logo and layout in ChatGPT as well.
     "логотип кофейни", "макет лендинга", "аватарку в круге", "стикерпак с капибарами",
     "визитка для кофейни", "превью для ютуба", "карикатуру на отца", "набросок замка",
     "emblem for a gaming clan", "poster for a gig", "thumbnail for the video",
     "сделай картинку с логотипом кота", "обложку книги про Марса",
-    # Round 18 (panels T/W1/W2): the bare imperative «рисуй» is the most frequent form, and it was only
-    # in the list for «нарисуй», so «рисуй кота» went to text.
+    # The bare imperative "draw" is the most frequent form, and it was only
+    # in the list for the prefixed imperative, so a bare "draw a cat" went to text.
     "рисуй кота", "рисуйте закат", "порисуй кота", "ну рисуй уже", "кот в шляпе, рисуй",
 ]
 
@@ -128,11 +128,11 @@ NOT_DRAW_INTENTS = [
     "how do I draw a cat",
     "show me the picture you saved",
     # An artifact word at the start, but the phrase is a complaint or a statement about the past:
-    # an image is not needed for them (review 10.11.2026).
+    # an image is not needed for them.
     "картинка не загружается в браузере", "image not loading", "обложка альбома была лучшей",
     "картинка в галерее не видна", "this poster is ugly", "стикер был классный",
     "логотип не работает на тёмном фоне", "the sticker doesn't work",
-    # The prefixes «до-/пере-/при-» remain an edit of an existing picture, while «нарисуйка» is a word.
+    # The prefixes for finishing/redoing/adding remain an edit of an existing picture, while a glued imperative is a word.
     "дорисуй хвост", "перерисуй кота", "пририсуй усы", "нарисуйка", "дорисуй картинку",
 ]
 
@@ -140,7 +140,7 @@ NOT_DRAW_INTENTS = [
 def _intent(text):
     """The matrix asserts matcher ordering, not core wiring.
 
-    The matrix guards the matchers themselves (F-170, 17.11.2026); end-to-end
+    The matrix guards the matchers themselves (F-170); end-to-end
     wiring through _handle_message_core is checked by the tests below in this file."""
     low = text.lower().strip()
     if _match_trigger_with_fillers(low, DRAW_TRIGGER_PREFIXES)[0]:
@@ -189,7 +189,7 @@ def test_repeat_phrases_stay_repeat(text):
 
 def test_new_artifact_vs_existing_image():
     # "draw a cat" must not be read as the pronoun "it": this is a new request,
-    # rather than an edit (parity review 10.11.2026).
+    # rather than an edit.
     assert _is_new_artifact_request("сделай картинку кота")
     assert _is_new_artifact_request("сделай мне постер для концерта")
     assert not _is_new_artifact_request("сделай эту картинку ярче")
@@ -209,7 +209,7 @@ def test_intent_content_keeps_original_case():
 
 def test_intent_does_not_eat_first_letter_of_verb():
     # The imperative cut must follow a word boundary: "illustrate this scene"
-    # produced "i this scene" (parity review 10.11.2026).
+    # produced "i this scene".
     kind, content = _match_draw_intent("illustrate this scene", "illustrate this scene")
     assert kind == "draw"
     assert content == "this scene"
@@ -221,9 +221,9 @@ def test_intent_does_not_eat_first_letter_of_verb():
     ("нужен логотип кофейни", "нужен логотип кофейни"),
     # A verb from the middle of the phrase is cut: the model receives the plot.
     ("кот в шляпе, нарисуй", "кот в шляпе"),
-    # Round 18 (panels T/W1/W2): «рисуй» without a prefix is the most frequent request form.
+    # "draw" without a prefix is the most frequent request form.
     ("рисуй кота", "кота"),
-    # Round 19 (panel H): the hyphenated form must not leave «ка» in the prompt, and «порисуйте»
+    # The hyphenated form must not leave a particle in the prompt, and the polite form
     # was in neither the lists nor the regex — the request went to the text model.
     ("рисуй-ка кота", "кота"),
     ("порисуйте закат", "закат"),
@@ -260,7 +260,7 @@ def test_core_keeps_service_request_as_text(rate_guard_setup):
 
 # Parsing a request without an artifact name and with a pronoun ("draw this").
 # Without these tests, the model-addressing step could fall out of the path, while “draw this”
-# was sent to the provider as the word "this" again and drew garbage (parity 10.11.2026).
+# was sent to the provider as the word "this" again and drew garbage (parity).
 _RESOLVED = "A ginger cat sitting on the moon above a blue sea, soft light, wide shot."
 
 
@@ -335,7 +335,7 @@ def test_scene_request_answered_none_stays_text(rate_guard_setup, monkeypatch):
     asyncio.run(lumen_message_core._handle_message_core(message))
     lumen_commands.inline_draw.assert_not_awaited()
     # The branch was actually called (otherwise “we do not draw” is trivially true), and the message
-    # reached the text model (coverage review 10.11.2026).
+    # reached the text model.
     assert len(message._ctx_calls) == 1
     run_route.assert_awaited()
 
@@ -432,11 +432,11 @@ def test_edit_branch_ban_during_too_large_resolve_silences_reply(rate_guard_setu
         lumen_chat_state._unban_user(456)
 
 
-# Routes from blind-review findings (10.11.2026): wrapper, pronoun,
+# Routes from blind-review findings: wrapper, pronoun,
 # artifact order on top of an edit; take the variant count from the person's phrase.
 def test_core_polite_prefix_keeps_the_subject(rate_guard_setup, monkeypatch):
     # "please draw a cat in a cat" lost "please draw" twice: before reaching the model
-    # reached "in a hat" (10.11.2026 review).
+    # reached "in a hat".
     message = rate_guard_setup()
     message.text = "please draw a cat in a hat"
     prompts = []
@@ -452,7 +452,7 @@ def test_core_polite_prefix_keeps_the_subject(rate_guard_setup, monkeypatch):
 
 def test_core_repeat_after_filler_repeats_the_subject(rate_guard_setup, monkeypatch):
     # "one more cat variant": the repetition tail is cut from the body without the wrapper,
-    # otherwise a shift by "well " ate plot letters (review 10.11.2026).
+    # otherwise a shift by "well " ate plot letters.
     message = rate_guard_setup()
     message.text = "ну ещё вариант кота"
     state = {"last_draw_prompt": "A ginger cat.", "last_drawn_at": time.time(), "last_drawn_user": 456}
@@ -470,7 +470,7 @@ def test_core_repeat_after_filler_repeats_the_subject(rate_guard_setup, monkeypa
 
 def test_core_artifact_word_over_photo_is_an_edit(rate_guard_setup, monkeypatch):
     # "make the picture brighter" with a replied-to photo is an edit: an artifact order
-    # must not send it into a new generation (review 10.11.2026).
+    # must not send it into a new generation.
     message = rate_guard_setup()
     message.text = "сделай картинку ярче"
     message.reply_to_message = SimpleNamespace(
@@ -499,14 +499,14 @@ def test_core_artifact_word_over_photo_is_an_edit(rate_guard_setup, monkeypatch)
 def test_core_variants_count_comes_from_human_phrase(rate_guard_setup, monkeypatch):
     # The resolver could return "A ginger cat, 3 variants": a series from someone else's text
     # would cost the person three slots when they asked for one frame
-    # (review 10.11.2026).
+
     message = _ctx_env(monkeypatch, rate_guard_setup, "нарисуй это",
                        "A ginger cat on the moon, 3 variants, photorealistic.")
     asyncio.run(lumen_message_core._handle_message_core(message))
     assert lumen_commands.inline_draw.await_count == 1, lumen_commands.inline_draw.await_args_list
     _prompt = lumen_commands.inline_draw.await_args.args[1]
     assert _prompt.startswith("A ginger cat")
-    # "3 variants" from foreign text must not remain in the prompt (review 17.11.2026).
+    # "3 variants" from foreign text must not remain in the prompt.
     assert "3 variants" not in _prompt and "variants" not in _prompt
 
 

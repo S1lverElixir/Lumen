@@ -1,5 +1,5 @@
-# -*- coding: utf-8 -*-
-"""Regression of round 19: legacy v0/v1 snapshots with raw provider objects."""
+# *- coding: utf-8 -*-
+"""Regression of legacy v0/v1 snapshots with raw provider objects."""
 import lumen.admin as la
 import lumen.chat_state as lcs
 import lumen.memory as lm
@@ -30,7 +30,7 @@ def _legacy_snapshot():
 def test_legacy_snapshot_keeps_validatable_contract():
     # Root of the finding: a snapshot taken after loading stopped passing its own
     # v2 contract, so the next reload put the chat into quarantine, and
-    # /export_state returned 503 for the entire instance (round 19).
+    # /export_state returned 503 for the entire instance.
     try:
         lumen_chat_state._restore_single_chat(CID, _legacy_snapshot())
         snapshot = lss._serialize_chat_state(lcs.chat_state[CID])
@@ -77,7 +77,7 @@ def test_legacy_media_non_list_is_dropped():
 
 def test_history_readers_survive_poisoned_current_snapshot():
     # Defense-in-depth: v2 files with dict-content were already written before the fix, so
-    # readers must tolerate them even without normalization on load (round 19).
+    # readers must tolerate them even without normalization on load.
     state = {
         "history": [
             {"role": "user", "content": {"content": "Вопрос словарём достаточно длинный"}},

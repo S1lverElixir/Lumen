@@ -46,7 +46,7 @@ def _turn(snippets=None, queries=None, failed=False, pages=None):
     result.queries = list(queries or [])
     result.by_url = {(s.get("url") or f"k{i}"): s for i, s in enumerate(result.snippets)}
     # Read pages are a separate evidence channel; without them the fake cannot
-    # reproduce the flow "цикл только читал, search вернул пусто" (round 29, panel S).
+    # reproduce the flow where the loop only read and search returned nothing.
     result.pages = list(pages or [])
     result.reads = len(result.pages)
     result.searched = bool(result.snippets or result.pages)
@@ -390,7 +390,7 @@ def test_search_marker_asks_the_loop_not_the_user_words(rate_guard_setup, monkey
     lumen_chat_state.chat_state.pop(123, None)
 
 def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, monkeypatch):
-    # Trace regression: two "searched · found N" lines in one bubble (review 12.11.2026).
+    # Trace regression: two "searched · found N" lines in one bubble.
     # A live stage shows the model request; a closed stage is one for the whole answer.
     from types import SimpleNamespace
 
@@ -427,8 +427,8 @@ def test_search_loop_status_shows_query_then_one_closed_step(rate_guard_setup, m
 
 
 def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup, monkeypatch):
-    # Round 29 (panel S + critics 4:0): there are no snippets, but the loop read a page.
-    # The model gets its text and cites the address, while the bubble swore "ничего не нашёл".
+    # There are no snippets, but the loop read a page.
+    # The model gets its text and cites the address, while the bubble said "found nothing".
     from types import SimpleNamespace
 
     message = rate_guard_setup()
@@ -460,10 +460,10 @@ def test_search_loop_with_read_pages_only_still_reports_sources(rate_guard_setup
 
 
 def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monkeypatch):
-    # Round 31 (deciding critic, case c): the loop ran no search at all
+    # The loop ran no search at all
     # (queries=0, searches=0), only read a page at the address from the bot's response.
-    # "Поиск в интернете · нашёл N" lies about the action; the stage closes as
-    # "Ссылка прочитана", while the sources stay in the bubble.
+    # "Web search · found N" lies about the action; the stage closes as
+    # "Link read", while the sources stay in the bubble.
     from types import SimpleNamespace
 
     message = rate_guard_setup()
@@ -493,8 +493,8 @@ def test_pages_only_turn_without_search_closes_link_stage(rate_guard_setup, monk
 
 
 def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup, monkeypatch):
-    # Round 31 (deciding critic, case a): 1 snippet + 2 read pages.
-    # The model received three pieces of evidence; the old "или" formula wrote "нашёл 1"
+    # 1 snippet + 2 read pages.
+    # The model received three pieces of evidence; the old "or" formula wrote "found 1"
     # against three domain rows.
     from types import SimpleNamespace
 
@@ -526,10 +526,10 @@ def test_search_stage_count_is_evidence_items_not_first_channel(rate_guard_setup
 
 
 def test_six_snippets_count_results_rows_are_domains(rate_guard_setup, monkeypatch):
-    # Round 31 (deciding critic, case b): "нашёл 6" are search results,
+    # "found 6" are search results,
     # while the lines below are unique domains capped at 5 (lumen_status.set_sources).
     # The fake now delegates to real dedup, so the cap is visible in the test;
-    # count cannot be compared with the number of lines: 9 snippets from three domains would become "нашёл 3".
+    # count cannot be compared with the number of lines: 9 snippets from three domains would become "found 3".
     from types import SimpleNamespace
 
     message = rate_guard_setup()
@@ -601,7 +601,7 @@ def test_search_loop_failure_closes_the_step_once(rate_guard_setup, monkeypatch)
 
 
 def test_group_chat_gets_the_agent_status_bubble(rate_guard_setup, monkeypatch):
-    # Owner decision 12.11.2026: complaints about weak search arrived as screenshots
+    # Complaints about weak search arrived as screenshots
     # from a group, so the live stage must also run where the chat is not private.
     message = rate_guard_setup()
     message.chat = SimpleNamespace(id=123, type=bot.ChatType.GROUP)
@@ -658,7 +658,7 @@ def test_outbound_search_daily_budget_stops_everything(monkeypatch):
     # After the daily cap, the bot stops visiting sources and replies with an honest
     # marker; both the loop and the previous branch go through the same boundary.
     # Network access is mocked: the weakened gate previously called DNS and still stayed green,
-    # because network errors also return [] (review 17.11.2026).
+    # because network errors also return [].
     import contextlib
     from lumen import search as lumen_search
 
@@ -777,7 +777,7 @@ def test_search_marker_after_evidence_retries_and_reports_one_step(rate_guard_se
 def test_search_marker_after_evidence_second_prompt_has_no_unavailable_note(rate_guard_setup, monkeypatch):
     # First pass already brought sources, yet the model still answered [[SEARCH]].
     # The retry prompt must not claim that no web search is available: the sources
-    # are already in turn_reference (audit 11.12.2026, T1a).
+    # are already in turn_reference.
     from lumen import search as lumen_search
     from types import SimpleNamespace
 
@@ -921,7 +921,7 @@ def test_gather_marker_fetch_suppresses_plain_fallback(monkeypatch):
 
 def test_exploding_status_object_does_not_cost_the_answer(rate_guard_setup, monkeypatch):
     # The bubble decorates the answer: editing the status must not leave the person
-    # without text (review 12.11.2026: status calls in message_core omitted suppress).
+    # without text.
     from types import SimpleNamespace
 
     class _Boom:
@@ -1004,7 +1004,7 @@ def test_spent_daily_search_budget_does_not_spend_planning_calls(rate_guard_setu
 
 
 def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch):
-    # Audit 16.11.2026: /stop during the search phase still triggered a reserve request
+    # 11.2026: /stop during the search phase still triggered a reserve request
     # on the raw phrase (up to 6s and one counted search) before checking the flag.
     message = rate_guard_setup()
     message.text = "какая сейчас ключевая ставка"
@@ -1042,7 +1042,7 @@ def test_stop_during_evidence_skips_fallback_fetch(rate_guard_setup, monkeypatch
 
 
 def test_gemini_reserve_loop_gets_phase_deadline(rate_guard_setup, monkeypatch):
-    # Audit 16.11.2026: in the Gemini branch, deadline was None, and three loop steps
+    # 11.2026: in the Gemini branch, deadline was None, and three loop steps
     # could reach 66 seconds instead of 45. The phase deadline is computed once.
     message = rate_guard_setup()
     message.text = "кто сейчас канцлер Германии?"

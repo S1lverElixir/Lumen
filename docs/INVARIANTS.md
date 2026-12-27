@@ -1,127 +1,187 @@
 # Regression invariants
 
-Contracts that reviews found the hard way. Each one must not regress; tests pin most of them. Dates in parentheses mark the review that found the failure, not the only time it mattered.
+Current contracts that have caused real failures. They are grouped by area; the
+tests protect the executable behavior, while this file explains what must stay
+true when the surrounding code changes.
 
-## Chat state, locks and quotas
+## State, storage and consent
 
-- Chat memory is inserted into a system message on every OpenAI-compatible loop attempt (non-streaming Munito), not only in the builder.
-- The quota snapshot loads before the replacement journal is recovered: the load replaces the consent maps wholesale, so the other order drops a journaled opt-out for the lifetime of the process. An opt-out evicted from the capped consent map still fails closed from the chat snapshot mirror.
-- A snapshot write removes its unique `.tmp` file on any failure, and a real `fsync` failure aborts the write instead of renaming a possibly empty file into place; only a filesystem that cannot fsync is tolerated.
-- The rename reaches the disk as well: the parent directory is fsynced after the replace (POSIX only), so a host crash cannot lose the rename and silently revert the chat to the previous snapshot. Temp snapshots left by a killed write are swept at startup, otherwise they pile up on the ephemeral container disk until it is full.
-- The dirty mark sits next to the write of the question-answer pair (the routes and the stream), not at the end of the handler: a cancellation or an error between the append and that mark used to leave the pair in memory only, and the restart lost an answer the person had already seen.
-- Restored chat and quota snapshots drop lone surrogates: one such string makes every later strict UTF-8 flush fail, so the restore boundary is the last place to remove it.
-- A quota outage refuses every non-owner at the core entry, including passive group background and the TikTok download branch, because the ban list lives in the quota snapshot and those branches skip the daily reservation. The same fail-closed refusal silently blocks non-owner `/reset` and mutating `/settings` actions; read-only settings screens stay available, and the privacy toggle reports the consent store unavailable.
-- Shutdown attempts one quota recovery before the final save, bypassing the retry throttle; otherwise mutations made during an outage (a new ban, an opt-out) are discarded even though storage has recovered.
-- Sorting by measured speed does not cross the search-grounding boundary on freshness routes; ordinary routes are sorted fully, and the slow head is dropped.
-- An HTTP 400 without signs of an invalid model (`invalid model`, `not a valid model`, `does not exist`, `model_not_found`, `unknown model`, `no such model`) does not trigger a global cooldown: it is an error in a single request.
-- A state flush does not delete removed per-chat keys until the snapshot has been read or startup loading has failed, including the shutdown path.
-- The shutdown stays inside its budget: the final state flush and the quota save run in a daemon thread (a plain executor thread is joined when the loop closes, so a stuck backend kept the process alive and the container was killed mid-flush), and the drain does not wait for the cleanup of the tasks it cancelled.
-- A background loop that died with an exception does not abort the shutdown (the drain, the final flush and the session close come after it), and it leaves a log line: the update tasks have had a done-callback for that since the logging audit, the long-running loops did not.
-- The graceful HTTP shutdown has a deadline (`SHUTDOWN_GRACEFUL_TIMEOUT_SEC`, 15 s): without it uvicorn waits forever for in-flight requests, and a hanging admin request pushed the container past the platform kill deadline, so the final state flush never ran.
-- The trace tail is read from the end of the file, not whole: reading the whole file set (four files of up to 20 MB) put tens of megabytes of text into memory to return a few hundred records. A load failure itself triggers an index retry even when the index is not marked dirty. A frozen chat is not re-serialized by the periodic flush and its protective skip is not counted as a storage failure, so the outage warning still reflects real outages.
-- A restored history entry without a media key or with an explicit null (both the shape the log writes) is kept as it was: the whitespace of a stored message is not stripped on every restore, and a legacy entry with a broken media list is still repaired. The strict snapshot validator accepts the explicit null for the same reason the normalizer does — the writer stores whatever the normalizer produced, and rejecting it would quarantine the chat on the next start.
-- A chat whose snapshot was not restored (a failed read at startup) stays in the chat index: the freeze protects the remote copy, and the index entry is what makes that copy discoverable again. The replacement barrier is not used for such a chat — it hides the id from the index until a new snapshot is durable, and a frozen chat never gets one, so the history was lost after the next restart. A chat whose remote key does not exist at all is not such a case: there is no history to keep, so it takes the barrier like a new chat and is NOT frozen — a frozen write path would refuse its new history forever.
-- A snapshot that EXISTS but cannot be read is not frozen: the unreadable copy is written aside (key `lumen:chat:<id>:corrupt`) and the chat takes the repair path of a missing key, so it keeps its place in the index and gets a fresh snapshot. A chat frozen for the whole process lifetime lost every new message it received, and the loss grew without bound (plan P2, 24.12.2026). When the copy cannot be preserved, the freeze stays: overwriting the only copy of the history is worse than refusing to write.
-- A legacy-pending chat whose per-chat key is missing but the durable legacy journal still lists it stays frozen and indexed instead of entering the replacement barrier: the legacy copy is still authoritative and discoverable. A missing key without that journal entry takes the barrier like a new chat.
-- A new chat enters the replacement barrier before its first snapshot: the journal precedes the write and the index is published only after the snapshot is durable. If index-outage recovery proves that an outage-created id already has a remote snapshot, it removes only the replacement barrier and keeps the snapshot frozen rather than dropping that chat from the index.
-- Quota recovery merges bans and their `ban_meta` annotations (they are not tied to a day), sums counters, covers every provider in the quota family, and clears non-finite marks from the snapshot on load.
-- Ban annotations on load and write:
-  - Loading prunes annotations whose ban did not survive sanitizing, and a snapshot without `ban_meta` clears live annotations like any other missing bucket.
-  - `banned_users` values stay bare timestamps so backup validation and downgrade reads keep working.
-  - The writer and the recovery merge hold annotations at the same `MAX_BAN_META_ENTRIES` cap the validator enforces, so a ban at the cap stores without its annotation and the owner reply then omits the reason.
-  - Load cleaning also drops lone-surrogate code points from annotations, which would otherwise fail the strict UTF-8 encode of every quota flush.
-- Accepted limits:
-  - Downgrading to a build without `ban_meta` keeps the bans but silently loses the annotations on the next write.
-  - `@username` resolution trusts loaded sender and ban-meta snapshots without freshness marks, so a single stale hit on a recycled username can ban its former holder (multiple hits refuse as ambiguous; the confirmation echoes the resolved ID snapshot for the owner to sanity-check).
-- During `_quota_load_failed`, `/unban`, `/banlist` and reason updates on a ban that is visible locally are refused with an honest storage reply instead of being silently resurrected by the union-only recovery merge (usage and ambiguous parse errors still answer first). Brand-new bans still merge back, but a ban the failed load cannot see can take a new reason that recovery then drops (the ban itself survives), because the merge cannot tell a new ban from an invisible one.
-- Author identity for bans:
-  - The ban gate and reply-target resolution identify a message sent on behalf of a chat (`sender_chat`: a channel post, an anonymous admin, a forward from such a chat) as that chat, never by Telegram's shared fake `from_user`: that fake id is the same in every chat, so banning it would silence every anonymous admin everywhere.
-  - The gate (`_moderation_author_ids`) checks the presented sender, a forward's original author, and a guest bot's caller, so neither a banned forwarder of an innocent message nor an innocent forwarder of a banned author's text gets through. Reply-target resolution keeps the single content author, and owner rights stay with `from_user`.
-  - `/stop` is the exception only for the forward origin: it gates on the presented sender and a guest bot's caller (the stream owner is recorded by `from_user`, and the authorization uses it), so gating on the forward origin would take the emergency stop from an innocent forwarder.
-  - Owner replies outside a DM never echo the `@username`/name snapshot (it may come from another chat and the whole group sees the reply); `/banlist` stays DM-only.
-- Owner-only commands (`/logs`, `/stats`, `/selftest`, `/ban`, `/unban`, `/banlist`) typed by a non-owner are dropped before any handler, model turn, passive record, trace record or chat-state creation; the deny replies (and their strings) are gone on purpose, because confirming the command exists is itself the leak. A forwarded copy of an owner command never runs whoever forwards it, and an owner-command head addressed to a different bot is dropped in the fallback and on the guest path instead of becoming a model turn. `/ban`/`/unban` still run for the owner in groups; `/banlist` and the other diagnostics stay DM-only for the owner too.
-- A per-user refund validates the persisted daily entry before decrementing the reservation token, so an evicted or rolled-over snapshot cannot be refunded into a reservation that no longer exists.
-- Per-user charging settles the quota day before it looks at the reservation, and quota recovery merges counters once per recovery flip; the merge is additive, so a second merge of current counters would double them.
-- `/stats` counters live in the same daily bucket as the quota and settle the day again with `force=True` (the reset acts only when the calendar day actually changed). The test suite keeps bucket isolation with an autouse fixture.
-- `/tts` falls back on cancellation during synthesis, on the status bubble, on status deletion and in the send loop, and the `Exception` branch returns before any `await`.
+- Chat state, quota counters, consent and the deletion queue use separate write
+  guards. Honor `_state_load_failed`, `_chat_snapshot_unloaded` and
+  `_quota_load_failed`; a failed read must not overwrite a durable copy.
+- New deletion paths go through `_pending_chat_deletions`, drained by
+  `_delete_chat_storage_limited`. Never call the unguarded `_delete_chat_storage`
+  directly; it lacks retry, cancellation and index-tombstone handling.
+- A snapshot that exists but cannot be read is preserved under
+  `lumen:chat:<id>:corrupt` and the chat enters the missing-key repair path. A
+  missing snapshot is not frozen; a frozen chat cannot accept new history.
+- New chats enter the replacement barrier before the first snapshot: the journal
+  is written before the snapshot, and the index is published only after the
+  snapshot is durable. A chat whose remote key is missing is not frozen.
+- Startup reads fan out in a bounded thread pool. Restored snapshots drop lone
+  surrogates and reject malformed history, media and draw entries without
+  discarding the rest of the snapshot.
+- A failed flush deletes removed per-chat keys only after the snapshot has been
+  read or startup loading has failed. A frozen chat is skipped by the periodic
+  flush and is still counted in the index.
+- Shutdown attempts one quota recovery before the final save. The final state
+  flush and quota save run in a daemon thread with bounded waits; a dead
+  background loop is logged and does not abort shutdown.
+- `/settings` writes consent and quota state outside the chat lock, with its
+  own quota write lock, so a busy answer cannot block a privacy switch. Chat
+  state still uses `mark_state_dirty`.
+- Consent is stored in the quota snapshot and mirrored in each chat snapshot.
+  A later explicit opt-in wins over an older opt-out; a future-dated stamp is
+  ignored. Unknown consent fails closed when chat state exists but the quota
+  snapshot is missing.
+- A parked consent migration (for example, a group upgrade during a quota
+  outage) is kept in the durable store as well as in the local journal, so a
+  restart cannot resume trace collection without consent.
+- Quota recovery merges bans, annotations and counters additively and clears
+  non-finite marks. Ban annotations stay within `MAX_BAN_META_ENTRIES`; banned
+  user values remain bare timestamps for backup compatibility.
+- A quota refund rolls the day first and validates the reservation token; an
+  evicted or rolled-over snapshot cannot be refunded into a new reservation.
+- The administrative export validator and backup workflow share the same strict
+  snapshot contract. A partial or malformed snapshot is rejected before the last
+  good backup is replaced.
 
-## Streaming, status and transport
+## Telegram behavior and transport
 
-- `turn_committed` means an early branch has already written the turn to history and closed what the user sees. A failure after that point must not touch bubbles or interruption flags again.
-- An edit answered with "message is not modified" is a semantic success, not a transport failure. `None` returned after `_tg_call`'s internal retries remains a failure streak.
-- The tri-state Telegram contract is preserved end to end: a post-response decode failure is an unknown outcome, counted as delivered for duplication purposes, never re-sent, never refunded. A definite non-delivery counts toward the proxy breaker; an unknown outcome counts there too, because a timeout or a garbled node answer still means the relay node is failing — it is the resend/refund path, not the breaker counter, that an unknown outcome must not reach. A `200` body with `ok:true` but no `result` is such a node failure, not a success: it reaches the breaker and raises the sanitized `RuntimeError` (checklist of 16.12.2026). The same applies to a valid JSON body whose `ok` is missing or not a boolean (a malformed relay/node answer, not a Telegram API rejection).
-- A `429` (`TelegramRetryAfter`) is the only definite non-delivery that gets an extra attempt: a caller with `retries=0` (TikTok sends, the profile reads/writes and the stop-control send) receives one bounded wait and attempt, capped by `TELEGRAM_FLOOD_SLEEP_MAX_SEC` and by the remaining message budget; both the wait and the retry's timeout are clipped to that budget, and when 0.05 s or less remains the attempt is skipped and the definite 429 is returned as a non-delivery. A caller with configured retries keeps its N+1 attempts, spaced by `retry_after`. Client errors are definite non-delivery too, and timeouts stay unknown; both keep their existing rules without the extra attempt.
-- TikTok media sends (slideshow, single video, audio) use a payload-derived timeout (base + about 1 s/MiB, capped at 180 s) clipped exactly to the remaining message budget, checked immediately before each upload; below a 0.05 s remainder the send is aborted instead of started. The same value is passed to aiogram as the per-request `request_timeout`, because the session's fixed 30 s total otherwise cuts a slow upload and reports it as unknown. An upload that still ends unknown is never re-sent, never counted as delivered, and answers the dedicated `tiktok_delivery_unconfirmed` text; `/stop` removes the status bubble instead of leaving it frozen.
-- TikTok resolution, TikWM metadata, downloads and sends are stage-gated and bounded by the remaining message budget: after `/stop` or an expired deadline no new network work starts. A bounded stage is floored at 0.05 s so a nearly finished request can complete. The MP3 tagging start is gated, but the worker is a thread and is never cancelled after it starts: the temporary directory outlives it, its exception is awaited, and cleanup runs only afterwards. The ffprobe/ffmpeg calls are bounded per subprocess. Accepted error-channel network work: the initial status bubble before the first gate (it carries the deadline error) and the `tiktok_delivery_unconfirmed` reply after an upload timeout (it is the only way to warn about a possibly delivered file).
-- Every field a classifier reads (`original`, `retry_after`, `__cause__`, `str()`) goes through a suppressing helper; an exception inside the `except` block of `_tg_call` would drop the call out of the contract.
-- A non-HTTP answer from a relay is recognized by `HttpProcessingError` in `__cause__`, not by a status number in the text, so an honest `502` stays retryable for failover.
-- Stop-control and keyboard cleanup normalize the unknown sentinel instead of calling message methods on it.
-- A closed status stage never reuses the live phrase; past-tense keys exist for every phase in all 25 language packs.
-- The stream cleanup survives a cancellation: every cleanup await is guarded separately and the cancellation is re-raised at the very end, so a cancelled stream still removes the Stop square and the per-chat edit gate (the gate is process state - a leak keeps the chat throttled).
-- The Stop control stays enabled in production and outside the chat lock; a non-streamed fallback leaves no control because that path cannot honor the flag. The stop square rides the live status/placeholder bubble (no separate control bubble): a reply keyboard in DMs, an inline button in groups so it arrives despite privacy mode. Retries and the search pass keep it across the reused bubble; the DM keyboard is cleared by turn-ending cleanup under the chat lock (stream finally, non-streaming fallback and outer finally — never from the out-of-lock press handler, which would race the next turn), with no in-memory chat flags, and the click message is deleted only after an accepted stop. Anonymous/fake senders and unknown stored owners are denied.
-- The deadline the stream loop extends is shared with the chunk generator (a box), so the extension reaches the wait between chunks; capturing the original float cut every live answer at the route budget.
-- The provider finish reason reaches provenance on the streaming path too: a reply cut by the output cap is marked truncated, traced as truncated and continued once, exactly like the non-streaming path.
-- The webhook admission cap counts UPDATES, not every fire-and-forget task: album processors and typing indicators live much longer than an update, and one busy chat's albums used to make `/webhook` answer 503 to unrelated chats.
-- Every provider except the last one leaves `ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC` of the route budget for the next one: a provider that accepts the request and never answers must not be able to eat the whole budget, or the failover to the reserve never happens (measured 24.12.2026 with the production budgets).
-- The media relay watchdog survives a failing tick and logs it: the loop is the only thing that moves the media relay away from a dead node, and one failed probe used to end it silently for the rest of the process lifetime.
-- The collapsed "Thought for N s" header is added to the first bubble only when header and body fit Telegram's 4096 limit. A chunk that already fills the limit was rejected with 400 and the tail of the first chunk was lost with it; at the boundary the header is dropped, the answer never is.
-- The status line carries no provider fragment: a bare version after a removed model name ("DeepSeek V4.1") is consumed with the name, because the line is visible to every member of a group.
-- Every finalizer edit (freeze, chunk catch-up, composed answer, stop and interruption notes) takes the shared per-chat edit slot with `force=True`, like the painter and the ticker. When edits are dead, the fallback message starts at the first chunk whose finalization edit was not confirmed: only a contiguous prefix of confirmed finalizations counts, so a later success cannot hide an earlier preview-only chunk. Complete bubbles are never re-sent, and a chunk that only got its preview is never lost.
-- Multi-chunk text, TTS parts, TikTok media and streaming continuation bubbles carry the forum thread id and business connection that `Message.reply` would copy; a bare `chat_id` send lands in the forum's General topic.
-- A catch-up frame is never larger than 60 characters. If the remaining tail cannot fit in the tick budget at that cap, no intermediate frames are painted and the final edit shows the whole tail at once.
-- Telegram has one default HTTP timeout: `TELEGRAM_REQUEST_TIMEOUT` sets the direct API session, `IPv4AiohttpSession.timeout` and the default `_tg_call` wait. An explicit `call_timeout` shortens the asyncio wait, and a caller-supplied `request_timeout` overrides the aiogram per-request total (TikTok uploads).
+- The Telegram contract has three states: delivered, definitely not delivered and
+  unknown. A post-response decode failure is unknown: count it as delivered for
+  duplicate protection, never resend it and never refund it. A definite non-delivery
+  counts toward the relay breaker; an unknown outcome also counts there because the
+  relay node failed.
+- A `429` is the only definite non-delivery that gets an extra bounded attempt.
+  Callers with configured retries keep their normal attempt count. Timeouts remain
+  unknown. A `200` body with `ok: true` but no result is a malformed node answer,
+  not a success.
+- TikTok and TTS sends use payload-aware timeouts clipped to the remaining message
+  budget. Check the budget immediately before a send and before starting a new
+  network stage. Below the minimum remainder, abort instead of starting.
+- An uncertain TikTok media upload is never resent or reported as delivered; the
+  user is told to check the chat. `/stop` removes a frozen status bubble.
+- Every multi-chunk send, TTS part, TikTok send and continuation bubble carries the
+  forum thread id and business connection.
+- Non-owner replies and user-facing errors never name a provider or model.
+  `/stats` and `/selftest` are owner-only diagnostics and may name internals.
+- Owner-only commands are dropped before handlers for non-owners. Forwarded copies
+  never execute as owner commands.
+- Ban identity checks the presented sender, forwarded origin and guest caller.
+  Anonymous admins use the chat identity, never Telegram's shared fake user id.
+- Only the answer author or the owner can stop an answer. Stop controls stay
+  outside the chat lock so they can interrupt work.
+- The status line never contains a provider name or model fragment. Internal
+  prompt labels and scaffolding are trimmed before display and history writes.
 
-## TTS and media
+## Streaming, status and formatting
 
-- A TTS call counts as success only once audio bytes exist. A `200` with an empty or padding-only payload is an error: it would deliver a silent voice note and clear a previous `429` cooldown.
-- The TTS container is sniffed from bytes: MPEG frame header with real version and layer bits, an `ID3` prefix as a tag rather than proof of playability, ADTS recognized as AAC. When ffmpeg produced no output for something guessed to be MP3, the call fails instead of sending an undecodable note. Known limit: a PCM stream that ffmpeg wraps into a noisy-but-valid OGG still ships.
-- TTS keeps one `ERROR` log record per model per call, and the logging path itself never raises.
-- A rate limit found higher in an exception chain survives the walk to the end; a status-less leaf must not erase the verdict.
-- A voice reply does not re-raise a Telegram send failure. `None` from `_tg_call` is a definite failure: one notice, undelivered chunks return to the daily reserve, delivered chunks stay charged. An unknown outcome stays charged and silent.
-- A photo-post slideshow with no downloaded slides refuses unless `play` is a video file; a video post with `play=.mp4` still goes through the normal video branch.
-- `eval/live_smoke_probe.py` requires `TEST_BOT_TARGET` and refuses a production address.
+- `turn_committed` means an early branch already wrote the turn and closed the
+  visible response. A later failure must not edit bubbles or interruption flags.
+- All finalizer edits take the shared per-chat edit gate with `force=True`.
+  "Message is not modified" is a semantic success, not a transport failure.
+- A stream extension is shared with the chunk generator, so the deadline between
+  chunks matches the route deadline. Finish reasons such as length reach
+  provenance, trace and continuation on both streaming and non-streaming paths.
+- The "Thought for N seconds" header is added only when header and body fit the
+  Telegram message limit. Drop the header at the boundary, never the answer.
+- A catch-up frame is at most 60 characters. If the tail does not fit the frame
+  budget, paint the whole tail in the final edit.
+- Markdown rendering closes partial fences and inline code, preserves tables,
+  placeholders and nested code, and never drops the tail of an answer.
+- The Stop control rides the live bubble: a reply keyboard in private chats and an
+  inline button in groups. A non-streamed fallback leaves no stop control.
+- Cancellation cleanup still removes the Stop control and the per-chat edit gate;
+  each cleanup await is guarded separately and cancellation is re-raised last.
+- A closed status stage never reuses the live phrase. Every phase key exists in
+  all 25 locale files.
 
-## Drawing
+## TTS, images and media
 
-- A description is accepted as a prompt only after its preamble is stripped: a label (`Prompt:` / `Описание:`), an acknowledgement (`Sure, here is the prompt: NONE`) or markdown decoration is a refusal, not content. The sentinel check runs on the stripped body.
-- For the NONE sentinel, label cutting trusts only a strong separator (`:`, `;`, `…`, `—`, `–`, `!`, `?`), never a comma or a full stop; ordinary preamble stripping may also cut at a comma or a period followed by a space: `NONE, but a cinematic shot of …` is a refusal followed by real content.
-- Markup stripping keeps a minus that precedes a digit: `-35mm` and `f/1.8 - 1/60` are prompt content, not list bullets.
-- Draw versions and undo history are part of the chat snapshot; a redeploy must not delete them while the pictures stay in the chat.
-- The «Ещё вариант» keyboard is cleared with an explicit empty keyboard object, because aiogram drops falsy fields.
+- A TTS call succeeds only after non-empty audio bytes exist. A `200` with an
+  empty or padding-only body is an error and must not clear a previous cooldown.
+- The audio container is sniffed from bytes: MPEG frame header, ID3 tag, ADTS or
+  Ogg/Opus. A guessed MP3 with no decoded output fails instead of sending silence.
+- A rate limit anywhere in an exception chain keeps its verdict; a status-less
+  leaf does not erase it.
+- A voice reply does not re-raise a Telegram send failure. Delivered chunks stay
+  charged; definite failures return their reservation; unknown outcomes stay
+  charged and silent.
+- Image generation accepts a rewritten prompt only after stripping a preamble,
+  label or markdown decoration. The `NONE` sentinel is checked on the stripped
+  body and is a refusal, not a prompt.
+- Draw versions, undo history and context timestamps are part of the chat
+  snapshot. Undo and redo resend by `file_id` without spending quota. A photo
+  over Telegram's photo cap is delivered as a document.
+- The "More variants" keyboard is cleared with an explicit empty keyboard object.
+- Image moderation is terminal for that request because provider compute has
+  already been consumed; provider outage or network failure pauses only that
+  provider and continues the fallback chain.
 
-## Search and quotas
+## Search, routing and model identity
 
-- Keyed search (Tavily in production): basic search costs one credit; the free plan is 1,000/month, so the shared caps are 30/day and 900/month, with a per-person cap on top (`SEARCH_API_USER_DAILY_LIMIT`, default 10). The owner bypasses the personal cap but not the shared day or month. A credit is charged only for a successful request; the actor is set in the chat-lock context.
-- A question about the bot's own model or version is suppressed in every possessive form, including the instrumental ("в твоей модели", "в вашей модели"): the answer is not from the web, and the search would push the model toward naming a provider.
-- Search trigger words are matched whole for space-separated scripts (Latin, Cyrillic) so a stem inside an unrelated word is not a trigger; scripts that write clitics or case endings inside the word (Arabic script, Bengali, Devanagari, and the no-space Thai/Khmer/Myanmar/CJK/kana sets) keep substring matching.
-- An empty search result spends one of two retry tokens, not a real search slot; after both tokens are gone the slot is charged. A comparison with an explicit frame is split into one query per object (at most three), and the evidence phase adds a missing object itself. The English conjunctions (`and`, `or`) split a framed comparison too: `compare` is an English frame, and without them the second object was answered from memory. They split only when the frame LEADS the question: in "how do I compare rent and rates" the `compare` is an ordinary verb, and its `and` must not become two search queries.
-- A site-scoped manufacturer query keeps the product line: the query names `iPhone 15 Pro` on `apple.com`, not the brand `Apple` — the brand is the domain, the product word is the query.
-- `WEB_SEARCH_ENABLED` and `WEB_SEARCH_FACT_APIS` are on-switches: `0`/`false`/`no`/`off` disable them, like every other switch. A literal `1` test silently disabled the whole search layer for an operator who wrote `true`.
-- The Google News freshness filter follows the news intent: a term-table trigger (`сегодня`) gets `when:1d` as well, so a "today" question is not answered from a 90-day-old article.
-- The agent loop's evidence block is wider (8 rows / 3,600 chars) than the default (5 / 2,000). One automatic page read is allowed only with thin evidence, at least 12 seconds left and a free personal read slot.
-- The diagnostic trace stores salted id hashes and placeholders instead of usernames; `read_since` is owner-only and the archive lives in a private repository.
-- A parked consent migration (group upgrade during a quota outage) is kept in the durable store as well as in the local journal: the local file is on the ephemeral container disk, and a restart before the quota snapshot landed dropped the pair - the new chat id then resumed trace collection without consent.
-- The identity-leak filter covers natural self-identifications ("as an AI model developed by X", "X built me", "the model behind me is X"), Greek and script-g homoglyphs and the vendors in the model catalog; an exact internal id is a leak even inside `model:<id>` or before `:free`.
-- The input prefilter folds typographic punctuation, strips the same invisible set as the output detector, and catches show/tell/reveal/disclose-your-system-prompt forms; the developer/debug-mode words still require explicit jailbreak context so Android and Minecraft questions reach the model.
-- Once the keyed layer is exhausted, the same turn falls through to the free layers: the person gets search, not silence.
-- A `[[SEARCH]]` request never reaches rate-limit marks, unavailable marks, quota marks, the empty-answer quarantine counter or the `model_failures` stat.
-- A planner answering with the bare marker instead of a tool call gets one counted direct fetch (Munito and Gemini planners alike) and no re-plan; the in-loop fallback fetch is suppressed for that turn, while the separate post-hoc freshness retry may still fetch once by the person's wording. The marker never reaches a status bubble, the transcript or query arguments.
-- The "no live search" prefix survives exactly when the kept answer was generated without evidence: the kept-evidence flag is set on a successful generation pass (first, marker-retry, post-hoc retry) when that pass had sources injected or was grounded in live search, and the canned fallback text clears it. Snippets already injected in the prompt therefore count as evidence once an answer is generated from that prompt. Auto-continuation does not change it, and its note goes out as a separate message, never by editing the already-painted head bubble.
-- Page-reading attempt and per-person shares are reserved synchronously before the first await; failure or cancellation refunds the personal share while the global attempt continues to protect relay traffic.
+- Search caps are process-wide and per-user. A keyed search credit is charged
+  only after a successful request; a failed or empty result spends a retry token
+  before a real slot. The owner bypasses the personal cap but not shared caps.
+- `WEB_SEARCH_ENABLED` and `WEB_SEARCH_FACT_APIS` are on-switches: `0`, `false`,
+  `no` and `off` disable them.
+- External search layers run in parallel inside `WEB_SEARCH_TIMEOUT_SEC`. A single
+  layer failure does not discard the other sources.
+- Search trigger words respect script boundaries: Latin and Cyrillic match whole
+  words; scripts with clitics or no spaces use the documented substring rules.
+- A comparison with an explicit leading frame is split into at most three object
+  queries. A bare conjunction is never split. `compare` as an ordinary verb is not
+  a frame.
+- A question about the bot's own model or version is suppressed from search in
+  every possessive form; the answer is not sourced from the web.
+- The agent search loop counts only executed searches, deduplicates queries and
+  stops before a new step after `/stop` or an expired deadline. A planner that
+  emits the bare `[[SEARCH]]` marker gets one counted direct fetch.
+- A `[[SEARCH]]` request never reaches cooldown, exhaustion, quarantine or
+  `model_failures` stats. The marker itself never reaches a status bubble, history
+  or query arguments.
+- Freshness responses carry today's date. The "no live search" prefix survives
+  only when the kept answer was generated without evidence.
+- Page reads use a guarded relay route: public HTTPS hosts only, no redirects,
+  text only, bounded body and timeout. URLs must already appear in the user's
+  message, current results or an already-read page.
+- A page-read reservation is taken synchronously before the first await. Failure
+  or cancellation refunds the personal share; the global attempt stays counted.
+- Choosing a model from a route respects measured speed and quota state, but the
+  search-grounding boundary is never crossed on freshness routes. Transient
+  `429`/`503` or an empty answer never removes a model permanently.
+- Provider failover keeps a reserve slice of the route budget for the next
+  provider, bounded to at most half the budget.
+- The identity-leak filter catches exact model ids, first-person model/provider
+  identifications and injected-payload echoes before history and display. The
+  model-name registry is a deny list, not the routing order.
+- Input injection checks are deterministic and do not call the model. Ordinary
+  questions about Android developer mode, Python debugging, code and Minecraft
+  are not treated as jailbreaks without explicit injection context.
+- Answer polish is deterministic and idempotent: it trims decorative emoji,
+  normalizes list markers and removes clearly foreign function words under strict
+  thresholds without touching code, links, tables or technical terms.
 
-## Logging
+## Logging, privacy and diagnostics
 
-- The logging queue is process-wide and intentionally unbounded: `bot._LOG_QUEUE_HANDLER` is reused by every `_setup_logging`, `QueueListener.stop()` has no timeout, and a stalled writer thread costs shutdown time instead of dropping records. The exit cost is accepted, not fixed.
-- The stop filter is cleared at startup, and a formatter failure names its exception type, so neither a restarted logger nor a broken format line fails silently.
-- Logs carry identifiers or hashes, never user text, media bytes or secrets; a long numeric chat or user id is hashed in public Space logs.
-- Public id hashing is keyed by the admin seed and covers named id fields (`*_id`, `id`, `by`, chat/user/update aliases) at any length, generic `key=value`/`key:value` numbers (including compact JSON) outside a small metric allowlist, bare numbers from 5 digits (including `t.me/c/<id>` links and `@<id>` mentions), IPv4 and valid IPv6 literals. Metrics after `=` (bytes, tokens, durations) stay readable, so a 6-digit byte count is no longer mistaken for an id.
-- Every line carries the chat, user and update context when the path sets it; `_LOG_UPDATE` is set from an integer `update_id` around task creation, so two simultaneous turns in one chat are distinguishable.
-- `LOG_LEVEL` above `ERROR` prints a stderr warning because it also silences Sentry; aiogram is pinned to `INFO`, so `DEBUG` cannot dump the full `Update` repr with message text.
-- Successful `/admin_keys`, `/webhook_url`, `/export_state`, `/devtrace`, `/devtrace/export`, `/settings` consent changes and `/reset` leave one metadata-only, bounded single-line audit line; `/ban` logs only a real state change. Rejected webhook bodies, non-object updates and detached task failures are logged by type, and a skipped quota refund names its reason (WARNING for `entry_missing`, DEBUG for the expected rollover/unused paths).
-
-## Deploy
-
-- The Hugging Face sync checks out exactly the SHA CI tested and refuses to move unless that commit descends from the Space's current `main`.
-- The `/diag` storage probe authenticates with the Upstash token: the REST API answers 401 without it, and the storage backend showed red while it was perfectly healthy.
-- Deno proxy deploy steps stay gated by `DENO_PROXY_DEPLOY=1`; a skipped run never means the proxy was updated.
-- Shipping a proxy change and rotating `LUMEN_PROXY_SECRET` are owner steps; the bot client is deployed before the protected proxy.
+- Logs are publication. Never write user text, media bytes or secrets; use
+  identifiers, hashes or counts. The secret registry in `lumen/config.py` drives
+  redaction for logs, `/logs`, trace and Sentry.
+- Public Space logs hash id-like fields, long numbers, links and IP literals.
+  Metrics after `=` stay readable. A new secret environment variable needs a
+  `_SECRET_NAMES` entry and a regression test.
+- The trace store keeps salted hashes and placeholders, not raw chat ids or
+  handles. `/settings` stops new trace records for that chat; existing archived
+  records are not rewritten.
+- The trace tail is read from the end of the file, not loaded whole. A read
+  failure triggers an index retry even when the index was not marked dirty.
+- `/diag` reports capabilities without spending model quota or clearing
+  exhaustion/cooldown marks.
+- Sentry collection drops locals, source context, request headers, bodies,
+  cookies, query strings and breadcrumbs. Error messages become the exception
+  type plus a safe HTTP status; known secrets are scrubbed in raw, JSON-escaped
+  and repr-escaped forms.
+- Live admin endpoints (`/admin_keys`, `/export_state`, `/devtrace`,
+  `/devtrace/export`, `/webhook_url`, `/diag`) are owner-only and are never called
+  by agents or tests.

@@ -44,7 +44,7 @@ def test_record_response_clamps_outliers_and_ignores_garbage():
 
 
 def test_record_response_without_ttf_keeps_ttf_ema():
-    # Audit A2-4: the non-streaming response to the first chunk was invisible — substitution of total
+    # The non-streaming response to the first chunk was invisible — substitution of total
     # in ttf-EMA inflated first_chunk_limit, so a stuck head stayed alive longer.
     _reset()
     key = lumen_model_speed.speed_key("openrouter", "m:free")
@@ -76,7 +76,7 @@ def test_reorder_route_sorts_within_consecutive_runs_only():
     route = [slow, ("gemini", "gemini-3.8-flash"), fast, ("openrouter", "openrouter/free")]
     reordered = lumen_model_speed.reorder_route(route)
     # Blocks are not merged by provider: a slow head does not move past
-    # Gemini; the block order remains curated (audit 27.10.2026).
+    # Gemini; the block order remains curated.
     assert [m for _, m in reordered] == [
         "slow:free", "gemini-3.8-flash", "fast:free", "openrouter/free",
     ]

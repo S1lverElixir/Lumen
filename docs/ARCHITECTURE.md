@@ -46,33 +46,23 @@ Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelin
 | `lumen/errors.py`, `lumen/model_speed.py` | Error classification; measured latency used for route ordering. |
 | `lumen/telegram_transport.py`, `lumen/transport_calls.py` | Sessions, proxy rotation and health, tri-state Telegram calls. |
 | `lumen/proxy_url.py` | Shared normalization and yarl scope validation for Telegram, TikWM and Cloudflare proxy/API origins. |
-| `lumen/lang.py` | System messages, command texts and bot profile strings in 25 languages. |
+| `lumen/lang.py`, `lumen/locales/*.json` | Localized system messages, command texts, picks and bot profile strings in 25 languages. |
 
-### Naming
+### Module boundaries
 
-Module names follow the subsystem they own; two were actively misleading and were renamed:
-`lumen/routes.py` read like HTTP endpoints in a FastAPI app and is now `lumen/route_execution.py`,
-and `lumen/rich.py` is the one outbound text sender (chunking, guest answers, HTML fallbacks), not
-only Rich Messages, so it is now `lumen/sending.py`. The re-exports and aliases (`lumen_routes`,
-`lumen_rich`) keep tests and call sites stable.
+`bot.py` is the composition root and owns process wiring. Feature modules in
+`lumen/` call back into `bot` only through deferred imports where process-level
+state is required; new code depends on a narrow module API instead of adding new
+`bot` attributes.
 
-Three historical catch-alls keep their names on purpose; a split is a separate multi-module
-refactor with real merge risk, not a rename:
-- `lumen/commands.py` (about 2.5k statements) holds commands, the draw pipeline, the TTS pipeline,
-  the ban-target grammar and the settings panel. Tests patch `lumen_commands.<name>` directly.
-- `lumen/chat_state.py` (about 2.2k statements) owns snapshots, the index, the replacement journal,
-  the deletion queue, consent and bans; those states share locks and flags that a split would have
-  to expose.
-- `lumen/search.py` (about 1.6k statements) is one pipeline: query planning, sources, ranking and
-  the prompt block.
-
-Names that describe the contract but not the whole module are kept for the same reason: `devtrace`
-matches the `DEV_TRACE_*` variables, `state_storage` owns the backend plus snapshot serialization,
-and `limits` holds the environment parsers, rate windows and the pick queue.
+`commands.py`, `chat_state.py` and `search.py` are larger legacy modules whose
+internals share locks, flags and patch seams. Splitting them is a separate
+multi-module refactor; keep new concerns in smaller modules unless a change
+requires touching the existing owner.
 
 ## Startup: bot profile and command menu
 
-The bot name, "About" one-liner, long description and `/` menu are registered from `lumen/lang.py` on every startup, so BotFather edits are overwritten by the next deploy and the texts stay translated and tested.
+The bot name, "About" one-liner, long description and `/` menu are registered from locale data on every startup, so BotFather edits are overwritten by the next deploy and the texts stay translated and tested.
 
 - `setMyCommands` registers the five menu commands for the default locale plus one call per locale in `COMMAND_LOCALES`.
 - `_register_bot_profile` (`bot.py`) sends `setMyName`, `setMyShortDescription` and `setMyDescription` for `profile_name`, `profile_short` and `profile_description` in the default locale plus `PROFILE_LANGS` (24 locales; `fil` has no ISO 639-1 code and is skipped).

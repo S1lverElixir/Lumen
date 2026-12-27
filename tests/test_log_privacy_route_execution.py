@@ -2,7 +2,7 @@
 
 Lines about model/node failures must not carry free-form provider text: in google-genai
 ``str(APIError)`` equals ``"{code} {status}. {details}"``, where details is the raw response body,
-i.e. prompt echo and third-party keys (round 20). Tests run real functions through the
+i.e. prompt echo and third-party keys. Tests run real functions through the
 real ``bot`` logger; there is no network.
 """
 import asyncio

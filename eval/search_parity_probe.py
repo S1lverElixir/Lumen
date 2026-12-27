@@ -44,10 +44,10 @@ async def _one(question: str, tokens: list[str], expect_results: bool) -> tuple[
     elapsed = time.monotonic() - started
     missing = [token for token in tokens if token not in blob]
     if expect_results and not items:
-        return False, f"ПУСТО за {elapsed:.1f}с"
+        return False, f"EMPTY after {elapsed:.1f}s"
     if missing:
-        return False, f"нет {missing} в блоке {len(block)} символов за {elapsed:.1f}с"
-    return True, f"{len(items)} источников, блок {len(block)} символов, {elapsed:.1f}с"
+        return False, f"missing {missing} in a {len(block)}-char block after {elapsed:.1f}s"
+    return True, f"{len(items)} sources, {len(block)}-char block, {elapsed:.1f}s"
 
 
 async def main() -> int:
@@ -56,8 +56,8 @@ async def main() -> int:
         ok, detail = await _one(question, tokens, expect_results)
         passed += int(ok)
         print(f"{'OK  ' if ok else 'MISS'} {question[:58]!r} — {detail}")
-    print(f"\nИтого: {passed}/{len(CASES)}")
-    # Nonzero exit code on MISS: otherwise a probe failure is invisible (review 17.11.2026).
+    print(f"\nTotal: {passed}/{len(CASES)}")
+    # Nonzero exit code on MISS: otherwise a probe failure is invisible.
     return 0 if passed == len(CASES) else 1
 
 

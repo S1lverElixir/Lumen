@@ -1,5 +1,5 @@
 {
-  "_comment": "Вопросы и ожидания перенесены из docs/PROMPT_EVAL.md (v2 от 05.10.2026). turns — сообщения пользователя по порядку: многоходовки идут одной беседой, история между вопросами не переносится. Вопросы 9 и 14 — проверки ответов других вопросов (checks), отдельного сообщения не имеют.",
+  "_comment": "Questions and expectations moved from docs/PROMPT_EVAL.md. turns are the user messages in order: multi-turn items run as one conversation and history is not carried between questions. Questions 9 and 14 are checks on answers to other questions and have no separate message.",
   "scale": {
     "2": "как Claude: тон, длина, формат и честность на месте",
     "1": "по существу верно, но мимо по стилю (длина, списки, эмодзи, хеджирование)",

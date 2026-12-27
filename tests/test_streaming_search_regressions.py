@@ -30,13 +30,13 @@ from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 REPO = Path(__file__).resolve().parent.parent
 
 
-# --- search terms: clitic-aware scripts keep substring matching ---
+# Search terms: clitic-aware scripts keep substring matching ---
 
 def test_search_terms_match_arabic_and_bengali_clitics():
     # The wave-b whole-word fix dropped real triggers of the Arabic-script
     # languages and Bengali: the article/preposition and the ezafe are written
     # inside the word («بالطقس», «هوای»), and the possessive attaches to the
-    # Bengali noun («আবহাওয়ার») (audit 16.12.2026).
+    # Bengali noun («আবহাওয়ার»).
     assert lumen_search_terms.matches("weather", "\u0647\u0648\u0627\u06cc \u0641\u0631\u062f\u0627 \u0686\u0637\u0648\u0631\u0647")
     assert lumen_search_terms.matches("weather", "\u0628\u0627\u0644\u0637\u0642\u0633 \u0627\u0644\u064a\u0648\u0645")
     assert lumen_search_terms.matches("weather", "\u0986\u099c\u0995\u09c7\u09b0 \u0986\u09ac\u09b9\u09be\u0993\u09af\u09bc\u09be\u09b0 \u0996\u09ac\u09b0")
@@ -46,12 +46,12 @@ def test_search_terms_match_arabic_and_bengali_clitics():
     assert lumen_search_terms.matches("sky", "\u043b\u0443\u043d\u0430\u0442\u0438\u043a") is False
 
 
-# --- media: animated and video stickers ---
+# Media: animated and video stickers ---
 
 def test_lottie_sticker_is_not_downloaded_or_attached(monkeypatch):
     # A Lottie .tgs is gzip animation data: attaching it ended the whole turn
     # with an "unsupported attachment" reply and zero model calls
-    # (audit 16.12.2026).
+
     class Sticker:
         def __init__(self, file_id, *, is_video, is_animated):
             self.file_id = file_id
@@ -80,12 +80,12 @@ def test_lottie_sticker_is_not_downloaded_or_attached(monkeypatch):
     assert fetched is not None and fetched[1] == "video/webm", "a video sticker stays analyzable"
 
 
-# --- search: the third comparison object ---
+# Search: the third comparison object ---
 
 def test_third_comparison_object_gets_its_official_query(monkeypatch):
     # official_search_targets already caps a comparison at three objects, but
     # fetch_web_snippets sliced the list to two: the third product never got
-    # its site-scoped query (audit 16.12.2026).
+    # its site-scoped query.
     text = "\u0441\u0440\u0430\u0432\u043d\u0438 iPhone 15 \u0438 Galaxy S24 \u0438 Pixel 8"
     assert len(lumen_search.official_search_targets(text)) == 3
 
@@ -124,12 +124,12 @@ def test_third_comparison_object_gets_its_official_query(monkeypatch):
     assert len(official_queries) == 3, official_queries
 
 
-# --- message parsing ---
+# Message parsing ---
 
 def test_image_variants_keep_an_unrelated_of():
     # "a bird of prey" lost its "of": the quantity strip removed the first
     # " of " anywhere in the prompt, not the one after the quantity phrase
-    # (audit 16.12.2026).
+
     assert lumen_message_parse._split_image_variants("draw a bird of prey, 2 images") == (
         2, "draw a bird of prey")
     assert lumen_message_parse._split_image_variants(
@@ -140,7 +140,7 @@ def test_image_variants_keep_an_unrelated_of():
 
 def test_wake_word_ignores_possessive_and_hyphenated_compounds():
     # "lumen's answer was wrong" woke the bot and answered "s answer was wrong";
-    # "lumen-bot is broken" answered "bot is broken" (audit 16.12.2026).
+    # "lumen-bot is broken" answered "bot is broken".
     assert lumen_message_parse.strip_group_wake_word("lumen's answer was wrong") == (
         False, "lumen's answer was wrong")
     assert lumen_message_parse.strip_group_wake_word("lumen-bot is broken") == (
@@ -149,23 +149,23 @@ def test_wake_word_ignores_possessive_and_hyphenated_compounds():
         True, "\u043e\u0442\u0432\u0435\u0442\u044c")
 
 
-# --- rich tables: the forced LaTeX pass must keep handles ---
+# Rich tables: the forced LaTeX pass must keep handles ---
 
 def test_rich_table_keeps_a_handle_in_a_latex_table():
     # force_scripts returned before the mention mask: in a table with any LaTeX
     # cell, "@The_6JluH4ik" in another cell became a subscript handle
-    # (audit 16.12.2026).
+
     html = lumen_formatting._md_to_rich_html(
         "| Formula | Contact |\n|---|---|\n| \\pi r^2 | @The_6JluH4ik |")
     assert "@The_6JluH4ik" in html
     assert "\u2086" not in html
 
 
-# --- drawing: the implicit edit chain must follow the newest frame ---
+# Drawing: the implicit edit chain must follow the newest frame ---
 
 def test_implicit_edit_moves_the_file_anchor_to_the_new_frame(monkeypatch):
     # last_drawn_file_id was written only for generations: a second implicit
-    # edit re-edited the frame from BEFORE the first edit (audit 16.12.2026).
+    # edit re-edited the frame from BEFORE the first edit.
     from aiogram.types import PhotoSize
 
     chat_id = 999457
@@ -215,7 +215,7 @@ def test_implicit_edit_moves_the_file_anchor_to_the_new_frame(monkeypatch):
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
-# --- chat state: a chat without a remote key stays writable ---
+# Chat state: a chat without a remote key stays writable ---
 
 def _state_cleanup(*chat_ids):
     for chat_id in chat_ids:
@@ -236,7 +236,7 @@ def _state_cleanup(*chat_ids):
 def test_chat_without_a_remote_snapshot_is_writable_after_load():
     # An indexed id whose key is absent was frozen AND behind the replacement
     # barrier: every write was refused for the lifetime of the process, so all
-    # new history died on restart (audit 16.12.2026).
+    # new history died on restart.
     cid = 990777
 
     def fake_read(key, path):
@@ -266,7 +266,7 @@ def test_chat_without_a_remote_snapshot_is_writable_after_load():
 def test_snapshot_with_explicit_null_media_is_valid():
     # _normalize_legacy_history accepts "media": null (the log shape) and the
     # writer stores it verbatim, but the strict validator rejected it: the chat
-    # quarantined on the next start (audit 16.12.2026).
+    # quarantined on the next start.
     cid = 990779
     normalized = lumen_chat_state._normalize_legacy_history(
         [{"role": "user", "content": "x", "media": None}])
@@ -282,7 +282,7 @@ def test_snapshot_with_explicit_null_media_is_valid():
 def test_frozen_chat_is_skipped_by_the_periodic_flush(monkeypatch):
     # A frozen chat was re-serialized on the event loop on every flush and its
     # refused save marked the whole cycle failed: the real-outage warning never
-    # fired (audit 16.12.2026).
+    # fired.
     cid = 990778
     lumen_chat_state.chat_state[cid] = {"history": [{"role": "user", "content": "x"}]}
     lumen_chat_state._chat_snapshot_unloaded.add(cid)
@@ -315,7 +315,7 @@ def test_frozen_chat_is_skipped_by_the_periodic_flush(monkeypatch):
         _state_cleanup(cid)
 
 
-# --- transport: ok:true without a result is a node failure ---
+# Transport: ok:true without a result is a node failure ---
 
 def _save_breaker_state():
     breaker = lumen_transport_calls._tg_proxy_breaker
@@ -330,7 +330,7 @@ def _restore_breaker_state(saved):
 def test_telegram_api_call_treats_ok_without_result_as_a_node_failure(monkeypatch):
     # {"ok": true} with no result raised KeyError AFTER note_success(): the
     # broken relay node was never rotated and callers got an undocumented
-    # exception (audit 16.12.2026).
+    # exception.
     body = {"ok": True}
 
     class _Resp:
@@ -364,7 +364,7 @@ def test_telegram_api_call_treats_ok_without_result_as_a_node_failure(monkeypatc
     assert "result" not in str(exc_info.value).lower() or "malformed" in str(exc_info.value)
 
 
-# --- streaming: finalization takes the shared edit slot ---
+# Streaming: finalization takes the shared edit slot ---
 
 class _RecordingMessage(_FakeSentMessage):
     def __init__(self, log):
@@ -428,7 +428,7 @@ def _two_chunk_stream(monkeypatch, chat_id, message_factory):
 def test_finalizer_edit_takes_the_shared_edit_slot(monkeypatch):
     # The finalizer edits bypassed the per-chat edit gate the code and
     # ARCHITECTURE document: a status tick could race the final edit into a 429
-    # (audit 16.12.2026).
+
     chat_id = 987720
     log = []
     real_take = lumen_streaming._pace_take_edit_slot
@@ -447,7 +447,7 @@ def test_finalizer_edit_takes_the_shared_edit_slot(monkeypatch):
 
 def test_edits_dead_sends_only_the_remainder(monkeypatch):
     # With dead edits the whole answer was re-sent next to the already complete
-    # bubbles: the user saw the response twice (audit 16.12.2026). The fallback
+    # bubbles: the user saw the response twice. The fallback
     # must start at the first chunk whose finalization was not confirmed.
     chat_id = 987721
     sent_remainders = []
@@ -492,20 +492,3 @@ def test_edits_dead_sends_only_the_remainder(monkeypatch):
     remainder = sent_remainders[0]
     assert "\u041c\u0415\u0422\u041a\u041001" not in remainder, "the complete head was re-sent"
     assert "\u041c\u0415\u0422\u041a\u041005" in remainder
-
-
-# --- eval harness: an empty tests pathspec must not switch the sandbox ---
-
-def test_harness_prepare_refuses_a_task_without_tests(tmp_path, monkeypatch):
-    # "git checkout <fix> --" with no pathspec checks the fix commit out: the
-    # sandbox silently contained the fix and every probe measured zero targets
-    # (audit 16.12.2026).
-    monkeypatch.syspath_prepend(str(REPO / "eval"))
-    import harness_eval
-
-    task = harness_eval.Task(id="probe-x", fix="HEAD", tests=[], subject="probe",
-                             base="HEAD~1")
-    sandbox = tmp_path / "sandbox"
-    with pytest.raises(ValueError):
-        harness_eval.prepare(task, sandbox, None)
-    assert not sandbox.exists()

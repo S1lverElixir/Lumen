@@ -390,7 +390,7 @@ def test_devtrace_endpoint_rejects_missing_or_wrong_key(monkeypatch):
     try:
         result = asyncio.run(lumen_admin.devtrace(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
         assert result.status_code == 401
-        # A missing header is also a 401, not just an incorrect one (review 17.11.2026).
+        # A missing header is also a 401, not just an incorrect one.
         missing = asyncio.run(lumen_admin.devtrace(_FakeAdminRequest(headers={})))
         assert missing.status_code == 401
     finally:
@@ -433,7 +433,7 @@ def test_devtrace_passive_hook_writes_background(monkeypatch, tmp_path):
 
 def test_record_blocked_writes_reason_and_length_without_prompt_text(monkeypatch, tmp_path):
     # A blocked turn records why and how long the prompt was: the text itself must
-    # never reach the trace (audit 08.12.2026).
+    # never reach the trace.
     _enable_trace(monkeypatch, tmp_path)
     assert lumen_devtrace.record_blocked(46, reason="injection-probe", prompt_len=1234) is True
     entry = lumen_devtrace.read_tail(10)[-1]

@@ -6,7 +6,7 @@ the model ordered a search for. A number above zero means extra planning calls a
 network searches for small talk.
 
 The key comes only from the environment or .env; its value is never printed.
-Run:  python eval/zone2_probe.py
+Run: python eval/zone2_probe.py
 LUMEN_ENV_DIR specifies where to find .env when running from a worktree.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ def _env(name: str, default: str = "") -> str:
 async def main() -> None:
     key = _env("MUNITO_API_KEY")
     if not key:
-        print("НЕТ КЛЮЧА MUNITO_API_KEY — выхожу")
+        print("MUNITO_API_KEY is not set; exiting")
         return
 
     import aiohttp
@@ -86,7 +86,7 @@ async def main() -> None:
 
     from lumen.router_config import agent_max_searches as _prod_max_searches
     head = _MUNITO_ORDER[0]
-    print(f"голова: {head} · зона 2 · вопросов {len(SHOULD_NOT_SEARCH)}")
+    print(f"head: {head} · zone 2 · questions {len(SHOULD_NOT_SEARCH)}")
     false_searches = []
     for question in SHOULD_NOT_SEARCH:
         t0 = time.monotonic()
@@ -98,14 +98,14 @@ async def main() -> None:
         dt = time.monotonic() - t0
         if turn.searches:
             false_searches.append((question, turn.queries))
-        print(f"  {dt:5.2f}s поиск={turn.searches} запросы={turn.queries} · {question[:44]}")
+        print(f"  {dt:5.2f}s searches={turn.searches} queries={turn.queries} · {question[:44]}")
         await asyncio.sleep(1.0)
 
-    print("\n=== сводка зоны 2 ===")
-    print(f"вопросов {len(SHOULD_NOT_SEARCH)} · лишних поисков {len(false_searches)}")
+    print("\n=== zone 2 summary ===")
+    print(f"questions {len(SHOULD_NOT_SEARCH)} · unnecessary searches {len(false_searches)}")
     for question, queries in false_searches:
-        print(f"  ЛОЖНЫЙ: {question} -> {queries}")
-    print(f"планирующих вызовов {stats['requests']} · ошибок {stats['errors']}")
+        print(f"  FALSE POSITIVE: {question} -> {queries}")
+    print(f"planning calls {stats['requests']} · errors {stats['errors']}")
 
 
 if __name__ == "__main__":

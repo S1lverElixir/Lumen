@@ -1,5 +1,5 @@
 {
-  "description": "Поисковые кейсы для офлайн-прогонов eval/search_offline_check.py. Источник: недельный корпус переписок (ноябрь 2026), анонимизировано: ники, места и персональные детали заменены; лингвистическая форма сохранена. expect_search — нужен ли поиск; expect_intent — слой detect_intents: news|entity|weather|fx|crypto|null (null = не важен); expect_wiki — ожидается ли вики-семейство (фандом/Википедия) в источниках; context — предыдущие сообщения (для follow-up).",
+  "description": "Search cases for offline runs of eval/search_offline_check.py. Source: the weekly anonymized chat corpus (nicknames, places and personal details replaced; linguistic form preserved). expect_search: whether search is needed. expect_intent: detect_intents layer (news|entity|weather|fx|crypto|null; null means not important). expect_wiki: whether the wiki family is expected. context: previous messages for follow-ups.",
   "cases": [
     {
       "id": 1,

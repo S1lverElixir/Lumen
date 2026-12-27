@@ -60,7 +60,7 @@ def main() -> int:
             f"{'OK  ' if ok else 'FAIL'} search={int(search)} cmp={got_objects} "
             f"domains={','.join(domains) or '-'} intent={intent or '-'} «{question}»"
         )
-    print(f"\nИтого: {len(CASES) - failed}/{len(CASES)}")
+    print(f"\nTotal: {len(CASES) - failed}/{len(CASES)}")
     return 0 if failed == 0 else 1
 
 

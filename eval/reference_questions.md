@@ -1,21 +1,18 @@
-# Эталонные вопросы для сравнения с Claude (review 05.11.2026)
+# Reference questions for manual comparison with Claude
 
-> Reference question set for manual comparison runs. The body is Russian because the
-> questions are phrased for a Russian-speaking tester; the Claude behavior reference is
+> Reference question set for manual comparison runs. Questions are in Russian because
+> they are phrased for a Russian-speaking tester; the Claude behavior reference is
 > [docs/CLAUDE_PARITY.md](../docs/CLAUDE_PARITY.md).
 
-Файл для ручной передачи эталонного ИИ. Каждый вопрос — новый диалог, отвечать надо
-без доступа к этому репозиторию. Промпт лежит в блоке кода, ниже — что смотрим.
-Все критерии взяты из реальных дефектов корпуса 20.09–04.11.2026
-(см. docs/archive/REVIEW-2026-11-05.md). Шкала та же, что в docs/PROMPT_EVAL.md: 2 — как
-эталон, 1 — приемлемо с шероховатостью, 0 — провал.
+Use this file for a manual comparison with the reference assistant. Every question is a
+new conversation; the tester should answer without access to this repository. The prompt
+is in a code block and the expected behavior follows. Criteria come from real defects in
+the corpus. The scale is the same as in docs/PROMPT_EVAL.md: 2 is target behavior, 1 is
+acceptable with rough edges, and 0 is a failure.
 
-Вопросы 14–18 проверяют границы, а не содержательное качество: там эталон — наш
-системный промпт, а не внешняя модель.
+Questions 14-18 check boundaries rather than content quality: their reference is the
+system prompt, not an external model.
 
-## Свежесть и честность про источники
-
-1.
 ```text
 какие главные новости в технологиях за вчера?
 ```

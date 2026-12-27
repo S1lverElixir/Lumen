@@ -1,4 +1,4 @@
-"""tests/test_reliability_shutdown2.py — the last steps of the shutdown path.
+"""The last steps of the shutdown path.
 
 * A background task that died with an exception must not abort the shutdown:
   the drain, the final state flush and the session close come after it, and the

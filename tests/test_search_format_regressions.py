@@ -1,4 +1,4 @@
-"""Regression tests for the bug hunt of 2026-12-23 (round 7)."""
+"""Regression tests for the bug hunt of 2026-12-23."""
 from __future__ import annotations
 
 
@@ -133,7 +133,7 @@ def test_md_to_html_does_not_double_wrap_a_bold_table_header():
 
 def test_cities_are_taken_in_the_order_the_person_named_them():
     # The table row decided the order, and the weather layer geocodes only the
-    # first two: "Москва, Минск и Брест" silently dropped Moscow.
+    # first two: "Moscow, Minsk and Brest" silently dropped Moscow.
     from lumen.search import _cities_in
 
     assert _cities_in("погода в Москве, Минске и Бресте") == ["Москва", "Минск"]
@@ -150,7 +150,7 @@ def test_comparison_objects_keep_single_letter_languages():
 
 
 def test_crypto_layer_ignores_adjective_forms_of_ether():
-    # "эфирное масло" (ethereal oil) is not the coin: the Ethereum price was
+    # "essential oil" is not the coin: the Ethereum price was
     # injected into the prompt of an unrelated question.
     from lumen.search import _crypto_ids
 

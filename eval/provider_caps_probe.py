@@ -90,7 +90,7 @@ def tool_payload() -> dict:
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "Поиск в интернете",
+            "description": "Web search",
             "parameters": {"type": "object", "properties": {"query": {"type": "string"}},
                            "required": ["query"]},
         },
@@ -100,9 +100,9 @@ def tool_payload() -> dict:
 def main() -> int:
     token = key()
     if not token:
-        print("НЕТ КЛЮЧА MUNITO_API_KEY — выхожу")
+        print("MUNITO_API_KEY is not set; exiting")
         return 1
-    print(f"Замер возможностей Munito, endpoint {BASE}")
+    print(f"Munito capability probe, endpoint {BASE}")
     rows = []
     for model in MODELS:
         for param in PARAMS:
@@ -118,13 +118,13 @@ def main() -> int:
             accepted = status == 200
             hint = "" if accepted else detail.replace("\n", " ")[:120]
             rows.append((model, param, accepted, status, round(secs, 2), hint))
-            print(f"  {model:42s} {param:16s} {'принято' if accepted else 'ОТКАЗ'}"
+            print(f"  {model:42s} {param:16s} {'accepted' if accepted else 'REJECTED'}"
                   f" HTTP {status}  {secs:.2f}s {hint}")
-    print("\nИтог для _MUNITO_CAPS:")
+    print("\nSummary for _MUNITO_CAPS:")
     for model in MODELS:
         accepts = {param for m, param, ok, *_ in rows if m == model and ok}
         print(f"  {model:42s} " + ", ".join(f"{p}={p in accepts}" for p in PARAMS))
-    print(f"\nОбращений к провайдеру: {len(rows)}")
+    print(f"\nProvider requests: {len(rows)}")
     return 0
 
 

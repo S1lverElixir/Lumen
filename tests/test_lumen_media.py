@@ -33,7 +33,7 @@ class Animation(SimpleNamespace):
 
 
 def test_mime_suffix_rejects_hostile_subtype():
-    # Audit A6-5: an unknown subtype went into the tmp filename as is.
+    # An unknown subtype went into the tmp filename as is.
     assert lumen_media._mime_suffix("image/../../x") == ".bin"
     assert lumen_media._mime_suffix("audio/x-unknown") == ".bin"
     assert lumen_media._mime_suffix("image/png") == ".png"
@@ -76,7 +76,7 @@ def test_gemini_supported_mime_rejects_the_rest(mime):
 
 
 def test_sanitize_mime_uses_builtin_map_without_system_guess(monkeypatch):
-    # Audit A6-10: ext_map did not know .md/.py/.js/.css — on systems without them in
+    # Ext_map did not know .md/.py/.js/.css — on systems without them in
     # in the system table, files were sent as octet-stream.
     monkeypatch.setattr(mimetypes, "guess_type", lambda *args, **kwargs: (None, None))
     assert lumen_media._sanitize_mime_type("notes.md", None) == "text/markdown"

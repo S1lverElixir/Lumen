@@ -1,6 +1,6 @@
-"""test_bot_routes.py — LLM routing: error classification, ask_gemini/ask_munito, _run_route.
+"""Route execution: error classification, provider calls and fallback.
 
-Split from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
+Split from test_bot.py; shared fakes are in bot_test_helpers.py.
 """
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
@@ -94,7 +94,7 @@ def test_error_status_ignores_bare_numbers(text):
 
 
 def test_gemini_error_msg_rate_limit():
-    # REGRESSION (technical-debt audit): this previously checked "model via /model"—
+    # REGRESSION: this previously checked "model via /model"—
     # the /model command was removed long ago (see README, "Automatic model routing"),
     # and suggesting it in the error text was a direct disservice to the user.
     # _gemini_error_msg/_or_error_msg now use shared provider-neutral
@@ -128,7 +128,7 @@ def test_gemini_error_msg_value_error_passthrough():
 
 
 def test_gemini_error_msg_all_models_exhausted():
-    # REGRESSION (tech-debt audit): this previously checked '/provider'; the command
+    # REGRESSION: this previously checked '/provider'; the command
     # removed, with no actual way to switch manually to the reserve provider
     # no longer exists, so offering it in the error text was a mistake.
     exc = lumen_errors.GeminiAllModelsExhaustedError(["gemini-3.5-flash", "gemini-2.5-flash"])
@@ -139,7 +139,7 @@ def test_gemini_error_msg_all_models_exhausted():
 
 
 def test_or_error_msg_rate_limit():
-    # REGRESSION (technical debt audit): "/provider" was removed from the text (the command was deleted),
+    # REGRESSION: "/provider" was removed from the text (the command was deleted),
     # and the wording "fallback provider" was also removed—with automatic
     # the OpenRouter router often turns out to be FIRST, not a reserve candidate.
     exc = _FakeStatusExc("rate limit exceeded", status_code=429)
@@ -156,7 +156,7 @@ def test_or_error_msg_unavailable():
 
 
 def test_model_error_text_shared_between_providers():
-    # Single source of truth for error text (see the technical-debt audit) — Gemini and
+    # Single source of truth for error text — Gemini and
     # OpenRouter should show IDENTICAL text for the same error class,
     # rather than inconsistent wording in two places.
     gem_exc = _FakeStatusExc("resource_exhausted", status_code=429)
@@ -165,7 +165,7 @@ def test_model_error_text_shared_between_providers():
 
 
 def test_user_facing_error_texts_hide_models_and_stay_informal():
-    # The single Lumen legend (September 2026): user texts must not
+    # The single Lumen legend: user texts must not
     # mention “models” in the plural and address the person as “you” — see
     # IDENTITY and ADDRESS in system_prompt.py.
     for key in ("rate_limit", "paid", "forbidden", "unavailable"):
@@ -228,7 +228,7 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
 
 @pytest.mark.parametrize("mode", ["text", "vision"])
 def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
-    # REGRESSION (24.07.2026): previously the fallback option for an empty model_chain
+    # REGRESSION: previously the fallback option for an empty model_chain
     # a hardcoded literal for a dead model. Replace the order with our own list:
     # the test fails if the default is restored as a literal instead of a read from the head
     # _MUNITO_ORDER (Munito has text and vision in one chain).
@@ -390,7 +390,7 @@ def test_extract_gemini_answer_skips_retry_when_route_budget_spent():
         ))
         assert time.monotonic() - started < 5
         # A nonempty "[Response blocked...]" used to be returned here, which
-        # ask_gemini accepted as success (hostile review 27.09.2026)—now empty,
+        # ask_gemini accepted as success—now empty,
         # and the route moves to the next model.
         assert ans == ""
     finally:
@@ -399,7 +399,7 @@ def test_extract_gemini_answer_skips_retry_when_route_budget_spent():
 
 def test_extract_gemini_answer_returns_empty_for_blocked_response():
     # A block (SAFETY) is not an answer: an empty string advances the chain,
-    # rather than slipping the user a Russian technical stub (audit 27.10.2026).
+    # rather than slipping the user a Russian technical stub.
     resp = _FakeGeminiResponse(text="", candidates=[_FakeCandidate(finish_reason="SAFETY")])
     ans = asyncio.run(lumen_routes._extract_gemini_answer_text(
         resp, model_id="gemini-3.8-flash", call_contents=[], gconfig=None,
@@ -660,7 +660,7 @@ def test_chain_echoed_mix_does_not_feed_quarantine(monkeypatch):
 
 
 def test_attempt_timeout_caps_by_remaining_route_budget():
-    # Regression (audit 26.09.2026): every attempt waited the full ROUTE_MODEL_TIMEOUT_SEC,
+    # Regression: every attempt waited the full ROUTE_MODEL_TIMEOUT_SEC,
     # so the route held the chat lock for 40+22s instead of the stated 40s.
     assert lumen_routes._attempt_timeout(bot, None) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
     assert lumen_routes._attempt_timeout(bot, time.monotonic() + 300.0) == lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
@@ -813,7 +813,7 @@ def test_run_route_falls_back_from_failed_munito_stream_to_non_streaming():
         assert sent is False
         # An ordinary call traverses the entire block: a model whose stream failed earlier
         # after display, retry without streaming; otherwise a provider's broken SSE left
-        # would leave the chat with no response at all (audit 28.10.2026).
+        # would leave the chat with no response at all.
         assert calls[0] == ["deepseek-ai/deepseek-v4.1-flash-1017", "deepseek-ai/deepseek-v4-flash"]
     finally:
         lumen_streaming._try_munito_streaming = original_stream
@@ -1096,7 +1096,7 @@ def test_ask_gemini_daily_quota_marks_model_exhausted_and_switches():
 
 
 def test_ask_gemini_burst_429_only_cools_down_the_model():
-    # Regression (hostile review 27.09.2026): ANY Gemini 429 set a daily
+    # Regression: ANY Gemini 429 set a daily
     # marker, and one burst of the per-minute limit removed the model from the route until midnight.
     # The per-minute limit should cause only a short cooldown.
     chat_id = 999013
@@ -1272,7 +1272,7 @@ def test_ask_gemini_minute_429s_do_not_raise_empty_exhausted():
 def test_ask_gemini_falls_back_to_next_model_on_timeout():
     # The previous version used blocking time.sleep in an async fake and the same
     # the same response text for both models: the timeout never fired, and the fallback did not
-    # was present, yet the test still passed (adversarial review 27.09.2026). Now the fake
+    # was present, yet the test still passed. Now the fake
     # is asynchronous, the texts differ, and both calls and timing are checked.
     chat_id = 999012
     calls = []
@@ -1733,7 +1733,7 @@ def test_munito_request_requires_key_and_maps_provider_error(monkeypatch):
 
 
 def test_model_attempt_counters_track_chain_success_and_failure(monkeypatch):
-    # 08.10.2026: the model_attempts/model_failures counters show the real success rate
+    # The model_attempts/model_failures counters show the real success rate
     # of the route (previously, answers were split into attempts manually from logs).
     from collections import deque
     chat_id = 999707
@@ -1912,14 +1912,14 @@ def test_transcribe_audio_scrubs_key_from_failure_log(monkeypatch, caplog):
     lines = [r.getMessage() for r in caplog.records if "Whisper request failed" in r.getMessage()]
     assert len(lines) == 1
     assert "fake-groq-key-123" not in lines[0]
-    # Round 22: key replacement did not close the leak (str(exc) includes the node body),
+    # Key replacement did not close the leak (str(exc) includes the node body),
     # so only the class name remains in the string.
     assert "RuntimeError" in lines[0]
     assert "connection failed" not in lines[0]
 
 
 def test_transcribe_audio_uses_remaining_budget_not_full_timeout(monkeypatch):
-    # Audit A4-03: Whisper waited for the full ROUTE_MODEL_TIMEOUT_SEC outside the route budget.
+    # Whisper waited for the full ROUTE_MODEL_TIMEOUT_SEC outside the route budget.
     captured = {}
 
     class _FakeResp:
@@ -1991,7 +1991,7 @@ def test_transcribe_audio_capped_by_own_limit(monkeypatch):
 
 
 def test_munito_text_trims_history_with_summary_not_silent_cut(monkeypatch):
-    # Audit A4-05: history was silently sliced instead of using _trim_history with a summary.
+    # History was silently sliced instead of using _trim_history with a summary.
     # Regression: summaries get cut (an expensive call) — and then long turns disappear without a trace.
     from lumen import chat_state as lumen_chat_state
     chat_id = 999811
@@ -2153,7 +2153,7 @@ def test_munito_keeps_media_note_out_of_history(monkeypatch, mode):
 
 
 def test_run_route_cleans_placeholder_on_cancel(monkeypatch):
-    # Audit A4-06: cancellation mid-answer left "…" in the chat forever.
+    # Cancellation mid-answer left "…" in the chat forever.
     placeholder = _FakeSentMessage()
 
     async def failed_stream(*args, **kwargs):
@@ -2328,7 +2328,7 @@ def test_handled_message_grows_provider_quota_user_daily_and_stats(rate_guard_se
         assert total_used == 1
         entry = lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).get("456")
         assert entry is not None and entry["total"] == 1
-        # 05.11.2026: the Gemini daily limit grows only for Gemini answers.
+        # The Gemini daily limit grows only for Gemini answers.
         assert entry["gemini"] == 0
         after = lumen_chat_state._stats_entry()
         assert after["messages_received"] - before.get("messages_received", 0) == 1
@@ -2401,7 +2401,7 @@ def test_run_route_counts_fallback_and_total_failure(monkeypatch):
 
 
 def test_answers_are_counted_once_per_update(monkeypatch):
-    # Audit 16.11.2026: a retry after [[SEARCH]], a freshness retry, and
+    # 11.2026: a retry after [[SEARCH]], a freshness retry, and
     # auto-continuation re-enter _run_route, and every successful pass
     # added +1 to the daily limit. 30 messages were consumed in 15.
     from types import SimpleNamespace
@@ -2435,7 +2435,7 @@ def test_answers_are_counted_once_per_update(monkeypatch):
 
 
 def test_concurrent_text_messages_share_one_daily_slot(rate_guard_setup, monkeypatch):
-    # R2-09: separate chats could both pass the last-slot peek before either recorded success.
+    # Separate chats could both pass the last-slot peek before either recorded success.
     uid = 456
     first = rate_guard_setup()
     second = rate_guard_setup()
@@ -2794,7 +2794,7 @@ def test_munito_success_logs_token_usage_when_api_returns_it(caplog, monkeypatch
 
 
 def test_run_route_empty_stream_after_stop_does_not_spend_slot(monkeypatch):
-    # Audit 16.11.2026: stopping before the first chunk returned an empty response, but
+    # 11.2026: stopping before the first chunk returned an empty response, but
     # the daily-limit slot had already been deducted.
     chat_id = 999305
     placeholder = _FakeSentMessage()
@@ -2852,7 +2852,7 @@ class _MunitoErrorSession:
     [({"error": "Too Many Requests"}, False), ({"error": None}, False), ("<html>bad gateway</html>", True)],
 )
 def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json):
-    # Round 33 (r33B-1): without a 429 status there is no cooldown, and each next turn
+    # Without a 429 status there is no cooldown, and each next turn
     # hits the same provider failure again.
     resp = _MunitoErrorResp(429, payload, broken_json)
 
@@ -2867,7 +2867,7 @@ def test_munito_error_bodies_keep_http_status(monkeypatch, payload, broken_json)
     assert lumen_errors._classify_model_error(info.value.status_code, str(info.value)) == "rate_limit"
 
 def test_gemini_max_tokens_reaches_provenance_out_param():
-    # Round 33 (r33B-3): previously collected finish_reason values were dropped, and the downstream
+    # Previously collected finish_reason values were dropped, and the downstream
     # comparison with "length" never triggered for Gemini.
     from types import SimpleNamespace
 

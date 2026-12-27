@@ -1,4 +1,4 @@
-"""Regression tests for the bug hunt round 4 (2026-12-17)."""
+"""Regression tests for the bug hunt ."""
 
 import time
 from unittest.mock import patch
@@ -289,9 +289,9 @@ def test_english_astronomy_questions_count_as_fresh():
 
 
 def test_city_case_form_matches_its_known_city():
-    # "Могилёве" is not in the city form table, so it used to stay an unknown token:
+    # "Mogilev" is not in the city form table, so it used to stay an unknown token:
     # the geocoder got the inflected form and the same-city filter dropped the
-    # correct Могилёв snippet as "another city".
+    # correct Mogilev snippet as "another city".
     from lumen.search import _cities_in, _filter_other_city
 
     assert _cities_in("погода в Могилёве") == ["Могилёв"]

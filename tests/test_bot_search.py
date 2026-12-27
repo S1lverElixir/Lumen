@@ -83,7 +83,7 @@ def test_past_chat_reference_does_not_run_external_search(rate_guard_setup, monk
 
 
 def test_bare_time_word_reply_does_not_run_external_search(rate_guard_setup, monkeypatch):
-    # Week's corpus (15.11.2026): a bare "yesterday" reply matched the freshness regex—
+    # Week's corpus: a bare "yesterday" reply matched the freshness regex—
     # search was triggered by the reaction, not the question.
     message = rate_guard_setup()
     message.text = "вчера"
@@ -109,7 +109,7 @@ def test_bare_time_word_guard_does_not_hide_real_fresh_questions():
     assert lumen_message_core._wants_web_search("что сегодня идёт по телевизору") is True
     assert lumen_message_core._wants_web_search("вчера") is False
     assert lumen_message_core._wants_web_search("сегодня!") is False
-    # Emoji, parentheses, and NBSP do not make a response a question (review 16.11.2026).
+    # Emoji, parentheses, and NBSP do not make a response a question.
     assert lumen_message_core._wants_web_search("вчера 😢") is False
     assert lumen_message_core._wants_web_search("(вчера)") is False
     assert lumen_message_core._wants_web_search("вчера\u00a0?") is False
@@ -178,7 +178,7 @@ def test_disabled_search_marks_reply_without_live_search(rate_guard_setup, monke
 def test_fresh_query_with_live_gemini_still_gets_external_snippets(rate_guard_setup, monkeypatch):
     # Previously, snippets were inserted only when the route had no
     # grounding models; now any responding model must search, including
-    # in number, the reserve after a Gemini 429 (production 28.10.2026).
+    # in number, the reserve after a Gemini 429 (production).
     message = rate_guard_setup()
     message.text = "погугли что происходит с ДЦ Яндекса"
     captured: dict = {}
@@ -313,7 +313,7 @@ def test_daily_limit_still_gets_external_search_snippets(rate_guard_setup, monke
     assert captured["allow_stream"] is True
     sent_text = lumen_rich._safe_reply.await_args[0][1]
     assert "without web search" not in sent_text
-    # The neighboring "without live search" note is a separate key (review 17.11.2026).
+    # The neighboring "without live search" note is a separate key.
     assert lumen_chat_state._t(123, "fallback_no_live_search") not in sent_text
     lumen_chat_state.chat_state.pop(123, None)
 
@@ -343,7 +343,7 @@ def test_daily_limit_with_empty_search_keeps_no_search_note(rate_guard_setup, mo
 
 
 def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
-    # Audit 28.10.2026: the guest answer goes through answerGuestQuery, not
+    # 10.2026: the guest answer goes through answerGuestQuery, not
     # by editing the message: the stream would edit a nonexistent message.
     message = rate_guard_setup()
     message.text = "привет"
@@ -362,7 +362,7 @@ def test_guest_message_never_streams(rate_guard_setup, monkeypatch):
 
 
 def test_freshness_prompt_carries_today_date(rate_guard_setup, monkeypatch):
-    # Date context (eval 22.10.2026): models without live search did not know the current
+    # Date context (eval): models without live search did not know the current
     # the date and guessed "tomorrow". The date must be sent to the fresh
     # the question and match today's date in Moscow — a hardcoded constant
     # or a format typo will be caught by comparison with the live now.
@@ -392,7 +392,7 @@ def test_non_freshness_prompt_has_no_date_context(rate_guard_setup, monkeypatch)
     # Small talk (the zone 2 skip list) gets no date at all; a substantive question
     # freshness words, it still gets a date; the model decides "whether my knowledge
     # is stale"
-    # (review 16.11.2026), fresh questions — as before.
+    # Fresh questions — as before.
     message = rate_guard_setup()
     message.text = "спасибо"
     captured: dict = {}
@@ -421,7 +421,7 @@ def test_non_freshness_prompt_has_no_date_context(rate_guard_setup, monkeypatch)
 
 def test_zone2_respects_agent_max_searches_zero_kill_switch(rate_guard_setup, monkeypatch):
     # AGENT_MAX_SEARCHES=0 is the owner's kill switch: zone-2 flora must not raise it to one,
-    # otherwise muting would work asymmetrically (review 16.11.2026). The "spy + substituted
+    # otherwise muting would work asymmetrically. The "spy + substituted
     # head" form matters: without a head, the cycle would be skipped before the floor, and
     # an AssertionError from the spy would be swallowed by except, leaving an empty test.
     message = rate_guard_setup()
@@ -562,7 +562,7 @@ def test_zone2_chatter_skips_agent_turn(rate_guard_setup, monkeypatch):
     message.text = "спасибо"
 
     # A recorder, not an exception in the mock: the call was wrapped in except Exception and
-    # swallowed, so a "failing" test stayed green (review 17.11.2026).
+    # swallowed, so a "failing" test stayed green.
     calls = []
 
     async def record_turn(**kwargs):
@@ -738,7 +738,7 @@ def test_search_marker_never_reaches_the_chat_inside_an_answer():
     with pytest.raises(lumen_routes._SearchRequested):
         lumen_routes._raise_if_search_requested("[[SEARCH]]", "munito", "m-x")
 def test_group_turn_prompt_ends_with_the_request_after_snippets(rate_guard_setup, monkeypatch):
-    # 02.12.2026, group: snippets and service blocks were appended AFTER the question, and the last
+    # Group: snippets and service blocks were appended AFTER the question, and the last
     # tokens the model read were someone else's web text — the answer drifted to the previous topic.
     import time
     from types import SimpleNamespace

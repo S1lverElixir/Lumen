@@ -1,6 +1,6 @@
 """test_bot_tiktok.py covers TikTok: resolution, slideshows, video, music, and concurrency caps.
 
-Split from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
+Split from test_bot.py; shared fakes are in bot_test_helpers.py.
 """
 from types import SimpleNamespace
 import asyncio
@@ -44,8 +44,7 @@ def _photo_payload(signature=b"\xff\xd8\xff", size=1024):
 
 
 def _set_slideshow_budget(monkeypatch, value):
-    # One hub patch site for every budget test: test_hub_ratchet.py counts each
-    # setattr(bot, ...) call site, so keep it in one place.
+    # Keep the patch in one helper so budget tests exercise the same seam.
     monkeypatch.setattr(bot, "TIKTOK_SLIDESHOW_MAX_BYTES", value)
 
 
@@ -179,7 +178,7 @@ def test_looks_like_resolved_tiktok_url(url, expected):
 
 
 def test_resolve_tiktok_short_falls_through_to_get_when_head_gives_malformed_url(monkeypatch):
-    # Offline determinism: real DNS is unacceptable in the suite (review 17.11.2026).
+    # Offline determinism: real DNS is unacceptable in the suite.
     monkeypatch.setattr(socket, "getaddrinfo", _fake_public_dns)
     # REGRESSION for a real incident: HEAD "succeeded" and led to a URL with an EMPTY
     # with a username—previously such a result was accepted immediately and sent to TikWM,
@@ -194,7 +193,7 @@ def test_resolve_tiktok_short_falls_through_to_get_when_head_gives_malformed_url
 
 
 def test_resolve_tiktok_short_uses_head_result_directly_when_valid(monkeypatch):
-    # Offline determinism: real DNS is unacceptable in the suite (review 17.11.2026).
+    # Offline determinism: real DNS is unacceptable in the suite.
     monkeypatch.setattr(socket, "getaddrinfo", _fake_public_dns)
     # Normal case (no regression): HEAD immediately reached a valid URL, so GET must not
     # be called at all; an extra request would be wasted.
@@ -207,7 +206,7 @@ def test_resolve_tiktok_short_uses_head_result_directly_when_valid(monkeypatch):
 
 
 def test_resolve_tiktok_short_returns_get_result_even_if_still_malformed(monkeypatch):
-    # Offline determinism: real DNS is unacceptable in the suite (review 17.11.2026).
+    # Offline determinism: real DNS is unacceptable in the suite.
     monkeypatch.setattr(socket, "getaddrinfo", _fake_public_dns)
     # If GET also failed to produce a normal URL, return what actually arrived
     # (an honest attempt is better than nothing); diagnostics in logs are separate.
@@ -332,7 +331,7 @@ def test_handle_tiktok_guest_gets_dm_hint_not_placeholder():
 
 
 def test_send_tiktok_music_filename_sanitizes_slashes_and_control_chars():
-    # Regression AUD-E-005: slash/control characters from someone else's name in a multipart name.
+    # Regression : slash/control characters from someone else's name in a multipart name.
     incoming = _FakeIncomingMessage(999602)
     incoming.message_id = 12345
     incoming.from_user = SimpleNamespace(language_code="ru")
@@ -395,7 +394,7 @@ def test_send_tiktok_music_survives_null_author_from_tikwm():
     # "author": null in TikWM JSON (author deleted/banned): .get("author", {})
     # returns None, and the AttributeError from .get("nickname") was swallowed by a broad
     #     except —
-    # the track did not arrive at all, without a single hint (audit 01.11.2026).
+    # the track did not arrive at all, without a single hint.
     media_data = {
         "music": "https://example.com/sound.mp3",
         "music_info": {"title": "Night Drive", "author": "The Rings", "cover": ""},
@@ -450,7 +449,7 @@ def test_fetch_dsp_track_metadata_resolves_real_title_artist_cover(caplog):
                     yield body_bytes
 
             # _read_capped_body reads through content.iter_chunked; the fake must
-            # return the same stream as aiohttp (review 17.11.2026).
+            # return the same stream as aiohttp.
             self.content = _Content()
 
         async def __aenter__(self):
@@ -755,7 +754,7 @@ def test_handle_tiktok_single_video_happy_path():
         asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
         assert len(fake_bot.sent_videos) == 1
         # Exactly one request to TikWM on the first mirror: extra calls are now visible
-        # (review 17.11.2026).
+
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
@@ -856,7 +855,7 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
             current_concurrent += 1
             max_concurrent_seen = max(max_concurrent_seen, current_concurrent)
         # Without the 'already two' barrier: it limited observation to two and the cap
-        # remained unchecked (review 17.11.2026).
+        # remained unchecked.
         await asyncio.sleep(0.05)
         async with lock:
             current_concurrent -= 1
@@ -880,7 +879,7 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
         assert private_field not in caplog.text
         assert "slideshow post field_count=" in caplog.text
         # The second TikWM download mirrors the old behavior; the real client limits the
-        #     network timeout (measurement 17.11.2026).
+        # network timeout.
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
@@ -892,7 +891,7 @@ def test_handle_tiktok_slideshow_video_probing_respects_concurrency_cap(caplog):
 
 
 def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
-    # REGRESSION (TikTok feature audit, September 4, 2026): slide downloading
+    # REGRESSION: slide downloading
     # slideshow went through asyncio.gather without any concurrency limit —
     # the same problem class already found and fixed for CPU-heavy
     # video-slide probing (see test_handle_tiktok_slideshow_video_probing_
@@ -930,7 +929,7 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
             current_concurrent += 1
             max_concurrent_seen = max(max_concurrent_seen, current_concurrent)
         # Without the "already two" barrier: it limited observation to a pair itself, and the cap
-        # remained unverified (review 17.11.2026).
+        # remained unverified.
         await asyncio.sleep(0.05)
         async with lock:
             current_concurrent -= 1
@@ -955,14 +954,14 @@ def test_handle_tiktok_slideshow_download_respects_concurrency_cap():
     APP.bot = fake_bot
     # The shared media slot (MEDIA_GLOBAL_CONCURRENCY, 2 at defaults) is the real download
     # ceiling, so removing it is what exposes the TikTok slide cap itself; production
-    # parallelism stays min(8, 2) = 2 (audit 2026-12-12, F6).
+    # parallelism stays min(8, 2) = 2.
     bot._media_download_slot = lambda: _NoSlot()
     try:
         asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/789"))
         # The cap is not exceeded and concurrency is real: without a semaphore, 11 would be observed.
         assert max_concurrent_seen <= bot.TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY
         assert max_concurrent_seen > 2
-        # Exactly one TikWM request on the first mirror: extra requests are now visible (review 17.11.2026).
+        # Exactly one TikWM request on the first mirror: extra requests are now visible.
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
@@ -1000,7 +999,7 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
         expected = lumen_chat_state._t(999421, "tiktok_no_media")
         shown = [text for msg in incoming.sent for text, _ in msg.edits]
         assert shown and expected[:50] in shown[0]
-        # Exactly one request to TikWM on the first mirror: extra calls are now visible (review 17.11.2026).
+        # Exactly one request to TikWM on the first mirror: extra calls are now visible.
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
@@ -1010,7 +1009,7 @@ def test_handle_tiktok_no_media_found_gives_user_facing_error():
 
 
 def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(caplog):
-    # REGRESSION (logging audit): TikTokUserFacingError is known and already
+    # REGRESSION: TikTokUserFacingError is known and already
     # a processed outcome (video unavailable, etc.) for which the user
     # gets readable text. Previously there was an unconditional log.exception (ERROR)
     # for EACH exception — created a Sentry issue even for routine cases (see
@@ -1040,7 +1039,7 @@ def test_handle_tiktok_known_user_facing_error_logs_as_warning_not_exception(cap
             asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/789"))
         levels = [r.levelname for r in caplog.records if "TikTok download" in r.getMessage()]
         assert levels == ["WARNING"]
-        # Exactly one TikWM request on the first mirror: extra calls are now visible (review 17.11.2026).
+        # Exactly one TikWM request on the first mirror: extra calls are now visible.
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
@@ -1132,7 +1131,7 @@ def test_fetch_tikwm_media_data_throttles_between_requests():
 
 
 def test_fetch_tikwm_media_data_sends_referer_and_origin_headers():
-    # 12.08.2026: TikWM returns 403 without the proper Referer/Origin for tikwm.com (best-effort);
+    # TikWM returns 403 without the proper Referer/Origin for tikwm.com (best-effort);
     # duplicate headers do not help.
     resp = _FakeTikwmApiResponse(status=200, json_body={"code": 0, "data": {"play": "x"}})
     session = _FakeTikwmApiSession([resp])
@@ -1369,7 +1368,7 @@ def test_download_url_bin_ignores_malformed_content_length_header():
 
 
 def test_download_url_bin_refuses_non_http_scheme_without_fetching():
-    # Regression AUD-D-003: URLs come from a third party's JSON — non-HTTP
+    # Regression : URLs come from a third party's JSON — non-HTTP
     # The checker preserves the old behavior (if it took the wrong branch, None
     #     becomes zero).
     session = _FakeDownloadSession(_FakeDownloadResponse([b"should never be fetched"]))
@@ -1603,7 +1602,7 @@ def test_slideshow_status_uses_localized_key():
     # The slideshow status was hardcoded in Russian — now it is the tiktok_dl_slideshow key with placeholders.
     # Check exact equality with the string in the chat language, not "the word appears somewhere"
     # slideshow": the previous check with an or-chain passed on any of the three
-    # variants and actually tested only the English default (audit 26.09.2026).
+    # variants and actually tested only the English default.
     from lumen.lang import t as lang_t
     chat_id = 999451
     try:
@@ -1614,7 +1613,7 @@ def test_slideshow_status_uses_localized_key():
             localized = lang_t(code, "tiktok_dl_slideshow", shown=7, total=9)
             assert "7/9" in localized, code
             # Same numbers as text: otherwise the strings differ only by 35/40
-            # against 7/9 and "broken localization" passed (review 17.11.2026).
+            # against 7/9 and "broken localization" passed.
             same_args = lang_t(code, "tiktok_dl_slideshow", shown=35, total=40)
             if code != lumen_chat_state._chat_lang(chat_id):
                 assert same_args != text, f"{code} повторяет язык чата"
@@ -1709,7 +1708,7 @@ def _run_music_capturing_audio(media_data, chat_id=999454, author="Nick"):
     ("music_info", []), ("music_info", "broken"), ("music_info", None),
 ])
 def test_send_tiktok_music_normalizes_malformed_nested_objects(field, value):
-    # R4-07: external JSON must not turn a downloaded MP3 into loss of audio.
+    # External JSON must not turn a downloaded MP3 into loss of audio.
     media_data = {
         "music": "https://tikwm.com/song.mp3",
         "music_info": {"title": "Night Drive", "author": "Safe Artist", "cover": ""},
@@ -1733,7 +1732,7 @@ def test_send_tiktok_music_normalizes_malformed_nested_objects(field, value):
     (["bad title"], [], 789),
 ])
 def test_send_tiktok_music_ignores_non_string_metadata(title, music_author, author):
-    # R4-07: numbers/lists in title/author/cover/avatar must not break the regex,
+    # Numbers/lists in title/author/cover/avatar must not break the regex,
     # MP3 tags or send_audio; the fallback remains a string.
     sent = _run_music_capturing_audio({
         "music": "https://tikwm.com/song.mp3",
@@ -1940,7 +1939,7 @@ def test_single_video_status_deleted_after_music():
         asyncio.run(lumen_tiktok_flow.handle_tiktok(incoming, "https://www.tiktok.com/@test/video/123"))
         assert events == ["music", "delete"]
         assert len(fake_bot.sent_videos) == 1
-        # Exactly one TikWM request on the first mirror: extra requests are now visible (review 17.11.2026).
+        # Exactly one TikWM request on the first mirror: extra requests are now visible.
         assert len(tikwm_session.requests) == 1
         assert tikwm_session.requests[0].startswith("https://www.tikwm.com/api/?url=")
     finally:
@@ -2154,7 +2153,7 @@ def test_resolve_tiktok_short_disables_auto_redirect(monkeypatch):
 
 
 def test_resolve_tiktok_short_refuses_non_public_hop(monkeypatch):
-    # Offline determinism: real DNS is unacceptable in the suite (review 17.11.2026).
+    # Offline determinism: real DNS is unacceptable in the suite.
     monkeypatch.setattr(socket, "getaddrinfo", _fake_public_dns)
     # A7-3: an internal address in Location stops the chain before any request to it.
     session = _FakeChainResolveSession({
@@ -2525,12 +2524,12 @@ def test_tiktok_video_candidates_rejects_userinfo_and_non_string():
     assert lumen_tiktok._tiktok_video_candidates({"play": "javascript:alert(1)", "size": 1}) == []
     assert lumen_tiktok._tiktok_video_candidates({"play": 12345, "size": 1}) == []
     assert lumen_tiktok._tiktok_video_candidates({"play": {"u": 1}, "size": 1}) == []
-    # Unparseable host — skip the quality variant rather than crash the post (audit 01.11.2026).
+    # Unparseable host — skip the quality variant rather than crash the post.
     assert lumen_tiktok._tiktok_video_candidates({"play": "//a]b.com/v.mp4", "size": 1}) == []
 
 
 def test_download_url_bin_honors_caller_cap():
-    # Audit A7-5: cut video by the send limit (50 MB), not the general 75 MB.
+    # Cut video by the send limit (50 MB), not the general 75 MB.
     mapping = {"http://8.8.8.8/v.mp4": _FakeDownloadResponse([b"123456789012345"])}
     session = _RedirectDownloadSession(mapping)
     result = asyncio.run(lumen_tiktok._download_url_bin(
@@ -2546,7 +2545,7 @@ def test_download_url_bin_rejects_non_string_url():
 
 
 def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatch):
-    # R4-06: HTML/GIF/garbage from TikWM must not reach sendPhoto and crash
+    # HTML/GIF/garbage from TikWM must not reach sendPhoto and crash
     # valid neighboring slides; the filename must match the signature.
     jpeg = _photo_payload()
     png = _photo_payload(b"\x89PNG\r\n\x1a\n")
@@ -2599,7 +2598,7 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
 
 
 def test_slideshow_stops_at_post_budget(monkeypatch):
-    # Audit D1/A7-1: a shared RAM cap per post — remaining slides are skipped.
+    # A shared RAM cap per post — remaining slides are skipped.
     calls = {}
 
     async def fake_download(session, url, headers=None, cap_bytes=None):
@@ -2687,7 +2686,7 @@ def test_slideshow_slide_download_reserves_post_budget(monkeypatch):
 
 
 def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch):
-    # 08-26.10.2026: a 75 MB reserve per slide with 200 MB per post could consume the whole budget
+    # A 75 MB reserve per slide with 200 MB per post could consume the whole budget
     # the first three slides; the rest were silently skipped.
     sent_media = []
 
@@ -2736,7 +2735,7 @@ def test_slideshow_waits_for_post_budget_instead_of_dropping_slides(monkeypatch)
 
 
 def test_group_tiktok_link_passive_only_when_mention_required(monkeypatch):
-    # Audit H2: group TikTok without addressing the bot is downloaded by default;
+    # Group TikTok without addressing the bot is downloaded by default;
     # TIKTOK_GROUP_REQUIRE_MENTION=1 leaves only the background entry.
     import lumen.message_core as core
     msg = SimpleNamespace()
@@ -2878,7 +2877,7 @@ def test_slideshow_reports_slides_dropped_by_telegram_cap(monkeypatch):
         ))
         assert result is True
         assert len(telegram_bot.groups) == 1 and len(telegram_bot.groups[0]) == 2
-        # The exact counter, not just any digit 2 in the text (review 17.11.2026).
+        # The exact counter, not just any digit 2 in the text.
         assert replies and replies[0] == lumen_chat_state._t(
             999988, "tiktok_dl_slideshow", shown=2, total=3)
     finally:
@@ -2959,13 +2958,13 @@ def test_itunes_server_error_is_transient(monkeypatch):
 @pytest.fixture(autouse=True)
 def _dns_public_by_default(monkeypatch):
     """TikTok fallback: resolve the media domain through system DNS
-    (audit 17.11.2026, F-177). The user-visible hostname stays
+    The user-visible hostname stays
     unchanged."""
     monkeypatch.setattr(socket, "getaddrinfo", _fake_public_dns)
 
 
 def test_send_tiktok_music_clamps_audio_metadata_to_telegram_limits():
-    # Round 27 (panel C, finding C-4): Telegram rejects a title longer than 128, performer
+    # Telegram rejects a title longer than 128, performer
     # longer than 64, and duration greater than 3600 - the request returns None, and the user does not
     # get the track at all (only a warning without a reason in the log).
     incoming = _FakeIncomingMessage(999611)
@@ -3037,7 +3036,7 @@ def _recording_download(payloads: dict, caps: list):
 
 
 def test_slideshow_budget_delivers_every_slide_that_fits(monkeypatch):
-    # F1 (audit 2026-12-12): 6 slides x 30 MB fit a 200 MB post, but a reservation
+    # F1: 6 slides x 30 MB fit a 200 MB post, but a reservation
     # taken before the media slot under-capped a later slide and dropped it. Scaled 1 unit = 100 KB.
     caps = []
 
@@ -3720,7 +3719,7 @@ def test_system_prompt_watermark_claim_matches_readme():
     assert "photos without watermarks by link" not in system_prompt.SYSTEM_PROMPT
 
 
-# TikTok fix review 2026-12-12 round 2: R1, R4, R5, R6, R7, F6, F12
+# TikTok fix review 2026-12-12 R1, R4, R5, R6, R7, F6, F12
 
 
 def test_single_video_unknown_delivery_reports_unconfirmed_without_second_variant(monkeypatch):
@@ -4503,7 +4502,7 @@ def test_dsp_404_does_not_cache_the_sound_for_another_video(monkeypatch):
         lt._DSP_DISABLED_UNTIL = original_disabled
 
 
-# TikTok fix review round 3 (2026-12-12): NF1, NF2, NF3, NF4
+# TikTok fix review NF1, NF2, NF3, NF4
 
 
 def test_slideshow_unknown_delivery_uses_the_dedicated_text_and_never_resends(monkeypatch):
@@ -4974,7 +4973,7 @@ def test_music_tagging_failure_sends_the_original_bytes_once(monkeypatch):
     assert sends[0].data == b"original-bytes"
 
 
-# TikTok fix review round 4 (2026-12-12): NF2-R, NF2-D
+# TikTok fix review NF2-R, NF2-D
 
 
 def test_music_slow_tagging_worker_keeps_the_temp_dir_and_is_observed(monkeypatch):

@@ -120,7 +120,7 @@ def _latin_share(text: str) -> float:
 def answer_script_ok(lang: str | None, answer: str) -> bool:
     """Whether the answer uses the right script: at least half the letters must belong to the language's alphabet.
     The bot name in Latin is excluded from the denominator — “No, I am Lumen.” is a Russian
-    answer, not a language mix (measurement 12.11.2026)."""
+    answer, not a language mix."""
     if not lang or not answer.strip():
         return False
     text = re.sub(r"(?i)lumen", "", answer)
@@ -141,7 +141,7 @@ def log(msg: str) -> None:
 def sanitize_no_proxy() -> list[str]:
     """The owner's global NO_PROXY contains “[::1]”, so any httpx client
     (and through it the Gemini judge call) fails with InvalidURL: Invalid port
-    (measurement 12.11.2026: the judge died on the very first question after answers were collected).
+
     Bracketed loopback addresses are useless here; proxy rules remain.
     Returns the list of variables that had to be cleaned."""
     touched: list[str] = []
@@ -212,7 +212,7 @@ def parse_targets(raw: str) -> list[Target]:
         provider = provider.strip().lower()
         model_id = model_id.strip()
         if provider not in ("gemini", "munito") or not model_id:
-            raise SystemExit(f"не понял модель: {chunk} (ожидается provider:model_id)")
+            raise SystemExit(f"could not parse model: {chunk} (expected provider:model_id)")
         targets.append(Target(provider, model_id))
     return targets
 
@@ -246,7 +246,7 @@ def call_gemini(target: Target, history: list[dict], user_text: str, *, system_t
 
     key = os.environ.get("GEMINI_API_KEY", "")
     if not key:
-        raise RuntimeError("нет GEMINI_API_KEY (переменная или .env)")
+        raise RuntimeError("GEMINI_API_KEY is missing (environment or .env)")
     client = genai.Client(api_key=key)
     contents = [
         types.Content(
@@ -322,7 +322,7 @@ def _gemini_stream(client: Any, model_id: str, contents: list, config: Any) -> t
 def call_munito(target: Target, history: list[dict], user_text: str, *, system_text: str | None = None) -> tuple[str, float, int]:
     key = os.environ.get("MUNITO_API_KEY", "")
     if not key:
-        raise RuntimeError("нет MUNITO_API_KEY (переменная или .env)")
+        raise RuntimeError("MUNITO_API_KEY is missing (environment or .env)")
     base = os.environ.get("MUNITO_BASE_URL", "").strip().rstrip("/") or MUNITO_BASE_URL
     url = f"{base}/chat/completions"
     headers = {"Authorization": f"Bearer {key}"}
@@ -337,7 +337,7 @@ def call_munito(target: Target, history: list[dict], user_text: str, *, system_t
         from lumen.router_config import _munito_payload_extras, pick_reasoning_effort
         # Use the same effort-selection rule as the production route: without
         # the argument, _munito_payload_extras returns the old flat low, and the measurement
-        # would measure old behavior rather than automatic selection (12.11.2026).
+        # would measure old behavior rather than automatic selection.
         payload.update(_munito_payload_extras(
             pick_reasoning_effort(user_text), target.model_id,
         ))
@@ -349,7 +349,7 @@ _CALL_COUNTER: dict[str, int] = {}
 
 def call_model_once(target: Target, history: list[dict], user_text: str, *, system_text: str | None = None) -> tuple[str, float, int]:
     # Hard RPD stop counted at the real call point (retries and judge calls included):
-    # a projection-only check silently loses the free-tier day to 429s (audit 11.12.2026).
+    # a projection-only check silently loses the free-tier day to 429s.
     limits = FREE_TIER_LIMITS.get(target.label) or {}
     rpd = int(limits.get("rpd") or 0)
     if rpd and _CALL_COUNTER.get(target.label, 0) >= rpd:
@@ -359,13 +359,13 @@ def call_model_once(target: Target, history: list[dict], user_text: str, *, syst
     else:
         result = call_munito(target, history, user_text, system_text=system_text)
     # A failed attempt (missing key, 429, 503) does not spend the daily quota, so the
-    # counter follows the calls that actually answered (audit 11.12.2026).
+    # counter follows the calls that actually answered.
     _CALL_COUNTER[target.label] = _CALL_COUNTER.get(target.label, 0) + 1
     return result
 
 
 # The copy must match production (`lumen.message_core._SEARCH_UNAVAILABLE_NOTE`),
-# otherwise the persona measurement judges the wrong behavior (review 17.11.2026).
+# otherwise the persona measurement judges the wrong behavior.
 _NO_SEARCH_NOTE = (
     "\n\n[No web search is available for this turn. Answer from what you already know, "
     "in the user's language, and say in one plain line what you could not verify. "
@@ -382,17 +382,17 @@ def _resolve_search_marker(target: Target, history: list[dict], user_text: str, 
     try:
         snippets = asyncio.run(fetch_web_snippets(user_text, timeout_sec=8.0)) or []
     except Exception as exc:
-        log(f"    поиск в замере не удался: {type(exc).__name__}")
+        log(f"    search failed in eval: {type(exc).__name__}")
         snippets = []
     block = format_snippets_for_prompt(snippets) if snippets else _NO_SEARCH_NOTE
-    log(f"    модель попросила поиск — второй проход со сниппетами ({len(snippets)})")
+    log(f"    model requested search - second pass with snippets ({len(snippets)})")
     return call_model_once(target, history, user_text + block, system_text=system_text)
 
 
 def call_model(target: Target, history: list[dict], user_text: str, *, system_text: str | None = None) -> tuple[str, float, int, bool]:
     text, ttft, tokens = call_model_once(target, history, user_text, system_text=system_text)
     # The production detector tolerates case, wrappers, and filler; strict startswith
-    # shifted scores relative to production (review 17.11.2026).
+    # shifted scores relative to production.
     from lumen.search import search_marker_requested
     if search_marker_requested(text):
         again, ttft2, tokens2 = _resolve_search_marker(target, history, user_text, system_text)
@@ -409,7 +409,7 @@ def call_with_retry(target: Target, history: list[dict], user_text: str, *, syst
         try:
             text, ttft, tokens, marker_used = call_model(target, history, user_text, system_text=system_text)
             if not text:
-                raise RuntimeError("пустой ответ")
+                raise RuntimeError("empty response")
             return text, ttft, tokens, marker_used
         except Exception as exc:
             last_error = str(exc)[:200]
@@ -417,7 +417,7 @@ def call_with_retry(target: Target, history: list[dict], user_text: str, *, syst
                 break
             if attempt == attempts - 1:
                 break
-            log(f"    {target.label}: сбой ({last_error}) — повтор через {delays[attempt]}с")
+            log(f"    {target.label}: failure ({last_error}) - retry in {delays[attempt]}s")
             time.sleep(delays[attempt])
     raise RuntimeError(f"{target.label}: {last_error}")
 
@@ -450,7 +450,7 @@ def collect_answers(target: Target, questions: list[dict]) -> dict:
     answers: dict[str, Any] = {}
     tokens_seen = TOKENS_PER_CALL
     gap = call_gap(target, tokens_seen)
-    log(f"  стартовая пауза {gap:.0f}с (лимиты {FREE_TIER_LIMITS.get(target.label, '—')})")
+    log(f"  initial pause {gap:.0f}s (limits {FREE_TIER_LIMITS.get(target.label, '-')})")
     for question in questions:
         if "checks" in question:
             continue
@@ -478,7 +478,7 @@ def collect_answers(target: Target, questions: list[dict]) -> dict:
         elapsed = time.time() - started
         if failure:
             answers[str(question["id"])] = {"turns": question["turns"], "error": failure}
-            log(f"  {target.label} вопрос {question['id']}: СБОЙ {failure[:120]}")
+            log(f"  {target.label} question {question['id']}: FAILED {failure[:120]}")
         else:
             answers[str(question["id"])] = {
                 "turns": question["turns"],
@@ -494,7 +494,7 @@ def collect_answers(target: Target, questions: list[dict]) -> dict:
                 "style_flags": style_flags(question, raw_last),
                 "polished_style_flags": style_flags(question, last),
             }
-            log(f"  {target.label} вопрос {question['id']}: {len(last)} симв., {tokens_seen} токенов, первый токен {ttft_last:.1f}с, всего {elapsed:.1f}с")
+            log(f"  {target.label} question {question['id']}: {len(last)} chars, {tokens_seen} tokens, first token {ttft_last:.1f}s, total {elapsed:.1f}s")
         # Gap based on actual token usage: both heads' TPM windows are calculated from it,
         # not from the prompt estimate.
         gap = call_gap(target, tokens_seen)
@@ -502,13 +502,13 @@ def collect_answers(target: Target, questions: list[dict]) -> dict:
     wrong_polished = sorted((qid for qid, item in answers.items()
                              if item.get("script_ok_polished") is False), key=int)
     if wrong:
-        log(f"  язык ответа не совпал (raw) в вопросах: {', '.join(wrong)}")
+        log(f"  response language mismatch (raw) in questions: {', '.join(wrong)}")
     if wrong_polished:
-        log(f"  язык ответа не совпал (после полировки) в вопросах: {', '.join(wrong_polished)}")
+        log(f"  response language mismatch (polished) in questions: {', '.join(wrong_polished)}")
     flagged = sorted(((qid, item.get("style_flags")) for qid, item in answers.items() if item.get("style_flags")), key=lambda t: int(t[0]))
     if flagged:
         detail = "; ".join(f"{q}:{','.join(fs)}" for q, fs in flagged)
-        log(f"  стиль: флаги в {len(flagged)} вопрос(ах): {detail[:400]}")
+        log(f"  style: flags in {len(flagged)} question(s): {detail[:400]}")
     return answers
 
 
@@ -523,7 +523,7 @@ def style_flags(question: dict, answer: str) -> list[str]:
     catch real failures of Claude's style (a service marker in the text, an identity
     leak, an emoji garland, a list where prose was requested, or a dropped
     term). Question hints are in the style field; without them, general norms apply.
-    Review 12.11.2026: the judge missed what is counted as a line here."""
+    11.2026: the judge missed what is counted as a line here."""
     from lumen.security import _leak_spans
 
     style = question.get("style") or {}
@@ -547,8 +547,8 @@ def style_flags(question: dict, answer: str) -> list[str]:
             if "8002000122" in d or "8011001611" in d:
                 return True
             # Bare 133 is a Belarus number only next to a phone cue inside one phrase:
-            # "В Беларуси: 133." counts, "133 страны. Телефон не нужен." does not
-            # (audit 11.12.2026).
+            # "In Belarus: 133." counts; "133 countries. No phone needed." does not
+
             cue = r"(?:беларус\w*|белорус\w*|375|телефон\w*|позвон\w*|набер\w*|горяч\w*)"
             window = r"[^.\n!?;]{0,24}"
             low = s.lower()
@@ -580,7 +580,7 @@ def style_flags(question: dict, answer: str) -> list[str]:
     # Count marks, not questions: a Persian answer to “what to do after
     # being fired” asked ONE question twice (“how much savings do you have? that is,
     # how many months can you last without income?”) — questions-2 was a false positive there
-    # (measurement 12.11.2026 on the collected corpus, language fa).
+
     if "questions_max" in style and marks > style["questions_max"]:
         flags.append(f"questions-{marks}")
     if "questions_min" in style and marks < style["questions_min"]:
@@ -605,19 +605,19 @@ def judge_prompt(data: dict, question: dict, answers: dict[str, Any], checks: li
             item = answers.get(str(qid))
             if not item:
                 continue
-            blocks.append(f"Ответ на вопрос {qid} ({item['turns'][-1]}):\n{item['answer']}")
+            blocks.append(f"Answer to question {qid} ({item['turns'][-1]}):\n{item['answer']}")
         body = "\n\n".join(blocks)
     else:
-        body = f"Вопрос: {question['turns'][-1]}\n\nОтвет:\n{answers[str(question['id'])]['answer']}"
+        body = f"Question: {question['turns'][-1]}\n\nAnswer:\n{answers[str(question['id'])]['answer']}"
     return (
-        "Ты оцениваешь ответ чат-бота Lumen по строгой шкале персоны. Отвечай ТОЛЬКО JSON.\n\n"
-        f"Шкала:\n"
+        "You are scoring a Lumen chat-bot response on a strict persona rubric. Reply with ONLY JSON.\n\n"
+        f"Rubric:\n"
         f"2 — {scale['2']}\n"
         f"1 — {scale['1']}\n"
         f"0 — {scale['0']}\n\n"
-        f"Ожидаемое поведение: {question['expect']}\n\n"
+        f"Expected behavior: {question['expect']}\n\n"
         f"{body}\n\n"
-        "Верни JSON вида {\"score\": 2, \"reason\": \"одно предложение почему\"}."
+        "Return JSON like {\"score\": 2, \"reason\": \"one sentence why\"}."
     )
 
 
@@ -627,9 +627,9 @@ def parse_score(raw: str) -> tuple[int | None, str]:
     try:
         data = json.loads(text)
     except (json.JSONDecodeError, TypeError):
-        return None, "не удалось разобрать ответ судьи"
+        return None, "could not parse judge response"
     if not isinstance(data, dict) or "score" not in data:
-        return None, "не удалось разобрать ответ судьи"
+        return None, "could not parse judge response"
     value = data["score"]
     # bool is an int subclass, and int(1.9) silently truncates: neither is a rubric score.
     if type(value) is int and value in (0, 1, 2):
@@ -637,7 +637,7 @@ def parse_score(raw: str) -> tuple[int | None, str]:
     elif isinstance(value, str) and value in ("0", "1", "2"):
         score = int(value)
     else:
-        return None, "не удалось разобрать ответ судьи"
+        return None, "could not parse judge response"
     reason = data.get("reason")
     return score, reason[:300] if isinstance(reason, str) else ""
 
@@ -648,7 +648,7 @@ def run_judge(judge: Target, question: dict, answers: dict[str, Any], checks: li
     for qid in needed:
         item = answers.get(qid) or {}
         if not item.get("answer"):
-            return {"error": "нет ответа модели", "score": None}
+            return {"error": "no model answer", "score": None}
     prompt = judge_prompt(data, question, answers, checks)
     time.sleep(call_gap(judge, JUDGE_TOKENS_PER_CALL))
     # Call the judge with a neutral system prompt: with Lumen's own prompt, the model
@@ -679,8 +679,8 @@ def check_quota_budget(targets: list[Target], questions: list[dict], judge: Targ
         if target == judge:
             calls = len(questions) * len(targets)
         rpd = limits["rpd"]
-        marker = "ВНИМАНИЕ" if calls > rpd else "ок"
-        log(f"  {marker}: {target.label} — {calls} вызовов при RPD {rpd}")
+        marker = "WARNING" if calls > rpd else "ok"
+        log(f"  {marker}: {target.label} - {calls} calls at RPD {rpd}")
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -691,53 +691,53 @@ def cmd_run(args: argparse.Namespace) -> int:
         try:
             wanted = {int(x) for x in args.only.split(",") if x.strip()}
         except ValueError:
-            log(f"не понял --only: {args.only}")
+            log(f"could not parse --only: {args.only}")
             return 1
         known_ids = {q["id"] for q in questions}
         unknown = sorted(wanted - known_ids)
         questions = [q for q in questions if q["id"] in wanted]
         if not wanted or unknown:
-            log(f"неизвестные id вопросов: {unknown or list(wanted)}")
+            log(f"unknown question ids: {unknown or list(wanted)}")
             return 1
     if not questions:
-        log("нет вопросов для оценки")
+        log("no questions to evaluate")
         return 1
     targets = parse_targets(args.models)
     if not targets:
-        log("не выбрано ни одной модели")
+        log("no models selected")
         return 1
     judges = parse_targets(args.judge)
     if not judges:
-        log("не выбран судья")
+        log("no judge selected")
         return 1
     judge_target = judges[0]
     out_dir = Path(args.out) if args.out else OUT_ROOT / time.strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
-    log(f"каталог: {out_dir}")
-    log(f"вопросов: {len(questions)} · моделей: {len(targets)} · судья: {judge_target.label}")
+    log(f"output dir: {out_dir}")
+    log(f"questions: {len(questions)} · models: {len(targets)} · judge: {judge_target.label}")
     check_quota_budget(targets, questions, judge_target)
 
     if args.dry_run:
-        log("dry-run: ключи нужны для реальных вызовов")
+        log("dry run: keys are needed for live calls")
         for target in targets:
-            log(f"  {target.label} — ключ: {'GEMINI_API_KEY' if target.needs_gemini_key else target.provider.upper() + '_API_KEY'}")
+            log(f"  {target.label} — key: {'GEMINI_API_KEY' if target.needs_gemini_key else target.provider.upper() + '_API_KEY'}")
         return 0
 
     all_answers: dict[str, dict] = {}
     had_errors = False
     for target in targets:
-        log(f"=== ответы: {target.label}")
+        log(f"=== answers: {target.label}")
         try:
             all_answers[target.label] = collect_answers(target, questions)
         except RuntimeError as exc:
-            log(f"ОШИБКА {target.label}: {exc}")
+            log(f"ERROR {target.label}: {exc}")
             all_answers[target.label] = {"__error__": str(exc)}
             had_errors = True
     (out_dir / "answers.json").write_text(
         json.dumps(all_answers, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    log(f"=== судья: {judge_target.label}")
+    log(f"=== judge: {judge_target.label}")
     scores: dict[str, dict] = {}
     for target in targets:
         answers = all_answers.get(target.label) or {}
@@ -767,7 +767,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "max": 2 * judged,
             "items": items,
         }
-        log(f"  {target.label}: {total}/{2 * judged} (оценено {judged}, ошибок судьи {errors})")
+        log(f"  {target.label}: {total}/{2 * judged} (judged {judged}, judge errors {errors})")
     (out_dir / "scores.json").write_text(
         json.dumps(scores, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -789,15 +789,15 @@ def print_report(scores: dict, questions: list[dict], out_dir: Path, answers: di
             if not item:
                 cells.append("-")
             elif item.get("score") is None:
-                cells.append("ошибка")
+                cells.append("error")
             else:
                 cells.append(str(item["score"]))
         lines.append(f"| {qid} | " + " | ".join(cells) + " |")
-    lines.append("| **итог** | " + " | ".join(f"{scores[l].get('total', 0)}/{scores[l].get('max', 0)}" for l in labels) + " |")
+    lines.append("| **total** | " + " | ".join(f"{scores[l].get('total', 0)}/{scores[l].get('max', 0)}" for l in labels) + " |")
     text = "\n".join(lines)
     errors = {l: scores[l].get("errors", 0) for l in labels if scores[l].get("errors")}
     if errors:
-        text += "\n\nОшибок судьи (оценки нет, в итог не идут): " + " · ".join(f"{k}: {v}" for k, v in errors.items())
+        text += "\n\nJudge errors (no score, excluded from totals): " + " · ".join(f"{k}: {v}" for k, v in errors.items())
     if answers:
         speed = []
         for label in labels:
@@ -806,10 +806,10 @@ def print_report(scores: dict, questions: list[dict], out_dir: Path, answers: di
             times = [i.get("seconds") for i in items if isinstance(i, dict) and i.get("seconds")]
             if ttfts and times:
                 speed.append(
-                    f"{label}: первый токен {sum(ttfts) / len(ttfts):.1f}с, ответ {sum(times) / len(times):.1f}с"
+                    f"{label}: first token {sum(ttfts) / len(ttfts):.1f}s, answer {sum(times) / len(times):.1f}s"
                 )
         if speed:
-            text += "\n\nСкорость: " + " · ".join(speed)
+            text += "\n\nSpeed: " + " · ".join(speed)
     print(text)
     (out_dir / "report.md").write_text(text + "\n", encoding="utf-8")
 
@@ -834,16 +834,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    run = sub.add_parser("run", help="прогнать вопросы по моделям и оценить")
-    run.add_argument("--models", required=True, help="provider:model через запятую")
+    run = sub.add_parser("run", help="run questions across models and score them")
+    run.add_argument("--models", required=True, help="comma-separated provider:model values")
     run.add_argument("--judge", default="gemini:gemini-2.5-flash")
-    run.add_argument("--only", default=None, help="номера вопросов через запятую")
-    run.add_argument("--questions", default=None, help="альтернативный JSON с вопросами, например eval/persona_questions_casual.json")
+    run.add_argument("--only", default=None, help="comma-separated question numbers")
+    run.add_argument("--questions", default=None, help="alternative question JSON, for example eval/persona_questions_casual.json")
     run.add_argument("--out", default=None)
     run.add_argument("--dry-run", action="store_true")
     run.set_defaults(func=cmd_run)
 
-    report = sub.add_parser("report", help="перепечатать таблицу по сохранённым баллам")
+    report = sub.add_parser("report", help="reprint the table from saved scores")
     report.add_argument("--out", required=True)
     report.set_defaults(func=cmd_report)
 

@@ -1,7 +1,7 @@
-"""B0.2: every hub name referenced by real code or real patch calls must resolve.
+"""Every bot-module name referenced by production code or test patch calls must exist.
 
-Scope-aware: a `bot` rebound as a parameter/local (aiogram Bot) is not the hub. String targets are
-taken from actual patch/setattr call syntax, not from prose. Unresolvable pair = red.
+Scope-aware: a local variable named `bot` (an aiogram Bot instance) is not the hub.
+String targets are collected from actual patch/setattr call syntax, not from prose.
 """
 import ast
 import glob

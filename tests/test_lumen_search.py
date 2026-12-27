@@ -264,7 +264,7 @@ def test_fetch_web_snippets_falls_back_to_rss_when_ddg_returns_empty(monkeypatch
 
 
 def test_keyed_provider_empty_still_queries_scraping_layers(monkeypatch, caplog):
-    # Audit 16.11.2026: when a keyed provider was configured but unavailable because of
+    # 11.2026: when a keyed provider was configured but unavailable because of
     # its daily cap, a stale key, or a name typo, the keyless layers were not used at all.
     # The web stayed silent until the next day despite the documented fallback.
     monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
@@ -330,7 +330,7 @@ def test_answered_with_live_search_checks_actual_model_not_route():
     assert lumen_search.answered_with_live_search(None) is False
 
 
-# New search layer (measurement 11.11.2026): query forms, source layers, quotes
+# New search layer: query forms, source layers, quotes
 
 # A real DDG lite anomaly page: 14 KB of shell, not a single results link.
 _DDG_ANOMALY_FIXTURE = """<!DOCTYPE html><html lang="en"><head><title>DuckDuckGo</title>
@@ -399,7 +399,7 @@ def test_parse_ddg_lite_html_anomaly_page_is_not_results():
 
 def test_parse_ddg_html_full_endpoint_shape():
     # The full HTML endpoint returned results where lite returned a CAPTCHA
-    # (measured 11.11.2026).
+    # (measured).
     out = lumen_search.parse_ddg_html(_DDG_HTML_FIXTURE)
     assert out[0]["url"] == "https://example.org/review"
     assert out[0]["publisher"] == "example.org"
@@ -502,7 +502,7 @@ def test_wants_game_wiki_detection():
     assert lumen_search._wants_game_wiki("theoneprobe 1.7.10 minecraft wiki") is True
     assert lumen_search._wants_game_wiki("что за фандом у этой игры") is True
     assert lumen_search._wants_game_wiki("кто канцлер Германии") is False
-    # “wiki” inside an inserted link’s path is a URL segment, not a signal (review 15.11.2026).
+    # “wiki” inside an inserted link’s path is a URL segment, not a signal.
     assert lumen_search._wants_game_wiki("https://ru.wikipedia.org/wiki/Пушкин кто это") is False
     # One guard for all words: the host of an inserted link (with a dot neighbor) is not a signal either.
     assert lumen_search._wants_game_wiki("https://minecraft.fandom.com/wiki/The_One_Probe") is False
@@ -510,7 +510,7 @@ def test_wants_game_wiki_detection():
 
 
 def test_rank_game_wiki_bonus_does_not_float_undated_page_over_fresh_news():
-    # Review 16.11.2026: an undated fan page with a bonus outranked a fresh
+    # 11.2026: an undated fan page with a bonus outranked a fresh
     # dated news when wants_fresh — age cannot be proven without a date.
     items = [
         {"title": "Свежая новость", "url": "https://news.example/1", "snippet": "s",
@@ -545,7 +545,7 @@ def test_detect_intents_by_shape_of_question():
     assert lumen_search.detect_intents("курс евро к рублю сегодня")["fx"] is True
     assert lumen_search.detect_intents("последние новости Беларуси")["news"] is True
     # “Weather” in the Ukrainian locative case is not covered by the weather-word class,
-    # the word is returned as a literal so open-meteo weather stays alive (16.11.2026 review).
+    # the word is returned as a literal so open-meteo weather stays alive.
     assert lumen_search.detect_intents("якій погоді в Києві")["weather"] is True
     assert lumen_search.detect_intents("Погоди, дай подумать")["weather"] is False
     # Small talk must not invoke any layer: an extra source costs extra seconds.
@@ -588,7 +588,7 @@ def test_fetch_web_snippets_asks_crypto_api_only_for_crypto(monkeypatch):
 
 def test_wikipedia_is_queried_with_both_search_forms(monkeypatch):
     # One form misses ('secretary general UN' versus 'United Nations'),
-    # so the reference source is queried in both forms at once (measured 11.11.2026).
+    # so the reference source is queried in both forms at once (measured).
     sessions = []
 
     def spy_session(*args, **kwargs):
@@ -678,7 +678,7 @@ def test_wiki_page_score_survives_person_page_and_accents():
                                          "Председатель Центрального банка Российской Федерации "
                                          "с 24 июня 2013 года.") > 0
     # Wikipedia's combined accents ("Kládbi" → "Kla"+"dbi") break the start of a word —
-    # normalization keeps the root intact (measurement 11.11.2026).
+    # normalization keeps the root intact.
     assert lumen_search._wiki_page_score("кто сейчас возглавляет Центральный банк России",
                                          "Банк России",
                                          "Центра́льный банк Росси́йской Федера́ции — "
@@ -762,7 +762,7 @@ def test_weather_query_drops_snippets_about_another_city(monkeypatch):
 
 def test_wikidata_layer_gets_its_own_slice_of_the_search_budget(monkeypatch):
     # Entity-matching candidates may take a long time to enumerate, but not the entire budget:
-    # a compound question waited 6.0 s for search (measurement 11.11.2026) — this is visible in left.
+    # a compound question waited 6.0 s for search — this is visible in left.
     seen: dict[str, float] = {}
 
     async def spy(session, query, limit, deadline):
@@ -876,7 +876,7 @@ def test_weather_snippets_add_moon_only_for_a_moon_question(monkeypatch):
 @pytest.mark.parametrize("text, expected", [
     # The model writes the marker differently — capitalization, one pair of parentheses, quotes,
     # asterisks, "hedgehog." The previous detector compared the exact string with strict
-    # brackets, and the variant would have reached the chat as service text (review 11.11.2026).
+    # brackets, and the variant would have reached the chat as service text.
     ("[[SEARCH]]", "requested"),
     ("[[search]]", "requested"),
     ('"[[SEARCH]]"', "requested"),
@@ -917,7 +917,7 @@ def test_detect_intents_sends_astronomy_to_the_weather_layer():
     assert lumen_search.detect_intents("какая фаза луны сегодня в минске")["weather"] is True
     assert lumen_search.detect_intents("почему небо голубое")["weather"] is False
 def test_search_marker_survives_preamble_and_repeats():
-    # Review 11.11.2026: the leading rule was not enough for "Hm, [[SEARCH]]", so
+    # 11.2026: the leading rule was not enough for "Hm, [[SEARCH]]", so
     # the token remained visible to the user and entered history, while "[[SEARCH]]
     # [[SEARCH]]" left a fragment. A real answer containing the token must
     # lose only the token.
@@ -935,7 +935,7 @@ def test_search_marker_survives_preamble_and_repeats():
 def test_public_host_filter_blocks_metadata_and_internal_targets():
     # DuckDuckGo redirects and publisher fields come from external results. A live run
     # exposed a metadata address and a service host with a port in the output
-    # (privacy review 12.11.2026).
+
     assert lumen_search.url_host_is_public("https://www.championat.ru/news/1")
     assert not lumen_search.url_host_is_public("http://169.254.169.254/latest/meta-data")
     assert not lumen_search.url_host_is_public("https://internal:8080/admin")
@@ -963,7 +963,7 @@ def test_publisher_human_name_survives_the_host_filter():
 
 
 def test_keyed_provider_has_its_own_daily_ceiling(monkeypatch):
-    # Audit 16.11.2026: the overall WEB_SEARCH_DAILY_LIMIT=300 cap under a monthly
+    # 11.2026: the overall WEB_SEARCH_DAILY_LIMIT=300 cap under a monthly
     # on the provider's free limit of about 1000 requests would exhaust the entire tier
     # over three to four days. The keyed provider gets its own daily counter.
     from unittest.mock import MagicMock
@@ -1031,7 +1031,7 @@ class _KeyedSessionSpy:
      '{"results": [{"url": "https://e.example/x", "title": "T", "text": "c"}]}'),
 ])
 def test_keyed_provider_requests_never_follow_redirects(monkeypatch, provider, keyname, body):
-    # R4-02 (audit 26.11.2026): on aiohttp redirection, only
+    # On aiohttp redirection, only
     # Authorization — X-Subscription-Token and x-api-key would be sent to a foreign domain.
     from lumen import search as lumen_search
 
@@ -1075,7 +1075,7 @@ def test_public_host_filter_survives_an_out_of_range_port():
 
 
 def test_snippet_cannot_forge_a_page_block():
-    # Audit 16.11.2026: a result title with a newline opened
+    # 11.2026: a result title with a newline opened
     # block "[Fetched page: ...]" for the prompt.
     from lumen import search as lumen_search
     block = lumen_search.format_snippets_for_prompt([{
@@ -1108,7 +1108,7 @@ def test_nested_frame_marker_in_snippet_cannot_reassemble():
 
 
 def test_ddg_block_ignores_query_echo_with_html_layout():
-    # Pass 5 (17.11.2026): the word “challenge” in the request echo declared a normal
+    # Pass 5: the word “challenge” in the request echo declared a normal
     # returned HTML as an anomaly — the DDG layer was lost entirely. Markup markers matter more than words.
     from lumen.search import _is_ddg_blocked
     echo = ("<a class='result__a'>challenge accepted meaning</a>"
@@ -1119,7 +1119,7 @@ def test_ddg_block_ignores_query_echo_with_html_layout():
 
 def test_take_search_api_credit_is_atomic_and_release_refunds():
     from unittest import mock
-    # R4-04 (audit 26.11.2026): checking and charging the shared keyed limit — one
+    # Checking and charging the shared keyed limit — one
     # synchronous step; otherwise two concurrent searches took the last credit
     # together. The acquired credit is returned if the request fails (a failed request does not consume it).
     import os
@@ -1260,7 +1260,7 @@ def test_intent_terms_reach_beyond_cyrillic_and_latin():
 
 def test_search_daily_counter_rolls_over_on_a_new_quota_day(monkeypatch):
     # Without the rollover, midnight left yesterday's count in place and the cap
-    # hit a day early (audit 08.12.2026).
+    # hit a day early.
     lumen_search.reset_search_counters_for_tests()
     try:
         monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-07")
@@ -1276,7 +1276,7 @@ def test_search_daily_counter_rolls_over_on_a_new_quota_day(monkeypatch):
 
 def test_search_api_user_counter_rolls_over_on_a_new_quota_day(monkeypatch):
     # The per-person map is keyed by user: a stale day would keep a person blocked
-    # after midnight until restart (audit 08.12.2026).
+    # after midnight until restart.
     lumen_search.reset_search_counters_for_tests()
     token = lumen_search.set_search_actor(555001)
     try:

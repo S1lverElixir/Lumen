@@ -4,9 +4,9 @@ A response edit frame is an edited_message: the number of edits, pauses between 
 show whether typing is smooth or jerky. Output goes to a UTF-8 file
 rather than the console: the Windows console in cp1251 cannot handle ✻ and Cyrillic.
 
-Run:  python eval/live_smoke_probe.py
+Run: python eval/live_smoke_probe.py
 The token is read from .env (TEST_BOT_TOKEN) and never printed. The production bot @LumenAI_bot
-cannot be a target: the probe would write to real people (review 17.11.2026).
+cannot be a target: the probe would write to real people.
 """
 import json
 import os
@@ -40,9 +40,9 @@ def _test_target() -> str:
     """Test bot only: an empty or production address stops the run before any request."""
     target = os.environ.get("TEST_BOT_TARGET", "").strip()
     if not target:
-        raise SystemExit("TEST_BOT_TARGET не задан: нужен @тестового бота, прод не адресат")
+        raise SystemExit("TEST_BOT_TARGET is not set: a test bot target is required, production is forbidden")
     if target.lstrip("@").lower() == "lumenai_bot":
-        raise SystemExit("TEST_BOT_TARGET указывает на прод-бота @LumenAI_bot — прогон остановлен")
+        raise SystemExit("TEST_BOT_TARGET points at the production bot @LumenAI_bot - run stopped")
     return target
 
 
@@ -115,17 +115,17 @@ def summarize(label, events):
     by_msg = {}
     for e in edits + fresh:
         by_msg.setdefault((e.get("chat_id"), e["message_id"]), []).append(e)
-    lines = [f"=== {label}: событий {len(events)}, сообщений {len(by_msg)} ==="]
+    lines = [f"=== {label}: events {len(events)}, messages {len(by_msg)} ==="]
     for (chat_id, mid), seq in sorted(by_msg.items(), key=lambda item: (item[0][0] or 0, item[0][1] or 0)):
         seq.sort(key=lambda x: x["at"])
-        lines.append(f"#{mid} (chat {chat_id}) кадров {len(seq)} (edit={sum(1 for s in seq if s['kind']=='edited_message')}) "
-                     f"долгий_хвост={round(seq[-1]['at']-seq[0]['at'],1)}s фото={any(s['photo'] for s in seq)}")
+        lines.append(f"#{mid} (chat {chat_id}) frames {len(seq)} (edit={sum(1 for s in seq if s['kind']=='edited_message')}) "
+                     f"long_tail={round(seq[-1]['at']-seq[0]['at'],1)}s photo={any(s['photo'] for s in seq)}")
         if len(seq) > 1:
             gaps = [round(seq[i + 1]["at"] - seq[i]["at"], 2) for i in range(len(seq) - 1)]
             grows = [seq[i + 1]["len"] - seq[i]["len"] for i in range(len(seq) - 1)]
-            lines.append("   интервалы,c: " + str(gaps))
-            lines.append("   прирост,симв: " + str(grows))
-        lines.append("   финал: " + seq[-1]["text"][:600].replace("\n", " ⏎ "))
+            lines.append("   intervals,s: " + str(gaps))
+            lines.append("   growth,chars: " + str(grows))
+        lines.append("   final: " + seq[-1]["text"][:600].replace("\n", " / "))
     return "\n".join(lines), by_msg
 
 
@@ -135,7 +135,7 @@ def main():
         "А кто был на этой должности до неё?",
     ]
     # Drain the tail of old updates using its own offset: otherwise an old answer
-    # is counted as a new question (pitfall 11.11.2026).
+    # is counted as a new question (pitfall).
     offset, backlog = drain(0)
     print(f"[probe] backlog drained: {len(backlog)}")
     report = {"backlog": len(backlog)}
@@ -146,7 +146,7 @@ def main():
         report[q] = {"events": events}
         with open(OUT, "w", encoding="utf-8") as fh:
             json.dump(report, fh, ensure_ascii=False, indent=1)
-    print(f"[probe] полная расшифровка: {OUT}")
+    print(f"[probe] full transcript: {OUT}")
 
 
 if __name__ == "__main__":

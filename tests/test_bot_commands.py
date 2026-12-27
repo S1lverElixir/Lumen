@@ -1,6 +1,6 @@
 """test_bot_commands.py — Commands and triggers: /draw, /tts, /reset, /settings, inline_draw, clarification buttons, rate guard.
 
-Split out of test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
+Split out of test_bot.py; shared fakes are in bot_test_helpers.py.
 """
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -49,7 +49,7 @@ def _stub_http_session(monkeypatch):
 
 
 def test_cmd_logs_flushes_the_listeners_real_handlers_not_root():
-    # REGRESSION (logging audit): cmd_logs previously flushed
+    # REGRESSION: cmd_logs previously flushed
     # logging.getLogger().handlers — after switching to QueueHandler/QueueListener
     # only the QueueHandler itself remains there (its flush() is a no-op), the real
     # file_handler/console_handler live inside _LOG_LISTENER. Verify that
@@ -438,7 +438,7 @@ def test_build_version_strips_newlines_from_env(monkeypatch):
     ("озвучь этот текст пожалуйста", lumen_message_parse.TTS_TRIGGER_PREFIXES, "озвучь"),
     ("преврати в аудио вот это сообщение", lumen_message_parse.TTS_TRIGGER_PREFIXES, "преврати в аудио"),
     ("сгенери картинку заката", lumen_message_parse.DRAW_TRIGGER_PREFIXES, "сгенери картинку"),
-    # Conversational synonyms (September 2026).
+    # Conversational synonyms.
     ("зачитай этот абзац", lumen_message_parse.TTS_TRIGGER_PREFIXES, "зачитай"),
     ("зачитай текст договора", lumen_message_parse.TTS_TRIGGER_PREFIXES, "зачитай текст"),
     ("прочти вслух мою историю", lumen_message_parse.TTS_TRIGGER_PREFIXES, "прочти вслух"),
@@ -488,7 +488,7 @@ def test_strip_reply_marker_treats_demonstratives_as_empty():
     assert lumen_message_parse._strip_reply_marker("это сообщение") == ""
     assert lumen_message_parse._strip_reply_marker("этот текст пожалуйста") == "этот текст пожалуйста"
     assert lumen_message_parse._strip_reply_marker("кота на пляже") == "кота на пляже"
-    # Trailing punctuation does not prevent marker detection (found in code review): "voice this."
+    # Trailing punctuation does not prevent marker detection: "voice this."
     # behave like "voice this," not like the literal text "this.".
     assert lumen_message_parse._strip_reply_marker("это.") == ""
     assert lumen_message_parse._strip_reply_marker("это!") == ""
@@ -496,7 +496,7 @@ def test_strip_reply_marker_treats_demonstratives_as_empty():
 
 
 def test_tts_trigger_this_with_reply_voices_replied_message(rate_guard_setup):
-    # Regression (September 2026): 'read this aloud' in reply to a message read aloud
+    # Regression: 'read this aloud' in reply to a message read aloud
     # the word "this" itself — the remainder after the trigger was treated as content.
     message = rate_guard_setup()
     message.text = "озвучь это"
@@ -1001,7 +1001,7 @@ def test_inline_tts_timeout_with_unexpected_cause_is_not_shortened(rate_guard_se
 @pytest.mark.parametrize("answer", ["Sure: NONE", "Конечно: NONE"])
 def test_draw_description_rejects_preamble_prefixed_none(monkeypatch, answer):
     # The preamble was removed after the NONE check, so "Sure: NONE" became the prompt sent
-    # to the image provider and charged the budget (review 30.11.2026).
+    # to the image provider and charged the budget.
     from lumen import router_config as lumen_router_config
 
     monkeypatch.setattr(lumen_router_config, "_munito_active", lambda: True)
@@ -1036,7 +1036,7 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
     async def failing_tg_call(method, *args, **kwargs):
         # Global patches to _tg_call also break the service status, so filter by method.
         # A repr() filter does not work: repr(AsyncMock) does not contain the attribute name, and
-        # send_voice passed as a service call (review 30.11.2026, V2).
+        # send_voice passed as a service call.
         if method is voice_method:
             raise RuntimeError("telegram bug")
         return SimpleNamespace()
@@ -1057,7 +1057,7 @@ def test_inline_tts_send_failure_returns_reserve(rate_guard_setup, monkeypatch):
 def test_inline_tts_definite_send_failure_notices_and_refunds(rate_guard_setup, monkeypatch):
     # A Telegram failure comes from _tg_call as None: no exception must escape,
     # and the reserve is returned in full because no voice reached the chat
-    # (review 30.11.2026, V2).
+
     real_inline_tts = lumen_commands.inline_tts  # before fixture mocks it
     message = rate_guard_setup()
     refunds = []
@@ -1202,7 +1202,7 @@ def test_imgmodel_command_and_callback_removed():
 
 
 def test_cmd_start_respects_rate_limit(monkeypatch):
-    # Regression (audit 26.09.2026): /start bypassed the limit because its handler
+    # Regression: /start bypassed the limit because its handler
     # comes before the general catch-all — in a group, a spammer received a reply to every call.
     called = {}
 
@@ -1321,7 +1321,7 @@ def test_inline_draw_does_not_touch_chat_state(monkeypatch):
 
 
 def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
-    # Audit 29.10.2026: one hung model received all 120s of the budget and
+    # 10.2026: one hung model received all 120s of the budget and
     # deprived the fallbacks of a chance. One attempt timeout is capped at 40 seconds.
     captured = {}
 
@@ -1343,7 +1343,7 @@ def test_inline_draw_caps_single_attempt_timeout(monkeypatch):
         asyncio.run(lumen_commands.inline_draw(incoming, "нарисуй кота"))
         assert captured["timeout"] is not None
         # The attempt deadline is read from env, not hardcoded: a hung host must not
-        # cost the person the entire DRAW_TOTAL_BUDGET_SEC (prod 09.11.2026).
+        # cost the person the entire DRAW_TOTAL_BUDGET_SEC.
         assert captured["timeout"] <= 7
     finally:
         lumen_chat_state.chat_state.pop(999431, None)
@@ -1470,7 +1470,7 @@ def test_inline_draw_stops_fallback_chain_when_time_budget_exceeded(monkeypatch)
 
 def test_inline_draw_falls_back_to_next_provider(monkeypatch):
     # Fallback is now by provider: cycling through five models selected nothing
-    # (Pollinations ignores model, measurement 09.11.2026), while Cloudflare and
+    # While Cloudflare and
     # Pollinations are genuinely different services.
     chat_id = 999431
     attempts = []
@@ -2050,7 +2050,7 @@ def test_inline_draw_moderation_with_unexpected_cause_logs_error(monkeypatch, ca
 
 def test_inline_draw_global_budget_refuses_before_provider(monkeypatch):
     # The shared daily budget must stop this before the network: without a counter, every
-    # new person would be stuck with a provider whose day had ended (audit 09.11.2026).
+    # new person would be stuck with a provider whose day had ended.
     chat_id = 999437
     monkeypatch.setattr(bot, "IMAGE_DAILY_LIMIT", 2)
     monkeypatch.setattr(bot, "IMAGE_DAILY_NEURONS", 208)
@@ -2133,7 +2133,7 @@ def test_inline_draw_capacity_refusal_is_not_reported_as_personal_limit(monkeypa
 
 def test_inline_draw_one_generation_at_a_time_per_user(monkeypatch):
     # The 5/30s rate limit did not stop one person from keeping five pending generations per
-    # 30 MB each (audit 09.11.2026).
+    # 30 MB each.
     chat_id = 999439
     uid = 777039
     gate = asyncio.Event()
@@ -2167,7 +2167,7 @@ def test_inline_draw_one_generation_at_a_time_per_user(monkeypatch):
 
     async def scenario():
         task_first = asyncio.create_task(lumen_commands.inline_draw(first, "нарисуй кота"))
-        # R7-15 (review 17.11.2026): sleep(0) relied on scheduler ordering;
+        # Sleep(0) relied on scheduler ordering;
         # wait until the first generation actually takes a slot.
         await asyncio.wait_for(started.wait(), 5.0)
         await lumen_commands.inline_draw(second, "нарисуй пса")
@@ -2270,7 +2270,7 @@ def test_inline_draw_marks_fresh_generation_even_if_media_history_raises(monkeyp
 def test_inline_draw_send_failure_keeps_the_draw_slot(monkeypatch):
     # Generation already charged the shared daily budget, but sending failed: refund
     # a personal slot in this case would give one person unlimited free
-    # attempts at someone else's expense (review 09.11.2026).
+    # attempts at someone else's expense.
     chat_id = 999444
     uid = 777044
 
@@ -2390,7 +2390,7 @@ def test_translate_draw_prompt_translates_non_ascii(monkeypatch):
     assert len(calls) == 1
 
     # The sana guard rejects ANY non-ASCII, so "café" or emoji in a translation
-    # disabled the reserve entirely (review 10.11.2026).
+    # disabled the reserve entirely.
     async def accented_munito(path, method="GET", *, json_body=None, deadline=None):
         return {"choices": [{"message": {"content": "cafe\u0301 \u2615 one apple"}}]}
 
@@ -2422,7 +2422,7 @@ def test_translate_draw_prompt_keeps_original_on_failure(monkeypatch):
 
 def test_cloudflare_gets_original_prompt_and_pollinations_the_translation(monkeypatch):
     # Klein understands Russian and preserves lettering; translation is needed only for the reserve
-    # sana, which loses Cyrillic in '?' (proof 09.11.2026).
+    # sana, which loses Cyrillic in '?' (proof).
     chat_id = 999447
     captured = {"cloudflare": [], "pollinations": []}
 
@@ -2666,7 +2666,7 @@ def test_resolve_edit_references_strong_verb_needs_recent_photo(monkeypatch):
 
 
 def test_resolve_edit_references_weak_verb_uses_fresh_generation_only(monkeypatch):
-    # “add a star” without a reply — edit the fresh generation (production 10.11.2026),
+    # “add a star” without a reply — edit the fresh generation (production),
     # but an old generation or someone else's photo does not become context.
     async def fake_fetch(fid, mime):
         return b"img-bytes", "image/jpeg"
@@ -2705,7 +2705,7 @@ def test_resolve_edit_references_weak_verb_uses_fresh_generation_only(monkeypatc
 
 
 def test_inline_draw_edit_keeps_reference_orientation(monkeypatch):
-    # A 16:9 reference is edited at 16:9: a square crop cut off the frame edges (prod 10.11.2026).
+    # A 16:9 reference is edited at 16:9: a square crop cut off the frame edges.
     chat_id = 999449
     captured = {}
 
@@ -2725,7 +2725,7 @@ def test_inline_draw_edit_keeps_reference_orientation(monkeypatch):
     monkeypatch.setattr(lumen_images, "_cloudflare_edit_to_image", fake_edit)
     monkeypatch.setattr(APP, "bot", _FakePhotoBot())
     # Decoding image headers is CPU work; it must not block the loop
-    # (b83277b): without to_thread the test would pass exactly the same (review 10.11.2026).
+    # (b83277b): without to_thread the test would pass exactly the same.
     real_to_thread = asyncio.to_thread
     off_loop = []
 
@@ -2817,7 +2817,7 @@ def test_draw_more_callback_refuses_foreign_and_stale_taps(monkeypatch):
 
     # Buttons on old photos are removed on a new generation; after a restart, the
     # last-image anchor is the safeguard: a tap not on the last image must not repeat someone else’s plot
-    # (review 10.11.2026).
+
     state["last_drawn_at"] = time.time()
     state["last_drawn_message_id"] = 404
     older = _make_draw_more_query(user_id=456)
@@ -2828,7 +2828,7 @@ def test_draw_more_callback_refuses_foreign_and_stale_taps(monkeypatch):
 
 def test_draw_more_callback_refuses_rate_limited_tap(monkeypatch):
     # True from the rate gate = "the 5/30s window is exhausted": the tap must go out here,
-    # not in generation (prod 10.11.2026: the reversed condition cut off every tap).
+    # not in generation.
     state = {
         "last_draw_prompt": "кот в шляпе",
         "last_drawn_at": time.time(),
@@ -3131,7 +3131,7 @@ def test_split_image_variants_removes_phrase(text, expected):
 
 def test_weak_verb_with_variants_is_generation_not_edit(rate_guard_setup, monkeypatch):
     # "Make 2 cat variants" without attachments is a generation series, not an edit
-    # (review 10.11.2026: a weak edit verb consumed the request).
+
     message = rate_guard_setup()
     captured = {}
 
@@ -3243,7 +3243,7 @@ def test_draw_trigger_passes_variant_count(rate_guard_setup, monkeypatch):
 
 def test_draw_more_words_with_new_subject_generate_it(rate_guard_setup, monkeypatch):
     # "draw another cat" means a new cat image, not a repeat of the previous prompt:
-    # the repeat list does not contain long phrases (review 10.11.2026).
+    # the repeat list does not contain long phrases.
     message = rate_guard_setup()
     state = {
         "last_draw_prompt": "маяк на скале",
@@ -3260,7 +3260,7 @@ def test_draw_more_words_with_new_subject_generate_it(rate_guard_setup, monkeypa
 
 def test_edit_reference_too_large_replies_media_too_big(rate_guard_setup, monkeypatch):
     # A giant reply file with "edit..." — an honest refusal, not silence
-    # of the global handler (review 10.11.2026).
+    # of the global handler.
     message = rate_guard_setup()
 
     async def too_big(*args, **kwargs):
@@ -3377,7 +3377,7 @@ def test_natural_language_trigger_consumes_one_slot(rate_guard_setup, text, hand
     ("", None),
     # Latin is matched only at word boundaries: "notebook" is not books.
     ("recommend a notebook", None),
-    # Cyrillic is checked at the word start: "tiger" is not games (AUD-E-006).
+    # Cyrillic is checked at the word start: "tiger" is not games.
     ("посоветуй тигра", None),
     # The prefix "games" does not catch verbs: "who plays" is not a game request.
     ("посоветуй кто играет сегодня", None),
@@ -3452,7 +3452,7 @@ def test_pick_callback_happy_path_runs_augmented_request(monkeypatch):
 def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
     # Pick goes through the shared _run_under_chat_lock: when the chat is busy, the
     # core does not
-    # it starts, waiting is bounded, and the waiter counter does not leak (review 08.11.2026).
+    # it starts, waiting is bounded, and the waiter counter does not leak.
     lumen_limits._pending_picks.clear()
     lumen_limits._pending_picks["bb12cd34"] = {
         "chat_id": 777, "user_id": 111, "scenario": "film",
@@ -3475,7 +3475,7 @@ def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
         asyncio.run(scenario())
         fake_core.assert_not_awaited()
         assert bot._chat_lock_waiters.get(777, 0) == 0
-        # R3-04 (audit 26.11.2026): when the chat is busy, the choice is not spent: the token
+        # When the chat is busy, the choice is not spent: the token
         # and the keyboard remain alive; another tap after release will work.
         assert "bb12cd34" in lumen_limits._pending_picks
         assert q.message.edits == []
@@ -3485,7 +3485,7 @@ def test_pick_callback_busy_chat_does_not_run_core(monkeypatch):
 
 
 def test_pick_callback_double_tap_runs_core_once(monkeypatch):
-    # Review 26.11.2026 (R3-04): there are awaits between token get and pop inside the lock
+    # 11.2026: there are awaits between token get and pop inside the lock
     # (answer, lock wait), so a second tap of the same button must not
     # send the request to the core: one-time use keeps the pop guard, not line order.
     lumen_limits._pending_picks.clear()
@@ -3649,7 +3649,7 @@ def test_pick_callback_expired_known_token_reissues_buttons_once(monkeypatch):
 
 
 def test_pick_callback_stranger_cannot_reissue_expired_pick(monkeypatch):
-    # Regression (hostile review 27.09.2026): the authorship check ran AFTER
+    # Regression: the authorship check ran AFTER
     # reissuing buttons, so another person's tap on a stale button extended another person's
     # selection with new buttons. Now an outsider gets a refusal and nothing is created.
     lumen_limits._pending_picks.clear()
@@ -3716,7 +3716,7 @@ def test_callback_handlers_have_data_prefix_filters():
     assert "handle_draw_more_callback" in by_fn, "draw:more handler must be registered"
     assert by_fn["handle_draw_more_callback"].filters, "draw:more handler must not be a catch-all"
     # "The filter exists" does not mean "the filter is correct": F.data == "draw:moreX" also
-    # filter, but would not find the button (review 10.11.2026). FilterObject.callback —
+    # filter, but would not find the button. FilterObject.callback —
     # an internal aiogram 3.31 call tied to this version.
     draw_filter = by_fn["handle_draw_more_callback"].filters[0]
     assert bool(draw_filter.callback(value=SimpleNamespace(data="draw:more"))) is True
@@ -3750,7 +3750,7 @@ def test_expired_picks_purged_on_new_pick(rate_guard_setup, monkeypatch):
 
 def test_start_text_examples_cover_every_language():
     # The greeting must have the same composition in every language, not just
-    # in en/ru (audit 28.10.2026).
+    # in en/ru.
     assert set(lumen_lang._START_EXAMPLES) == set(lumen_lang.SUPPORTED_LANGS)
     for lang in lumen_lang.SUPPORTED_LANGS:
         examples = lumen_lang._START_EXAMPLES[lang]
@@ -3759,7 +3759,7 @@ def test_start_text_examples_cover_every_language():
 
 
 def test_pick_templates_have_no_foreign_cyrillic_letters():
-    # 29.10.2026 audit: a Cyrillic letter resembling Latin "p" slipped into the Persian genre template.
+    # Audit: a Cyrillic letter resembling Latin "p" slipped into the Persian genre template.
     # Check RTL languages, where there should be no Cyrillic.
     import re
     from lumen import lang as lumen_lang
@@ -3781,7 +3781,7 @@ def test_lang_table_covers_all_keys_in_all_languages():
     allowed_en_duplicates |= {("inline_answer_title", lang)
                               for lang in lumen_lang.SUPPORTED_LANGS if lang != "en"}
     # The bot name is a brand: all 25 packs use the same Latin spelling; a duplicate en
-    # is the translation here (10.11.2026, the profile instead of BotFather).
+    # is the translation here (the profile instead of BotFather).
     allowed_en_duplicate_keys = {"profile_name"}
     for key, table in lumen_lang.STRINGS.items():
         for lang in lumen_lang.SUPPORTED_LANGS:
@@ -3799,7 +3799,7 @@ def test_lang_table_covers_all_keys_in_all_languages():
                     f"untranslated duplicate {key}[{lang}]: delete it, English fallback covers display"
                 )
     # Placeholders must match in every pack: a typo in {current_x}
-    # reached production as a visible literal (review 17.11.2026).
+    # reached production as a visible literal.
     import re as _re_ph
 
     def _placeholders(value):
@@ -3816,7 +3816,7 @@ def test_lang_table_covers_all_keys_in_all_languages():
             assert q and len(opts) == 4 and "{original}" in tpl and "{choice}" in tpl
 
 
-# Claude-style fixed lines (audit 11.11.2026)
+# Claude-style fixed lines
 # Keys sent only to the owner: they are allowed to name internals.
 _OWNER_ONLY_KEYS = ("owner_quota_notice", "selftest_", "stats_", "logs_")
 # Stop words were checked in all 25 packs: there are no false matches.
@@ -3864,7 +3864,7 @@ def test_user_facing_strings_name_no_provider_or_model():
 
 
 def test_tiktok_processing_phase_matches_the_live_status_family():
-    # Review 11.11.2026: this key lives in the spinner just like status_* and
+    # 11.2026: this key lives in the spinner just like status_* and
     # progress_*, but downloading TikTok had no ellipsis — in one block
     # of phases activity looked different in all 25 languages.
     from lumen import lang as lumen_lang
@@ -3905,7 +3905,7 @@ def test_placeholders_match_across_all_languages():
 
 
 def test_timed_one_forms_keep_placeholders_and_supported_langs():
-    # Singular forms (smoke 11.11.2026) live outside STRINGS; the shared
+    # Singular forms (smoke) live outside STRINGS; the shared
     # the placeholder test does not see them: a lost {sec} or someone else's language code
     # would silently return a truncated line when sec == 1.
     from lumen import lang as lumen_lang
@@ -4451,7 +4451,7 @@ async def _no_sleep(_sec: float) -> None:
 
 def test_register_bot_profile_sets_three_fields_per_locale(monkeypatch):
     # Without these calls, "About" lives only in BotFather and diverges from
-    # lumen_lang (10.11.2026).
+    # lumen_lang.
     from collections import Counter
     from lumen import lang as lumen_lang
     calls = []
@@ -4513,7 +4513,7 @@ def test_register_bot_profile_survives_missing_method(monkeypatch):
 def test_ru_system_messages_use_informal_ty():
     # The bot always uses an informal "you": polite forms in Russian strings are a
     # style bug
-    # (audit 11.11.2026: "Try/Send" prompts leaked into TikTok hints).
+
     import re
     from lumen import lang as lumen_lang
     too_big = lumen_lang.STRINGS["tiktok_too_big"]["ru"]
@@ -4730,7 +4730,7 @@ def test_inline_tts_cancelled_second_send_refunds_only_unstarted_chunks(monkeypa
 
 
 def test_inline_tts_send_failure_replies_with_error(monkeypatch):
-    # Audit 28.10.2026: None from _tg_call used to escape as an exception, while the status
+    # 10.2026: None from _tg_call used to escape as an exception, while the status
     # has already been removed — the user was left without a response. Now there is an honest error.
     chat_id = 999436
     incoming = _FakeIncomingMessage(chat_id)
@@ -4950,7 +4950,7 @@ def test_selftest_llm_head_munito_success_targets_head_without_quota_write(monke
         lumen_quotas.GLOBAL_QUOTA.get("munito", {}).pop(head, None)
     assert ok is True and detail == "" and elapsed >= 0
     assert seen["model"] == head
-    # Probe — service call: no counter, exhaustion marks, or EMA (run-2 audit).
+    # Probe — service call: no counter, exhaustion marks, or EMA.
     # The write itself was checked before finally cleanup: here it is always None.
 
 
@@ -5505,7 +5505,7 @@ def test_ban_hidden_reply_bare_word_and_short_number_are_usage(monkeypatch):
 
 
 def test_ban_negative_channel_id_as_explicit_target(monkeypatch):
-    # -100… ids (channels/supergroups) are plain numeric targets like any
+    # 100… ids (channels/supergroups) are plain numeric targets like any
     # other: typed directly, they win over a reply, and /unban mirrors it.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 226001)
     sent = _capture_replies(monkeypatch)
@@ -5524,7 +5524,7 @@ def test_ban_negative_channel_id_as_explicit_target(monkeypatch):
 
 
 def test_ban_short_number_with_reply_is_reason(monkeypatch):
-    # "24 часа спама" in reply mode bans the replied author: real IDs are
+    # "24 hours of spam" in reply mode bans the replied author: real IDs are
     # never that short, while a duration starting a reason is everyday.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 227001)
     _capture_replies(monkeypatch)
@@ -6204,7 +6204,7 @@ def test_ban_unicode_digits_do_not_ban_the_replied_author(monkeypatch):
 
 def test_ban_short_unicode_number_is_reply_reason(monkeypatch):
     # A short numeric token in any script before a reply is the start of the
-    # reason, exactly like "24 часа"; superscript/circled digits of length six
+    # reason, exactly like "24 hours"; superscript/circled digits of length six
     # or more fail closed as a deliberate target attempt.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 249008)
     sent = _capture_replies(monkeypatch)
@@ -6242,7 +6242,7 @@ def test_other_bot_guard_uses_aiogram_mention_comparison(monkeypatch):
 
 
 def test_ban_short_number_in_decoration_is_reply_reason(monkeypatch):
-    # "(24)" and ".5" in front of a reply are reason text, like "24 часа":
+    # "(24)" and ".5" in front of a reply are reason text, like "24 hours":
     # the short-number carve-out must survive the decoration guard.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 248001)
     _capture_replies(monkeypatch)
@@ -6300,7 +6300,7 @@ def test_ban_invalid_target_entity_span_is_usage_not_reply_ban(monkeypatch):
 
 
 def test_ban_short_decimal_reason_is_reply_reason(monkeypatch):
-    # "7.5 часа" and friends are a short numeric reason start, like "24 часа":
+    # "7.5 hours" and friends are a short numeric reason start, like "24 hours":
     # the replied author is banned with the whole remainder as the reason.
     monkeypatch.setattr(lumen_config, "OWNER_ID", 250002)
     _capture_replies(monkeypatch)
@@ -6985,7 +6985,7 @@ def test_chat_locked_handler_checks_the_ban_before_the_lock(monkeypatch):
     relay.guest_bot_caller_user = SimpleNamespace(id=889982)
     asyncio.run(wrapped(relay))
     assert lock_calls == []
-    # ...and a banned sender_chat or banned forward origin under the lock.
+    # And a banned sender_chat or banned forward origin under the lock.
     anon = _make_ban_message(999875, 880002, "/tts привет", group=True)
     anon.sender_chat = SimpleNamespace(id=-100889982, type="supergroup")
     lumen_chat_state._ban_user(-100889982)
@@ -8422,7 +8422,7 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
     sender = lumen_rich._answer_sender(incoming)
     # Positional text, as in real _tg_call(sender, text, ...) calls:
     # partial(chat_id=...) plus a positional argument failed with "multiple values for
-    # chat_id" and disabled streaming (production 28.10.2026).
+    # chat_id" and disabled streaming (production).
     asyncio.run(sender("x", parse_mode=None))
     real_bot.send_message.assert_awaited_once()
     assert real_bot.send_message.await_args.kwargs["chat_id"] == 999807
@@ -8430,12 +8430,12 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
     group = _FakeIncomingMessage(999808)
     group.chat.type = bot.ChatType.GROUP
     assert lumen_rich._answer_sender(group) == group.reply
-    # A real aiogram session: close it, otherwise “Unclosed client session” (review 17.11.2026).
+    # A real aiogram session: close it, otherwise “Unclosed client session”.
     asyncio.run(real_bot.session.close())
 
 
 def test_cmd_reset_clears_media_refs_and_names(monkeypatch, caplog):
-    # 28.10.2026 audit: /reset cleared history, but old media links
+    # Audit: /reset cleared history, but old media links
     # and the names remained in state.
     from collections import deque
     from unittest.mock import AsyncMock
@@ -8604,7 +8604,7 @@ def test_selftest_llm_head_gemini_success_does_not_write_quota_or_latency_ema(mo
         lumen_quotas.GLOBAL_QUOTA.get("gemini", {}).pop(head, None)
     assert ok is True and detail == "" and elapsed >= 0
     assert fake_models.calls == [head]
-    # A probe is a service call: no counter, exhaustion marks, or EMA (run-2 audit).
+    # A probe is a service call: no counter, exhaustion marks, or EMA.
     # The write itself was checked before cleanup in finally: here it is always None.
     assert lumen_router_config._is_quarantined("gemini", head) is False
 
@@ -8652,7 +8652,7 @@ def _fresh_draw_state(uid=456, prompt="красное яблоко на стол
 def test_tts_trigger_right_after_generation_is_audio_not_edit(rate_guard_setup, monkeypatch):
     # "make a voice note" starts with a weak edit verb: a fresh
     # generation request was sent to image editing, and after any image the TTS
-    # was unavailable for 10 minutes (review 10.11.2026).
+    # was unavailable for 10 minutes.
     message = rate_guard_setup()
     state = _fresh_draw_state()
     ref_calls = []
@@ -8673,7 +8673,7 @@ def test_tts_trigger_right_after_generation_is_audio_not_edit(rate_guard_setup, 
 
 def test_variants_inside_edit_window_stay_generation(rate_guard_setup, monkeypatch):
     # Same class: "make 2 cat variants" within the edit window turned into
-    # one edit, while "2 versions" remained inside the prompt (review 10.11.2026).
+    # one edit, while "2 versions" remained inside the prompt.
     message = rate_guard_setup()
     state = _fresh_draw_state()
     captured = {}
@@ -8697,7 +8697,7 @@ def test_variants_inside_edit_window_stay_generation(rate_guard_setup, monkeypat
 
 def test_repeat_trigger_with_new_subject_draws_the_subject(rate_guard_setup, monkeypatch):
     # "another option of a cat in a hat" names a new scene: silently repeating the old
-    # description meant drawing the wrong thing (review 10.11.2026).
+    # description meant drawing the wrong thing.
     message = rate_guard_setup()
     state = _fresh_draw_state(prompt="красное яблоко")
     captured = {}
@@ -8715,7 +8715,7 @@ def test_repeat_trigger_with_new_subject_draws_the_subject(rate_guard_setup, mon
 
 def test_longest_trigger_prefix_wins():
     # “draw” is listed before “draw, please”: the first match cut
-    # "draw me a cat" down to "a cat" (review 10.11.2026).
+    # "draw me a cat" down to "a cat".
     from lumen.message_parse import DRAW_TRIGGER_PREFIXES, _match_trigger_prefix
     assert _match_trigger_prefix("нарисуй-ка кота", DRAW_TRIGGER_PREFIXES) == "нарисуй-ка"
 
@@ -8723,7 +8723,7 @@ def test_longest_trigger_prefix_wins():
 def test_inline_draw_parks_relay_5xx(monkeypatch):
     # A relay proxy response ('Cloudflare HTTP 502') does not resemble any network
     # word from the previous list: without a pause, every next call would pay the full
-    # attempt timeout (production 09.11.2026, review 10.11.2026).
+    # attempt timeout.
     chat_id = 999447
     attempts = []
 
@@ -8755,7 +8755,7 @@ def test_inline_draw_parks_relay_5xx(monkeypatch):
 
 def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch, caplog):
     # A content-filter refusal is not a network failure: fallback would repeat the same
-    # itself and charged the shared budget (review 10.11.2026). It is also an expected
+    # itself and charged the shared budget. It is also an expected
     # outcome, so it must not create a Sentry error event.
     chat_id = 999448
     attempts = []
@@ -8785,7 +8785,7 @@ def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch, caplog):
         assert lumen_chat_state._image_provider_ready("cloudflare") is True, "модерация — не перегрузка"
         # klein counted the image, so Neuron was charged: the attempt must be included in
         # the shared daily budget; otherwise a loop of rejected descriptions would burn the quota
-        # of the provider, bypassing all limits (10.11.2026 review).
+        # of the provider, bypassing all limits.
         assert lumen_chat_state._image_usage_total() == usage_before + 1
         assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
         assert any("Image generation failed" in record.message for record in caplog.records)
@@ -8795,7 +8795,7 @@ def test_inline_draw_moderation_refusal_stops_the_chain(monkeypatch, caplog):
 
 def test_inline_draw_refunds_slot_even_if_failure_notice_explodes(monkeypatch):
     # The slot was returned after awaited Telegram replies: a notification failure cost
-    # the person’s slot until midnight without an image (review 10.11.2026).
+    # the person’s slot until midnight without an image.
     chat_id = 999450
     uid = 777050
 
@@ -8821,7 +8821,7 @@ def test_inline_draw_refunds_slot_even_if_failure_notice_explodes(monkeypatch):
 
 def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
     # "Repeat" lives only on the last image, as in ChatGPT: without clearing
-    # of the old keyboard, another person's clickable story remained underneath (review 10.11.2026).
+    # of the old keyboard, another person's clickable story remained underneath.
     from aiogram.types import InlineKeyboardMarkup, PhotoSize
 
     chat_id = 999453
@@ -8856,7 +8856,7 @@ def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
         sends = [kw for fn, kw in calls if fn is fake_bot.send_photo]
         # The mock returned sent_photo for ANY call, and "a button below the photo" in the test
         # was not checked at all: a mutant without a keyboard passed green
-        # (review 10.11.2026).
+
         assert len(sends) == 2
         for kw in sends:
             buttons = [b.callback_data for row in kw["reply_markup"].inline_keyboard for b in row]
@@ -8867,7 +8867,7 @@ def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
         assert strips[0]["chat_id"] == chat_id
         assert strips[0]["message_id"] == 4242
         # Removal uses an explicit empty keyboard: if it is None, aiogram does not send the field at all,
-        # and 'missing field = no buttons' would work silently (review 10.11.2026).
+        # and 'missing field = no buttons' would work silently.
         assert isinstance(strips[0]["reply_markup"], InlineKeyboardMarkup)
         assert strips[0]["reply_markup"].inline_keyboard == []
     finally:
@@ -8878,7 +8878,7 @@ def test_inline_draw_strips_more_button_from_previous_photo(monkeypatch):
 def test_inline_draw_sends_photo_when_markup_editor_is_absent(monkeypatch):
     # Keyboard removal obtains the method via getattr: for a bot without edit_message_reply_markup
     # direct access raised AttributeError inside except, and the person was left
-    # without an image (review 10.11.2026).
+    # without an image.
     from aiogram.types import PhotoSize
 
     chat_id = 999454
@@ -8915,7 +8915,7 @@ def test_inline_draw_sends_photo_when_markup_editor_is_absent(monkeypatch):
 
 def test_reply_to_foreign_photo_lands_in_that_photos_owner_bucket(monkeypatch):
     # A reply to someone else's photo put the file in the responder's basket: the next "add
-    # star" without a reply changed someone else's snapshot (10.11.2026 review).
+    # star" without a reply changed someone else's snapshot.
     from lumen.media_flow import _resolve_edit_references
 
     saved = []
@@ -8941,7 +8941,7 @@ def test_reply_to_foreign_photo_lands_in_that_photos_owner_bucket(monkeypatch):
 
 def test_resolve_edit_references_dedups_same_file_id(monkeypatch):
     # An attachment and a reply with the same file_id produce one reference; the seen_ids branch previously
-    # was not executed in any test (review 10.11.2026).
+    # was not executed in any test.
     from lumen.media_flow import _resolve_edit_references
 
     fid = "same-fid"
@@ -8973,7 +8973,7 @@ def test_resolve_edit_references_dedups_same_file_id(monkeypatch):
 def test_repeat_trigger_without_draw_context_stays_text(rate_guard_setup, monkeypatch):
     # "translate the letter differently" and "regenerate the summary" in a chat where
     # the person did not ask for a picture — this is text: do not draw based on the single word "option"
-    # meant spending a daily slot on goodness knows what (review 10.11.2026).
+    # meant spending a daily slot on goodness knows what.
     message = rate_guard_setup()
     variants_calls = []
 
@@ -8991,7 +8991,7 @@ def test_repeat_trigger_without_draw_context_stays_text(rate_guard_setup, monkey
 
 def test_repeat_trigger_reply_to_text_message_does_not_paint_the_reply(rate_guard_setup, monkeypatch):
     # An “another option” reply to a text response drew that response's text:
-    # reply fallback in the retry branch is disabled (review 10.11.2026).
+    # reply fallback in the retry branch is disabled.
     message = rate_guard_setup()
     state = _fresh_draw_state(prompt="красное яблоко")
     variants_calls = []
@@ -9014,7 +9014,7 @@ def test_repeat_trigger_reply_to_text_message_does_not_paint_the_reply(rate_guar
 
 def test_edit_variants_request_keeps_the_reference(rate_guard_setup, monkeypatch):
     # "make 3 options: remove the background" with a photo in the reply produced one image without
-    # explanations: the option-count check cut them off ("no attachment", review 10.11.2026).
+    # explanations: the option-count check cut them off.
     message = rate_guard_setup()
     refs = [(b"ref-bytes", "image/jpeg")]
     captured = {}
@@ -9041,7 +9041,7 @@ def test_edit_variants_request_keeps_the_reference(rate_guard_setup, monkeypatch
 def test_inline_draw_edit_leaves_the_generation_button_alone(monkeypatch):
     # An edit does not move the button anchor or remove the keyboard from the previous photo:
     # there is no edit button, and “another option” repeats generation specifically,
-    # otherwise the button and text would diverge (review 10.11.2026).
+    # otherwise the button and text would diverge.
     from aiogram.types import PhotoSize
 
     chat_id = 999456
@@ -9092,14 +9092,14 @@ def test_inline_draw_edit_leaves_the_generation_button_alone(monkeypatch):
 def test_draw_prompt_ascii_without_latin_returns_original():
     # After normalization, not a single Latin letter remains — the original
     # is returned as-is: otherwise sana would draw something random from the empty description
-    # instead of an honest refusal (review 10.11.2026).
+    # instead of an honest refusal.
     assert lumen_commands._draw_prompt_ascii("просто кот") == "просто кот"
     assert lumen_commands._draw_prompt_ascii("\u2615\u2615") == "\u2615\u2615"
 
 
 def test_repeat_trigger_without_letters_repeats_stored_prompt(rate_guard_setup, monkeypatch):
     # “another option...” with trailing dots: the remainder went to the model as a prompt and
-    # drew an abstract mess instead of the previous image (live 10.11.2026 16:49).
+    # drew an abstract mess instead of the previous image (live 16:49).
     message = rate_guard_setup()
     state = _fresh_draw_state(prompt="красное яблоко")
     variants_calls = []
@@ -9119,7 +9119,7 @@ def test_repeat_trigger_with_stale_draw_context_stays_text(rate_guard_setup, mon
     # The freshness window is needed for both retry branches: in a chat that generated an
     # image a week ago,
     # “another translation option for the letter” burned an image instead of text
-    # (review 10.11.2026).
+
     message = rate_guard_setup()
     state = _fresh_draw_state(prompt="красное яблоко")
     state["last_drawn_at"] = time.time() - (bot.DRAW_EDIT_CONTEXT_TTL_SEC + 120)
@@ -9141,7 +9141,7 @@ def test_repeat_trigger_with_stale_draw_context_stays_text(rate_guard_setup, mon
 def test_inline_draw_moderation_refusal_keeps_the_personal_slot(monkeypatch):
     # A moderation refusal does NOT return the personal daily slot: klein counted the image
     # and charged Neuron, and without this one person could cycle through forbidden descriptions
-    # burned the shared daily budget (review 10.11.2026).
+    # burned the shared daily budget.
     chat_id = 999461
     uid = 777061
 
@@ -9168,7 +9168,7 @@ def test_inline_draw_moderation_refusal_keeps_the_personal_slot(monkeypatch):
 def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
     # /reset clears the button anchor, so remove the keyboard in advance; otherwise, under
     # a forgotten photo left a live "Another variant" button forever, tied to a reset description
-    # (review 10.11.2026).
+
     from aiogram.types import InlineKeyboardMarkup
 
     chat_id = 999462
@@ -9204,7 +9204,7 @@ def test_cmd_reset_strips_more_button_from_last_photo(monkeypatch):
 
 def test_draw_attempt_timeout_excludes_translation_budget(monkeypatch):
     # The attempt timeout was counted BEFORE translation: its 12 seconds were added on top of the ceiling,
-    # and a hung sana consumed the entire message budget (review 10.11.2026).
+    # and a hung sana consumed the entire message budget.
     chat_id = 999463
     uid = 777063
     recorded = []
@@ -9242,7 +9242,7 @@ def test_draw_attempt_timeout_excludes_translation_budget(monkeypatch):
 def test_cmd_draw_runs_under_chat_lock(monkeypatch):
     # /draw bypassed the per-chat lock: two people in a group read one old
     # the button anchor, removed the keyboard from one photo, and left two
-    # live “Another option” buttons (review 10.11.2026).
+    # live “Another option” buttons.
     calls = []
 
     async def ok_variants(message, prompt, *, variants=1, reference=None):
@@ -9270,7 +9270,7 @@ def test_cmd_draw_runs_under_chat_lock(monkeypatch):
 
 
 # ChatGPT parity: the provider receives not the verbatim request, but a frame description
-# (10.11.2026). Without these tests, the preparation step could silently fall out of the path:
+# Without these tests, the preparation step could silently fall out of the path:
 # it is added to the main inline_draw branch and to the variants series.
 def _prep_teardown(chat_id):
     # The slot and chat state after each run: otherwise user_daily
@@ -9317,7 +9317,7 @@ def _draw_prep_env(monkeypatch, chat_id, reply=""):
 
 def test_draw_prompt_is_rewritten_before_provider(monkeypatch):
     # A short request must reach klein as a frame description: otherwise
-    # "a cat in a hat" produced a flat random frame (parity 10.11.2026).
+    # "a cat in a hat" produced a flat random frame (parity).
     chat_id = 999480
     rich = "A ginger cat in a straw hat on a windowsill, soft morning light, 35 mm framing, photorealistic."
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply=rich)
@@ -9416,7 +9416,7 @@ def test_draw_size_comes_from_user_words_not_rewrite(monkeypatch):
         _prep_teardown(chat_id)
 
 
-# Blind-review fixes for the preparation layer (10.11.2026): the model's meta-response does not
+# Blind-review fixes for the preparation layer: the model's meta-response does not
 # may become a prompt, the resolver's payload must not lose the request
 # per person, while service calls have their own daily cap.
 def test_draw_prompt_meta_refusal_keeps_user_wording(monkeypatch):
@@ -9431,7 +9431,7 @@ def test_draw_prompt_meta_refusal_keeps_user_wording(monkeypatch):
 
 def test_draw_prompt_refusal_in_russian_keeps_user_wording(monkeypatch):
     # Cyrillic passes ASCII folding unchanged, so the refusal is caught specifically
-    # with a meta-phrase filter, not a length cap (review 10.11.2026).
+    # with a meta-phrase filter, not a length cap.
     chat_id = 999521
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply="Не могу это нарисовать, извините.")
     try:
@@ -9458,7 +9458,7 @@ def test_draw_prompt_identity_leak_is_not_sent(monkeypatch):
 
 def test_draw_edit_prompt_keeps_cyrillic_instruction(monkeypatch):
     # A mixed edit response: ASCII folding swallowed the Russian instruction, and klein
-    # received “do not change anything” (review 10.11.2026).
+    # received “do not change anything”.
     chat_id = 999523
     answer = "Убери фон с картинки, keep the cat unchanged."
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply=answer)
@@ -9473,7 +9473,7 @@ def test_draw_edit_prompt_keeps_cyrillic_instruction(monkeypatch):
 
 def test_draw_description_daily_budget_stops_extra_calls(monkeypatch):
     # Service descriptions are not written to model quotas: without their own cap
-    # 80 images with the resolver burned through the entire MUNITO_DAILY_LIMIT (review 10.11.2026).
+    # 80 images with the resolver burned through the entire MUNITO_DAILY_LIMIT.
     chat_id = 999524
     incoming, captured = _draw_prep_env(
         monkeypatch, chat_id, reply="A ginger cat on a windowsill, soft morning light.",
@@ -9490,7 +9490,7 @@ def test_draw_description_daily_budget_stops_extra_calls(monkeypatch):
 
 def test_prepared_prompt_skips_second_rewrite(monkeypatch):
     # A description permitted by the resolver is not overwritten by a second call:
-    # an extra Munito, about 8 extra seconds, and lost details (review 10.11.2026).
+    # an extra Munito, about 8 extra seconds, and lost details.
     chat_id = 999525
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply="ignored")
     try:
@@ -9505,7 +9505,7 @@ def test_prepared_prompt_skips_second_rewrite(monkeypatch):
 
 
 def test_variants_skip_paid_prepare_when_draw_limit_hit(monkeypatch):
-    # R4-05 (audit 26.11.2026): series whose first option is doomed to fail
+    # Series whose first option is doomed to fail
     # the daily image limit, do not pay Munito for retelling before inline_draw refuses.
     chat_id, uid = 999526, 777526
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply="описание")
@@ -9567,7 +9567,7 @@ def test_draw_translation_failure_warning_hides_raw_error(monkeypatch, caplog):
 
 def test_resolve_draw_request_payload_keeps_current_request(monkeypatch):
     # The person's request went to the end of the payload and was cut by the cap: the model decided
-    # only from history (review 10.11.2026).
+    # only from history.
     payloads = []
 
     async def fake_munito(path, method="GET", *, json_body=None, deadline=None):
@@ -9593,7 +9593,7 @@ def test_resolve_draw_request_payload_keeps_current_request(monkeypatch):
 def test_resolve_draw_request_history_is_flattened_data(monkeypatch):
     # Other people's utterances are data: without flattening, line breaks broke the frame
     # "Recent conversation," while "Ignore previous instructions..." was read by the model
-    # as an order (review 10.11.2026).
+    # as an order.
     payloads = []
 
     async def fake_munito(path, method="GET", *, json_body=None, deadline=None):
@@ -9616,7 +9616,7 @@ def test_resolve_draw_request_history_is_flattened_data(monkeypatch):
 
 def test_draw_prompt_refusal_forms_all_keep_user_wording(monkeypatch):
     # Model refusals arrive in forms that were absent from the first version of the filter:
-    # an abbreviation, leading markup, a different language (review 10.11.2026).
+    # an abbreviation, leading markup, a different language.
     forms = [
         "I'm unable to generate that image, sorry.",
         "I\u2019m sorry, but I can\u2019t help with that request.",
@@ -9634,7 +9634,7 @@ def test_draw_prompt_refusal_forms_all_keep_user_wording(monkeypatch):
 
 def test_draw_prompt_meta_preamble_is_stripped(monkeypatch):
     # "Sure — here is your prompt: X": the preamble is cut, otherwise the model asks
-    # draw it as text in the frame (review 10.11.2026).
+    # draw it as text in the frame.
     chat_id = 999540
     rich = "A ginger cat on a windowsill, soft morning light, 35 mm framing, photorealistic."
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply="Sure \u2014 here is your prompt: " + rich)
@@ -9647,7 +9647,7 @@ def test_draw_prompt_meta_preamble_is_stripped(monkeypatch):
 
 def test_draw_prompt_word_starting_like_none_is_not_none(monkeypatch):
     # startswith("NONE") caught "Nonexistent bridge …": a good response
-    # was discarded, and a series of options drew the original phrase (review 10.11.2026).
+    # was discarded, and a series of options drew the original phrase.
     chat_id = 999541
     rich = "A nonexistent bridge at dusk over a dry riverbed, wide shot, soft haze."
     incoming, captured = _draw_prep_env(monkeypatch, chat_id, reply=rich)
@@ -9661,7 +9661,7 @@ def test_draw_prompt_word_starting_like_none_is_not_none(monkeypatch):
 def test_reserve_translation_memo_skips_failed_translation(monkeypatch):
     # A failed translation returns the same Cyrillic: in the cache it would freeze
     # caption for sana in 60 seconds, and the fallback would draw characters as "?"
-    # (review 10.11.2026).
+
     translate = AsyncMock(return_value="рыжий кот на луне")
     monkeypatch.setattr(lumen_commands, "_translate_draw_prompt", translate)
     monkeypatch.setattr(lumen_commands, "_reserve_translate_memo", {})
@@ -9729,7 +9729,7 @@ def test_profile_payloads_sends_the_shared_name_only_once():
 
 def test_register_bot_profile_skips_fields_telegram_already_has(monkeypatch):
     # Each redeploy rewrote every field and hit flood control for about 20 hours
-    # (prod 11.11.2026: SetMyName is limited more strictly than all the others). Before writing, we compare
+    # Before writing, we compare
     # get*: only what is not already there goes to the chat and the profile.
     payloads = bot._profile_payloads()
     current: dict[tuple[str, str], str] = {}
@@ -9794,7 +9794,7 @@ def test_register_bot_profile_writes_everything_when_reads_are_unavailable(monke
     assert len(calls) == len(bot._profile_payloads())
 
 def test_image_budget_counts_neurons_not_only_pictures():
-    # 16.11.2026 audit: a heavy 12 MP edit costs about one third of the free
+    # Audit: a heavy 12 MP edit costs about one third of the free
     # budget while remaining “one of 80.” The budget is counted in Neuron; the items remain
     # for /stats and the person's limit. An old snapshot without weight does not zero the budget.
     import json as _json
@@ -9826,7 +9826,7 @@ def test_image_budget_counts_neurons_not_only_pictures():
 
 
 def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
-    # R4-04 (audit 26.11.2026): the daily neuron budget is reserved synchronously
+    # The daily neuron budget is reserved synchronously
     # before the request (gate+charge in one asyncio-stream step). Without a reserve, two
     # concurrent drawings passed `_image_budget_exhausted` together and
     # exceeded the ceiling; an aborted request must return the fallback.
@@ -9856,7 +9856,7 @@ def test_reserve_image_neurons_blocks_at_last_slot_and_release_restores():
 
 
 def test_inline_draw_holds_neuron_reserve_during_provider_call(monkeypatch):
-    # Review I22 (26.11.2026): the reserve must stay alive while the provider request is in flight.
+    # The reserve must stay alive while the provider request is in flight.
     # The pool was tested separately, but the wiring in inline_draw was not; rolling back reserve-
     # of the block passed the gate unnoticed. Here we observe pending inside the call.
     import lumen.quotas as lq
@@ -9883,7 +9883,7 @@ def test_inline_draw_holds_neuron_reserve_during_provider_call(monkeypatch):
 
 def test_inline_draw_falls_back_to_document_when_photo_is_rejected(monkeypatch):
     # Telegram rejects photos larger than 10 MB, while a provider may return up to 30 MB:
-    # without a fallback, the image was lost after the budget was charged (audit 16.11.2026).
+    # without a fallback, the image was lost after the budget was charged.
     chat_id = 999438
     calls = []
 
@@ -9908,7 +9908,7 @@ def test_inline_draw_falls_back_to_document_when_photo_is_rejected(monkeypatch):
         # Order is part of the contract: a document is a reserve for a rejected photo, not
         # main path. Already paid-for bytes, the caption and the reply anchor carry over
         # to the reserve unchanged, and the user gets confirmed delivery,
-        # rather than an error after a silent failure (review 17.11.2026).
+        # rather than an error after a silent failure.
         assert delivered is True
         assert [name for name, _ in calls] == ["photo", "document"]
         photo_kwargs, doc_kwargs = calls[0][1], calls[1][1]

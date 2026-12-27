@@ -1,4 +1,4 @@
-"""test_log_privacy_extra.py — round 22: logs must not print provider/node text.
+"""Log privacy: provider and node text must not reach logs.
 
 Each test runs the real path with a dummy exception/body carrying a marker,
 and checks that only the class name (or status code) ended up in record.
@@ -56,7 +56,7 @@ def _groq_session(body, status):
 
 
 def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
-    # Round 22: the Groq error body is the node text; previously its slice [:200] went to the log.
+    # The Groq error body is the node text; previously its slice [:200] went to the log.
     monkeypatch.setattr(lumen_transport, "_get_http_session", _groq_session(b'{"error":{"message":"USER-AUDIO-TEXT-44"}}', 503))
     monkeypatch.setattr(lumen_config, "GROQ_API_KEY", "fake-key")
     with caplog.at_level(logging.WARNING, logger="bot"):
@@ -69,7 +69,7 @@ def test_whisper_http_error_log_drops_provider_body(monkeypatch, caplog):
 
 
 def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
-    # Round 22: replacing one GROQ_API_KEY did not help: str(exc) in aiohttp carries
+    # Replacing one GROQ_API_KEY did not help: str(exc) in aiohttp carries
     # both headers and the node body.
     async def raising_session():
         raise RuntimeError("connect failed, headers: Bearer OTHERSECRET-55 USER-AUDIO-TEXT-44")
@@ -86,7 +86,7 @@ def test_whisper_request_failure_log_is_class_only(monkeypatch, caplog):
 
 
 def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
-    # Round 22: str(genai APIError) contains the model response body.
+    # Str(genai APIError) contains the model response body.
     # resp is passed ready-made: generate_content is called exactly once — this is retry.
     async def fake_generate_content(*, model, contents, config=None):
         raise RuntimeError("genai APIError body: GENAI-BODY-9 leaked digest")
@@ -111,7 +111,7 @@ def test_gemini_retry_after_malformed_log_drops_error_body(monkeypatch, caplog):
 
 
 def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
-    # Round 22: exc in full is provider text; the class name and HTTP code from the attribute remain.
+    # Exc in full is provider text; the class name and HTTP code from the attribute remain.
     async def failing_munito_text(*args, **kwargs):
         raise lumen_routes.MunitoAPIError("PROVIDER-BODY-55 upstream echoed prompt", status_code=500)
 
@@ -132,7 +132,7 @@ def test_router_provider_failure_log_keeps_status_only(monkeypatch, caplog):
 
 
 def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
-    # Round 22: the history trimming path logged str(exc) of the summarizer.
+    # The history trimming path logged str(exc) of the summarizer.
     async def failing_summarize(text):
         raise RuntimeError("TRIM-BODY-77 digest echo")
 
@@ -148,7 +148,7 @@ def test_trim_history_summary_failure_log_is_class_only(monkeypatch, caplog):
 
 
 def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
-    # Round 22: both branches of _summarize_text (genai and Munito) printed the error body.
+    # Both branches of _summarize_text (genai and Munito) printed the error body.
     async def fake_generate_content(*, model, contents, config=None):
         raise RuntimeError("SUMMARY-GENAI-BODY-88")
 
@@ -177,7 +177,7 @@ def test_summarize_text_provider_logs_are_class_only(monkeypatch, caplog):
 
 
 def test_guest_answer_log_drops_node_description(monkeypatch, caplog):
-    # Round 22: RuntimeError from telegram_api_call contains the node description.
+    # RuntimeError from telegram_api_call contains the node description.
     async def failing_call(method, payload, **kwargs):
         raise RuntimeError("Telegram API answerGuestQuery failed: 400 Bad Request: GUEST-NODE-DESC-33")
 
@@ -202,7 +202,7 @@ def _patch_startup(monkeypatch, tg_impl):
 
 
 def test_startup_webhook_failure_logs_drop_error_text(monkeypatch, caplog):
-    # Round 22: getMe/deleteWebhook/setWebhook logged str(RuntimeError) with the node description.
+    # GetMe/deleteWebhook/setWebhook logged str(RuntimeError) with the node description.
     async def always_fail(method, *args, **kwargs):
         raise RuntimeError("NODE-DESC-14 leaked group title or message text")
 
@@ -223,7 +223,7 @@ def test_startup_webhook_failure_logs_drop_error_text(monkeypatch, caplog):
 
 
 def test_startup_commands_failure_log_drops_error_text(monkeypatch, caplog):
-    # Round 22: the setMyCommands log printed str(exc) from telegram_api_call with the node description.
+    # The setMyCommands log printed str(exc) from telegram_api_call with the node description.
     async def commands_fail(method, *args, **kwargs):
         if method == "getMe":
             return {"username": "testbot"}
@@ -249,7 +249,7 @@ def test_startup_commands_failure_log_drops_error_text(monkeypatch, caplog):
     assert "COMMANDS-NODE-DESC-27" not in caplog.text
 
 def test_queue_handler_formatter_redacts_registered_secret(monkeypatch):
-    # Round 22 (critic r22Q disproved the "dead formatter"): QueueHandler.emit calls
+    # QueueHandler.emit calls
     # prepare() -> self.format(), so it is the formatter on _LOG_QUEUE_HANDLER that decides
     # what goes into bot.log. Line 254 in bot.py is the file's only protection.
     import logging

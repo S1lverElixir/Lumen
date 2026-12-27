@@ -54,7 +54,7 @@ def test_looks_like_heavy_query_false_for_simple_messages():
 
 
 def test_looks_like_heavy_query_detects_tests_bots_and_debug_requests():
-    # Heuristic expansion (September 2026): unit tests, bots/sites, code parsing
+    # Heuristic expansion: unit tests, bots/sites, code parsing
     # and bug searches are also heavy tasks; previously they went to the light
     # chain.
     assert lumen_router_config._looks_like_heavy_query("напиши тест для функции сортировки") is True
@@ -80,7 +80,7 @@ def test_looks_like_freshness_query_false_for_timeless_questions():
 
 
 def test_looks_like_freshness_query_not_triggered_by_lookalikes():
-    # Week's corpus (15.11.2026): "pogod-" without an inflection limit matched the imperative
+    # Week's corpus: "pogod-" without an inflection limit matched the imperative
     # "wait", "last-" without a word boundary — "penultimate". Ordinary chatter
     # received search and the "offline" mark.
     assert lumen_router_config._looks_like_freshness_query("Погоди") is False
@@ -112,7 +112,7 @@ def test_search_planner_skipped_zones_chatter_out_of_agent_turn():
 
 
 def test_looks_like_freshness_query_detects_schedule_and_forecast():
-    # Heuristic expansion (September 2026): a schedule/event listing/forecast without the word
+    # Heuristic expansion: a schedule/event listing/forecast without the word
     # "weather" previously did not count as a need for fresh information.
     assert lumen_router_config._looks_like_freshness_query("расписание электричек") is True
     assert lumen_router_config._looks_like_freshness_query("дай прогноз на выходные") is True
@@ -165,7 +165,7 @@ def test_looks_like_freshness_query_ignores_substrings():
 
 
 def test_looks_like_freshness_query_detects_multilingual():
-    # Audit 28.10.2026: the bot speaks 25 languages, but freshness detection was RU/EN —
+    # 10.2026: the bot speaks 25 languages, but freshness detection was RU/EN —
     # other languages went out as plain text without a date or web search.
     assert lumen_router_config._looks_like_freshness_query("¿Cuánto cuesta el iPhone hoy?") is True
     assert lumen_router_config._looks_like_freshness_query("Wie ist das Wetter heute?") is True
@@ -200,7 +200,7 @@ def test_looks_like_freshness_query_multilingual_ignores_common_words():
     assert lumen_router_config._looks_like_freshness_query("son derece güzel") is False
     assert lumen_router_config._looks_like_freshness_query("Sa panahong ito") is False
     assert lumen_router_config._looks_like_freshness_query("Guten Morgen") is False
-    # Review 28.10.2026: without boundaries, "tomorrow" matched "breakfast", while "हाल/कल"
+    # 10.2026: without boundaries, "tomorrow" matched "breakfast", while "हाल/कल"
     # fired inside हालांकि/कल्पना (matras are not included in \w).
     assert lumen_router_config._looks_like_freshness_query("что приготовить на завтрак") is False
     assert lumen_router_config._looks_like_freshness_query("позавтракать вместе") is False
@@ -250,10 +250,10 @@ def test_looks_like_heavy_query_ignores_substrings_and_handles_plurals():
 # serves Munito; Gemini is the automatic fallback; links, YouTube, and video/audio
 # remain on Gemini, because Munito cannot physically accept them.
 
-# Fixed contract (R7-10): expectations are not derived from the mutable state under test
+# Fixed contract: expectations are not derived from the mutable state under test
 # Cooldown behavior is asserted explicitly for model IDs, not for
 #     provider-level rate limits,
-# in production would pass green (review 17.11.2026).
+# in production would pass green.
 _MUNITO_ORDER_FIXED = [
     "deepseek-ai/deepseek-v4.1-flash-1017",
     "deepseek-ai/deepseek-v4.1-flash-1214",
@@ -401,7 +401,7 @@ def test_build_route_never_returns_retired_providers(monkeypatch, kwargs):
 ])
 def test_munito_payload_extras_default_low_and_absent_when_unset(monkeypatch, value, expected):
     # protected behavior: by default, requests go out with minimal reasoning
-    # (measured 05.11.2026: ~0.2s instead of ~1s), and the field is NOT sent when the variable
+    # (measured ~0.2s instead of ~1s), and the field is NOT sent when the variable
     # is empty — Munito returns 400 for an unknown parameter, so silence the experiment
     # must be possible without a code change.
     if value is None:
@@ -433,21 +433,21 @@ def test_gemini_3_flash_preview_restored_after_official_docs_confirmation():
     # sent a screenshot of ai.google.dev/gemini-api/docs/models/gemini-3-flash-preview—
     # "Last updated 2026-08-18 UTC", a live capabilities table, Model code
     # gemini-3-flash-preview. The primary source outweighs the previous (incorrect) conclusion.
-    # 08.10.2026: the entire 3.x lineup was removed from the chains again — this time production
-    # 05.10.2026 (HTTP 503 across five models at once). The configuration in GEMINI_MODELS is retained:
+    # The entire 3.x lineup was removed from the chains again — this time production
+    # (HTTP 503 across five models at once). The configuration in GEMINI_MODELS is retained:
     # return — with a single chain edit, if the dashboard shows them alive.
     assert "gemini-3-flash-preview" in lumen_router_config.GEMINI_MODELS
     assert "gemini-3-flash-preview" in lumen_router_config.GEMINI_HEAVY_CHAIN
     assert "gemini-3-flash-preview" in lumen_router_config.GEMINI_SEARCH_CHAIN
     assert "gemini-3-flash-preview" in lumen_router_config.GEMINI_LINK_CHAIN
     assert "gemini-3-flash-preview" in lumen_router_config.GEMINI_LINK_SEARCH_CHAIN
-    # 08.10.2026 (reassessment after a dashboard screenshot): the model is alive and has
+    # (reassessment after a dashboard screenshot): the model is alive and has
     # limits of 5 RPM / 250K TPM / 20 RPD, and Google's official model list
-    # (updated 06.10.2026) confirms the gemini-3-flash-preview model. Production 503s
+    # (updated) confirms the gemini-3-flash-preview model. Production 503s
     # were a temporary failure, so undoing the removal means returning them to the
     # chains, while moving
     # provides cooldown for "unavailable" (_mark_model_unavailable).
-    # 05.11.2026: Gemma was removed from GEMINI_MODELS, so the chain tail is now
+    # Gemma was removed from GEMINI_MODELS, so the chain tail is now
     # not on it, but on the last live 3.x model; 18.12.2026: Gemini 4 Hydrogen
     # is the tail, and the 3.x preview sits right before it.
     chain = lumen_router_config.GEMINI_HEAVY_CHAIN
@@ -476,7 +476,7 @@ def test_gemini_3_7_flash_removed_after_dashboard_retirement():
 
 
 def test_gemini_4_hydrogen_is_tail_until_quota_is_confirmed():
-    # 18.12.2026: Gemini 4 Hydrogen is the current everyday model, but its free-tier
+    # Gemini 4 Hydrogen is the current everyday model, but its free-tier
     # quota is not checked on the dashboard yet: it must stay behind every confirmed model.
     conf = lumen_router_config.GEMINI_MODELS["gemini-4-hydrogen"]
     assert conf.get("quota_unconfirmed") is True
@@ -487,7 +487,7 @@ def test_gemini_4_hydrogen_is_tail_until_quota_is_confirmed():
 
 
 def test_check_unconfirmed_model_quotas_warns_only_for_known_unconfirmed_models(caplog):
-    # REGRESSION (24.07.2026): gemini-3.6-flash and gemini-3.5-flash-lite were
+    # REGRESSION: gemini-3.6-flash and gemini-3.5-flash-lite were
     # confirmed against the real AI Studio dashboard (see the comments in
     # GEMINI_MODELS
     # in bot.py), quota_unconfirmed was cleared for both. Previously, this test checked that
@@ -500,7 +500,7 @@ def test_check_unconfirmed_model_quotas_warns_only_for_known_unconfirmed_models(
     with caplog.at_level(logging.WARNING, logger="bot"):
         lumen_router_config._check_unconfirmed_model_quotas()
     warnings = [r.getMessage() for r in caplog.records]
-    # 18.12.2026: Gemini 4 Hydrogen waits for the owner's dashboard check.
+    # Gemini 4 Hydrogen waits for the owner's dashboard check.
     assert len(warnings) == 1
     assert "gemini-4-hydrogen" in warnings[0]
 
@@ -510,7 +510,7 @@ def test_check_unconfirmed_model_quotas_warns_only_for_known_unconfirmed_models(
 # were removed on 05.11.2026 with the providers themselves. One requirement remains: an exact
 # removed-model ID must not appear in an answer. The model may call itself by its old slug,
 # and detection catches it only when the ID is in _KNOWN_MODEL_IDS_FOR_LEAK_DETECTION.
-# Removal dates for each ID are in git history (404/403, paid cutoff, corrupted calibration text).
+# Removal dates for each ID are in git history.
 
 _RETIRED_MODEL_IDS = (
     "qwen/qwen3-next-80b-a3b-instruct:free",
@@ -572,12 +572,12 @@ def test_gemini_tts_models_centralized_in_router_config():
 
 
 def test_gemini_3_8_flash_heads_heavy_chain_and_default():
-    # 08.10.2026 (rechecked after an AI Studio dashboard screenshot): the 3.x
+    # (rechecked after an AI Studio dashboard screenshot): the 3.x
     # lineup is alive,
     # limits (5 RPM / 250K TPM / 20 RPD); the official list of model
-    # Google (updated 06.10.2026) confirms the codes. Production 503s on 05.10.2026 were temporary
+    # Google (updated) confirms the codes. Production 503s on 05.10.2026 were temporary
     # refusal, so 3.8 remains the second fallback after 2.5-flash in the chains
-    # (the only one that actually answered in prod and has a search quota).
+
     assert "gemini-3.8-flash" in lumen_router_config.GEMINI_MODELS
     assert lumen_router_config.DEFAULT_GEMINI_MODEL == "gemini-3.8-flash"
     assert lumen_router_config.GEMINI_HEAVY_CHAIN[0] == "gemini-3.8-flash"
@@ -595,7 +595,7 @@ def test_gemini_3_8_flash_heads_heavy_chain_and_default():
 
 
 def test_registry_and_default_chain_have_no_silent_aliases():
-    # Audit 26.09.2026: GEMINI_DEFAULT_CHAIN was an ALIAS of GEMINI_HEAVY_CHAIN (the same
+    # 09.2026: GEMINI_DEFAULT_CHAIN was an ALIAS of GEMINI_HEAVY_CHAIN (the same
     # a list object), and “openrouter/free” was duplicated in the registry.
     assert lumen_router_config.GEMINI_DEFAULT_CHAIN is not lumen_router_config.GEMINI_HEAVY_CHAIN
     assert lumen_router_config.GEMINI_DEFAULT_CHAIN == lumen_router_config.GEMINI_HEAVY_CHAIN
@@ -603,7 +603,7 @@ def test_registry_and_default_chain_have_no_silent_aliases():
     assert len(registry) == len(set(registry)), "в реестре моделей есть дубли"
 
 
-# an exhausted quota no longer consumes an attempt (audit 26.09.2026)
+# an exhausted quota no longer consumes an attempt
 
 def test_munito_route_skips_models_marked_exhausted(monkeypatch):
     # A 429 mark is attached to provider "munito"; without the filter, every message
@@ -658,15 +658,15 @@ def test_successful_usage_clears_exhausted_mark(monkeypatch):
 
 
 def test_all_gemini_models_declare_url_context_explicitly():
-    # Audit A2-11: a True default in conf.get silently enabled the tool — now the key
+    # A True default in conf.get silently enabled the tool — now the key
     # specified explicitly for each model (same behavior, visible intent).
     missing = [m for m, c in lumen_router_config.GEMINI_MODELS.items() if "url_context" not in c]
     assert missing == []
 
 
 def test_freshness_year_window_tracks_current_year():
-    # Audit A2-13: the window is built from the current date. Verify by behavior, not
-    # by grepping .pattern: a mutant with a hardcoded year passed the grep (review 17.11.2026).
+    # The window is built from the current date. Verify by behavior, not
+    # by grepping .pattern: a mutant with a hardcoded year passed the grep.
     year = date.today().year
     assert lumen_router_config._looks_like_freshness_query(f"события {year + 1}") is True
     assert lumen_router_config._looks_like_freshness_query(f"события {year + 4}") is False
@@ -699,7 +699,7 @@ def test_quarantine_triggers_after_three_consecutive_bad_and_skips_model(caplog,
 
 
 def test_quarantine_needs_bad_answers_from_more_than_one_chat(monkeypatch):
-    # Audit run-2: the quarantine counter did not account for the chat, and three empty answers from one
+    # The quarantine counter did not account for the chat, and three empty answers from one
     # chat disabled the primary model for everyone else until the end of the quota day.
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
@@ -721,7 +721,7 @@ def test_quarantine_needs_bad_answers_from_more_than_one_chat(monkeypatch):
 
 
 def test_quarantine_counts_one_person_across_their_chats(monkeypatch):
-    # Audit 16.11.2026: quarantine contributions are counted per person, not per chat. Two chats of one
+    # 11.2026: quarantine contributions are counted per person, not per chat. Two chats of one
     # earlier gave a person two contributions and together switched the model off for everyone else.
     _munito_mode(monkeypatch)
     head = lumen_router_config._MUNITO_ORDER[0]
@@ -778,7 +778,7 @@ def test_quarantine_threshold_reads_env(monkeypatch):
 
 def test_quarantine_window_expires_and_stats_agree_with_routing(monkeypatch):
     # A window instead of a day: after expiry, the model is back in the route, and /stats does not
-    # shows it as quarantined (the 08.11.2026 review found a mismatch between status and is_quarantined).
+    # shows it as quarantined.
     import time
     lumen_router_config._QUARANTINE.clear()
     monkeypatch.setattr(lumen_router_config, "QUARANTINE_WINDOW_SEC", 0.5)
@@ -817,7 +817,7 @@ def test_quarantine_window_expires_and_stats_agree_with_routing(monkeypatch):
     # A correction in the message text itself raises the tier: the base here
     # medium (seven words), while 'you are wrong' + 'recheck' trigger an overthink step
     # upward. The former medium label resulted from the “fewer than 40 characters” rule,
-    # which dropped the base to low (12.11.2026 grid regression).
+    # which dropped the base to low (grid regression).
     ("реши задачу ещё раз, ты не прав", {}, "high"),
     ("реши задачу", {"corrections": 2}, "medium"),
     ("объясни", {"history_len": 60}, "medium"),
@@ -828,7 +828,7 @@ def test_pick_reasoning_effort_switches_on_request_shape(text, kwargs, expected)
 
 @pytest.mark.parametrize(("text", "expected"), [
     # Short small talk stays at low in every language: the decision is based on length, and
-    # not by the presence of Russian words (effort_grid.py mapping, 12.11.2026).
+    # not by the presence of Russian words (effort_grid.py mapping).
     ("สวัสดี", "low"),
     ("gracias amigo", "low"),
     ("تم بخير", "low"),
@@ -843,7 +843,7 @@ def test_pick_reasoning_effort_switches_on_request_shape(text, kwargs, expected)
     ("quantos dias você tem", "medium"),
     # An inverted Spanish question mark also marks a question: "¿Que hora es"
     # without
-    # the accent in "que" otherwise remained on low (check 12.11.2026).
+    # the accent in "que" otherwise remained on low (check).
     ("¿Que hora es", "medium"),
 ])
 def test_pick_reasoning_effort_question_signal_is_multilingual(text, expected):
@@ -855,7 +855,7 @@ def test_ask_words_split_by_script_not_by_trailing_char():
     # "" breaks INSIDE a word. The old split at the last symbol produced false
     # questions: the boundary for the Hindi word “kis” matched “kisi” (“someone’s”), while the substring for “ke”
     # caught "থেকে" ("from"), and an everyday Hindi or Bengali phrase lost the low
-    # (blocker from the adversarial review 12.11.2026). The boundary is now checked by
+    # The boundary is now checked by
     # the writing system's range on both sides of the word.
     for word in lumen_router_config._ASK_WORDS_INDIC:
         assert lumen_router_config._is_indic(word) is True
@@ -902,7 +902,7 @@ def test_leading_and_horizon_signals_do_not_fire_on_ordinary_words():
 def test_quarantine_window_env_falls_back_instead_of_crashing(monkeypatch):
     # Garbage in QUARANTINE_WINDOW_SEC must not crash module import, and with it
     # and the whole bot. With int() directly, that is exactly what happened: ValueError at startup
-    # (verified 12.11.2026 in a separate process with QUARANTINE_WINDOW_SEC=abc).
+    # (verified in a separate process with QUARANTINE_WINDOW_SEC=abc).
     monkeypatch.setenv("QUARANTINE_WINDOW_SEC", "abc")
     assert lumen_router_config._quarantine_window_sec() == 900
     monkeypatch.setenv("QUARANTINE_WINDOW_SEC", "5")
@@ -982,10 +982,10 @@ def test_agent_max_searches_follows_effort(monkeypatch, effort, expected):
 
 
 def test_agent_searches_table_names_searches_not_steps():
-    # Review revolver: the limit must be counted in searches. If the table again
+    # The limit must be counted in searches. If the table again
     # turn out to be steps, one line with three tool_calls consumes "one search".
     assert lumen_router_config._AGENT_SEARCHES_BY_EFFORT["medium"] == 2
-    # Assert behavior, not a grep over the docstring (review 17.11.2026).
+    # Assert behavior, not a grep over the docstring.
     assert lumen_router_config.agent_max_searches("xhigh") == 3
 
 
@@ -1036,7 +1036,7 @@ def test_recent_corrections_counts_only_short_user_turns():
 
 
 def test_munito_route_yields_to_gemini_when_daily_ceiling_is_reached(monkeypatch):
-    # Audit 16.11.2026: MUNITO_DAILY_LIMIT was only a number in /stats, and the
+    # 11.2026: MUNITO_DAILY_LIMIT was only a number in /stats, and the
     # 251st
     # request got 429 with cooldown across all models at once. The cap must
     # move the route to the unconditional Gemini fallback, not into a storm of refusals.
@@ -1078,7 +1078,7 @@ def test_build_route_classifies_pdf_and_sticker(monkeypatch):
     _munito_mode(monkeypatch)
     pdf = _route_for(media_mime="application/pdf")
     # An explicit expected list, not a call to the same function: the tautology hid
-    # loss of the reserve (review 17.11.2026).
+    # loss of the reserve.
     assert pdf == [("gemini", model) for model in _GEMINI_HEAVY_FIXED]
     sticker = _route_for(media_mime="image/webp")
     assert sticker == ([("munito", m) for m in _MUNITO_ORDER_FIXED]

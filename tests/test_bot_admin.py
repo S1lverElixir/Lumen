@@ -1,6 +1,6 @@
 """test_bot_admin.py — Admin and webhook: secret gates, healthcheck, /export_state, /logs, /stats.
 
-Split from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
+Split from test_bot.py; shared fakes are in bot_test_helpers.py.
 """
 import asyncio
 import bot
@@ -50,7 +50,7 @@ def _clear_webhook_update_dedup():
 
 
 def test_public_log_formatter_hashes_long_numeric_ids():
-    # Public Space logs must not contain chat/user IDs (audit 28.10.2026).
+    # Public Space logs must not contain chat/user IDs.
     import logging
     record = logging.LogRecord("bot", logging.INFO, __file__, 1,
                                "[chat=123456789] user 987654321 ok", None, None)
@@ -156,7 +156,7 @@ def test_check_bot_token_auth_accepts_correct_bearer_header():
 
 
 def test_check_bot_token_auth_rejects_query_param_regression():
-    # REGRESSION (code review): BOT_TOKEN was previously read from ?bot_token=... in the URL — GET-
+    # REGRESSION: BOT_TOKEN was previously read from ?bot_token=... in the URL — GET-
     # a request with a secret in the query string reaches proxy access logs/browser history
     # (CWE-598). The query parameter must now be completely IGNORED — the only
     # legitimate path: the Authorization: Bearer header.
@@ -192,7 +192,7 @@ def test_check_admin_key_accepts_correct_bearer_header():
 
 
 def test_check_admin_key_rejects_query_param_regression():
-    # REGRESSION (tech-debt audit): ADMIN_PANEL_KEY used to be read from ?key=... in the URL —
+    # REGRESSION: ADMIN_PANEL_KEY used to be read from ?key=... in the URL —
     # the same vulnerability (CWE-598) already fixed for BOT_TOKEN in /admin_keys
     # (see test_check_bot_token_auth_rejects_query_param_regression), but it was not
     # applied to /diag/webhook_url/export_state. The query parameter should no longer
@@ -251,7 +251,7 @@ def test_webhook_handler_tracks_dispatched_task_for_shutdown():
 
     async def fake_process(raw_update):
         # A live task must be in the set at startup: a no-op registration
-        # previously passed the test (review 17.11.2026).
+        # previously passed the test.
         assert bot._inflight_tasks, "живая задача не зарегистрирована"
         await release.wait()
 
@@ -315,7 +315,7 @@ def test_webhook_update_context_is_int_and_reset():
 
 def test_webhook_returns_503_until_state_is_ready():
     # An update during state loading must not create an empty chat and
-    # overwrite deleted history (audit 28.10.2026).
+    # overwrite deleted history.
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
     original_process = lumen_message_core._process_raw_update
@@ -342,7 +342,7 @@ def test_webhook_returns_503_until_state_is_ready():
 
 def test_webhook_handler_ignores_duplicate_update_id():
     # Telegram retries delivery on timeout/failure: one update_id must not
-    # a second response, a download, and quota usage (audit 28.10.2026).
+    # a second response, a download, and quota usage.
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
     original_process = lumen_message_core._process_raw_update
@@ -401,7 +401,7 @@ def test_export_state_rejects_missing_or_wrong_key():
     try:
         result = asyncio.run(lumen_admin.export_state(_FakeAdminRequest(headers={"Authorization": "Bearer wrong"})))
         # Refusal is an honest 401, not 200 with body {"error": ...}: otherwise, brute force
-        # key differed from success only in the response body (audit 26.09.2026).
+        # key differed from success only in the response body.
         assert result.status_code == 401
         assert b"error" in result.body
     finally:
@@ -409,7 +409,7 @@ def test_export_state_rejects_missing_or_wrong_key():
 
 
 def test_export_state_refuses_while_state_is_loading():
-    # Audit 16.11.2026: a backup during loading is empty or partial, and
+    # 11.2026: a backup during loading is empty or partial, and
     # state-backup.yml would commit it as daily. Expect 503 and a request to retry.
     original_key = lumen_config.ADMIN_PANEL_KEY
     original_ready = getattr(bot, "_state_ready", True)
@@ -452,7 +452,7 @@ def test_fastapi_schema_endpoints_are_disabled():
 
 
 def test_export_state_returns_detached_snapshot():
-    # Audit A11-05: export returned live references to mutable objects —
+    # Export returned live references to mutable objects —
     # a write between the return and serialization produced an inconsistent backup.
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
@@ -725,10 +725,10 @@ def test_webhook_handler_accepts_valid_secret_and_dispatches_update():
 
 
 def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
-    # Audit 16.11.2026: the cap was checked only before reading the body, and between the check and
+    # 11.2026: the cap was checked only before reading the body, and between the check and
     # create_task has awaits; a burst of concurrent POSTs passed with an empty set
     # and created more tasks than the cap. The recheck sits directly before create_task.
-    # R1-03 (audit 26.11.2026): the set is now populated while awaiting the body read —
+    # The set is now populated while awaiting the body read —
     # only window between the first check and the recheck.
     from lumen import admin as lumen_admin
 
@@ -778,7 +778,7 @@ def test_webhook_rechecks_inflight_cap_after_body_read(monkeypatch):
 
 
 def test_webhook_503_does_not_burn_update_retry():
-    # R1-03 (audit 26.11.2026): in the old order, deduplication ran before rechecking
+    # In the old order, deduplication ran before rechecking
     # cap, and an update sent during a 503 was already considered seen — a Telegram retry
     # was silently lost. Refusal due to the cap must not touch deduplication.
     from lumen import admin as lumen_admin
@@ -886,7 +886,7 @@ def test_webhook_handler_rejects_oversized_body_before_reading():
         req2._raw = b"x" * (lumen_admin.WEBHOOK_MAX_BODY_BYTES + 1)
         assert asyncio.run(_run_webhook_handler(req2)) == {"ok": False}
         # Chunked body without Content-Length: read as a stream and split into chunks, rather than
-        # we pull all 3 MB into memory (audit 26.10.2026).
+        # we pull all 3 MB into memory.
         req3 = _FakeWebhookRequest(
             headers={"X-Telegram-Bot-Api-Secret-Token": "real-webhook-secret"},
             chunks=[b"x" * (64 * 1024)] * 48,
@@ -905,7 +905,7 @@ def test_webhook_denied_log_is_throttled(caplog):
     orig_last = lumen_admin._webhook_denied_last_log
     lumen_admin._webhook_denied_count = 0
     # Zero monotonic instead of the previous value: on a fresh CI machine uptime < 60s and the first
-    # refusals silently accumulate (prod 07.10.2026) — explicitly move the marker into the past.
+    # refusals silently accumulate — explicitly move the marker into the past.
     lumen_admin._webhook_denied_last_log = time.monotonic() - lumen_admin._WEBHOOK_DENIED_LOG_INTERVAL_SEC - 1.0
     original_secret = lumen_config.WEBHOOK_SECRET
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
@@ -972,7 +972,7 @@ def test_diag_budget_sec_falls_back_on_garbage(monkeypatch, env_value, expected)
 def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
     # An update may arrive before main() creates the global bot (Bot/
     # genai.Client are created only after uvicorn starts) — return 503 so that
-    # Telegram retried the update, so do not count the drop as a success (AUD-E-003).
+    # Telegram retried the update, so do not count the drop as a success.
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
     original_process = lumen_message_core._process_raw_update
@@ -999,7 +999,7 @@ def test_webhook_handler_drops_update_when_bot_not_yet_initialized():
 
 
 def test_webhook_handler_retries_broken_body_instead_of_swallowing():
-    # A malformed body previously returned ok:true and Telegram considered the drop successful (audit M2).
+    # A malformed body previously returned ok:true and Telegram considered the drop successful.
     original_secret = lumen_config.WEBHOOK_SECRET
     original_bot_obj = APP.bot
     original_process = lumen_message_core._process_raw_update
@@ -1029,19 +1029,19 @@ def test_webhook_handler_retries_broken_body_instead_of_swallowing():
 def test_allowed_updates_contains_only_real_telegram_types():
     # guest_message is a valid Update field (guest mode, Bot API; verified against
     # core.telegram.org/bots/api 2026-09-21). Removing it here was a mistake
-    # of audit AUD-J-001 and broke guest mode; this test catches it.
+    # of audit and broke guest mode; this test catches it.
     assert "guest_message" in bot.ALLOWED_UPDATES
     assert "message" in bot.ALLOWED_UPDATES
 
 
 def test_admin_secrets_are_independent_of_bot_token_when_seed_set():
-    # REGRESSION (tech-debt audit): WEBHOOK_SECRET/ADMIN_PANEL_KEY used to be exposed
+    # REGRESSION: WEBHOOK_SECRET/ADMIN_PANEL_KEY used to be exposed
     # EXCLUSIVELY from BOT_TOKEN — compromising the token would compromise both at once,
     # and none could be rotated independently. A separate salt can now be set.
-    #
+
     # The previous version of the test computed sha256 twice and compared the salt to itself,
     # meaning it did NOT call the bot code and passed regardless of broken key output
-    # (hostile review 27.09.2026). We now check the actual module invariant.
+    # We now check the actual module invariant.
     import hashlib
 
     seed = lumen_config._ADMIN_SECRET_SEED
@@ -1106,7 +1106,7 @@ def test_secret_log_formatter_survives_interpreter_teardown():
 
 def test_secret_log_formatter_prefixes_and_clears_chat_context():
     # The chat label on processing lines is the log's only link to the chat;
-    # a reset is mandatory, or the marker leaks into the next update (prod 27.10.2026).
+    # a reset is mandatory, or the marker leaks into the next update.
     import logging
     fmt = bot._SecretLogFormatter()
     rec = logging.LogRecord("bot", logging.INFO, __file__, 1, "hello", (), None)
@@ -1285,7 +1285,7 @@ def test_message_mentions_bot_without_chat_returns_false():
 
 
 def test_webhook_setup_retries_then_raises(monkeypatch, caplog):
-    # Audit D4: a setWebhook failure without a retry left a silently dead bot; now
+    # A setWebhook failure without a retry left a silently dead bot; now
     # retries with backoff and an explicit refusal instead of silence. The terminal
     # error is emitted once by main(), not twice here and there.
     sleeps = []
@@ -1550,7 +1550,7 @@ def test_main_surfaces_startup_failure_that_finishes_after_wait(monkeypatch, cap
 
 def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
     # SIGTERM/SIGINT: the server shut down cleanly — the final state flush and
-    # session closures must complete (audit 28.10.2026).
+    # session closures must complete.
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from lumen import chat_state as lumen_chat_state
@@ -1595,7 +1595,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
         assert "[serve] HTTP server stopped gracefully" in caplog.text
         assert "chats" in emitted and "quota" in emitted
         # A partial startup-load failure does not prevent saving chats:
-        # otherwise recent messages were lost during redeployment (review 28.10.2026).
+        # otherwise recent messages were lost during redeployment.
         emitted.clear()
         lumen_chat_state._dirty_chat_ids.add(999001)
         lumen_chat_state._quota_dirty = True
@@ -1615,7 +1615,7 @@ def test_main_flushes_on_graceful_server_exit(monkeypatch, caplog):
 
 
 def test_probe_url_marks_http_errors_unhealthy_and_sends_headers():
-    # Audit 28.10.2026: a protected proxy's 401 and a TikWM 403 were treated as "ok,"
+    # 10.2026: a protected proxy's 401 and a TikWM 403 were treated as "ok,"
     # /diag and /selftest showed green when the path was dead.
     class _FakeResp:
         status = 401
@@ -1677,7 +1677,7 @@ class _RedirectProbeSession:
 
 
 def test_probe_url_does_not_follow_redirects():
-    # Round 33 (r33D): the probe followed the redirect and repeated custom headers
+    # The probe followed the redirect and repeated custom headers
     # (X-Lumen-Proxy-Secret, Authorization) to a different host from Location.
     session = _RedirectProbeSession()
     res = asyncio.run(lumen_admin.probe_url(session, "http://relay.example/ping"))
@@ -1714,7 +1714,7 @@ def test_probe_url_returns_ok_shape_and_redacts_secret_on_error():
 
 @pytest.mark.parametrize("flag", ["_state_load_failed", "_quota_load_failed"])
 def test_export_state_refuses_after_failed_startup_load(flag):
-    # Review 17.11.2026: 200 with an empty snapshot after a load failure — the backup would overwrite the good one.
+    # 11.2026: 200 with an empty snapshot after a load failure — the backup would overwrite the good one.
     import lumen.chat_state as lcs
     original_key = lumen_config.ADMIN_PANEL_KEY
     original_state = lcs._state_load_failed
@@ -1734,7 +1734,7 @@ def test_export_state_refuses_after_failed_startup_load(flag):
 
 def test_admin_keys_handler_gates_on_bot_token_and_returns_full_secrets():
     # The handler, not just the auth helper: a wiring mistake here would leak both
-    # secrets to anyone who can reach the endpoint (review 08.12.2026).
+    # secrets to anyone who can reach the endpoint.
     original_token = lumen_config.BOT_TOKEN
     original_webhook = lumen_config.WEBHOOK_SECRET
     original_panel = lumen_config.ADMIN_PANEL_KEY
@@ -1818,7 +1818,7 @@ def test_webhook_url_handler_gates_on_admin_key_and_never_embeds_token(monkeypat
         template = payload["register_url_template"]
         assert template.startswith("https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://space.example.test/webhook")
         assert "<ADMIN_SECRET>" in template
-        # AUD-D-001: the real token must never appear in a URL shown to the owner.
+        # The real token must never appear in a URL shown to the owner.
         assert lumen_config.BOT_TOKEN not in template
     finally:
         lumen_config.ADMIN_PANEL_KEY = original_panel
@@ -1840,7 +1840,7 @@ def test_webhook_url_handler_falls_back_to_space_name(monkeypatch):
 
 def test_webhook_dedup_evicts_oldest_id_at_cap(monkeypatch):
     # A broken eviction grows memory without bound; a broken type check lets odd
-    # payloads into the set (review 08.12.2026).
+    # payloads into the set.
     monkeypatch.setattr(lumen_admin, "_SEEN_UPDATE_IDS_MAX", 3)
     for update_id in (1, 2, 3):
         assert lumen_admin._is_duplicate_update(update_id) is False
@@ -1930,7 +1930,7 @@ def test_recover_quota_before_serving_reports_an_incomplete_attempt(monkeypatch,
 
 def test_diag_handler_gates_on_admin_key_and_reports_each_probe(monkeypatch):
     # The handler, not only the auth helper: a wiring mistake would expose network
-    # diagnostics or hang the request (review 08.12.2026).
+    # diagnostics or hang the request.
     original_key = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
     try:

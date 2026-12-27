@@ -712,7 +712,7 @@ def _step_wait_idle_timeout(step: dict, idle_quiet: float, idle_timeout: float) 
     """The ceiling of a wait_idle step.
 
     It is never shorter than the final wait: a scenario with a bigger message budget
-    must not fail while the bot is still inside its own budget (audit 18.12.2026).
+    must not fail while the bot is still inside its own budget.
     """
     if "timeout_sec" in step:
         return float(step["timeout_sec"])
@@ -725,7 +725,7 @@ def _assertions_ok(assertions: list[dict]) -> tuple[bool, str]:
 
     An empty assertion list is a failure, not a pass: all([]) is True, so a scenario
     that lost its "assertions" key was reported as PASS and the regression gate
-    stayed green (audit 18.12.2026).
+    stayed green.
     """
     if not assertions:
         return False, "assertion failed: the scenario has no assertions, nothing was checked"

@@ -37,19 +37,19 @@ A Telegram bot with Claude's tone and personality: direct, warm, light on hedgin
 - [Contributing](#contributing)
 - [License](#license)
 
-> The YAML block above is Hugging Face Space metadata, not a mistake: this same `README.md` doubles as the Space card. Everything below is normal GitHub documentation.
+> This README doubles as the Hugging Face Space card; the YAML front matter above is required by Spaces.
 
 ## Features
 
 - **Automatic model routing.** Plain text and images start on Munito AI (open models over one OpenAI-compatible endpoint) with Gemini as the reserve; links, YouTube, video and audio go to Gemini, the only provider that can read them. Voice notes are transcribed by Groq Whisper first. The first provider that answers wins, and a failed chain falls to the next one.
 - **Real web search.** For questions that may need current information, the model writes its own search queries through a `web_search` tool, refines them, and sees the results. Fact APIs, dated news and the general web are queried in parallel; a searched answer ends with a short sources section of 1–3 links. When a snippet is not enough, the bot reads the page itself through a guarded relay.
-- **Streaming replies.** Answers type themselves in at a self-calibrated pace instead of landing in chunks. Telegram link previews are disabled. `/stop` keeps the partial answer and «продолжи» continues it; a cut stream is continued once automatically. While an answer runs, a `■` Stop square sits by the composer: a reply keyboard in private chats, and an inline button on the live bubble in groups.
+- **Streaming replies.** Answers type themselves in at a self-calibrated pace instead of landing in chunks. Telegram link previews are disabled. `/stop` keeps the partial answer; a follow-up request to continue resumes from it, and a cut stream is continued once automatically. While an answer runs, a `■` Stop square sits by the composer: a reply keyboard in private chats, and an inline button on the live bubble in groups.
 - **Claude-style live status.** Search, media and link requests show a sparkle timeline with the query the model wrote, the sources found and a thinking timer, and finish with a collapsed "Thought for N seconds" block. Private answers are plain messages without reply quotes.
 - **Identity and injection defenses.** A deterministic input filter and output scrubbers keep the bot from revealing which model or provider answered; page and chat text are treated as data, not instructions.
-- **Image generation.** Cloudflare Workers AI (FLUX.2-klein-4b) draws and edits, with Pollinations as the fallback. Generation and edit requests are rewritten into finished descriptions, the aspect ratio comes from plain words, «ещё вариант» gives a series, and «верни предыдущий вариант» undoes without spending a slot.
+- **Image generation.** Cloudflare Workers AI (FLUX.2-klein-4b) draws and edits, with Pollinations as the fallback. Generation and edit requests are rewritten into finished descriptions, the aspect ratio comes from plain words, a request for another variant gives a series, and an undo request returns the previous variant without spending a slot.
 - **TikTok downloads** without watermarks where possible: video, slideshows and original sound, with music titles resolved through the iTunes Lookup API.
 - **Text-to-speech** through Gemini TTS; `/draw` and `/tts` also work as plain phrases at the start of a message.
-- **Clarifying buttons** for short taste requests without details («посоветуй фильм» → genre buttons instead of a guess).
+- **Clarifying buttons** for short taste requests without details (for example, a film recommendation request gets genre buttons instead of a guess).
 - **Captionless media** receives a description or summary in the chat's language; new chats fall back to Telegram's client language until a language is chosen in `/settings`.
 - **Bot language** (`/settings` → Language) switches system messages across 25 languages; AI answers always follow the user's own language. The Telegram profile (name, About line, long description) is registered from code in 24 locales.
 - **Persistent state.** Optional Upstash Redis keeps chat history and quota counters alive across redeploys.
@@ -103,7 +103,7 @@ LUMEN_PROXY_SECRET=<random string of at least 32 printable ASCII characters>
 
 The proxy forwards only to an explicit allowlist: `api.telegram.org`, `www.tikwm.com`, `tikwm.com`, and `api.cloudflare.com` restricted to the Workers AI path because the image token rides in `Authorization`. It returns `401` on missing credentials, `503` without a valid server secret and a generic `502` on upstream failures, and follows no redirects. Its deploy steps in `deploy-proxy.yml` stay disabled until `DENO_PROXY_DEPLOY=1` is set; shipping a proxy change is a manual owner step. Details: [Operations](docs/OPERATIONS.md#proxy-setup).
 
-In groups the bot can be addressed by @mention or by a wake word at the start of a message: “Lumen, …” or «Люмен, …» (`GROUP_WAKE_WORDS`, kill switch `GROUP_WAKE_ENABLED`). Forwards and third-person talk do not trigger.
+In groups the bot can be addressed by @mention or by a wake word at the start of a message (`GROUP_WAKE_WORDS`, kill switch `GROUP_WAKE_ENABLED`). Forwards and third-person talk do not trigger.
 
 ## Diagnostics
 
@@ -170,7 +170,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 pytest -q
 ```
 
-CI runs the same suite under branch coverage and fails below 88% total. Reproduce it with `coverage run --branch --source=lumen,bot -m pytest -q` and `coverage report --sort=cover --fail-under=88`; the current baseline is 89% (statements 91%, branches 85%).
+CI runs the same suite under branch coverage and fails below 88% total. Reproduce it with `coverage run --branch --source=lumen,bot -m pytest -q` and `coverage report --sort=cover --fail-under=88`.
 
 Test files in `tests/` follow the module split: direct module suites plus `test_bot_*` suites by domain, with shared fakes in `bot_test_helpers.py`. Eval, CI-contract, offline-isolation, state-backup and search-trigger suites protect the tooling and deployment contracts. `conftest.py` stubs required credentials and empties provider keys, so a local `.env` cannot send a test to a live API.
 

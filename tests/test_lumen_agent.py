@@ -99,7 +99,7 @@ def test_search_turn_uses_model_queries_not_user_words(monkeypatch):
     assert status.actions == ["Ищу актуальные данные."]
     assert {"query": "главный тренер сборной Беларуси"} in status.phase_kwargs
     # The closed stage is printed by the calling code once per answer: on every step
-    # the trace contained both "found 2" and "found 4" (review 12.11.2026).
+    # the trace contained both "found 2" and "found 4".
     assert status.done == []
     # The caller draws sources and the completed stage: the loop does not duplicate them.
 
@@ -129,7 +129,7 @@ def test_search_turn_stops_when_model_declines_to_search(monkeypatch):
 
 def test_search_turn_marker_only_text_fetches_once_with_clean_prompt(monkeypatch):
     # Planner answered with the bare [[SEARCH]] marker instead of a tool call:
-    # exactly one fetch by the clean prompt, no re-plan (audit 11.12.2026, T1b).
+    # exactly one fetch by the clean prompt, no re-plan.
     calls, queries = _install(monkeypatch, [_text_message("[[SEARCH]]")])
 
     async def scenario():
@@ -148,7 +148,7 @@ def test_search_turn_marker_only_text_fetches_once_with_clean_prompt(monkeypatch
 
 
 def test_search_turn_substantive_text_with_marker_does_not_fetch(monkeypatch):
-    # "Не знаю. [[SEARCH]]" is not a marker-only request: no fetch, no loop.
+    # "I don't know. [[SEARCH]]" is not a marker-only request: no fetch, no loop.
     calls, queries = _install(monkeypatch, [_text_message("Не знаю. [[SEARCH]]")])
 
     async def scenario():
@@ -576,7 +576,7 @@ def test_parse_query_accepts_string_and_dict_forms():
 
 
 def test_max_searches_counts_searches_not_steps(monkeypatch):
-    # Review 12.11.2026: one step with three parallel tool_calls consumed
+    # 11.2026: one step with three parallel tool_calls consumed
     # "one-search limit" entirely. Now the limit counts requests: extra
     # model calls are not executed, but the step is still counted.
     calls, queries = _install(
@@ -670,7 +670,7 @@ def test_evidence_phase_budget_is_bounded_by_steps():
     assert one < many
     assert many == lumen_agent.evidence_phase_budget_sec(lumen_agent._MAX_STEPS)
     # Hard phase ceiling: three searches by the formula would take 66s and leave the route
-    # less than 24s out of 90 (audit 16.11.2026).
+    # less than 24s out of 90.
     assert many == lumen_agent._PHASE_HARD_CAP_SEC
 
 def test_model_query_is_cleaned_before_it_reaches_the_bubble():
@@ -695,7 +695,7 @@ def test_evidence_trace_cannot_break_its_own_frame():
 
 def test_status_query_never_keeps_model_name_version_or_debris():
     # Privacy review 12.11.2026: partial scrubbing left fragments
-    # — "Searching: 2.5 Pro data", "a model from Google", empty parentheses. The string
+    # "Searching: 2.5 Pro data", "a model from Google", empty parentheses. The string
     # of the stage is visible to everyone in the group, so the family name, company, version, and
     # garbage left after their removal must not remain at all.
     cases = {
@@ -730,7 +730,7 @@ def _read_page_message(url: str) -> dict:
 
 
 def test_search_turn_reads_a_page_named_in_the_message(monkeypatch):
-    # Audit 16.11.2026: page reading is a separate evidence channel. The URL must
+    # 11.2026: page reading is a separate evidence channel. The URL must
     # appear in the person's message, while the read text goes into result.pages.
     from lumen import read_page as lumen_read_page
 

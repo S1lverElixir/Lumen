@@ -15,9 +15,9 @@ import tempfile
 # Test configuration is authoritative, never inherited from the owner's shell or .env.
 # The log path is unique per process: bot.py opens RotatingFileHandler on BOT_LOG_PATH, and
 # test_bot_commands.py saves and restores exactly this file between tests; with parallel
-# pytest runs (main gate and review panels), two processes shared one rotating file. The diagnosis
-# "round 17 red tests are because of this" was not confirmed: two simultaneous runs of 857 tests on
-# the old shared path were green (measurement 30.11.2026), so this is only isolation, not a defect fix.
+# pytest runs, two processes shared one rotating file. The diagnosis
+# "red tests are because of this" was not confirmed: two simultaneous runs of 857 tests on
+# the old shared path were green, so this is only isolation, not a defect fix.
 _TEST_LOG_PATH = os.path.join(tempfile.gettempdir(), f"lumen_test_bot_{os.getpid()}.log")
 os.environ["BOT_LOG_PATH"] = _TEST_LOG_PATH
 
@@ -47,7 +47,7 @@ os.environ["STOP_BUTTON_ENABLED"] = "0"
 # MUNITO_ENABLED is disabled along with the key: the experimental mode is
 # read from the environment when the router is imported and must not depend on the local .env.
 # Cloudflare keys must be in the list: lumen_images reads them at import, and a local
-# .env could otherwise send tests to live Workers AI (network, someone else's quota, instability).
+# Env could otherwise send tests to live Workers AI (network, someone else's quota, instability).
 for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE_UPSTASH",
                       "GROQ_API_KEY", "SENTRY_DSN",
                       "MUNITO_API_KEY", "MUNITO_ENABLED", "MUNITO_REASONING_EFFORT",
@@ -56,19 +56,19 @@ for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE
                       "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
                       "SEARCH_API_PROVIDER"):
     os.environ[_provider_key] = ""
-# Round 13 (test-infra panel): unset STATE_DIR defaults to /app, and on Windows that is C:\app —
+# Unset STATE_DIR defaults to /app, and on Windows that is C:\app —
 # tests wrote the owner's real state outside the repository. We force paths into temp rather than
-# unset them (review 30.11.2026).
-# The directory is per process: parallel runs (worktree and critic copies) shared one
-# temp state directory and thrashed each other's chat_index.json (review 30.11.2026).
+# unset them.
+# The directory is per process: parallel runs shared one
+# temp state directory and thrashed each other's chat_index.json.
 _TEST_STATE_DIR = os.path.join(tempfile.gettempdir(), "lumen_test_state_%d" % os.getpid())
 os.environ["STATE_DIR"] = _TEST_STATE_DIR
 os.environ["DEV_TRACE_PATH"] = os.path.join(_TEST_STATE_DIR, "devtrace.jsonl")
-# Other variables that bot and modules read at import (review 30.11.2026, round 8):
+# Other variables that bot and modules read at import:
 # unset them completely instead of blanking them — an empty string for a boolean flag is not "unset".
 for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN_PROXY_SECRET",
                     "BOT_USERNAME", "PICK_BUTTONS_ENABLED", "RICH_MESSAGES_ENABLED",
-                    # Round 10 (critic F1): the rest of the import environment is unset entirely.
+                    # The rest of the import environment is unset entirely.
                     # State paths and tracing — otherwise the test writes to the owner's directory.
                     "DEV_TRACE_MAX_BYTES",
                     # Transport: tests treat the api.telegram.org address as the default.
@@ -100,10 +100,10 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-# Round 13 (test-infra panel): the loader in bot.py skips already-set names, so variables unset
+# The loader in bot.py skips already-set names, so variables unset
 # above are restored by it from the local .env (invisible in a checkout without .env). For
 # import time, we block exactly .env reading: no values are read or printed,
-# tests stay on code values rather than the developer's environment (review 30.11.2026).
+# tests stay on code values rather than the developer's environment.
 _real_path_exists = pathlib.Path.exists
 
 
@@ -134,7 +134,7 @@ from lumen.app_context import APP
 @pytest.fixture(autouse=True)
 def _bot_global_state_guard():
     """Snapshot the most frequently manually saved bot.py module globals before
-    each test and restore them afterward (technical debt audit, August 2026).
+    each test and restore them afterward.
     Model quarantine (lumen_router_config._QUARANTINE) is also cleared: empty
     test answers legitimately increment the counter; without a reset, the same fake
     ID would enter quarantine after three tests and start filtering routes.
@@ -166,7 +166,7 @@ def _bot_global_state_guard():
     settings_rate_snapshot = copy.deepcopy(lumen_limits.settings_rate_limits)
     settings_view_snapshot = copy.deepcopy(lumen_limits.settings_view_rate_limits)
     # The "state not loaded" flags survive the test and silently suppress quota and
-    # chat snapshot writes in subsequent tests (round 9, test critic).
+    # chat snapshot writes in subsequent tests.
     state_failed_snapshot = _chat_state_module._state_load_failed
     quota_failed_snapshot = _chat_state_module._quota_load_failed
     unloaded_snapshot = set(_chat_state_module._chat_snapshot_unloaded)
@@ -183,10 +183,10 @@ def _bot_global_state_guard():
     bot_snapshot = APP.bot
     # In-flight generation and the proxy switch live outside the chat snapshot: the remaining uid
     # blocked the next test with "already in flight," while tripped down_until
-    # turned photo sending into None (review 10.11.2026 mutant run).
+    # turned photo sending into None.
     inflight_snapshot = set(_commands_module._draw_inflight)
     speed_ema_snapshot = dict(_pace_module._speed_ema)
-    # Round 10 (critic F2): these fields live outside chat_state and silently persisted into the next test —
+    # These fields live outside chat_state and silently persisted into the next test —
     # the replacement generation blocked a repeat replacement, the semaphore drifted to a closed loop,
     # and the image reserve carried the deduction between tests.
     import lumen.quotas as _quotas_module
@@ -196,10 +196,10 @@ def _bot_global_state_guard():
     image_semaphores_snapshot = dict(_commands_module._image_semaphores)
     pending_image_snapshot = _quotas_module._pending_image_neurons
     breaker_snapshot = dict(lumen_transport_calls._tg_proxy_breaker.__dict__)
-    # Confirmed R7-12 leaks: stop flags and lock counters are visible to a third
+    # Confirmed leaks: stop flags and lock counters are visible to a third
     # to the test, chat locks are bound to a closed loop, webhook deduplication swallows
     # update_id from another file, and a forgotten aiohttp session emits Unclosed
-    # client session for the entire suite (review 17.11.2026).
+    # client session for the entire suite.
     import lumen.admin as _admin_module
     stream_stops_snapshot = dict(lumen_streaming._STREAM_STOPS)
     lock_waiters_snapshot = dict(_bot_module._chat_lock_waiters)
@@ -209,9 +209,9 @@ def _bot_global_state_guard():
     update_tasks_snapshot = set(_admin_module._inflight_update_tasks)
     seen_set_snapshot = set(_admin_module._seen_update_id_set)
     http_session_snapshot = APP.http_session
-    # Round 14 (test-infra panel, F5): typing-edit windows, speed EMA, replacement publication flags,
+    # Typing-edit windows, speed EMA, replacement publication flags,
     # search counters, the track-metadata cache, and the translation memo live outside chat_state and carried into
-    # the next test (review 30.11.2026).
+    # the next test.
     import lumen.model_speed as _speed_module
     import lumen.search as _search_module
     import lumen.tiktok as _tiktok_module
@@ -227,9 +227,9 @@ def _bot_global_state_guard():
     budget_warning_snapshot = _search_module._budget_warning_logged
     dsp_track_snapshot = dict(_tiktok_module._DSP_TRACK_CACHE)
     reserve_translate_snapshot = dict(_commands_module._reserve_translate_memo)
-    # Round 15 (test-infra panel): media semaphores stayed on a closed loop, and the cache of read
+    # Media semaphores stayed on a closed loop, and the cache of read
     # pages, deletion tombstones, created-during-outage flags, and webhook failure counter
-    # carried into the next test (review 30.11.2026). _inflight_tasks is not included in the snapshot: resetting
+    # carried into the next test. _inflight_tasks is not included in the snapshot: resetting
     # live tasks would bypass draining at test teardown.
     import lumen.read_page as _read_module
     media_semaphores_snapshot = dict(_bot_module._media_semaphores)
@@ -365,7 +365,7 @@ def _bot_global_state_guard():
                         asyncio.run(closed)
         finally:
             # Even if closing raises, return the reference to the snapshot; otherwise a leaked
-            # the session becomes the "baseline" for all subsequent guard snapshots (review 17.11.2026).
+            # the session becomes the "baseline" for all subsequent guard snapshots.
             APP.http_session = http_session_snapshot
 
 
@@ -494,7 +494,7 @@ def rate_guard_setup(monkeypatch):
         monkeypatch.setattr(lumen_commands, "inline_tts", AsyncMock())
         return SimpleNamespace(
             # a real Telegram message has message_id: without it, tests of the response
-            # paths failed with AttributeError instead of the behavior under test (review 30.11.2026).
+            # paths failed with AttributeError instead of the behavior under test.
             text="", caption=None, chat=SimpleNamespace(id=123, type=bot.ChatType.PRIVATE),
             from_user=SimpleNamespace(id=456), reply=AsyncMock(), reply_to_message=None,
             message_id=777,
@@ -521,17 +521,17 @@ def _settled_quota_day():
 
     Without this, /stats counters and user_daily records that ended up in GLOBAL_QUOTA at
     quota_day=None were silently zeroed by the first rollover, and some tests depended on
-    file launch order (review 30.11.2026, V2)."""
+    file launch order."""
     import lumen.quotas as lq
     missing = object()
     keys = ("quota_day", "stats", "user_daily")
     # stats/user_daily mutate in place: a saved reference would return the same mutated
-    # dictionary, and isolation would rely only on _bot_global_state_guard (round 9, critic F).
+    # dictionary, and isolation would rely only on _bot_global_state_guard.
     saved = {key: copy.deepcopy(lumen_quotas.GLOBAL_QUOTA[key]) if key in lumen_quotas.GLOBAL_QUOTA else missing
              for key in keys}
     import lumen.chat_state as lcs
     # getattr: the fixture need not fail wholesale because of a renamed field
-    # (review 30.11.2026, round 8).
+
     saved_throttle = (getattr(lq, "_last_quota_check_monotonic", missing),
                       getattr(lq, "_quota_rollover_due_mono", missing))
     # Day rollover marks the quota dirty: without restoration these two fields drifted
@@ -548,7 +548,7 @@ def _settled_quota_day():
             else:
                 lumen_quotas.GLOBAL_QUOTA[key] = value
         # We do not recreate a missing field: None in _quota_rollover_due_mono disables
-        # rollover throttling for all subsequent tests (round 9, critic F).
+        # rollover throttling for all subsequent tests.
         for name, value in zip(("_last_quota_check_monotonic", "_quota_rollover_due_mono"),
                                saved_throttle):
             if value is missing:
@@ -561,7 +561,7 @@ def _settled_quota_day():
 
 @pytest.fixture(autouse=True)
 def _fresh_tiktok_semaphores():
-    """Recreate TikTok's semaphores per test because reused semaphores remain bound to the first event loop and fail on the next asyncio.run (review 17.11.2026)."""
+    """Recreate TikTok's semaphores per test because reused semaphores remain bound to the first event loop and fail on the next asyncio.run."""
     import asyncio as _asyncio
     original_probe = bot._tiktok_probe_semaphore
     original_download = bot._tiktok_slide_download_semaphore

@@ -4,7 +4,7 @@ Baseline measurement 11.11.2026 (production, owner's screenshots from the group)
 Claude searches, the bot searched only 18 — “when Fable 5.2 came out” went to memory.
 The corpus is not a test: it is a ruler for judging changes to the detector.
 
-Run:  python eval/search_trigger_corpus.py
+Run: python eval/search_trigger_corpus.py
 """
 import io
 import os
@@ -80,10 +80,10 @@ SHOULD_NOT_SEARCH = [
 def main() -> int:
     miss = [q for q in SHOULD_SEARCH if not M._wants_web_search(q)]
     false_pos = [q for q in SHOULD_NOT_SEARCH if M._wants_web_search(q)]
-    print(f"должны искать: {len(SHOULD_SEARCH)}, промахов: {len(miss)}")
+    print(f"should search: {len(SHOULD_SEARCH)}, misses: {len(miss)}")
     for q in miss:
         print("   MISS:", q)
-    print(f"не должны: {len(SHOULD_NOT_SEARCH)}, ложных: {len(false_pos)}")
+    print(f"should not search: {len(SHOULD_NOT_SEARCH)}, false positives: {len(false_pos)}")
     for q in false_pos:
         print("   FALSE:", q)
     return 1 if (miss or false_pos) else 0

@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
-import json
 import logging
 import re
 import sys
@@ -41,7 +40,7 @@ from lumen.app_context import APP
 from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
 
 
-# ----------------------------- search / media / security -----------------------------
+# Search / media / security -----------------------------
 
 def test_cloudflare_long_refusal_is_moderation_terminal():
     detail = ("Your output has been flagged by the safety system for policy reasons and "
@@ -219,7 +218,7 @@ def test_weak_edit_prefers_generated_file_id_after_user_photo(monkeypatch):
     assert fetched == ["gen-fid"]
 
 
-# ----------------------------- streaming / routing / transport -----------------------------
+# Streaming / routing / transport -----------------------------
 
 def test_stream_deadline_never_exceeds_expired_message_deadline():
     now = time.monotonic()
@@ -504,7 +503,7 @@ def test_agent_gemini_planner_records_usage_and_agent_max_results(monkeypatch):
     assert usage_logs and usage_logs[0]["phase"] == "planner" and usage_logs[0]["total"] == 5
 
 
-# ----------------------------- state / quota / memory / devtrace -----------------------------
+# State / quota / memory / devtrace -----------------------------
 
 def test_legacy_history_text_media_and_nonfinite_validation():
     history = lumen_chat_state._normalize_legacy_history([
@@ -635,6 +634,7 @@ def test_monotonic_throttle_first_event_on_fresh_host(monkeypatch):
         notified.append(text)
 
     monkeypatch.setattr(lumen_chat_state, "_notify_owner", fake_notify)
+    monkeypatch.setattr(lumen_quotas, "_last_gemini_exhausted_alert_monotonic", -1e9)
     monkeypatch.setattr(lumen_quotas.time, "monotonic", lambda: 5.0)
     asyncio.run(lumen_quotas._maybe_alert_gemini_exhausted())
     assert notified
@@ -670,7 +670,7 @@ def test_upstash_set_delete_reject_missing_result(monkeypatch):
         lumen_state_storage._upstash_delete("https://x", "t", "k")
 
 
-# ----------------------------- core / admin / logging -----------------------------
+# Core / admin / logging -----------------------------
 
 def test_proxy_breaker_logs_first_skip_after_trip(caplog):
     breaker = lumen_telegram_transport._TelegramProxyCircuitBreaker(cooldown_sec=20.0, trip_threshold=3)
@@ -732,7 +732,7 @@ def test_public_log_formatter_masks_quoted_json_ids():
     assert "200" in out
 
 
-# ----------------------------- formatting / messaging -----------------------------
+# Formatting / messaging -----------------------------
 
 def test_markdown_code_protected_from_raw_html_normalization_and_placeholders():
     assert lumen_formatting._md_to_html("```html\n&lt;b&gt;bold&lt;/b&gt;\n```") == (
@@ -801,7 +801,7 @@ def test_forwarded_album_caption_not_wake_mention():
     assert lumen_message_core._album_passes_to_background(msg) is True
 
 
-# ----------------------------- eval / CI -----------------------------
+# Eval / CI -----------------------------
 
 def test_deploy_proxy_manual_ci_gate_specifies_repository():
     text = Path(__file__).resolve().parent.parent.joinpath(".github/workflows/deploy-proxy.yml").read_text(
@@ -831,36 +831,6 @@ def test_persona_run_rejects_empty_models_and_unknown_only(monkeypatch, tmp_path
     assert not (tmp_path / "out1").exists() and not (tmp_path / "out2").exists()
 
 
-def test_harness_batch_rejects_unmatched_task_filter(monkeypatch, tmp_path):
-    harness_eval = _load_eval_module(monkeypatch, "harness_eval")
-    monkeypatch.setenv("HARNESS_UNSAFE_HOST_ACK", "1")
-    monkeypatch.setattr(harness_eval, "load_tasks", lambda: [
-        harness_eval.Task("good", "fix", [], "subject")])
-    called = []
-    monkeypatch.setattr(harness_eval, "run_one", lambda *a: called.append(a) or {"solved": True})
-    args = argparse.Namespace(tasks="typo", variant="base", out=str(tmp_path / "out"),
-                              agents_md=None, model="m", jobs=1)
-    assert harness_eval.cmd_batch(args) == 1
-    assert called == []
-
-
-def test_harness_report_uses_recorded_model_and_variant_denominator(tmp_path, capsys):
-    import importlib
-    repo = Path(__file__).resolve().parent.parent
-    sys.path.insert(0, str(repo / "eval"))
-    harness_eval = importlib.import_module("harness_eval")
-    (tmp_path / "t1.a.json").write_text(json.dumps({
-        "task": "t1", "variant": "a", "model": "custom/model", "solved": True}), encoding="utf-8")
-    (tmp_path / "t2.a.json").write_text(json.dumps({
-        "task": "t2", "variant": "a", "model": "custom/model", "solved": False}), encoding="utf-8")
-    (tmp_path / "t1.b.json").write_text(json.dumps({
-        "task": "t1", "variant": "b", "model": "custom/model", "solved": True}), encoding="utf-8")
-    assert harness_eval.cmd_report(argparse.Namespace(out=str(tmp_path))) == 0
-    out = capsys.readouterr().out
-    assert "custom/model" in out
-    assert "a: 1/2" in out and "b: 1/1" in out
-
-
 def test_search_offline_check_uses_multi_label_intents_and_exits_zero():
     import subprocess
     repo = Path(__file__).resolve().parent.parent
@@ -869,4 +839,4 @@ def test_search_offline_check_uses_multi_label_intents_and_exits_zero():
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "интент-промахи 0" in proc.stdout
+    assert "intent misses 0" in proc.stdout

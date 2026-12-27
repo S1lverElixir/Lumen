@@ -130,7 +130,7 @@ def _leader_claims(target="Q28946", start="+2013-06-24T00:00:00Z"):
 
 def test_entity_topic_drops_role_words():
     # The entity index is searched by organization name: with "who heads"
-    # wbsearchentities found nothing (measurement 11.11.2026).
+    # wbsearchentities found nothing.
     assert lumen_search._entity_topic("кто сейчас возглавляет Центральный банк России") == "Центральный банк России"
     assert lumen_search._entity_topic("chairperson of the Federal Reserve") == "Federal Reserve"
 
@@ -163,7 +163,7 @@ def test_wikidata_gives_up_on_rate_limit(monkeypatch):
 
 def test_reference_cache_serves_repeated_query():
     # A repeated identical question must not hit Wikimedia: the limit counts requests,
-    # not by volume (measurement 11.11.2026).
+    # not by volume.
     lumen_search.reset_reference_cache_for_tests()
     session = _WikidataSession()
     first = _run(session)
@@ -238,7 +238,7 @@ def test_wikidata_takes_entity_with_leader_claim_not_first_hit():
 
 def test_wikidata_respects_deadline_without_requests():
     # The candidate loop must not start network requests after the deadline:
-    # the message budget is shared, and there are now up to eight candidates (measurement 11.11.2026).
+    # the message budget is shared, and there are now up to eight candidates.
     lumen_search.reset_reference_cache_for_tests()
     session = _MappedWikidataSession({"цб россии": ["Q806651"]}, {"Q806651": _leader_claims()})
 

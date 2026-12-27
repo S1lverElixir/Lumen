@@ -14,7 +14,7 @@ import time
 # _truncate_html_to_fit
 
 def test_truncate_html_to_fit_keeps_short_text_and_cuts_at_source_boundary():
-    # Regression AUD-J-002: cutting ready HTML broke tags ("can't parse entities").
+    # Regression : cutting ready HTML broke tags ("can't parse entities").
     # Moved from test_bot.py to follow the function (TG_MAX_LEN=4096 is Telegram's limit).
     short = lumen_formatting._truncate_html_to_fit("привет", 4096)
     assert short == lumen_formatting._md_to_html("привет")
@@ -25,7 +25,7 @@ def test_truncate_html_to_fit_keeps_short_text_and_cuts_at_source_boundary():
     assert cut.count("<b>") == cut.count("</b>")
     # Telegram's limit is measured in UTF-16 units (emoji = 2): slicing by len()
     # returned HTML longer than the limit and 400 on a guest response, where there is no fallback
-    # to plain text (corpus check 05.11.2026).
+    # to plain text.
     emoji_md = " ".join(["😀 текст"] * 200)
     cut_units = lumen_formatting._truncate_html_to_fit(emoji_md, 50)
     assert sum(2 if ord(ch) > 0xFFFF else 1 for ch in cut_units) <= 50
@@ -265,7 +265,7 @@ def test_scrub_latex_converts_common_symbols():
 
 
 def test_scrub_latex_does_not_confuse_currency_with_math_delimiters():
-    # REGRESSION found during code review (25.07.2026): the first version of the scrubber
+    # REGRESSION found during code review: the first version of the scrubber
     # handled even a single "$...$" as inline LaTeX. If one message
     # there were both a dollar amount and a real formula ("the price is $100, and the formula
     # $x^2$ nearby"), the first "$" of the sum was mistakenly paired with the first "$" of the formula —
@@ -419,7 +419,7 @@ def test_split_inline_bullets_splits_long_run_into_lines():
 # I25: HTML/Rich parity and data loss
 
 def test_escaped_pipe_stays_inside_table_cell_in_html_and_rich():
-    # R5-03 (26.11.2026 audit): an escaped pipe is cell content,
+    # An escaped pipe is cell content,
     # not a separator; otherwise the next value disappears during Rich rendering.
     source = "| Значение | Следующее |\n| --- | --- |\n| a \\| b | c |"
     assert lumen_formatting._split_table_cells(r"| a \| b | c |") == ["a | b", "c"]
@@ -431,7 +431,7 @@ def test_escaped_pipe_stays_inside_table_cell_in_html_and_rich():
 
 
 def test_latex_symbol_replacement_respects_command_boundary():
-    # R5-04: \le must not consume the prefix of the unknown command \left.
+    # \le must not consume the prefix of the unknown command \left.
     source = r"\left(x\right) и \le q"
     assert lumen_formatting._scrub_latex(source) == "left(xright) и ≤ q"
     assert lumen_formatting._md_to_html(source) == "left(xright) и ≤ q"
@@ -440,7 +440,7 @@ def test_latex_symbol_replacement_respects_command_boundary():
 
 @pytest.mark.parametrize("render", [lumen_formatting._md_to_html, lumen_formatting._md_to_rich_html])
 def test_code_fence_accepts_common_info_string_tokens(render):
-    # R5-08: c++/c#/objective-c are ordinary info strings, not raw text.
+    # C++/c#/objective-c are ordinary info strings, not raw text.
     for lang in ("c++", "c#", "objective-c"):
         result = render(f"```{lang}\nint x = 1;\n```")
         assert f'class="language-{lang}"' in result
@@ -450,7 +450,7 @@ def test_code_fence_accepts_common_info_string_tokens(render):
 
 @pytest.mark.parametrize("render", [lumen_formatting._md_to_html, lumen_formatting._md_to_rich_html])
 def test_single_hyphen_table_separator_is_recognized(render):
-    # R5-09: GFM permits a single hyphen in a delimiter cell.
+    # GFM permits a single hyphen in a delimiter cell.
     source = "| Имя | Цена |\n| - | - |\n| Чай | 100 |"
     result = render(source)
     assert "| - | - |" not in result
@@ -458,7 +458,7 @@ def test_single_hyphen_table_separator_is_recognized(render):
 
 
 def test_escaped_emphasis_is_literal_in_all_render_paths():
-    # R5-10: escaped asterisks/underscores do not become tags.
+    # Escaped asterisks/underscores do not become tags.
     source = r"\*literal\* и \_literal\_"
     assert lumen_formatting._md_to_html(source) == "*literal* и _literal_"
     assert lumen_formatting._md_to_rich_html(source) == "*literal* и _literal_"
@@ -466,7 +466,7 @@ def test_escaped_emphasis_is_literal_in_all_render_paths():
 
 
 def test_rich_math_block_extracted_before_inline_math():
-    # R5-11: block \[...\] is extracted before $...$, otherwise the placeholder
+    # Block \[...\] is extracted before $...$, otherwise the placeholder
     # inserted inline math remains inside an already completed tg-math-block.
     source = r"\[ a $x$ b \]"
     result = lumen_formatting._md_to_rich_html(source)
@@ -480,7 +480,7 @@ def test_rich_math_block_extracted_before_inline_math():
     (r"# h \*x\*", "<h2>h *x*</h2>"),
 ])
 def test_escaped_emphasis_survives_rich_structural_wrappers(source, expected):
-    # Review I25 round 2: the EM placeholder is restored after math/heading/table.
+    # The EM placeholder is restored after math/heading/table.
     assert lumen_formatting._md_to_rich_html(source) == expected
 
 
@@ -512,7 +512,7 @@ def test_escaped_emphasis_placeholder_cannot_collide_with_source():
 ])
 @pytest.mark.parametrize("render", [lumen_formatting._md_to_html, lumen_formatting._md_to_rich_html])
 def test_escaped_emphasis_after_placeholder_is_restored_exactly(render, source, expected):
-    # Review I25 round 3: the shared NUL of an adjacent placeholder does not belong to the EM key.
+    # The shared NUL of an adjacent placeholder does not belong to the EM key.
     assert render(source) == expected
 
 
@@ -522,7 +522,7 @@ def test_escaped_emphasis_after_placeholder_is_restored_exactly(render, source, 
      "https://example.com/\x00EM0\x00 _x_"),
 ])
 def test_plain_fallback_does_not_rewrite_marker_inside_code_or_url(source, expected):
-    # Review I25 round 4: the original code/URL text is restored after EM cleaning.
+    # The original code/URL text is restored after EM cleaning.
     assert lumen_formatting._strip_markdown(source) == expected
 
 
@@ -540,7 +540,7 @@ def test_escaped_emphasis_inside_link_label_is_literal(render):
     lumen_formatting._strip_markdown,
 ])
 def test_latex_cleanup_cannot_create_emphasis_placeholder(render, index):
-    # I25 review, round 5: removing 	ext{} joins hex tokens. The service
+    # I25 review, removing ext{} joins hex tokens. The service
     # the marker must be absent after such transformations as well.
     prefix = "0123456789abcdef"
     source = prefix + r"0\text{}0EM" + index + "\x00" + r"\*x\*"
@@ -554,7 +554,7 @@ def test_latex_cleanup_cannot_create_emphasis_placeholder(render, index):
     lumen_formatting._strip_markdown,
 ])
 def test_latex_cleanup_cannot_create_private_use_marker(render, index):
-    # Review I25 round 6: deleting \text{} can join existing private-use
+    # Deleting \text{} can join existing private-use
     # characters, so absence of a multi-character token is not enough.
     prefix = "".join(chr(code) for code in range(0xE000, 0xE040))
     source = prefix + "\ue000\\text{}\ue000EM" + index + "\x00" + r"\*x\*"
@@ -688,7 +688,7 @@ def test_md_to_html_splits_inline_numbered_end_to_end():
 
 
 def test_md_to_rich_html_splits_inline_lists_end_to_end():
-    # The Rich path previously did not split run-together text at all (prod 25.09.2026: melodramas and the verdict on one line).
+    # The Rich path previously did not split run-together text at all.
     bullets = "Вот несколько хороших мелодрамм: " + " • ".join(
         ["фильм номер %d с тёплым и подробным описанием сюжета" % i for i in range(4)]
     )
@@ -699,7 +699,7 @@ def test_md_to_rich_html_splits_inline_lists_end_to_end():
 
 
 def test_md_to_rich_html_scrubs_stray_latex_like_the_plain_path():
-    # Regression (audit 26.09.2026): the rich path left raw LaTeX outside separators
+    # Regression: the rich path left raw LaTeX outside separators
     # ("rac", "lpha	imes"), while the regular one converted it to Unicode — the same answer
     # looked different in the stream and in the final output.
     b = chr(92)
@@ -884,7 +884,7 @@ def test_md_to_html_converts_markdown_link():
 
 
 def test_md_to_html_replaces_mismatched_url_label():
-    # Audit 28.10.2026: a label URL pointing to another host is ready-made phishing.
+    # 10.2026: a label URL pointing to another host is ready-made phishing.
     html = lumen_formatting._md_to_html("[https://bank.example](https://attacker.example/x)")
     assert ">https://attacker.example/x<" in html
     assert "bank.example" not in html
@@ -901,7 +901,7 @@ def test_md_to_html_link_with_underscores_in_url_not_corrupted_by_italic():
 
 
 def test_md_to_html_link_with_parenthesized_url_survives():
-    # Review 15.11.2026: Wikipedia URLs contain parentheses ("Doom_(1993_video_game)").
+    # 11.2026: Wikipedia URLs contain parentheses ("Doom_(1993_video_game)").
     # The old regex `[^\s()]+` rejected them, leaving raw text and letting italic parsing add
     # <i> inside. Parentheses at one pair's level are allowed in URLs without swallowing the
     # closing Markdown link bracket.
@@ -1072,7 +1072,7 @@ def test_rich_prices_are_not_treated_as_math():
 
 
 def test_inline_splitters_leave_structural_lines_alone():
-    # Regression (adversarial review 27.09.2026): splitting merged lists ate quotes,
+    # Regression: splitting merged lists ate quotes,
     # headings and markdown table rows — the user saw an empty quote panel,
     # a protruding "##" and a broken table.
     quoted = "> 1. alpharazat elfin uvicorn 2. betakakt elfin uvicorn 3. gamakakt elfin uvicorn"
@@ -1116,7 +1116,7 @@ def test_inline_splitters_still_split_prose():
 
 
 def test_scrub_latex_int_is_not_eaten_by_in():
-    # Regression (hostile review 27.09.2026): in the character map, \in came before
+    # Regression: in the character map, \in came before
     # \int,
     # so "\int_0^1" turned into "∈t₀¹".
     assert lumen_formatting._scrub_latex(r"\int_0^1 x dx") == "∫₀¹ x dx"
@@ -1125,7 +1125,7 @@ def test_scrub_latex_int_is_not_eaten_by_in():
 
 
 def test_rich_heading_keeps_scrubbed_latex():
-    # Regression (hostile review 27.09.2026): the heading went into a placeholder
+    # Regression: the heading went into a placeholder
     # BEFORE
     # the shared _scrub_latex, so "lpha" remained raw in <h3>.
     out = lumen_formatting._md_to_rich_html("## Коэффициент \\alpha и \\int_0^1")
@@ -1283,7 +1283,7 @@ def test_underscores_inside_bold_and_pipe_after_url():
     assert _md_to_rich_html(table).count("<td>") == 2
 def test_scrub_latex_keeps_telegram_usernames_intact():
     # The subscript rule ate the nickname underscore: "@The_6JluH4ik" reached chat as
-    # "The₆JluH4ik", and the person did not understand who was meant (group, 02.12.2026).
+    # "The₆JluH4ik", and the person did not understand who was meant (group).
     out = lumen_formatting._scrub_latex("там ~$30 в месяц, спроси @The_6JluH4ik")
     assert "@The_6JluH4ik" in out
     assert "The₆" not in out
@@ -1323,7 +1323,7 @@ def test_rich_path_keeps_decimal_braces_inside_tg_math():
 
 
 def test_strip_provider_artifacts_removes_echoed_history_label():
-    # A group answer opened with its own stored label "[Lumen to @user, 21:33]" (02.12.2026):
+    # A group answer opened with its own stored label "[Lumen to @user, 21:33]":
     # the model copied the history marker it sees in the prompt into the visible reply.
     leaked = "[Lumen to @lumen_smoke_bot (Lumen Smoke Test), 21:33]\n\n\u041f\u043b\u043e\u0449\u0430\u0434\u044c: S = 3,5 \u00d7 4,25 = 14,875 \u043c\u00b2."
     out = lumen_formatting._strip_provider_artifacts(leaked)

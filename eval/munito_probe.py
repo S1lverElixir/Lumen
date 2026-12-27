@@ -25,8 +25,8 @@ PROBE_MODELS = [
     "qwen/qwen3.8-27b",
 ]
 
-_SYSTEM = "Ты — Lumen, внимательный ассистент. Отвечай по-русски, коротко и по делу."
-_USER = "Что такое контекстное окно у языковой модели? Одно предложение."
+_SYSTEM = "You are Lumen, an attentive assistant. Answer briefly and to the point."
+_USER = "What is a model context window? One sentence."
 
 
 def _env(name: str, default: str = "") -> str:
@@ -55,7 +55,7 @@ async def _list_models(session: aiohttp.ClientSession, base: str, key: str) -> N
     ) as resp:
         data = await resp.json(content_type=None)
         ids = [m.get("id") for m in (data.get("data") or data.get("models") or []) if isinstance(m, dict)]
-        print(f"HTTP {resp.status} · моделей в каталоге: {len(ids)}")
+        print(f"HTTP {resp.status} · models in catalog: {len(ids)}")
         print("  " + ", ".join(str(i) for i in ids))
         print("  region:", resp.headers.get("munito-region"), "· limits:", _rate_headers(resp.headers))
 
@@ -85,8 +85,8 @@ async def _once(session: aiohttp.ClientSession, base: str, key: str, model: str,
             usage = data.get("usage") or {}
             print(
                 f"  {model} stream=False → {(time.monotonic() - t0):.2f}s · "
-                f"токены in/out {usage.get('prompt_tokens')}/{usage.get('completion_tokens')} · "
-                f"ответ: {text[:90]!r}"
+                f"tokens in/out {usage.get('prompt_tokens')}/{usage.get('completion_tokens')} · "
+                f"reply: {text[:90]!r}"
             )
             print(f"    limits: {_rate_headers(resp.headers)}")
             return
@@ -109,16 +109,16 @@ async def _once(session: aiohttp.ClientSession, base: str, key: str, model: str,
                     first = time.monotonic() - t0
                 chunks.append(delta)
         print(
-            f"  {model} stream=True → первый токен {(first or -1):.2f}s, "
-            f"всего {(time.monotonic() - t0):.2f}s, символов {sum(len(c) for c in chunks)}"
+            f"  {model} stream=True → first token {(first or -1):.2f}s, "
+            f"total {(time.monotonic() - t0):.2f}s, chars {sum(len(c) for c in chunks)}"
         )
 
 
 async def main() -> None:
     key = _env("MUNITO_API_KEY")
     base = _env("MUNITO_BASE_URL", DEFAULT_BASE).rstrip("/")
-    print(f"{base} · {'ключ из окружения/.env' if key else 'НЕТ КЛЮЧА — выхожу'}")
-    print(f"ключ: {'замаскирован, длина ' + str(len(key)) if key else '—'}")
+    print(f"{base} · {'key from environment/.env' if key else 'NO KEY - exiting'}")
+    print(f"key: {'masked, length ' + str(len(key)) if key else '—'}")
     if not key:
         return
     conn = aiohttp.TCPConnector(limit=4)
@@ -129,7 +129,7 @@ async def main() -> None:
             await _once(session, base, key, model, stream=False)
             await _once(session, base, key, model, stream=True)
         # Batch of 6 consecutive requests: whichever gets 429/503 reveals the real RPM.
-        print("\n=== burst 6 одинаковых запросов (голова списка) ===")
+        print("\n=== burst of 6 identical requests (list head) ===")
         burst_model = PROBE_MODELS[0]
         for i in range(6):
             t0 = time.monotonic()
@@ -138,7 +138,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    # The Windows console in cp1251 breaks Cyrillic and arrows (production measurement 05.11.2026).
+    # The Windows console in cp1251 breaks Cyrillic and arrows.
     import sys
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     asyncio.run(main())

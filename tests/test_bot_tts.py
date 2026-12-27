@@ -1,6 +1,6 @@
 """test_bot_tts.py — TTS: Gemini TTS and inline_tts (quotas, budgets, user limits).
 
-Split out from test_bot.py (P2 audit); shared fakes are in bot_test_helpers.py.
+Split out from test_bot.py; shared fakes are in bot_test_helpers.py.
 """
 from unittest.mock import MagicMock, AsyncMock
 import asyncio
@@ -39,7 +39,7 @@ def test_inline_tts_records_quota_usage_on_success():
 
     fake_client = MagicMock()
     # Async path (lumen_tts): the synchronous call in a thread was removed — a hung
-    # Google held the chat lock indefinitely (audit 26.09.2026).
+    # Google held the chat lock indefinitely.
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
 
     incoming = _FakeIncomingMessage(999801)
@@ -146,7 +146,7 @@ def test_inline_tts_burst_rate_limit_only_cools_down():
 
 
 def test_gemini_tts_synthesis_has_timeout_and_does_not_use_threads():
-    # Regression (audit 26.09.2026): a synchronous call inside asyncio.to_thread without
+    # Regression: a synchronous call inside asyncio.to_thread without
     # the timeout — a hung Google call held the chat lock indefinitely and lost the stream.
     import asyncio as _asyncio
     from lumen.tts import _gemini_tts_bytes as synth
@@ -168,7 +168,7 @@ def test_gemini_tts_synthesis_has_timeout_and_does_not_use_threads():
     client.models = SimpleNamespace(generate_content=never)
 
     # Specifically a timeout, not just any exception: RuntimeError from a hung mock
-    # passed the old pytest.raises(Exception) check (review 17.11.2026).
+    # passed the old pytest.raises(Exception) check.
     with pytest.raises(_asyncio.TimeoutError):
         _asyncio.run(synth(
             client, "текст", tts_models=["m1"],
@@ -279,14 +279,14 @@ def _wav_client():
 
     fake_client = MagicMock()
     # Asynchronous path (lumen_tts): the synchronous call in a thread was removed; a hung
-    # A hung Google call held the chat lock indefinitely (audit 26.09.2026).
+    # A hung Google call held the chat lock indefinitely.
     fake_client.aio.models.generate_content = AsyncMock(side_effect=fake_generate_content)
     return fake_client
 
 
 def _mp3_client():
     """MP3 pair: Telegram accepts voice only in OGG/MP3, and the fallback without ffmpeg is valid
-    only for them; WAV no longer reaches sending (review 30.11.2026, round 10)."""
+    only for them; WAV no longer reaches sending."""
     fake_mp3_bytes = b"ID3\x03\x00" + b"\x00" * 64
 
     def fake_generate_content(*, model, contents, config=None):
@@ -373,7 +373,7 @@ def test_inline_tts_refuses_beyond_parts_cap_without_sending():
 
 
 def test_pcm_to_wav_rejects_non_wav_riff():
-    # Audit A6-11: the RIFF prefix was trusted blindly; WEBP/AVI also have it.
+    # The RIFF prefix was trusted blindly; WEBP/AVI also have it.
     from lumen import tts as lumen_tts
     out = lumen_tts.pcm_to_wav(b"RIFF....WEBP....")
     assert out.startswith(b"RIFF") and out[8:12] == b"WAVE"
@@ -381,7 +381,7 @@ def test_pcm_to_wav_rejects_non_wav_riff():
 
 
 def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
-    # Audit D2: with zero total budget, synthesis does not start at all; an honest error is returned immediately.
+    # With zero total budget, synthesis does not start at all; an honest error is returned immediately.
 
     async def must_not_synthesize(text):
         raise AssertionError("synthesis must not start on zero budget")
@@ -402,7 +402,7 @@ def test_inline_tts_zero_budget_never_synthesizes(monkeypatch):
 
 
 def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
-    # Audit D2: the second chunk hung; the first is sent, and the user is told about the truncation.
+    # The second chunk hung; the first is sent, and the user is told about the truncation.
     from lumen import commands as lumen_commands
 
     class _CountingVoiceBot(_FakeVoiceBot):
@@ -444,7 +444,7 @@ def test_inline_tts_sends_partial_with_shortened_note(monkeypatch):
 
 
 def test_inline_tts_replies_when_voice_send_fails(monkeypatch):
-    # Audit 28.10.2026: the “Voice synthesis” status was already removed, and send_voice returned None —
+    # 10.2026: the “Voice synthesis” status was already removed, and send_voice returned None —
     # previously left the user in complete silence. Now there is an honest error,
     # while an unsent chunk is returned to the daily limit.
     from lumen import commands as lumen_commands
@@ -558,7 +558,7 @@ def test_inline_tts_refuses_when_user_tts_limit_exhausted(monkeypatch):
 
 
 def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
-    # R2-14 review: a capacity refusal is not a personal-limit refusal.
+    # review: a capacity refusal is not a personal-limit refusal.
     from lumen import commands as lumen_commands
     import lumen.quotas as lq
 
@@ -587,7 +587,7 @@ def test_inline_tts_replies_when_daily_bucket_is_full(monkeypatch):
 
 
 def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
-    # R2-14 review: a stale over-limit draw counter must not block or silence TTS.
+    # review: a stale over-limit draw counter must not block or silence TTS.
     from lumen import commands as lumen_commands
 
     incoming = _FakeIncomingMessage(999986)
@@ -610,7 +610,7 @@ def test_inline_tts_ignores_unrelated_exhausted_draw_counter(monkeypatch):
 
 def test_inline_tts_records_user_daily_on_success(monkeypatch):
     # New: successful TTS increases total+tts (paired with test_inline_tts_records_quota_usage_on_success).
-    # MP3, not WAV: the WAV fallback no longer reaches sending (round 10).
+    # MP3, not WAV: the WAV fallback no longer reaches sending.
     fake_wav_bytes = b"ID3\x03\x00" + b"\x00" * 64
 
     def fake_generate_content(*, model, contents, config=None):

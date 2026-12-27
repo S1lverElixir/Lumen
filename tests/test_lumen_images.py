@@ -108,11 +108,11 @@ def test_cloudflare_is_primary_only_when_configured(monkeypatch):
     ("широкий спектр", (1024, 1024)),
     ("встреча в 13:45", (1024, 1024)),
     # Latin "x" instead of Cyrillic "kha" (U+0445): the marker was searched for only in Cyrillic,
-    # and "16x9" silently became a square (review 10.11.2026).
+    # and "16x9" silently became a square.
     ("город 16x9", (1344, 768)),
     # Digit boundaries are mandatory: "13x45" contains "3x4".
     ("встреча в 13x45", (1024, 1024)),
-    # Format from human wording and from the artifact type (parity 10.11.2026).
+    # Format from human wording and from the artifact type (parity).
     ("котик 21:9", (1344, 576)),
     ("картинка 3:2", (1248, 832)),
     ("постер 3х2", (1248, 832)),
@@ -135,7 +135,7 @@ def test_cloudflare_is_primary_only_when_configured(monkeypatch):
     ("tall hat on the table", (1024, 1024)),
     # Find the format in the artifact by word boundaries: "imposter" and "posterior view"
     # not posters; "a cat telling stories" and "fisherman with reels" describe
-    # the plot, not a frame (review 10.11.2026).
+    # the plot, not a frame.
     ("imposter among us", (1024, 1024)),
     ("posterior view of a car", (1024, 1024)),
     ("a cat telling stories", (1024, 1024)),
@@ -144,7 +144,7 @@ def test_cloudflare_is_primary_only_when_configured(monkeypatch):
     ("instagram stories with a cat", (768, 1344)),
     ("banner for a shop", (1344, 768)),
     # Latin variants of markers that were absent: 4x5 and 5x4 silently
-    # became a square, as did "wallpaper for desktop" (review 10.11.2026).
+    # became a square, as did "wallpaper for desktop".
     ("logo 4x5", (896, 1120)),
     ("аватарка 5x4", (1120, 896)),
     ("wallpaper for desktop", (1344, 768)),
@@ -180,7 +180,7 @@ def test_size_for_reference_follows_orientation():
     assert lumen_images.size_for_reference((1280, 720)) == (1344, 768)
     assert lumen_images.size_for_reference((720, 1280)) == (768, 1344)
     assert lumen_images.size_for_reference((800, 800)) == (1024, 1024)
-    # 4:3 and 3:4 — the nearest aspect ratio, not "almost square" (review 10.11.2026).
+    # 4:3 and 3:4 — the nearest aspect ratio, not "almost square".
     assert lumen_images.size_for_reference((1200, 900)) == (1152, 864)
     assert lumen_images.size_for_reference((900, 1200)) == (864, 1152)
     assert lumen_images.size_for_reference(None) == (1024, 1024)
@@ -204,7 +204,7 @@ def test_pollinations_url_carries_seed_safe_and_nologo(monkeypatch):
     assert "safe=true" in url and "nologo=true" in url and "enhance=false" in url
     query = urllib.parse.parse_qs(url.split("?", 1)[1])
     assert int(query["seed"][0]) > 0
-    # R7-14 (review 17.11.2026): comparing two legitimate draws could normally collide;
+    # Comparing two legitimate draws could normally collide;
     # patch the secrets seam in lumen_images and verify that every call gets a fresh
     # randbelow and puts exactly that value +1 in the URL, with no dependence on
     # luck.
@@ -231,7 +231,7 @@ def test_pollinations_truncates_prompt_to_cap():
 
 def test_pollinations_refuses_untranslated_cyrillic_prompt():
     # sana receives Cyrillic as '?' during URL parsing and draws random
-    # (proof 09.11.2026); the request still consumed the daily budget.
+    # (proof); the request still consumed the daily budget.
     captured = {}
     with pytest.raises(lumen_images.ImageProviderError):
         asyncio.run(lumen_images._pollinations_text_to_image(
@@ -273,7 +273,7 @@ def test_pollinations_429_and_500_are_classified_apart():
 
 
 def test_accepts_jpeg_by_magic_bytes_when_content_type_lies():
-    # Regression AUD-E-001: JPEG without an image/* Content-Type was rejected as a non-image.
+    # Regression : JPEG without an image/* Content-Type was rejected as a non-image.
     resp = _FakeResp(status=200, headers={"Content-Type": "application/octet-stream"}, chunks=(JPEG,))
     body = asyncio.run(lumen_images._pollinations_text_to_image(_FakeSession(resp), "cat"))
     assert body[:3] == b"\xff\xd8\xff"
@@ -385,7 +385,7 @@ def test_cloudflare_moderation_rejection_is_not_retryable(cf_configured):
             status=400, chunks=(body,))), "кот"))
     # The error class is the contract: with bare substring checks, the test would
     # also pass with
-    # ordinary ImageProviderError (10.11.2026 review).
+    # ordinary ImageProviderError.
     assert isinstance(exc.value, lumen_images.ImageModerationError)
     assert not isinstance(exc.value, (lumen_images.ImageRateLimitedError, lumen_images.ImageBudgetExhaustedError))
 
@@ -458,7 +458,7 @@ def test_cloudflare_error_shapes(cf_configured):
 def test_cloudflare_moderation_flag_at_http_200_is_terminal(cf_configured):
     # The Workers AI wrapper can return a refusal in the body with HTTP 200: without parsing
     # success:false does not make such a response terminal, and sana would finish drawing the blocked
-    # content (review 10.11.2026).
+    # content.
     body = json.dumps({"success": False, "errors": [
         {"code": 3030, "message": "Your output has been flagged"}]}).encode()
     with pytest.raises(lumen_images.ImageModerationError):
@@ -467,7 +467,7 @@ def test_cloudflare_moderation_flag_at_http_200_is_terminal(cf_configured):
 
 def test_cloudflare_plain_failure_at_http_200_stays_retryable(cf_configured):
     # Alongside it is an ordinary wrapper error: it is NOT moderation, and the chain must
-    # leave it active (review 10.11.2026).
+    # leave it active.
     with pytest.raises(lumen_images.ImageProviderError) as exc:
         asyncio.run(cf_configured._cloudflare_image_result(200, None, {"success": False, "error": "boom"}))
     assert not isinstance(exc.value, lumen_images.ImageModerationError)
@@ -477,7 +477,7 @@ def test_cloudflare_plain_failure_at_http_200_stays_retryable(cf_configured):
 def test_cloudflare_moderation_flag_in_messages_array_is_terminal(cf_configured):
     # The Workers AI wrapper puts refusal text in messages[]/result, not errors[]:
     # without these fields, detail was empty, the refusal counted as an ordinary error, and the reserve
-    # sana completed the blocked content (review 10.11.2026).
+    # sana completed the blocked content.
     payload = {"success": False, "messages": [{"code": 3030, "message": "Your output has been flagged"}]}
     with pytest.raises(lumen_images.ImageModerationError):
         asyncio.run(cf_configured._cloudflare_image_result(200, None, payload))
@@ -485,7 +485,7 @@ def test_cloudflare_moderation_flag_in_messages_array_is_terminal(cf_configured)
 
 def test_error_strings_never_carries_the_image_blob(cf_configured):
     # detail goes to the log and to user-visible text: the base64 image from result must not
-    # land neither there nor in the moderation markers (review 10.11.2026).
+    # land neither there nor in the moderation markers.
     blob = "A" * 4096
     assert lumen_images._error_strings({"success": True, "result": {"image": blob}}) == ""
     assert lumen_images._error_strings({"success": True, "result": blob}) == ""
@@ -505,7 +505,7 @@ def test_error_strings_never_carries_the_image_blob(cf_configured):
     {"result": {"image": "A" * 4096, "note": [], "code": {}, "message": 123}},
 ])
 def test_error_strings_ignores_malformed_containers_and_scalars(payload):
-    # R4-09: a provider error must not leak as a TypeError because of a field's type.
+    # A provider error must not leak as a TypeError because of a field's type.
     assert lumen_images._error_strings(payload) == ""
     assert len(lumen_images._error_strings(payload, cap=10)) <= 10
 
@@ -534,7 +534,7 @@ def test_error_strings_accepts_single_error_object_and_keeps_detail_cap():
     },
 ])
 def test_malformed_moderation_payload_with_marker_is_terminal(cf_configured, payload):
-    # R4-09: a valid marker among corrupted fields must stop the fallback,
+    # A valid marker among corrupted fields must stop the fallback,
     # and base64 from result must appear neither in detail nor in the exception.
     blob = payload.get("result", {}).get("image") if isinstance(payload.get("result"), dict) else None
     with pytest.raises(lumen_images.ImageModerationError) as exc:
@@ -546,7 +546,7 @@ def test_malformed_moderation_payload_with_marker_is_terminal(cf_configured, pay
 def test_cloudflare_moderation_flag_in_result_dict_at_odd_status_is_terminal(cf_configured):
     # The Workers AI wrapper carries refusal text in result{} as well, while the relay rewrites
     # status: without both, the failure remained an "ordinary provider error", the chain
-    # reached sana, which drew the rejected content (review 10.11.2026).
+    # reached sana, which drew the rejected content.
     payload = {"success": False, "result": {"error": "flagged by moderation"}}
     with pytest.raises(lumen_images.ImageModerationError):
         asyncio.run(cf_configured._cloudflare_image_result(500, None, payload))
@@ -556,7 +556,7 @@ def test_retry_after_header_cannot_be_infinite_or_year_long():
     # A provider header used to park a cooldown forever: float("inf"), a year-long
     # HTTP-date, and Infinity in the snapshot breaking /export_state. Garbage numbers
     # are capped at the daily bound, NaN means "no useful wait" rather than "no header",
-    # which would classify a 402 as an exhausted budget (review 16.11.2026, 17.11.2026).
+    # which would classify a 402 as an exhausted budget.
     class _R:
         def __init__(self, headers):
             self.headers = headers

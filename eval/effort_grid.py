@@ -1,9 +1,9 @@
 """Effort grid: does automatic selection match what a human would choose.
 
-Labels are manual (a deterministic ruler, like search_trigger_corpus); no judge is needed:
+Labels are manual; no judge is needed:
 this checks the rule, not the model's taste. The success threshold is 80% agreement and zero
 misses of “needs more thinking, but low was selected.”
-Run:  python eval/effort_grid.py
+Run: python eval/effort_grid.py
 """
 from __future__ import annotations
 
@@ -105,15 +105,15 @@ def main() -> int:
             if order.index(got) < order.index(expected):
                 under.append(text[:44])
     total = len(CASES)
-    print(f"совпадений {total - len(bad)}/{total} = {(total - len(bad)) / total * 100:.0f} %")
+    print(f"matches {total - len(bad)}/{total} = {(total - len(bad)) / total * 100:.0f} %")
     for text, expected, got in bad:
-        print(f"  промах: ждали {expected}, получили {got} · {text!r}")
-    print(f"промахов «думает меньше, чем надо»: {len(under)}")
+        print(f"  miss: expected {expected}, got {got} · {text!r}")
+    print(f"under-effort misses: {len(under)}")
     for text in under:
-        print(f"  недо-усилие: {text!r}")
+        print(f"  under-effort: {text!r}")
     ok = (total - len(bad)) / total >= 0.8 and not under
-    print("порог: >=80 % и ноль недо-усилия ->", "ХОРОШО" if ok else "ПЛОХО")
-    # Nonzero exit code: otherwise CI/the wrapper cannot see “BAD” (review 17.11.2026).
+    print("threshold: >=80 % and zero under-effort ->", "PASS" if ok else "FAIL")
+    # Nonzero exit code: otherwise CI/the wrapper cannot see “BAD”.
     return 0 if ok else 1
 
 

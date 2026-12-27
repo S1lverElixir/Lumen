@@ -14,14 +14,14 @@ Do not start the bot locally with production credentials unless you own them and
 
 ## Gates
 
-Run before opening a pull request (PowerShell does not expand globs — use Git Bash, or pass an explicit file list):
+Run before opening a pull request (PowerShell does not expand globs; use Git Bash, or pass an explicit file list):
 
 ```bash
-pyflakes bot.py lumen/*.py tests/*.py eval/*.py
+pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py
 pytest -q
 ```
 
-Coverage: CI runs `coverage run --branch --source=lumen,bot -m pytest -q` and fails below 88% total. Reproduce locally with the same two commands (`coverage` is pinned in `requirements-dev.txt`). The last measured baseline is 89% (statements 91%, branches 85%); the weakest modules are listed by `coverage report --sort=cover`.
+Coverage: CI runs `coverage run --branch --source=lumen,bot -m pytest -q` and fails below 88% total. Reproduce locally with the same two commands (`coverage` is pinned in `requirements-dev.txt`). The weakest modules are listed by `coverage report --sort=cover`.
 
 Conditional gates for touched components:
 
@@ -34,9 +34,9 @@ New tests must fail on the old behavior and pass on the fixed one. A bug fix wit
 
 ## Pull requests
 
-Work on a branch, keep commits small and logical, and use Russian commit subjects, matching the repository convention. Do not commit secrets, `.env`, chat state or trace files. Describe what changed and why, list the gates you actually ran, and name any risk or rollback.
+Work on a branch, keep commits small and logical, and use English commit subjects. Do not commit secrets, `.env`, chat state or trace files. Describe what changed and why, list the gates you actually ran, and name any risk or rollback.
 
-Changes that touch bot-visible strings go through `lumen/lang.py` and need every language pack. Changes to behavior update the owning document from the [documentation index](docs/README.md) in the same pull request.
+Changes that touch bot-visible strings go through `lumen/locales/` and need every language file. Changes to behavior update the owning document from the [documentation index](docs/README.md) in the same pull request.
 
 ## AI coding agents
 

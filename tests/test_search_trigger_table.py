@@ -21,7 +21,7 @@ import pytest
 from lumen.message_core import _wants_web_search
 
 # Wording in languages users actually see: the table must
-# work not only for ru/en (an external audit on 28.10.2026 caught exactly this).
+# work not only for ru/en.
 SEARCHES = [
     "кто сейчас возглавляет Центральный банк России",
     "какая ключевая ставка в россии",
@@ -91,11 +91,11 @@ NO_SEARCH = [
     "сколько будет 245 на 13",
     "составь план тренировки на неделю",
     "сравни python и java по синтаксису",
-    # A link to a previous conversation is a question for chat memory, not the web (11.11.2026).
+    # A link to a previous conversation is a question for chat memory, not the web.
     "помнишь, мы вчера обсуждали ремонт?",
     "как мы раньше решили, какой город выбираем?",
     "do you remember what we talked about yesterday",
-    # Mandatory false positives from structural rules (owner requirement 11.11.2026).
+    # Mandatory false positives from structural rules.
     "объясни, что такое митохондрия",
     "сколько будет 45*17",
     "напиши стих про осень",
@@ -137,7 +137,7 @@ def test_empty_text_never_searches():
 
 def test_followup_question_searches_only_when_there_is_a_topic():
     # "and who came before her" has nothing to search for on its own: without a previous question, the bot
-    # does not run a pointless search; with history, it searches by topic (measurement 11.11.2026).
+    # does not run a pointless search; with history, it searches by topic.
     follow_up = "а кто был до неё"
     assert _wants_web_search(follow_up) is False
     assert _wants_web_search(follow_up, previous="кто сейчас возглавляет Центральный банк России") is True

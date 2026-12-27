@@ -42,33 +42,33 @@ for case in cases:
             wiki_by_text.append(case["id"])
     verdict = ""
     if not expect and trigger:
-        verdict = "ЛОЖНОЕ СРАБАТЫВАНИЕ"
+        verdict = "FALSE POSITIVE"
         false_positives.append(case["id"])
     elif expect and not trigger:
-        verdict = "модель"
+        verdict = "model"
         model_zone.append(case["id"])
     else:
-        verdict = "ок"
+        verdict = "ok"
     if want_intent and not intents.get(want_intent):
-        verdict += " интент≠"
+        verdict += " intent!="
         intent_misses.append(case["id"])
     rows.append(
         f"{verdict:<22} id={case['id']:<3} trig={int(trigger)!s:<5} forms={len(forms)} "
-        f"intent={','.join(active_intents) or '-':<12} wiki_sig={int(wiki_signal)} «{question[:52]}»"
+        f"intent={','.join(active_intents) or '-':<12} wiki_sig={int(wiki_signal)} {question[:52]!r}"
     )
 
 print("\n".join(rows))
-print(f"\nитого: кейсов {len(cases)}, ложных срабатываний регекса {len(false_positives)}, "
-      f"модель-зона (закрыто агентным циклом) {len(model_zone)}, интент-промахи {len(intent_misses)}")
-print(f"вики-ожидания: {len(wiki_expected)} (id {wiki_expected}); из них вики-слово в самом "
-      f"тексте: {len(wiki_by_text)}"
-      + (f" (id {wiki_by_text})" if wiki_by_text else " — остальные закрывает модель агент-цикла "
-         "(инструкция добавлять wiki к игровым сущностям), детерминированный слой тут бессилен"))
+print(f"\ntotal: cases {len(cases)}, regex false positives {len(false_positives)}, "
+      f"model zone (covered by the agent loop) {len(model_zone)}, intent misses {len(intent_misses)}")
+print(f"wiki expectations: {len(wiki_expected)} (id {wiki_expected}); explicit wiki word in the "
+      f"text: {len(wiki_by_text)}"
+      + (f" (id {wiki_by_text})" if wiki_by_text else " - the rest is covered by the agent model "
+         "(instructions add wiki for game entities); the deterministic layer cannot do it"))
 if false_positives:
-    print(f"ложные: {false_positives}")
+    print(f"false positives: {false_positives}")
 if model_zone:
-    print(f"модель-зона: {model_zone}")
+    print(f"model zone: {model_zone}")
 if intent_misses:
-    print(f"интент-промахи: {intent_misses}")
+    print(f"intent misses: {intent_misses}")
 if false_positives or intent_misses:
     sys.exit(1)
