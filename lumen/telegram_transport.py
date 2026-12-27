@@ -24,7 +24,7 @@ log = logging.getLogger("bot")
 
 
 # The switch's scattered globals are consolidated into a class (behavior/formulas unchanged).
-#
+
 # An outage always means cooldown, not model quarantine: when fallbacks exist,
 # the next request tries the reserve first.
 class _TelegramProxyCircuitBreaker:
@@ -94,7 +94,7 @@ def _looks_like_proxy_garbage(exc: Exception) -> bool:
     can parse.
     """
     # Totality: on a partially constructed aiohttp exception, __str__ reads derived
-    # properties and raises AttributeError directly from the except block of _tg_call (round 10).
+    # properties and raises AttributeError directly from the except block of _tg_call.
     try:
         low = str(exc).lower()
     except BaseException:
@@ -185,7 +185,7 @@ def proxy_auth_middlewares(
         scopes.append((parsed.hostname, port, parsed.path.rstrip("/")))
         # Page reading lives on the same origin behind a separate /read route:
         # without this entry, middleware removed the secret and the proxy returned 401
-        # (audit 16.11.2026 — the feature was completely dead).
+
         read_scopes.append((parsed.hostname, port))
     if scopes and (not proxy_secret or len(proxy_secret) < 32 or any(not 33 <= ord(c) <= 126 for c in proxy_secret)):
         raise ValueError("LUMEN_PROXY_SECRET is required for configured proxies (min 32 printable ASCII chars without spaces)")
@@ -210,7 +210,7 @@ def proxy_auth_middlewares(
             if authenticated:
                 # Do not break the chain (from exc) + include the root-cause type in the text
                 # for Sentry.
-                # 30.11.2026, round 9: aiogram wraps only its own errors in TelegramNetworkError,
+                # Aiogram wraps only its own errors in TelegramNetworkError,
                 # while this RuntimeError propagates out flat, and the outcome classification was lost: a body
                 # truncation after headers was counted as an ordinary retry (media duplicate). We put the root cause
                 # into original, as TelegramNetworkError does.
@@ -231,7 +231,7 @@ def proxy_auth_middlewares(
             response.close()
             redirect = RuntimeError("Authenticated proxy redirects are disabled")
             # Outcome unknown: the request reached relay, whether Telegram processed it is unknowable.
-            # Without the marker, _tg_call treated it as definite None and repeated the send (round 11).
+            # Without the marker, _tg_call treated it as definite None and repeated the send.
             redirect._lumen_tg_unknown = True
             raise redirect
         return response
@@ -300,7 +300,7 @@ async def get_telegram_session(
         await _telegram_session.close()
     if _telegram_session is None or _telegram_session.closed:
         # Assemble only on creation: when reusing the cache, this was
-        # unnecessary work on every call (17.11.2026 review).
+        # unnecessary work on every call.
         middlewares = proxy_auth_middlewares(
             proxy_secret=proxy_secret, proxy_base_urls=auth[1],
         )

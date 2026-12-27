@@ -33,69 +33,69 @@ function assertEquals<T>(actual: T, expected: T, message?: string): void {
   const ok = JSON.stringify(actual) === JSON.stringify(expected);
   if (!ok) {
     throw new Error(
-      message ?? `Ожидалось ${JSON.stringify(expected)}, получено ${JSON.stringify(actual)}`,
+      message ?? `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
     );
   }
 }
 
 // resolveTarget
 
-Deno.test("resolveTarget строит корректный URL для разрешённого хоста", () => {
+Deno.test("resolveTarget builds a valid URL for an allowed host", () => {
   const result = resolveTarget("/fetch/api.telegram.org/bot123/getMe", "");
-  assert(result.ok, "ожидался ok=true");
+  assert(result.ok, "expected ok=true");
   if (result.ok) {
     assertEquals(result.url, "https://api.telegram.org/bot123/getMe");
   }
 });
 
-Deno.test("resolveTarget сохраняет query-строку как есть", () => {
+Deno.test("resolveTarget preserves the query string as-is", () => {
   const result = resolveTarget("/fetch/www.tikwm.com/api/", "?url=https://x&hd=1");
-  assert(result.ok, "ожидался ok=true");
+  assert(result.ok, "expected ok=true");
   if (result.ok) {
     assertEquals(result.url, "https://www.tikwm.com/api/?url=https://x&hd=1");
   }
 });
 
-Deno.test("resolveTarget не теряет завершающий слеш в пути (регрессия)", () => {
+Deno.test("resolveTarget keeps a trailing slash in the path (regression)", () => {
   // REGRESSION: the first version used .filter(Boolean) when parsing the path,
   // which swallowed the empty trailing segment after the last "/" — a path like
   // "/fetch/host/api/" turned into "https://host/api" (without a slash). That is
   // exactly the URL format TikWM actually needs (see bot.py: ".../api/?url=...").
   const withSlash = resolveTarget("/fetch/www.tikwm.com/api/", "");
-  assert(withSlash.ok, "ожидался ok=true");
+  assert(withSlash.ok, "expected ok=true");
   if (withSlash.ok) assertEquals(withSlash.url, "https://www.tikwm.com/api/");
 
   const withoutSlash = resolveTarget("/fetch/www.tikwm.com/api", "");
-  assert(withoutSlash.ok, "ожидался ok=true");
+  assert(withoutSlash.ok, "expected ok=true");
   if (withoutSlash.ok) assertEquals(withoutSlash.url, "https://www.tikwm.com/api");
 });
 
-Deno.test("resolveTarget корректно строит вложенный путь (Telegram file API)", () => {
+Deno.test("resolveTarget builds a nested path correctly (Telegram file API)", () => {
   // Regression test for the actual call format from bot.py (_download_telegram_file_bytes):
   // {TELEGRAM_API_BASE_URL}/file/bot{TOKEN}/{file_path}
   const result = resolveTarget("/fetch/api.telegram.org/file/bot123/photos/file_1.jpg", "");
-  assert(result.ok, "ожидался ok=true");
+  assert(result.ok, "expected ok=true");
   if (result.ok) {
     assertEquals(result.url, "https://api.telegram.org/file/bot123/photos/file_1.jpg");
   }
 });
 
-Deno.test("resolveTarget отклоняет неразрешённый хост с 403 и не строит URL на его основе", () => {
+Deno.test("resolveTarget rejects a disallowed host with 403 and builds no URL", () => {
   const result = resolveTarget("/fetch/evil.example.com/steal", "");
-  assert(!result.ok, "ожидался ok=false");
+  assert(!result.ok, "expected ok=false");
   if (!result.ok) {
     assertEquals(result.status, 403);
   }
 });
 
-Deno.test("resolveTarget пропускает Workers AI и только его", () => {
-  // Regression test for the Cloudflare relay (09.11.2026): the generation path must pass,
+Deno.test("resolveTarget allows Workers AI and nothing else", () => {
+  // Regression test for the Cloudflare relay: the generation path must pass,
   // the rest of the account API must not, because Authorization is forwarded.
   const run = resolveTarget(
     "/fetch/api.cloudflare.com/client/v4/accounts/abc123/ai/run/@cf/black-forest-labs/flux-1-schnell",
     "",
   );
-  assert(run.ok, "ожидался ok=true для пути генерации");
+  assert(run.ok, "expected ok=true for the generation path");
   if (run.ok) {
     assertEquals(
       run.url,
@@ -111,14 +111,14 @@ Deno.test("resolveTarget пропускает Workers AI и только его"
   assertEquals(resolveTarget("/fetch/api.cloudflare.com/", "").ok, false);
 });
 
-Deno.test("resolveTarget отклоняет некорректный формат пути с 404", () => {
+Deno.test("resolveTarget rejects a malformed path with 404", () => {
   assertEquals(resolveTarget("/", "").ok, false);
   assertEquals(resolveTarget("/fetch", "").ok, false);
   assertEquals(resolveTarget("/fetch/", "").ok, false);
   assertEquals(resolveTarget("/wrong-prefix/api.telegram.org/getMe", "").ok, false);
 });
 
-Deno.test("resolveTarget требует форму bot-пути для api.telegram.org", () => {
+Deno.test("resolveTarget requires the bot path shape for api.telegram.org", () => {
   // Without a token in the path, it is not a relay: arbitrary paths are blocked when the secret is present.
   assertEquals(resolveTarget("/fetch/api.telegram.org/getMe", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.telegram.org/evil", "").ok, false);
@@ -130,7 +130,7 @@ Deno.test("resolveTarget требует форму bot-пути для api.teleg
   assertEquals(resolveTarget("/fetch/www.tikwm.com/api/", "").ok, true);
 });
 
-Deno.test("ALLOWED_HOSTS содержит ровно те хосты, что реально нужны боту", () => {
+Deno.test("ALLOWED_HOSTS contains exactly the hosts the bot needs", () => {
   assertEquals(ALLOWED_HOSTS.has("api.telegram.org"), true);
   assertEquals(ALLOWED_HOSTS.has("www.tikwm.com"), true);
   assertEquals(ALLOWED_HOSTS.has("tikwm.com"), true);
@@ -140,7 +140,7 @@ Deno.test("ALLOWED_HOSTS содержит ровно те хосты, что р�
 
 // buildForwardHeaders / buildResponseHeaders
 
-Deno.test("buildForwardHeaders убирает hop-by-hop заголовки запроса, остальные сохраняет", () => {
+Deno.test("buildForwardHeaders strips request hop-by-hop headers and keeps the rest", () => {
   const original = new Headers({
     "Host": "proxy.example.com",
     "Connection": "keep-alive",
@@ -152,7 +152,7 @@ Deno.test("buildForwardHeaders убирает hop-by-hop заголовки за
   assertEquals(forwarded.get("user-agent"), "test-ua");
 });
 
-Deno.test("buildResponseHeaders убирает Content-Encoding/Content-Length (см. докстринг про распаковку)", () => {
+Deno.test("buildResponseHeaders strips Content-Encoding/Content-Length (see the decompression docstring)", () => {
   // REGRESSION: fetch() in Deno automatically decompresses gzip/br before the body
   // becomes available — forwarding the original Content-Encoding would be a bug
   // (the client would try to decompress already decompressed data).
@@ -169,7 +169,7 @@ Deno.test("buildResponseHeaders убирает Content-Encoding/Content-Length (
 
 // handleRequest (with fetch stubbed)
 
-Deno.test("handleRequest пробрасывает GET без тела и возвращает статус/тело апстрима", async () => {
+Deno.test("handleRequest forwards a bodyless GET and returns the upstream status and body", async () => {
   const fakeFetch: typeof fetch = (url, init) => {
     assertEquals(String(url), "https://www.tikwm.com/api/?url=x");
     assertEquals(init?.method, "GET");
@@ -186,26 +186,26 @@ Deno.test("handleRequest пробрасывает GET без тела и воз�
   assertEquals(body, { code: 0 });
 });
 
-Deno.test("handleRequest возвращает 403 для неразрешённого хоста, не вызывая fetch вообще", async () => {
+Deno.test("handleRequest returns 403 for a disallowed host without calling fetch", async () => {
   let fetchCalled = false;
   const fakeFetch: typeof fetch = () => {
     fetchCalled = true;
-    return Promise.resolve(new Response("не должно случиться"));
+    return Promise.resolve(new Response("should not happen"));
   };
   const req = new Request("https://proxy.example/fetch/evil.example.com/x", { method: "GET", headers: AUTH_HEADERS });
   const resp = await handleRequest(req, fakeFetch, TEST_SECRET);
   assertEquals(resp.status, 403);
-  assertEquals(fetchCalled, false, "fetch не должен был вызываться для неразрешённого хоста");
+  assertEquals(fetchCalled, false, "fetch must not be called for a disallowed host");
 });
 
-Deno.test("handleRequest возвращает 404 для пути без /fetch/ префикса", async () => {
+Deno.test("handleRequest returns 404 for a path without the /fetch/ prefix", async () => {
   const req = new Request("https://proxy.example/something-else", { method: "GET", headers: AUTH_HEADERS });
   const unusedFetch: typeof fetch = () => Promise.resolve(new Response("unused"));
   const resp = await handleRequest(req, unusedFetch, TEST_SECRET);
   assertEquals(resp.status, 404);
 });
 
-Deno.test("handleRequest пробрасывает метод и тело для POST (Telegram sendMessage)", async () => {
+Deno.test("handleRequest forwards method and body for POST (Telegram sendMessage)", async () => {
   let capturedMethod: string | undefined;
   let capturedBodyIsStream = false;
   const fakeFetch: typeof fetch = (_url, init) => {
@@ -221,10 +221,10 @@ Deno.test("handleRequest пробрасывает метод и тело для 
   const resp = await handleRequest(req, fakeFetch, TEST_SECRET);
   assertEquals(resp.status, 200);
   assertEquals(capturedMethod, "POST");
-  assert(capturedBodyIsStream, "тело POST-запроса должно передаваться апстриму как поток (без буферизации целиком)");
+  assert(capturedBodyIsStream, "POST body must reach upstream as a stream (not fully buffered)");
 });
 
-Deno.test("handleRequest возвращает 502, если апстрим-fetch упал с исключением", async () => {
+Deno.test("handleRequest returns 502 when the upstream fetch throws", async () => {
   const fakeFetch: typeof fetch = () => {
     throw new Error(`network unreachable ${TEST_SECRET}`);
   };
@@ -335,7 +335,7 @@ Deno.test("handleRequest allows body at the cap and unknown-length streams", asy
   assertEquals(seen.length, 2);
 });
 
-Deno.test("limitStreamBytes пропускает тело в пределах капа без буферизации", async () => {
+Deno.test("limitStreamBytes passes a body within the cap without buffering", async () => {
   const capped = limitStreamBytes(new ReadableStream({
     start(controller) {
       controller.enqueue(new Uint8Array([1, 2]));
@@ -343,11 +343,11 @@ Deno.test("limitStreamBytes пропускает тело в пределах к
       controller.close();
     },
   }), 3);
-  assert(capped !== null, "ожидался поток");
+  assert(capped !== null, "expected a stream");
   assertEquals(Array.from(new Uint8Array(await new Response(capped).arrayBuffer())), [1, 2, 3]);
 });
 
-Deno.test("limitStreamBytes рвёт поток при превышении капа", async () => {
+Deno.test("limitStreamBytes errors the stream when the cap is exceeded", async () => {
   const capped = limitStreamBytes(new ReadableStream({
     start(controller) {
       controller.enqueue(new Uint8Array([1, 2]));
@@ -355,17 +355,17 @@ Deno.test("limitStreamBytes рвёт поток при превышении ка
       controller.close();
     },
   }), 3);
-  assert(capped !== null, "ожидался поток");
+  assert(capped !== null, "expected a stream");
   let failed = false;
   try {
     await new Response(capped).arrayBuffer();
   } catch {
     failed = true;
   }
-  assert(failed, "поток сверх капа обязан оборваться, а не доставиться целиком");
+  assert(failed, "an over-cap stream must error, not be delivered in full");
 });
 
-Deno.test("handleRequest не пропускает chunked-тело запроса сверх капа", async () => {
+Deno.test("handleRequest rejects a chunked request body over the cap", async () => {
   const fakeFetch: typeof fetch = async (_url, init) => {
     await new Response(init?.body as BodyInit | null | undefined).arrayBuffer();
     return new Response('{"ok":true}', { status: 200 });
@@ -380,7 +380,7 @@ Deno.test("handleRequest не пропускает chunked-тело запрос
   assertEquals(await resp.text(), "Request body too large");
 });
 
-Deno.test("handleRequest отдаёт 413, когда Deno пересоздаёт ошибку переполнения тела", async () => {
+Deno.test("handleRequest returns 413 when Deno re-wraps a body overflow error", async () => {
   // Deno fetch wraps a TransformStream error into TypeError("fetch failed") with a plain cause.
   const fakeFetch: typeof fetch = async () => {
     throw new TypeError("fetch failed", { cause: new Error("Body exceeds 3 byte cap") });
@@ -394,14 +394,14 @@ Deno.test("handleRequest отдаёт 413, когда Deno пересоздаё�
   assertEquals(resp.status, 413);
 });
 
-Deno.test("handleRequest отвечает 502 на 304 без Location", async () => {
+Deno.test("handleRequest returns 502 for 304 without Location", async () => {
   const fakeFetch: typeof fetch = () => Promise.resolve(new Response(null, { status: 304 }));
   const req = new Request("https://proxy.example/fetch/api.telegram.org/bot123/getMe", { headers: AUTH_HEADERS });
   const resp = await handleRequest(req, fakeFetch, TEST_SECRET);
   assertEquals(resp.status, 502);
 });
 
-Deno.test("handleRequest считает таймаут простоя, а не длительности потока", async () => {
+Deno.test("handleRequest measures idle timeout, not total stream duration", async () => {
   const encoder = new TextEncoder();
   const slowFetch = (chunks: number, stall: boolean): typeof fetch => async (_url, init) => {
     const signal = init?.signal as AbortSignal;
@@ -439,10 +439,10 @@ Deno.test("handleRequest считает таймаут простоя, а не �
   } catch {
     failed = true;
   }
-  assert(failed, "простаивающий ответ обязан оборваться по таймауту");
+  assert(failed, "idle response must error on timeout");
 });
 
-Deno.test("handleRequest не отдаёт тело ответа сверх капа", async () => {
+Deno.test("handleRequest does not relay a response body over the cap", async () => {
   const fakeFetch: typeof fetch = () =>
     Promise.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
   const req = new Request("https://proxy.example/fetch/api.telegram.org/file/bot123/x", {
@@ -455,10 +455,10 @@ Deno.test("handleRequest не отдаёт тело ответа сверх ка
   } catch {
     failed = true;
   }
-  assert(failed, "ответ сверх капа обязан оборваться, а не утечь целиком");
+  assert(failed, "over-cap response must error, not leak in full");
 });
 
-Deno.test("handleRequest проверяет секрет раньше маршрутизации (401 раньше 403/404)", async () => {
+Deno.test("handleRequest checks the secret before routing (401 before 403/404)", async () => {
   const unusedFetch: typeof fetch = () => Promise.resolve(new Response("unused"));
   const noSecret404 = new Request("https://proxy.example/something-else");
   assertEquals((await handleRequest(noSecret404, unusedFetch, TEST_SECRET)).status, 401);
@@ -466,7 +466,7 @@ Deno.test("handleRequest проверяет секрет раньше маршр
   assertEquals((await handleRequest(noSecret403, unusedFetch, TEST_SECRET)).status, 401);
 });
 
-Deno.test("resolveTarget отклоняет враждебные варианты хостов", () => {
+Deno.test("resolveTarget rejects hostile host variants", () => {
   assertEquals(resolveTarget("/fetch/API.TELEGRAM.ORG/x", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.telegram.org./x", "").ok, false);
   assertEquals(resolveTarget("/fetch/api.telegram.org:443/x", "").ok, false);
@@ -474,7 +474,7 @@ Deno.test("resolveTarget отклоняет враждебные вариант�
   assertEquals(resolveTarget("/fetch/../x", "").ok, false);
 });
 
-Deno.test("handleRequest требует от апстрима не следовать редиректам", async () => {
+Deno.test("handleRequest requires upstream not to follow redirects", async () => {
   let capturedRedirect: string | undefined;
   const fakeFetch: typeof fetch = (_url, init) => {
     capturedRedirect = init?.redirect;
@@ -485,7 +485,7 @@ Deno.test("handleRequest требует от апстрима не следов�
   assertEquals(capturedRedirect, "error");
 });
 
-Deno.test("handleRequest терпит кривой content-length (NaN/отрицательный)", async () => {
+Deno.test("handleRequest tolerates a malformed content-length (NaN/negative)", async () => {
   let fetchCalled = 0;
   const fakeFetch: typeof fetch = () => {
     fetchCalled++;
@@ -500,11 +500,11 @@ Deno.test("handleRequest терпит кривой content-length (NaN/отри�
   assertEquals(fetchCalled, 2);
 });
 
-Deno.test("limitStreamBytes пропускает null без изменений", () => {
+Deno.test("limitStreamBytes passes null through unchanged", () => {
   assertEquals(limitStreamBytes(null, 3), null);
 });
 
-Deno.test("buildForwardHeaders убирает расширенный hop-by-hop список и content-length", () => {
+Deno.test("buildForwardHeaders strips the extended hop-by-hop list and content-length", () => {
   const original = new Headers({
     "Transfer-Encoding": "chunked",
     "TE": "trailers",
@@ -521,19 +521,19 @@ Deno.test("buildForwardHeaders убирает расширенный hop-by-hop 
 
 const PUBLIC_DNS = () => Promise.resolve(["93.184.216.34"]);
 
-Deno.test("read: приватные адреса распознаются в обоих семействах", () => {
+Deno.test("read: private addresses are recognized in both families", () => {
   for (const ip of ["10.0.0.5", "127.0.0.1", "169.254.169.254", "172.16.9.9", "192.168.1.1", "100.64.0.1", "224.0.0.1"]) {
-    assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
+    assert(isPrivateAddress(ip), "must be private: " + ip);
   }
   for (const ip of ["::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "100::1", "100::ffff:ffff:ffff:ffff"]) {
-    assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
+    assert(isPrivateAddress(ip), "must be private: " + ip);
   }
   for (const ip of ["93.184.216.34", "2606:2800:220:1::1"]) {
-    assert(!isPrivateAddress(ip), "должен быть публичным: " + ip);
+    assert(!isPrivateAddress(ip), "must be public: " + ip);
   }
 });
 
-Deno.test("read: цель обязана быть публичным https без кредов и нестандартного порта", async () => {
+Deno.test("read: target must be public https without credentials or a non-standard port", async () => {
   const bad = [
     "http://example.com/x",
     "https://127.0.0.1/x",
@@ -546,24 +546,24 @@ Deno.test("read: цель обязана быть публичным https бе�
   ];
   for (const raw of bad) {
     const r = await resolveReadTarget(raw, PUBLIC_DNS);
-    assert(!r.ok, "должен быть отвергнут: " + raw);
+    assert(!r.ok, "must be rejected: " + raw);
   }
   const priv = await resolveReadTarget("https://example.com/x", () => Promise.resolve(["10.1.2.3"]));
-  assert(!priv.ok, "имя, ведущее на приватный адрес, отвергается");
+  assert(!priv.ok, "a name resolving to a private address is rejected");
   const none = await resolveReadTarget("https://example.com/x", () => Promise.reject(new Error("nx")));
-  assert(!none.ok, "неразрешимое имя отвергается");
+  assert(!none.ok, "an unresolvable name is rejected");
   const good = await resolveReadTarget("https://example.com/article?x=1", PUBLIC_DNS);
-  assert(good.ok, "публичный https проходит");
+  assert(good.ok, "public https is accepted");
 });
 
-Deno.test("read: маршрут отдаёт только текст, кап и редирект держатся", async () => {
+Deno.test("read: route serves text only; cap and redirect guards hold", async () => {
   const req = (url: string, method = "GET") =>
     new Request("https://proxy.test/read?url=" + encodeURIComponent(url), { method, headers: AUTH_HEADERS });
 
   const html = () => Promise.resolve(new Response("<html>hi</html>", { headers: { "content-type": "text/html; charset=utf-8" } }));
   const ok = await handleRequest(req("https://example.com/"), html as typeof fetch, TEST_SECRET, MAX_REQUEST_BODY_BYTES, PUBLIC_DNS);
   assertEquals(ok.status, 200);
-  assert((ok.headers.get("content-type") ?? "").startsWith("text/html"), "content-type с charset");
+  assert((ok.headers.get("content-type") ?? "").startsWith("text/html"), "content-type with charset");
 
   const png = () => Promise.resolve(new Response("x", { headers: { "content-type": "image/png" } }));
   const refused = await handleRequest(req("https://example.com/"), png as typeof fetch, TEST_SECRET, MAX_REQUEST_BODY_BYTES, PUBLIC_DNS);
@@ -583,7 +583,7 @@ Deno.test("read: маршрут отдаёт только текст, кап и 
   assertEquals(noSecret.status, 401);
 });
 
-Deno.test("warnOnTruncation рвёт ответ сверх капа", async () => {
+Deno.test("warnOnTruncation errors a response over the cap", async () => {
   const src = new ReadableStream({
     start(c) {
       c.enqueue(new Uint8Array(4));
@@ -591,7 +591,7 @@ Deno.test("warnOnTruncation рвёт ответ сверх капа", async () =
     },
   });
   const capped = warnOnTruncation(src, 3, "example.com");
-  assert(capped !== null, "поток обязан остаться потоком");
+  assert(capped !== null, "the result must remain a stream");
   const reader = capped!.getReader();
   let failed = false;
   try {
@@ -599,10 +599,10 @@ Deno.test("warnOnTruncation рвёт ответ сверх капа", async () =
   } catch {
     failed = true;
   }
-  assert(failed, "поток обязан упасть после капа");
+  assert(failed, "the stream must error after the cap");
 });
 
-Deno.test("handleRequest HEAD отдаёт пустое тело, таймаут апстрима — 504", async () => {
+Deno.test("handleRequest returns an empty body for HEAD and 504 on upstream timeout", async () => {
   const headReq = new Request("https://proxy.test/fetch/api.telegram.org/bot1/getMe", {
     method: "HEAD",
     headers: AUTH_HEADERS,
@@ -620,26 +620,26 @@ Deno.test("handleRequest HEAD отдаёт пустое тело, таймаут
   assertEquals(res.status, 504);
 });
 
-Deno.test("read: оба NAT64-префикса считаются приватными", () => {
+Deno.test("read: both NAT64 prefixes are private", () => {
   for (const ip of ["64:ff9b::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe"]) {
-    assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
+    assert(isPrivateAddress(ip), "must be private: " + ip);
   }
 });
 
-Deno.test("read: hex-виды и зарезервированные диапазоны считаются приватными", () => {
-  // R6-05: special-purpose entries from the IANA registry inside 2000::/3 previously passed as public.
+Deno.test("read: hex forms and reserved ranges are private", () => {
+  // Special-purpose entries from the IANA registry inside 2000::/3 previously passed as public.
   for (const ip of ["::ffff:7f00:1", "::127.0.0.1", "64:ff9b::10.0.0.1", "ff02::1", "192.0.0.8", "198.51.100.4", "203.0.113.9",
     "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1",
     "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1", "2001:1::3", "2001:1::4", "::ffff:0:7f00:1"]) {
-    assert(isPrivateAddress(ip), "должен быть приватным: " + ip);
+    assert(isPrivateAddress(ip), "must be private: " + ip);
   }
-  // Review 26.11.2026: public control — the classifier must not block everything indiscriminately.
-  assert(!isPrivateAddress("2606:4700:4700::1111"), "публичный адрес обязан оставаться публичным");
+  // Public control — the classifier must not block everything indiscriminately.
+  assert(!isPrivateAddress("2606:4700:4700::1111"), "a public address must remain public");
 });
 
-Deno.test("read: charset пробрасывается, слишком большая страница обрезается, а не рвётся", async () => {
+Deno.test("read: charset is preserved; an oversized page is truncated, not errored", async () => {
   const req = new Request("https://proxy.test/read?url=" + encodeURIComponent("https://example.com/"), { headers: AUTH_HEADERS });
-  const cp1251 = () => Promise.resolve(new Response("<html>привет</html>", {
+  const cp1251 = () => Promise.resolve(new Response("<html>hello</html>", {
     headers: { "content-type": "text/html; charset=windows-1251" },
   }));
   const res = await handleRequest(req, cp1251 as typeof fetch, TEST_SECRET, MAX_REQUEST_BODY_BYTES, PUBLIC_DNS);
@@ -659,11 +659,11 @@ Deno.test("read: charset пробрасывается, слишком больш
   const capped = await handleRequest(req, huge as typeof fetch, TEST_SECRET, MAX_REQUEST_BODY_BYTES, PUBLIC_DNS);
   assertEquals(capped.status, 200);
   const body = await capped.arrayBuffer();
-  assert(body.byteLength <= READ_PAGE_MAX_BYTES, "тело не должно превышать кап чтения страницы");
+  assert(body.byteLength <= READ_PAGE_MAX_BYTES, "body must not exceed the page-read cap");
 });
 
-Deno.test("read: кап отменяет апстрим, а не досчитывает его до EOF", async () => {
-  // R6-02 (audit 26.11.2026): previously the entire remainder after the cap was drained —
+Deno.test("read: the cap cancels upstream instead of reading to EOF", async () => {
+  // Previously the entire remainder after the cap was drained —
   // the stream kept pulling traffic and time until the upstream closed on its own.
   let cancelled = false;
   let pulled = 0;
@@ -677,13 +677,13 @@ Deno.test("read: кап отменяет апстрим, а не досчиты�
   });
   const capped = warnOnTruncation(src, 4 * 1024, "example.com", "close");
   const body = await new Response(capped).arrayBuffer();
-  assert(body.byteLength <= 5 * 1024, "тело не перерастает кап больше чем на чанк");
-  assert(cancelled, "апстрим обязан быть отменён на капе");
-  assert(pulled < 512, "остаток не должен вычитываться досуха: pulls=" + pulled);
+  assert(body.byteLength <= 5 * 1024, "body must not exceed the cap by more than one chunk");
+  assert(cancelled, "upstream must be cancelled at the cap");
+  assert(pulled < 512, "the tail must not be drained: pulls=" + pulled);
 });
 
-Deno.test("read: отказ по типу и по статусу отменяет непрочитанное тело", async () => {
-  // R6-03: the body of the rejection response previously remained unopened on the connection.
+Deno.test("read: type and status refusals cancel the unread body", async () => {
+  // The body of the rejection response previously remained unopened on the connection.
   const mkSpy = (status: number, contentType: string) => {
     let cancelled = false;
     const stream = new ReadableStream<Uint8Array>({
@@ -700,15 +700,15 @@ Deno.test("read: отказ по типу и по статусу отменяе�
   const png = mkSpy(200, "image/png");
   const refused = await handleReadPage(new Request(u), new URL(u), png.res as typeof fetch, pubDns);
   assertEquals(refused.status, 415);
-  assert(png.isCancelled(), "415 обязан отменить тело апстрима");
+  assert(png.isCancelled(), "415 must cancel the upstream body");
   const err500 = mkSpy(500, "text/html");
   const failed = await handleReadPage(new Request(u), new URL(u), err500.res as typeof fetch, pubDns);
   assertEquals(failed.status, 502);
-  assert(err500.isCancelled(), "нестандовый статус обязан отменить тело апстрима");
+  assert(err500.isCancelled(), "a non-standard status must cancel the upstream body");
 });
 
-Deno.test("read: дедлайн тикает и во время DNS", async () => {
-  // R6-04: AbortSignal.timeout was created after resolution — slow DNS was not
+Deno.test("read: the deadline also ticks during DNS", async () => {
+  // AbortSignal.timeout was created after resolution — slow DNS was not
   // bounded by anything. Now the deadline starts at the beginning of the request.
   const u = "https://proxy.test/read?url=" + encodeURIComponent("https://example.com/");
   let fetched = false;
@@ -719,11 +719,11 @@ Deno.test("read: дедлайн тикает и во время DNS", async () =
   }) as typeof fetch;
   const res = await handleReadPage(new Request(u), new URL(u), fetchImpl, slowDns, 20);
   assertEquals(res.status, 504);
-  assert(!fetched, "fetch не должен стартовать после истечения дедлайна");
+  assert(!fetched, "fetch must not start after the deadline expires");
 });
 
-Deno.test("read: зависший DNS отсекается дедлайном, а не дожидается резолвера", async () => {
-  // Review 26.11.2026 (R6-04): a check after resolveReadTarget does not protect against
+Deno.test("read: a hanging DNS lookup is cut by the deadline, not awaited", async () => {
+  // A check after resolveReadTarget does not protect against
   // a resolution that never returns — a race between DNS and the deadline is required.
   const u = "https://proxy.test/read?url=" + encodeURIComponent("https://example.com/");
   let fetched = false;
@@ -736,9 +736,9 @@ Deno.test("read: зависший DNS отсекается дедлайном, �
   const guard = new Promise<"hang">((res) => { timer = setTimeout(() => res("hang"), 500); });
   const raced = await Promise.race([handleReadPage(new Request(u), new URL(u), fetchImpl, hangDns, 20), guard]);
   clearTimeout(timer);
-  assert(raced !== "hang", "зависший резолв не должен переживать дедлайн");
+  assert(raced !== "hang", "a hanging resolution must not outlive the deadline");
   assertEquals((raced as Response).status, 504);
-  assert(!fetched, "при зависшем DNS fetch не запускается");
+  assert(!fetched, "fetch does not start while DNS hangs");
 });
 
 Deno.test("read: special IPv6 ranges and invalid IPv4 octets stay non-public", () => {

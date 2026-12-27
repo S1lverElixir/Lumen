@@ -23,7 +23,7 @@ log = logging.getLogger("bot")
 
 class _MediaTooLargeError(RuntimeError):
     """The file exceeds the download cap: the caller responds to the user
-    with clear text instead of blindly analyzing it (audit D1, 30.09.2026)."""
+    with clear text instead of blindly analyzing it."""
     def __init__(self, size_bytes: int, cap_bytes: int):
         self.size_bytes = size_bytes
         self.cap_bytes = cap_bytes
@@ -31,7 +31,7 @@ class _MediaTooLargeError(RuntimeError):
 
 class _MediaPathError(RuntimeError):
     """getFile returned an empty file_path: neither size nor network; the class name is the diagnosis,
-    and no text is needed in the log (round 26, critic C3)."""
+    and no text is needed in the log."""
 
 async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None = None, retries: int = 1) -> tuple[bytes, str]:
     # One getFile/download retry: a single proxy failure otherwise blinded the bot ("NOT_FOUND" in logs).
@@ -88,10 +88,10 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
                 remaining_after = lumen_transport_calls._tg_message_budget_remaining()
                 if remaining_after is not None and remaining_after <= min_stage_sec:
                     break
-                # Round 25 (P-series panel): str/repr carried the node's Reason and URL with file_path into the log;
+                # Str/repr carried the node's Reason and URL with file_path into the log;
                 # aiogram puts the node description in message. Status remains distinguishable by the name
                 # of the class (in aiogram 3.34 it is TelegramNotFound, not TelegramNotFoundError),
-                # and the pause - by retry_after=N (round 26, panel PB).
+                # and the pause - by retry_after=N.
                 retry_msg = lumen_errors._exc_struct_label(exc)
                 log.warning('[media] Attempt %d/%d to download file_id %s failed, retrying in 0.5s: %s', attempt + 1, retries + 1, file_id, retry_msg)
                 pause = 0.5
@@ -101,7 +101,7 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
     # RuntimeError propagates up the stack to _exc_for_log, which prints str():
     # text must not be put into it, only the class and number.
     exc_str = lumen_errors._exc_struct_label(last_exc) if last_exc is not None else "unknown"
-    # Round 26 (critic C3): the "Network error" prefix lied when the cause was not the network (empty
+    # The "Network error" prefix lied when the cause was not the network (empty
     # file_path). The class of the actual cause remains in the structural label.
     raise RuntimeError(f"Download failed in download_telegram_file_bytes: {exc_str}") from None
 
@@ -171,7 +171,7 @@ async def _resolve_edit_references(
 ) -> list[tuple[bytes, str]]:
     """Edit references: an attachment, then a reply, then (if there are no others) a recent
     own generation; for strong edit verbs, a recent photo from the author. Up to two images:
-    "combine this with this" works with klein as multi-image (measurement 10.11.2026)."""
+    "combine this with this" works with klein as multi-image."""
     import bot
     from lumen import chat_state as lumen_chat_state
     from lumen import memory as lumen_memory
@@ -213,12 +213,12 @@ async def _resolve_edit_references(
                     fetched = await _fetch_media(fid, mime)
                 except _MediaTooLargeError:
                     # The second reference did not fit — edit using the first one already assembled,
-                    # rather than canceling the entire edit (review 10.11.2026).
+                    # rather than canceling the entire edit.
                     fetched = None
                 if fetched:
                     collected.append(fetched)
                     # The photo owner's basket, not the responder's: otherwise a later "add
-                    # star" without a reply edits someone else's snapshot (review 10.11.2026).
+                    # star" without a reply edits someone else's snapshot.
                     # sender_chat wins over the shared fake GroupAnonymousBot
                     # from_user, exactly like the moderation identity rules.
                     _reply_owner = (
@@ -288,7 +288,7 @@ async def _download_message_attachment(source: Any) -> tuple[bytes, str, str] | 
     file_id, mime, filename = _media_file_id_and_mime(source)
     if not file_id or mime == TGSTICKER_MIME:
         # A Lottie sticker is animation data, not analyzable media: attaching it
-        # would end the turn with an "unsupported attachment" reply (audit 16.12.2026).
+        # would end the turn with an "unsupported attachment" reply.
         return None
     data, real_mime = await _download_telegram_file_bytes(file_id)
     final_mime = _sanitize_mime_type(filename or "", mime)
@@ -310,7 +310,7 @@ async def _fetch_media(file_id: str, mime: str) -> tuple[bytes, str] | None:
             final_mime = _sanitize_mime_type(None, real_mime)
         if final_mime == TGSTICKER_MIME:
             # Same rule as _download_message_attachment: a Lottie sticker is not
-            # analyzable media (audit 16.12.2026).
+            # analyzable media.
             return None
         return data, final_mime
     except _MediaTooLargeError:

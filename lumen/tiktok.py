@@ -140,7 +140,7 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
             scheme = urllib.parse.urlsplit(raw_url).scheme.lower()
         except ValueError:
             # urlsplit fails on "]" in the host: skip one
-            # a quality variant, not the entire post (audit 01.11.2026).
+            # a quality variant, not the entire post.
             log.warning("[tiktok] Skipping unparsable URL for %s.", url_key)
             continue
         if scheme not in ("http", "https"):
@@ -149,22 +149,22 @@ def _tiktok_video_candidates(media_data: dict) -> list[dict[str, Any]]:
         try:
             size_bytes = int(media_data.get(size_key) or 0)
         except (TypeError, ValueError, OverflowError):
-            # Round 23 (panel X1 + critic Z4): size arrives raw from TikWM JSON; 1e999 gives
-            # OverflowError right here, and the request failed instead of «нет подходящего формата».
+            # Size arrives raw from TikWM JSON; 1e999 gives
+            # OverflowError right here, and the request failed instead of reporting no suitable format.
             size_bytes = 0
         else:
             # A negative size is meaningless and would pass the budget check.
             size_bytes = max(size_bytes, 0)
-            # Round 26 (panel P3): int() accepts 10**400 from JSON, and division and %.1f in
+            # int() accepts 10**400 from JSON, and division and %.1f in
             # the log argument fail with OverflowError on such a number. A terabyte is certainly above
-            # any download limit, so the «файл слишком большой» decision does not change.
+            # any download limit, so the file-too-large decision does not change.
             size_bytes = min(size_bytes, 10 ** 12)
         candidates.append({"key": url_key, "url": raw_url, "size": size_bytes, "label": label})
     return candidates
 
 
 # TikWM API: throttling + retry on 403
-# 11.08.2026, Sentry: both mirrors returned 403 about 36 ms apart — TikWM has a
+# Sentry: both mirrors returned 403 about 36 ms apart — TikWM has a
 #     limit of about 1 request/sec, and one process ate 1.1 s; consecutive 403s from
 #     both mean retry after a pause, not "video unavailable".
 _TIKWM_MIN_INTERVAL_SEC = 1.1
@@ -369,7 +369,7 @@ def _write_mp3_tags(path: str, title: str, artist: str, cover: bytes | None) -> 
 
 
 # ffmpeg and downloading binary URLs
-# Size limit (audit 04.09.2026): up to 35 slides download in parallel, so read streaming with a cap and cut anything above the limit.
+# Size limit: up to 35 slides download in parallel, so read streaming with a cap and cut anything above the limit.
 # Garbage in the variable must not crash startup, hence lumen_limits._env_number.
 TIKTOK_DOWNLOAD_MAX_BYTES = lumen_limits._env_number("TIKTOK_DOWNLOAD_MAX_BYTES", 75 * 1024 * 1024, cast=int, min_value=1024)
 
@@ -387,7 +387,7 @@ def _is_public_address(addr: Any) -> bool:
 
     is_global alone accepts 224.0.0.0/4 and ff00::/8, so a JSON answer with a
     "play" URL of a multicast address passed the guard; the search classifier and
-    the relay reject the same ranges (audit 16.12.2026, relay isPrivateV4).
+    the relay reject the same ranges.
     """
     try:
         return bool(
@@ -486,7 +486,7 @@ class _DownloadResult(bytes):
 
     A bytes subclass, so existing byte consumers (`if not data`, len(), BufferedInputFile)
     keep working; orchestration reads `.reason` to tell an oversized file from a network
-    failure and from a genuinely empty body (audit 2026-12-12, F3)."""
+    failure and from a genuinely empty body."""
 
     reason: str
     # Declared Content-Length when the server sent one, otherwise the bytes observed before
@@ -501,7 +501,7 @@ class _DownloadResult(bytes):
 
 
 async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: dict | None = None, *, cap_bytes: int | None = None) -> _DownloadResult:
-    # URL from another service's JSON (TikWM): download only http(s) (AUD-D-003)
+    # URL from another service's JSON (TikWM): download only http(s)
     # and only from public addresses (SSRF guard below). cap_bytes is a separate cap
     # the caller (video is trimmed by Telegram's send limit, not the general 75MB).
     # A non-string in place of a link previously crashed urlsplit and the entire post.
@@ -511,7 +511,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
     cap = cap_bytes if cap_bytes is not None else TIKTOK_DOWNLOAD_MAX_BYTES
     # Parsing happens inside the guard: urlsplit raises ValueError for an address with "]" in
     # the host ("https://p16]x.com/v.mp4"), and such links come from third-party JSON.
-    # The same URL in a row indicates a bad retry, not a new track (production 01.11.2026).
+    # The same URL in a row indicates a bad retry, not a new track (production).
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError as parse_exc:
@@ -582,7 +582,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
     return _DownloadResult(b"", "transient")
 
 
-# How long to wait for a hung communicate after kill before removing the task (audit 06.10.2026).
+# How long to wait for a hung communicate after kill before removing the task.
 _COMMUNICATE_DRAIN_SEC = 5.0
 
 
@@ -732,7 +732,7 @@ async def _probe_and_thumbnail_from_bytes(video_bytes: bytes) -> tuple[int, int,
 
 
 # Check that "the short link resolved to the canonical post address"
-# 12.08.2026, Sentry: HEAD returned a URL with an empty username — require a non-empty @user segment. A strict regex with a non-empty username.
+# Sentry: HEAD returned a URL with an empty username — require a non-empty @user segment. A strict regex with a non-empty username.
 _RESOLVED_TIKTOK_POST_RE = re.compile(r"tiktok\.com/@[^/\s]+/(?:video|photo)/\d+", re.IGNORECASE)
 
 
@@ -807,14 +807,14 @@ _DSP_TRACK_CACHE_MAX = 500
 
 
 def _cache_dsp_track(sound_id: str, value: dict[str, str] | None) -> None:
-    """Capped cache: without it, the dictionary grew until restart (review 17.11.2026)."""
+    """Capped cache: without it, the dictionary grew until restart."""
     _DSP_TRACK_CACHE[sound_id] = value
     while len(_DSP_TRACK_CACHE) > _DSP_TRACK_CACHE_MAX:
         _DSP_TRACK_CACHE.pop(next(iter(_DSP_TRACK_CACHE)))
 _DSP_DISABLED_UNTIL = 0.0
 _DSP_PAGE_TIMEOUT_SEC = 6.0
 # TikTok pages and the iTunes Lookup API are third-party endpoints too: space them like
-# TikWM instead of firing a burst from every original-sound track (audit 2026-12-12, F7).
+# TikWM instead of firing a burst from every original-sound track.
 _DSP_MIN_INTERVAL_SEC = 1.1
 _dsp_last_request_ts: float | None = None
 _dsp_throttle_lock = asyncio.Lock()
@@ -872,7 +872,7 @@ def _extract_tt2dsp_song_id(html: str) -> str | None:
 
 
 # Page outcome for _tiktok_dsp_song_id: only a valid page without a DSP track ("ok") may
-# cache a negative result for the sound id (audit 2026-12-12, N4/R4).
+# cache a negative result for the sound id.
 _DSP_PAGE_OK = "ok"
 _DSP_PAGE_MISSING = "missing"
 _DSP_PAGE_PAUSED = "paused"
@@ -898,21 +898,21 @@ async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, uni
             ) as resp:
                 if resp.status in (404, 410):
                     # Removed or private post: this content has no DSP metadata, but other
-                    # tracks still can. A 404 is not anti-bot evidence (audit 2026-12-12, N4).
+                    # tracks still can. A 404 is not anti-bot evidence.
                     missing_content = True
                     break
                 if resp.status != 200:
                     continue
                 # The TikTok page and the iTunes response are read with a cap, like TikWM:
                 # without it, a compromised upstream can pour into memory without bound
-                # (review 17.11.2026).
+
                 raw_html = await _read_capped_body(resp, url, cap_bytes=2 * 1024 * 1024)
                 if raw_html is None:
                     continue
                 html = raw_html.decode("utf-8", errors="ignore")
             if '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"' in html:
                 # A valid page without a DSP track is an original sound: a second UA cannot
-                # invent one, and refetching it cost a full page load (audit 2026-12-12, F7).
+                # invent one, and refetching it cost a full page load.
                 hydration_seen = True
                 song_id = _extract_tt2dsp_song_id(html)
                 if song_id:
@@ -923,7 +923,7 @@ async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, uni
     if hydration_seen:
         # The TikTok page is valid, but has no DSP track: this is an original
         # the sound. Do not disable DSP for 5 minutes for subsequent licensed
-        # tracks (audit 29.10.2026); the caller caches None for this sound id.
+        # tracks; the caller caches None for this sound id.
         return None, _DSP_PAGE_OK
     if missing_content:
         # 404/410: this content has no DSP metadata, but the sound may be used by other
@@ -938,7 +938,7 @@ async def _tiktok_dsp_song_id(session: aiohttp.ClientSession, video_id: str, uni
 async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[dict[str, str] | None, bool]:
     """(metadata indicating whether the failure was temporary). Do not cache temporary
     failures: otherwise, a single iTunes timeout would permanently deprive the track
-    of exact fields (audit 16.11.2026)."""
+    of exact fields."""
     try:
         await _dsp_throttle()
         async with session.get(
@@ -965,7 +965,7 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
         return None, False
     track = results[0]
     if not isinstance(track, dict):
-        # Round 23 (panel X1 + critics X2/Z4): Apple returns not only objects in results, and
+        # Apple returns not only objects in results, and
         # AttributeError escaped the background task: «Task exception was never retrieved»
         # to stdout and invalidated the caller's containment (:244 treats DSP as best-effort).
         return None, True
@@ -979,7 +979,7 @@ async def _itunes_track(session: aiohttp.ClientSession, song_id: str) -> tuple[d
             artwork = re.sub(r"/\d+x\d+bb\.", "/600x600bb.", artwork)
         return {"title": title, "artist": artist, "cover": artwork}, False
     except Exception as exc:
-        # Any unexpected response shape is metadata loss, not a task crash (Round 23, X1).
+        # Any unexpected response shape is metadata loss, not a task crash.
         log.info("[tiktok-music] iTunes result parse failed (error=%s)", type(exc).__name__)
         return None, True
 
@@ -996,7 +996,7 @@ async def _fetch_dsp_track_metadata(session: aiohttp.ClientSession, media_data: 
         return None
     # Cache None only when the page was actually read and contains no DSP track.
     # Cooldown/unavailability is not a death sentence for the audio; otherwise one anti-bot would forever
-    # sent the track to TikWM fields before restart (external audit 16.11.2026).
+    # sent the track to TikWM fields before restart.
     song_id, page_state = await _tiktok_dsp_song_id(session, video_id, unique_id)
     if not song_id:
         # Only a valid hydration page without a DSP track proves an original sound.

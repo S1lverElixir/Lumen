@@ -21,7 +21,7 @@ from lumen import sending as lumen_rich
 # Telegram font. Full cycle: up → superscript → horizontal row along
 # center → tilt → down → tilt → centered row → tilt. The sequence is
 # symmetric around the loop seam; intermediate tilts matter — without them,
-# rotation looks like flickering up/down (checked against Claude video 29.10.2026).
+# rotation looks like flickering up/down (checked against Claude video).
 _TRIO_FRAMES = ("∴", "⋰", "⋯", "⋱", "∵", "⋱", "⋯", "⋰")
 
 
@@ -32,7 +32,7 @@ def _spinner_glyph(frame_idx: int) -> str:
 _STATUS_MAX_LIFETIME_SEC = 300.0
 # In Claude, a completed stage uses the past tense, while a live phase uses the
 # present tense. Media and link stages have separate done keys; otherwise the
-# trace kept "✓ Viewing image" visible (review 11.11.2026).
+# trace kept "✓ Viewing image" visible.
 _DONE_KEY_BY_PHASE = {
     "progress_viewing_image": "progress_image_done",
     "progress_watching_video": "progress_video_done",
@@ -45,7 +45,7 @@ def thought_line_html(lang: str, sec: int) -> str:
     """Return one italic line, '✻ Thought for Ns', as in Claude.
 
     An empty line is returned when sec < 1: a quick answer without reasoning
-    gets no activity line (review 11.11.2026). Shared by the final answer and
+    gets no activity line. Shared by the final answer and
     the first stream edit's header.
     """
     if sec < 1:
@@ -86,7 +86,7 @@ async def discard_status_start(task: asyncio.Task | None, reply_to: Message | No
 
     The task is created in parallel with search. If prompt assembly fails before the
     caller receives StatusMessage, its ticker would otherwise outlive the request and
-    keep changing the old message over subsequent ones (prod 23.11.2026).
+    keep changing the old message over subsequent ones.
     """
     if task is None:
         return
@@ -127,13 +127,13 @@ class StatusMessage:
         self._stopped = False
         self._deleted = False
         # One bubble edit at a time: otherwise a late frame from an old phase would overwrite
-        # a new one after delivery through the proxy (review 17.11.2026).
+        # a new one after delivery through the proxy.
         self._edit_lock = asyncio.Lock()
 
     def _reply_markup_kwargs(self) -> dict:
         # The stop button lives on the same bubble; every ticker edit must
         # pass it explicitly, otherwise Telegram removes the keyboard
-        # (prod 24.11.2026).
+
         return {"reply_markup": self.reply_markup} if self.reply_markup is not None else {}
 
     @classmethod
@@ -147,7 +147,7 @@ class StatusMessage:
             reply_to, status._render(0), initial_reply_markup=initial_reply_markup,
         )
         if sent is None or lumen_transport._tg_outcome_unknown(sent):
-            # Review I21 round 2 (26.11.2026): the same invariant as in start_action —
+            # The same invariant as in start_action —
             # status.message must be a real Message; a sentinel would break the ticker,
             # and the stream would take it as a placeholder and get lost entirely.
             return None
@@ -196,7 +196,7 @@ class StatusMessage:
         status._literal_timed = True
         sent = await _send_status_message(reply_to, status._render(0))
         if sent is None or lumen_transport._tg_outcome_unknown(sent):
-            # Review I21 (26.11.2026): status.message must be a real Message —
+            # Status.message must be a real Message —
             # the tick, and edits call edit_text directly. Unknown outcome = no status.
             return None
         status.message = sent
@@ -224,7 +224,7 @@ class StatusMessage:
     def from_message(cls, message: Message, lang: str, key: str, *,
                      has_stop_keyboard: bool = False, **kwargs: object) -> "StatusMessage":
         """Status over a bubble that is ALREADY in the chat (the stream placeholder):
-        no new message is sent, or two \"Thinking...\" bubbles would appear side by side (measurement 11.11.2026)."""
+        no new message is sent, or two \"Thinking...\" bubbles would appear side by side."""
         status = cls(message=message, lang=lang)
         markup = getattr(message, "reply_markup", None)
         status.reply_markup = None if isinstance(markup, ReplyKeyboardMarkup) else markup
@@ -257,7 +257,7 @@ class StatusMessage:
     async def mark_stage_done(self) -> None:
         """Complete the early stage (file already downloaded) with a checkmark and start the live
         thinking timer; otherwise photos/videos would remain a static phrase without
-        seconds while the model responds (review 28.10.2026)."""
+        seconds while the model responds."""
         if self._phrase_key and not self._timed and self._phrase_key not in (
                 "progress_thinking", "progress_retry"):
             self.add_done(_DONE_KEY_BY_PHASE.get(self._phrase_key, self._phrase_key))
@@ -265,7 +265,7 @@ class StatusMessage:
 
     def _elapsed_seconds(self) -> int:
         # Measure duration from the start of thinking, not from the last phase:
-        # the "trying again" fallback reset the timer to 0 (production 28.10.2026).
+        # the "trying again" fallback reset the timer to 0 (production).
         start = self._thinking_started or self._created
         return max(0, int(time.monotonic() - start))
 
@@ -278,7 +278,7 @@ class StatusMessage:
         if only_thought:
             line_html = thought_line_html(self.lang, thought)
             if not line_html:
-                # <1 s: there is no activity line at all, as in Claude (review 11.11.2026).
+                # <1 s: there is no activity line at all, as in Claude.
                 return "", ""
             line = "✻ " + _lang_t(self.lang, "progress_thought_for", sec=thought)
             return line_html, line
@@ -308,7 +308,7 @@ class StatusMessage:
             return None, answer_md, "no_prefix"
         composed_html = html_block + "\n\n" + _md_to_html(answer_md)
         composed_plain = plain_block + "\n\n" + answer_md
-        # R5-06 (audit 26.11.2026): chunking checks the body before the activity prefix.
+        # Chunking checks the body before the activity prefix.
         # At the boundary, disable only the prefix without cutting off or losing the answer.
         if _tg_len(composed_html) > lumen_limits.TG_MAX_LEN or _tg_len(composed_plain) > lumen_limits.TG_MAX_LEN:
             return None, answer_md, "overflow"
@@ -317,7 +317,7 @@ class StatusMessage:
     def paint_header_md(self) -> str:
         """A short activity line above the body during streaming (markdown, one line): with
         Claude it appears from the first character and does not disappear
-        (11.11.2026 review); when sec < 1, it is absent entirely. The full stage
+        When sec < 1, it is absent entirely. The full stage
         block is placed only at the end."""
         thought = self._thought_seconds if self._thought_seconds is not None else self._elapsed_seconds()
         if thought < 1:
@@ -340,7 +340,7 @@ class StatusMessage:
             line = glyph + " " + self._literal
             if self._literal_timed:
                 elapsed = max(0, int(time.monotonic() - self._created))
-                # At 0 s, do not show the counter at all, just like Claude (smoke 11.11.2026).
+                # At 0 s, do not show the counter at all, just like Claude (smoke).
                 if elapsed:
                     line += " · " + _lang_t(self.lang, "progress_seconds", sec=elapsed)
             lines.append(line)
@@ -365,7 +365,7 @@ class StatusMessage:
                 if time.monotonic() - started > _STATUS_MAX_LIFETIME_SEC:
                     return
                 # Overall edit budget per chat: an occupied slot is a skipped frame,
-                # not an animation delay (review 11.11.2026).
+                # not an animation delay.
                 if take_edit_slot(self._chat_id()):
                     async with self._edit_lock:
                         with contextlib.suppress(Exception):

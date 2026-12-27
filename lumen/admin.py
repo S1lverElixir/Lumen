@@ -36,14 +36,14 @@ from lumen import chat_state as lumen_chat_state
 log = logging.getLogger("bot")
 
 # FastAPI schemas are intentionally disabled: /docs, /redoc, and /openapi.json on a public
-# Space described all endpoints and their parameters for free (audit 26.09.2026).
+# Space described all endpoints and their parameters for free.
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.middleware("http")
 async def _no_store_middleware(request: Request, call_next) -> Any:
     # These endpoints serve keys and chat histories, so no intermediary may cache them;
-    # before this, none of these responses carried Cache-Control at all (review 16.11.2026).
+    # before this, none of these responses carried Cache-Control at all.
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -60,7 +60,7 @@ def _check_admin_key(request: Request) -> bool:
 
 _ADMIN_DENIED_LOG_INTERVAL_SEC = 60.0
 _admin_denied_count = 0
-# -1e9 rather than 0: on a fresh host monotonic() starts below 60, so the first burst
+# 1e9 rather than 0: on a fresh host monotonic() starts below 60, so the first burst
 # would stay silent for a minute — the same bug class as the webhook counter.
 _admin_denied_last_log = -1e9
 
@@ -68,7 +68,7 @@ _admin_denied_last_log = -1e9
 def _log_denied(request: Request, what: str) -> None:
     """An attempt without the correct key is visible in logs: previously, brute force against
     /admin_keys or /export_state left no trace, and the response was 200 with body
-    {"error": ...} (audit 26.09.2026). Bursts collapse into one line per 60s: without
+    {"error": ...}. Bursts collapse into one line per 60s: without
     authentication, brute force would otherwise write a log line per request."""
     global _admin_denied_count, _admin_denied_last_log
     now = time.monotonic()
@@ -144,7 +144,7 @@ async def get_webhook_url(request: Request) -> Any:
     webhook_url = f"https://{space_host}/webhook"
     _log_admin_success(request, "GET /webhook_url")
     # Do not expose the token in the URL: a link with botTOKEN would appear in browser history
-    # and proxy logs (AUD-D-001). The owner gets the token from @BotFather.
+    # and proxy logs. The owner gets the token from @BotFather.
     return {
         "webhook_url": webhook_url,
         "register_url_template": (
@@ -173,8 +173,8 @@ def _discard_update_task(task: Any) -> None:
 # Log secret/cap rejections in aggregate, not one by one.
 _WEBHOOK_DENIED_LOG_INTERVAL_SEC = 60.0
 _webhook_denied_count = 0
-# -1e9, not 0: on a fresh host, monotonic() < 60, and the first rejection
-# waited a minute for the log line (review 17.11.2026).
+# 1e9, not 0: on a fresh host, monotonic() < 60, and the first rejection
+# waited a minute for the log line.
 _webhook_denied_last_log = -1e9
 # Telegram may deliver the same update_id twice (a retry after a timeout).
 # Remember the last N: a duplicate must not produce a second answer, download, or quota charge.
@@ -222,7 +222,7 @@ async def webhook_handler(request: Request) -> Any:
         _log_webhook_denied("invalid secret token")
         return {"ok": False}
     # State is still loading: return 503 so Telegram retries later instead of creating
-    # an empty chat and did not overwrite deleted history (audit 28.10.2026).
+    # an empty chat and did not overwrite deleted history.
     if not getattr(bot, "_state_ready", True):
         log.info("[webhook] State is still loading, asking Telegram to retry")
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
@@ -241,7 +241,7 @@ async def webhook_handler(request: Request) -> Any:
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
     try:
         # Read as a stream and cut at the cap: request.body() pulled in the chunked body
-        # entirely, and the limit triggered only after reading (audit 26.10.2026).
+        # entirely, and the limit triggered only after reading.
         chunks: list[bytes] = []
         total = 0
         async for chunk in request.stream():
@@ -256,10 +256,10 @@ async def webhook_handler(request: Request) -> Any:
             # it as dropped
             # success. Check BEFORE deduplication: otherwise update_id is marked
             # processed, and the repeat arrives as a duplicate and is lost
-            # (audit 29.10.2026).
+
             log.warning("[webhook] Bot not initialized yet, asking Telegram to retry")
             return JSONResponse(status_code=503, content={"ok": False, "retry": True})
-        # The cap recheck comes BEFORE deduplication (audit R1-03, 26.11.2026):
+        # The cap recheck comes BEFORE deduplication:
         # after a 503 refusal, Telegram will retry the update, and the retry must not burn
         # as a duplicate. Awaits between rechecking, deduplication, and create_task
         # no, so the race window from the 16.11.2026 audit remains closed.
@@ -287,7 +287,7 @@ async def webhook_handler(request: Request) -> Any:
     except Exception as exc:
         log.warning("[webhook] Failed to process incoming update: %s", type(exc).__name__)
         # A malformed body is not success: let Telegram retry rather than count a drop
-        # processed (audit M2, 10.2026).
+        # processed.
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
     return {"ok": True}
 
@@ -304,8 +304,8 @@ async def probe_url(
     try:
         async with session.get(
             url, timeout=aiohttp.ClientTimeout(total=timeout_sec), headers=headers or None,
-            # Round 33 (r33D): aiohttp repeats custom headers to a different host already, so
-            # here is the same gate as in lumen_transport_calls._probe_telegram_base (round 29); 3xx stays green
+            # Aiohttp repeats custom headers to a different host already, so
+            # here is the same gate as in lumen_transport_calls._probe_telegram_base; 3xx stays green
             # by the formula above. Masking registry secrets in the error text was not added:
             # the middle vote of the panel (r33Dc2/r33Dc3) is duplication of log masking and Sentry scrubbing.
             allow_redirects=False,
@@ -375,10 +375,10 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         # and painted the live host red.
         "munito_api": urlsplit(lumen_config.MUNITO_BASE_URL)._replace(path="", query="", fragment="").geturl(),
         # /api/ is the same path as for real requests: the proxy root could
-        # respond with 200 while the API path itself is broken (review 28.10.2026).
+        # respond with 200 while the API path itself is broken.
         "tikwm": (tikwm_base + "/api/") if tikwm_via_proxy else "https://www.tikwm.com",
         # /models instead of the endpoint root: the root returned 200 even with dead generation,
-        # diagnostics lied green (audit 09.11.2026).
+        # diagnostics lied green.
         "pollinations_models": "https://image.pollinations.ai/models",
         # List of account models with a token — the same path as real generations;
         # without Cloudflare configuration, this remains merely a check that the host is reachable.
@@ -395,7 +395,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     session = await lumen_transport._get_http_session()
     # One shared budget instead of sequential 14×6s (~84s of hanging
     # diagnostics):
-    # probes run in parallel, and the tail is cut off by the budget (AUD-F-001).
+    # probes run in parallel, and the tail is cut off by the budget.
     diag_budget = _diag_budget_sec()
     proxy_headers = (
         {"X-Lumen-Proxy-Secret": lumen_config.LUMEN_PROXY_SECRET} if lumen_config.LUMEN_PROXY_SECRET else {}
@@ -403,7 +403,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
 
     async def _probe(name: str, url: str) -> tuple[str, dict[str, Any]]:
         # Send the secret only to an actually configured proxy: a direct
-        # api.telegram.org must not see the header (audit 28.10.2026).
+        # api.telegram.org must not see the header.
         from lumen import transport_calls as lumen_transport_calls
         headers = None
         if name == "configured_tg_proxy" and lumen_transport_calls.TELEGRAM_API_BASE_URL != "https://api.telegram.org":
@@ -419,7 +419,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
             headers = {"Authorization": f"Bearer {lumen_images.CLOUDFLARE_API_TOKEN}"}
         elif name == "upstash" and lumen_config.USE_UPSTASH:
             # The Upstash REST API needs the bearer token: an anonymous probe answers 401,
-            # and the storage backend showed red while it was perfectly healthy (audit 16.12.2026).
+            # and the storage backend showed red while it was perfectly healthy.
             # The token goes only to the configured storage host, and only in the header.
             headers = {"Authorization": f"Bearer {lumen_config.UPSTASH_REDIS_REST_TOKEN}"}
         return name, await probe_url(
@@ -447,7 +447,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
     with contextlib.suppress(Exception):
         await asyncio.gather(*pending, return_exceptions=True)
     # Storage state lives here too: a "frozen" chat record after a failure
-    # of the index is otherwise visible only in the log (16.11.2026 audit).
+    # of the index is otherwise visible only in the log.
     import lumen.chat_state as lcs
     import lumen.quotas as lq
     state_info = {
@@ -457,7 +457,7 @@ async def network_diagnostics(request: Request) -> dict[str, Any]:
         "persist_frozen_chats": len(lcs._chat_snapshot_unloaded),
         # Persisted, not a transient flag: the quota snapshot was provably absent while
         # chats existed, so trace consent is unknown and collection stays off until an
-        # operator restores a snapshot (audit 08.12.2026).
+        # operator restores a snapshot.
         "consent_unknown": bool(lq.GLOBAL_QUOTA.get(lq.CONSENT_UNKNOWN_KEY)),
     }
     _log_admin_success(request, "GET /diag")
@@ -530,13 +530,13 @@ async def export_state(request: Request) -> Any:
     import bot
     if not getattr(bot, "_state_ready", True):
         # A backup taken during loading is empty or partial, while state-backup.yml
-        # would have committed it as daily (audit 16.11.2026). Let cron retry.
+        # would have committed it as daily. Let cron retry.
         log.info("[admin] /export_state requested while state is still loading, asking to retry")
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
     import lumen.chat_state as lcs
     if lcs._state_load_failed or lcs._quota_load_failed:
         # Load failure: the snapshot will be empty, and state-backup.yml will commit it
-        # like the daily backup (review 17.11.2026). An honest 503 makes cron retry.
+        # like the daily backup. An honest 503 makes cron retry.
         log.warning("[admin] /export_state requested after a failed startup load, asking to retry")
         return JSONResponse(status_code=503, content={"ok": False, "retry": True})
     incomplete_reason = _export_snapshot_incomplete_reason()
@@ -593,7 +593,7 @@ async def export_state(request: Request) -> Any:
 async def devtrace(request: Request, n: str = "200") -> Any:
     """Tail of the JSONL request/response trace for debugging; gated by ADMIN_PANEL_KEY."""
     # n arrives as a str and is parsed below: FastAPI's int validation ran before the key
-    # check, so a bad n answered 422 without ever recording a denial (review 16.11.2026).
+    # check, so a bad n answered 422 without ever recording a denial.
     if not _check_admin_key(request):
         _log_denied(request, "GET /devtrace")
         return _forbidden()
@@ -602,7 +602,7 @@ async def devtrace(request: Request, n: str = "200") -> Any:
         count = int(n)
     except (TypeError, ValueError):
         count = 200
-    # Read the 5 MB tail in a thread: it previously blocked the loop (review 17.11.2026).
+    # Read the 5 MB tail in a thread: it previously blocked the loop.
     entries = await asyncio.to_thread(_devtrace.read_tail, count)
     _log_admin_success(request, "GET /devtrace", count=len(entries), enabled=_devtrace.enabled())
     return {

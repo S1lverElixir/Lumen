@@ -1,4 +1,6 @@
-"""lumen/transport_calls.py — Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call; the breaker class and sessions are defined in lumen_telegram_transport and imported here; this module only uses them."""
+"""Telegram API calls: proxy rotation, retries, _tg_call/telegram_api_call.
+
+The breaker class and sessions are defined in lumen.telegram_transport and imported here."""
 from __future__ import annotations
 
 import asyncio
@@ -84,7 +86,7 @@ _deferred_session_closes: set[asyncio.Task] = set()
 
 async def _close_session_later(session) -> None:
     """Let live requests finish: closing the session underneath them caused
-    \"Session is closed\" and lost edits from other chats (review 17.11.2026)."""
+    \"Session is closed\" and lost edits from other chats."""
     try:
         await asyncio.sleep(max(5.0, float(lumen_limits.TELEGRAM_REQUEST_TIMEOUT) + 5.0))
         with contextlib.suppress(Exception):
@@ -119,7 +121,7 @@ async def _rotate_telegram_proxy() -> bool:
         new_idx = (current_idx + 1) % len(candidates)
         new_url = candidates[new_idx]
         old_url = TELEGRAM_API_BASE_URL
-        # The session is built BEFORE modifying globals (review 30.11.2026, three critics): the previous order
+        # The session is built BEFORE modifying globals: the previous order
         # left TELEGRAM_API_BASE_URL already switched to an address that no session
         # uses, - rotation was half-applied.
         new_session = None
@@ -130,7 +132,7 @@ async def _rotate_telegram_proxy() -> bool:
             )
         TELEGRAM_API_BASE_URL = new_url
         # Session replacement and closure also happen under the lock: otherwise, two concurrent failures
-        # read the same old_session and leave the new one unclosed (audit 16.11.2026).
+        # read the same old_session and leave the new one unclosed.
         if new_session is not None:
             old_session = APP.bot.session
             APP.bot.session = new_session
@@ -169,7 +171,7 @@ async def _get_http_session() -> aiohttp.ClientSession:
         from lumen.tiktok import _PublicOnlyResolver
         APP.http_session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=60),
-            # limit 40 (24.07.2026): TikTok slideshows of up to 35 slides download concurrently via gather; with the old 16, some would wait in the queue. Other consumers use an order of magnitude fewer connections.
+            # limit 40: TikTok slideshows of up to 35 slides download concurrently via gather; with the old 16, some would wait in the queue. Other consumers use an order of magnitude fewer connections.
             connector=aiohttp.TCPConnector(
                 family=socket.AF_INET, limit=40, ttl_dns_cache=300,
                 # The resolver cuts non-public IPs on every resolution: this closes
@@ -230,7 +232,7 @@ async def _handle_proxy_failure(context: str) -> None:
     _proxy_trip_handling = True
     failures_at_trip = _tg_proxy_breaker.consecutive_failures
     try:
-        # Totality (review 30.11.2026): an exception from here escaped directly from the except block
+        # Totality: an exception from here escaped directly from the except block
         # of _tg_call, that is, the caller lost the tri-state None/_TG_UNKNOWN, and trip() was not
         # executed and the dead address kept hammering all chats with the full timeout.
         try:
@@ -263,7 +265,7 @@ async def _handle_proxy_failure(context: str) -> None:
                 f"Активный адрес: {_safe_proxy_host(TELEGRAM_API_BASE_URL)}"
             )
         except Exception as exc:
-            # A notification must not crash transport handling (review 30.11.2026).
+            # A notification must not crash transport handling.
             log.warning("[telegram] Не удалось уведомить владельца (%s).", type(exc).__name__)
         finally:
             # trip() in finally: without the pause, the next request goes to the dead address again.
@@ -298,7 +300,7 @@ def _tg_retry_after_sec(exc: Exception) -> float | None:
             return float(val)
     except (TypeError, ValueError):
         pass
-    # str() on a partially constructed aiohttp exception throws from __str__ (Round 11):
+    # str() on a partially constructed aiohttp exception throws from __str__:
     # matching retry_after must not crash the call.
     m = re.search(r"(?i)retry[_ ]after\D{0,8}(\d+)|retry in (\d+)", _tg_failure_text(exc))
     if m:
@@ -308,14 +310,14 @@ def _tg_retry_after_sec(exc: Exception) -> float | None:
 
 
 def _tg_quiet_attr(obj: BaseException | None, name: str) -> object | None:
-    """Reading a field of a hostile exception. A property can throw anything,
-    even CancelledError, and we deliberately swallow cancellation here: a raise from the except block
-    _tg_call deprives the call of three states, and readers treat such
-    CancelledError as «точно не доставлено» (there is no _lumen_tg_unknown mark on it) —
-    refunding the slot and retrying accepted media. The real /stop arrives in an await
-    inside _tg_call and is marked by its separate handler and
-    _tg_proxy_failure_marked (round 15, transport panel; round 17, panel E proposed
-    re-raise; the same technique in _tg_failure_text and lumen_errors._error_status)."""
+    """Read a field of a hostile exception. A property can throw anything,
+    even CancelledError, and we deliberately swallow cancellation here: a raise from
+    the except block of _tg_call deprives the call of its three states, and callers
+    treat such CancelledError as definitely not delivered (there is no
+    _lumen_tg_unknown mark on it) — refunding the slot and retrying accepted media.
+    The real /stop arrives in an await inside _tg_call and is marked by its separate
+    handler and _tg_proxy_failure_marked (same technique in _tg_failure_text and
+    lumen_errors._error_status)."""
     try:
         return getattr(obj, name, None)
     except BaseException:
@@ -324,7 +326,7 @@ def _tg_quiet_attr(obj: BaseException | None, name: str) -> object | None:
 
 def _tg_relay_original(exc: BaseException) -> BaseException | None:
     """Network root cause: aiogram keeps it in .original TelegramNetworkError, relay-middleware —
-    in .original of its own RuntimeError (review 30.11.2026, round 9)."""
+    in .original of its own RuntimeError."""
     original = _tg_quiet_attr(exc, "original")
     if isinstance(original, (aiohttp.ClientError, asyncio.TimeoutError, OSError)):
         return original
@@ -335,12 +337,12 @@ def _tg_failure_text(exc: BaseException) -> str:
     """Lowercase text of the wrapper AND the root cause: relay-middleware leaves in str(exc)
     only the class name, while disconnect words («reset», «aborted», «cannot connect to host») live in
     the .original message, so without concatenation a body disconnect after headers was treated as a normal
-    retry (review 30.11.2026, round 10). The string is only suitable for matching and never
+    retry. The string is only suitable for matching and never
     goes to logs or Sentry: .original may contain a token from aiogram."""
     original = _tg_relay_original(exc)
     # Totality: in aiohttp exceptions, __str__ reads derived properties (_conn_key),
     # and a partially constructed object threw AttributeError from here directly from the except block
-    # of _tg_call — the caller lost the tri-state (Round 10).
+    # of _tg_call — the caller lost the tri-state.
     with contextlib.suppress(BaseException):
         if original is None:
             return str(exc).lower()
@@ -351,14 +353,14 @@ def _tg_failure_text(exc: BaseException) -> str:
 def _tg_log_text(exc: BaseException | None) -> str:
     """One-liner for logging: str() on a partially assembled aiohttp exception raises right from
     __str__, and the logger calls it already outside our except block. .original is not read here:
-    it may contain a token from aiogram (round 10), so only the wrapper and only with redaction."""
+    it may contain a token from aiogram, so only the wrapper and only with redaction."""
     if exc is None:
         return "none"
     name = type(exc).__name__
     if isinstance(exc, ClientDecodeError):
         # The response body belongs to the node: it contains a token piece (pydantic truncates repr, so
         # the whole BOT_TOKEN replacement below does not trigger), the message text, and the group name
-        # (Round 17, critic K3). For node diagnostics, the class name and aiogram service are enough.
+        # For node diagnostics, the class name and aiogram service are enough.
         msg = _tg_quiet_attr(exc, "message")
         return f"{name}: {msg}"[:300] if isinstance(msg, str) else name
     if isinstance(
@@ -394,12 +396,12 @@ def _tg_log_text(exc: BaseException | None) -> str:
     ):
         # aiogram puts the description from the response body into .message (check_response), and the node writes
         # whatever into it: a URL-encoded token piece, the group name, the message text
-        # (Round 18, panels U/X1). The class name already encodes the status (400/403/429/5xx); it is enough to
+        # The class name already encodes the status (400/403/429/5xx); it is enough to
         # identify the node. TelegramNetworkError remains with text: its message is assembled by aiohttp from
         # its own connection error, not from the node body; TelegramEntityTooLarge, despite
         # inheritance, comes from check_response with the node's description.
         return name
-    # Round 25 (panel P1, critics): a structured HTTP status exists for classes whose str() is entirely
+    # A structured HTTP status exists for classes whose str() is entirely
     # owned by the node or provider — aiohttp ClientResponseError (Reason + URL with bearer
     # file token), MunitoAPIError (provider response body), genai APIError (f'{code}
     # {status}. {details}'). For these, names + number are enough; text does not go to the log. Priority
@@ -407,18 +409,18 @@ def _tg_log_text(exc: BaseException | None) -> str:
     # 3.14.5 the deprecated alias is read and DeprecationWarning occurs in production.
     struct_status = lumen_errors._exc_struct_status(exc)
     if name == "APIError" and (type(exc).__module__ or "").startswith("google.genai"):
-        # Round 23 (panel W-B, critics Y1/Y2): genai returns a string code instead of a status
+        # Genai returns a string code instead of a status
         # when the status is falsy, so without a number only the class name remains.
         return f"{name} HTTP {struct_status}" if struct_status else name
     if struct_status is not None:
         return f"{name} HTTP {struct_status}"
     try:
-        # Round 26 (critic C2): newlines inside the text turned one record into
+        # Newlines inside the text turned one record into
         # multiple bot.log lines; we collapse it to one before truncation.
         detail = " ".join(str(exc).split())
     except BaseException:
         detail = ""
-    # Round 25 (F7): for an exception without arguments, the colon hung at the end of the log line.
+    # For an exception without arguments, the colon hung at the end of the log line.
     text = f"{name}: {detail}" if detail else name
     if lumen_config.BOT_TOKEN:
         text = text.replace(lumen_config.BOT_TOKEN, "<TOKEN>")
@@ -436,16 +438,16 @@ def _tg_is_client_error(exc: Exception) -> bool:
         # "…<TransferEncodingError: 400>"). Without excluding it, a truncated body was treated as
         # a client error: the slot was returned, duplicate media became likely,
         # the proxy counter was reset, and a node corrupting bodies was not switched
-        # (review 30.11.2026, panel 4).
+
         # ClientDecodeError and the entire TelegramAPIError family — same here: aiogram prints the raw
         # node body both in «Content: {data}» and in «Telegram server says - {description}», while the class is already
         # chosen by HTTP status. A number like «error 403» was scraped from node bytes as text, and
         # an unparsed body or 5xx from a foreign node became definite None: slot return and
-        # retry of accepted media plus note_success() on a broken relay (Round 16 critic 3, Round 17
-        # panel A). Real 4xx are covered by types from _TG_CLIENT_ERRORS; text is not needed for them.
+        # retry of accepted media plus note_success() on a broken relay (
+        # ). Real 4xx are covered by types from _TG_CLIENT_ERRORS; text is not needed for them.
         return False
     # _tg_failure_text instead of str(exc): __str__ of a hostile class throws right here, and raise
-    # from the except block of _tg_call deprives the call of its three states (Round 15, panel F).
+    # from the except block of _tg_call deprives the call of its three states.
     try:
         status = _error_status(exc, _tg_failure_text(exc))
     except BaseException:
@@ -456,7 +458,7 @@ def _tg_is_client_error(exc: Exception) -> bool:
 def _tg_proxy_garbage(exc: BaseException) -> bool:
     """Proxy garbage is looked for both in the wrapper and in the root cause: a relay error has only
     the class name in the text, and «Cannot connect to host» remains in .original, so the node it
-    failed to connect to did not get into the counter and was not rotated (review 30.11.2026, round 10)."""
+    failed to connect to did not get into the counter and was not rotated."""
     if _looks_like_proxy_garbage(exc):
         return True
     original = _tg_relay_original(exc)
@@ -475,7 +477,7 @@ def _tg_is_connect_timeout(exc: BaseException) -> bool:
 
 def _tg_is_body_write_aborted(original: BaseException) -> bool:
     """Body write aborted: Telegram could not parse the request, so delivery is excluded,
-    not «неизвестна» (round 12, panel C)."""
+    not unknown."""
     if isinstance(original, aiohttp.UploadAbortedError):
         # «The request body was not fully sent» (client_reqrep.py:443). It lives only in
         # response.upload_complete, which aiogram does not read, so below is the main path.
@@ -491,7 +493,7 @@ def _tg_is_body_write_aborted(original: BaseException) -> bool:
 
 def _tg_is_body_not_sent(exc: BaseException) -> bool:
     """The body did not fully go out or the socket did not open: retry and slot refund are allowed.
-    Connection loss AFTER sending the body remains unknown (round 11)."""
+    Connection loss AFTER sending the body remains unknown."""
     original = _tg_relay_original(exc) or exc
     return isinstance(original, aiohttp.ClientConnectorError) or _tg_is_body_write_aborted(original)
 
@@ -501,7 +503,7 @@ def _tg_is_response_parse_garbage(exc: BaseException) -> bool:
     the root cause (HttpProcessingError) in __cause__. This is a parsed response, not a connection
     loss: the request may already have been processed by Telegram, so a retry produces duplicate media.
     The sign is structural, not a status number: an honest relay 502 has no such cause and
-    must remain retryable, otherwise failover breaks (round 15, panel F)."""
+    must remain retryable, otherwise failover breaks."""
     return isinstance(exc, aiohttp.ClientResponseError) and isinstance(
         _tg_quiet_attr(exc, "__cause__"), HttpProcessingError
     )
@@ -510,15 +512,15 @@ def _tg_is_response_parse_garbage(exc: BaseException) -> bool:
 def _tg_is_post_response_garbage(exc: Exception) -> bool:
     # The response may already have been accepted; retrying a mutation creates a duplicate.
     # Connection failures are excluded: the request was not sent, so they remain definite None.
-    # Round 14 (transport panel): we check the root cause BEFORE substitution, otherwise the wrapper's text is lost
+    # We check the root cause BEFORE substitution, otherwise the wrapper's text is lost
     # («Response payload is not completed» lives in it), while UnicodeDecodeError and IncompleteReadError are
     # ValueError and EOFError; they are not in the _tg_relay_original whitelist, and a failure on an already sent
-    # request was read as «точно не доставлен» with a duplicate retry (review 30.11.2026).
+    # request was read as definitely not delivered with a duplicate retry.
     if isinstance(exc, ClientDecodeError):
-        # Both forms prove the response arrived: «Failed to decode object» — the body was not parsed,
-        # «Failed to deserialize object» — the body is valid JSON of a foreign shape (no ok, different fields).
+        # Both forms prove the response arrived: "Failed to decode object" — the body was not parsed,
+        # "Failed to deserialize object" — the body is valid JSON of a foreign shape (no ok, different fields).
         # Matching on the word «decode» did not see the second form, and the mutation went into a blind retry: two
-        # POSTs for one message and the broken-node counter untouched (round 17, panel C and critics K1/K3).
+        # POSTs for one message and the broken-node counter untouched.
         return True
     nested = _tg_quiet_attr(exc, "original")
     if isinstance(nested, (UnicodeDecodeError, asyncio.IncompleteReadError)):
@@ -540,13 +542,13 @@ def _tg_is_post_response_garbage(exc: Exception) -> bool:
         text = ""
     if "payload is not completed" in text:
         # Response body cut off after headers: the request may have happened, retry = duplicate media
-        # (review 30.11.2026, panel 4).
+
         return True
     return _tg_proxy_garbage(exc) and "cannot connect to host" not in text
 
 
 class _TgUnknownOutcome:
-    # R4-03 (audit 26.11.2026): timeout/disconnect after sending the request — Telegram
+    # Timeout/disconnect after sending the request — Telegram
     # could accept the mutation. None means "definitely not delivered": the caller
     # code returns the slot or retries sending, while an unknown outcome caused duplicates
     # media and free retries. False used to have the same outcome as None, so an
@@ -596,7 +598,7 @@ def _tg_cancelled_unknown(exc: asyncio.CancelledError, *methods: Any) -> bool:
 async def _tg_proxy_failure_marked(method: Any, reason: str) -> None:
     """_handle_proxy_failure awaits network work: cancellation there must still carry the
     delivery marks, otherwise the caller refunds media that may already be in the chat
-    (review 30.11.2026, panel 4)."""
+"""
     try:
         await _handle_proxy_failure(reason)
     except asyncio.CancelledError as exc:
@@ -611,7 +613,7 @@ async def _tg_call(
 ) -> Any:
     # Contract: the method result or None (breaker down, client error,
     # the request definitely failed) or _TG_UNKNOWN (it may have succeeded: timeout/disconnect after
-    # send). _TG_UNKNOWN is falsy, but not None (R4-03, audit 26.11.2026).
+    # send). _TG_UNKNOWN is falsy, but not None.
     # request_timeout is the aiogram per-request HTTP budget: it defaults to the same
     # TELEGRAM_REQUEST_TIMEOUT as the session; pass it when the call needs a different
     # budget (e.g. a payload-derived TikTok upload budget).
@@ -633,7 +635,7 @@ async def _tg_call(
     if request_timeout is not None:
         # aiogram turns this into ClientTimeout(total=...) for one request. Without it the
         # session's TELEGRAM_REQUEST_TIMEOUT total caps the call, including a media budget
-        # that is derived from the payload size (audit 2026-12-12, N2).
+        # that is derived from the payload size.
         kwargs["request_timeout"] = max(1, math.ceil(request_timeout))
     total_attempts = retries + 1
     attempt = 0
@@ -653,10 +655,10 @@ async def _tg_call(
             # A timeout has an unknown outcome (the request may have arrived): resending
             # would produce a duplicate. Do not retry, as for client errors. But for breaker
             # this is a failure: otherwise a silent proxy would never trigger the fallback
-            # (review 17.11.2026).
+
             # A full handler, not bare note_failure(): it returns the
             # trigger flag, which was lost here, so a silent proxy never
-            # switched to the fallback address and never paused (review 30.11.2026).
+            # switched to the fallback address and never paused.
             # Flags are set before await: cancellation inside the handler used to exit unmarked,
             # and the voiceover returned a slot for a frame that might already have gone to chat.
             last_exc = exc
@@ -671,7 +673,7 @@ async def _tg_call(
             ):
                 # Flat relay errors outside the aiohttp hierarchy (redirect with redirects
                 # disabled) have no .original and fell into definite None: three duplicate
-                # media per message and not a single counted node failure (round 11, transport panel).
+                # media per message and not a single counted node failure.
                 unknown_outcome = True
                 await _tg_proxy_failure_marked(method, "вызове (помеченный неизвестный исход)")
                 failure_counted = True
@@ -681,7 +683,7 @@ async def _tg_call(
                 # processing. Only a caller that disabled retries (retries=0: TikTok sends,
                 # profile reads/writes, the stop-control send) gets one extra bounded
                 # wait+attempt; configured retries already wait on Retry-After below and keep
-                # their own attempt count (audit 2026-12-12, F2/R7). Other error paths keep
+                # their own attempt count. Other error paths keep
                 # the old tri-state.
                 _tg_proxy_breaker.note_success()
                 if retries == 0 and not flood_retry_used:
@@ -714,7 +716,7 @@ async def _tg_call(
             if _tg_is_client_error(exc):
                 # Client error — valid JSON from Telegram, proxy is healthy:
                 # without resetting the counter, a series of "garbage" proxy responses after one
-                # such an error silenced every chat for the cooldown period (audit 16.11.2026).
+                # such an error silenced every chat for the cooldown period.
                 _tg_proxy_breaker.note_success()
                 break
             if _tg_is_post_response_garbage(exc):
@@ -726,14 +728,14 @@ async def _tg_call(
                 failure_counted = True
                 # break, not an early return: otherwise this unknown path would lack the shared line
                 # «[telegram] call failed», and Space logs would have no error class by
-                # which the node was identified at all (round 16). Cancellation (Stop) does not print the tail —
+                # which the node was identified at all. Cancellation (Stop) does not print the tail —
                 # there the result is known: the call was aborted, nothing more is sent.
                 break
             if (isinstance(exc, TelegramNetworkError) or _tg_relay_original(exc)) and "timeout" in _tg_failure_text(exc):
                 if _tg_is_connect_timeout(exc):
-                    # Socket did not open: the request did not go out, so delivery is not "возможна" but definitely
+                    # Socket did not open: the request did not go out, so delivery is not "possible" but definitely
                     # absent. unknown forbade retry and return of quota for an unsent
-                    # file (review 30.11.2026, panel 4).
+                    # file.
                     await _tg_proxy_failure_marked(method, "вызове (таймаут соединения)")
                     failure_counted = True
                     break
@@ -745,7 +747,7 @@ async def _tg_call(
             if (isinstance(exc, TelegramNetworkError) or _tg_relay_original(exc)) and _tg_is_body_write_aborted(
                 _tg_relay_original(exc) or exc
             ):
-                # Round 12 (panel C): body not finished — this is definite None (retry and slot
+                # Body not finished — this is definite None (retry and slot
                 # return allowed), but the node is really failing. Previously the branch simply retried without
                 # a counted failure, and a relay that cuts every upload never
                 # rotated; in the disconnect branch below it was marked as unknown.
@@ -757,17 +759,17 @@ async def _tg_call(
                 k in _tg_failure_text(exc) for k in ("reset", "aborted", "eof", "disconnected")
             ) and not _tg_is_body_not_sent(exc):
                 # Disconnect AFTER sending (unlike "cannot connect", where the request
-                # did not get through): retrying the mutation would create a duplicate (R4-03, audit 26.11.2026).
+                # did not get through): retrying the mutation would create a duplicate.
                 last_exc = exc
                 unknown_outcome = True
                 await _tg_proxy_failure_marked(method, "вызове (разрыв после отправки)")
                 failure_counted = True
                 break
             if isinstance(_tg_relay_original(exc), OSError) and not _tg_is_body_not_sent(exc):
-                # Round 14 (transport panel): strerror on OSError is localized (Windows development),
+                # Strerror on OSError is localized (Windows development),
                 # the network failure matched no text marker and went into a blind retry
                 # with a zero relay counter — a node that cuts uploads never rotated
-                # (review 30.11.2026). The body is not proven unsent → outcome unknown.
+                # The body is not proven unsent → outcome unknown.
                 # OSError only: a relay HTTP response (ClientResponseError) is not a connection break,
                 # such a request is retried on the next host, and unknown would break failover.
                 last_exc = exc
@@ -778,7 +780,7 @@ async def _tg_call(
             if attempt <= retries:
                 # Wait retry_after for flood control; use a short backoff for everything else.
                 # Cap the sleep: a long retry_after would otherwise hold the chat lock
-                # beyond the route budget (audit 10.2026). Retrying after the cap is still allowed.
+                # beyond the route budget. Retrying after the cap is still allowed.
                 wait = _tg_retry_after_sec(exc) or 0.5 * attempt
                 await asyncio.sleep(min(wait, flood_sleep_max))
             else:
@@ -794,22 +796,22 @@ async def _tg_call(
         # unknown_outcome is stronger than this hint: the response body belongs to the node, and aiohttp embeds
         # its bytes in ClientPayloadError, so the phrase can appear in an outcome known to be unknown.
         # Downgrading unknown to None would mean returning the slot and re-sending accepted
-        # media, and note_success would zero the broken-node counter (round 16, critic 1).
-        # Round 18 (panel U): the real «message is not modified» comes as a 400, so the phrase
+        # media, and note_success would zero the broken-node counter.
+        # The real «message is not modified» comes as a 400, so the phrase
         # is read only on client errors from _TG_CLIENT_ERRORS: on 5xx the body is also the node's, and its
         # bytes must not zero the broken-relay counter and mute the warning line about the failure.
-        # For a pure 5xx the outcome was None even before the gate: the round 18 measure is the counter and log (round 19, critic U2).
+        # For a pure 5xx the outcome was None even before the gate: the measure is the counter and log.
         _tg_proxy_breaker.note_success()
         return None
     if last_exc is not None and not failure_counted and _tg_proxy_garbage(last_exc):
         # The disconnect branch already counted the failure: the second count per call tripped at a threshold half
-        # as early and doubled the counter in /stats (review 30.11.2026, panel 4).
+        # as early and doubled the counter in /stats.
         # A non-JSON response from the proxy is an isolated node hiccup, not a reason to
         # silence all chats: count it as ONE failure in a series (precedent: a one-off glitch
         # looked like "the bot is not responding").
         await _handle_proxy_failure("вызове (не-JSON ответ прокси)")
         return None
-    # Round 11: %s is substituted inside logging.getMessage(), that is, outside the except block:
+    # %s is substituted inside logging.getMessage(), that is, outside the except block:
     # a hostile __str__ crashed the whole call instead of returning the tri-state, and in prod simply lost the line.
     log.warning("[telegram] call failed: %s", _tg_log_text(last_exc))
     return _TG_UNKNOWN if unknown_outcome else None
@@ -831,7 +833,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
             exc_str = str(exc) or repr(exc) or type(exc).__name__
         except BaseException:
             # Same hostile __str__/__repr__: token redaction and the RuntimeError wrapper
-            # matter more than the text (round 11).
+            # matter more than the text.
             exc_str = type(exc).__name__
         if lumen_config.BOT_TOKEN:
             exc_str = exc_str.replace(lumen_config.BOT_TOKEN, "<TOKEN>")
@@ -857,7 +859,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         # The proxy completed the round trip and returned valid JSON. Telegram's "ok: false"
         # is an API-level rejection, not a proxy-link failure, so count the breaker as success.
         _tg_proxy_breaker.note_success()
-        # Round 19 (panel X1): description is arbitrary node text (text of someone else's message,
+        # Description is arbitrary node text (text of someone else's message,
         # a group name, a URL-encoded token fragment), and call sites print str(exc)
         # in a warning. The text retains only method, HTTP status, and numeric error_code:
         # 400/403/429 are distinguishable for startup debugging, node text goes neither into the file nor to stdout.
@@ -868,7 +870,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
             f"Telegram API {method} failed: HTTP {http_status}, error_code={code_text} "
             "(описание узла скрыто: может содержать текст чужого сообщения/осколок токена)"
         )
-        # Round 23 (panel W-B L3, critic Y2): the numbers live only in this text; there are no attributes,
+        # The numbers live only in this text; there are no attributes,
         # so a startup-log reader lost the 400/403/409/429 distinction. Status and error_code
         # travel structurally (invariant 0ab445e: the number is taken from the response, not from the body).
         if isinstance(http_status, int) and 100 <= http_status <= 599:
@@ -885,7 +887,7 @@ async def telegram_api_call(method: str, payload: dict, *, request_timeout: floa
         raise _api_error
     if data.get("result") is None:
         # ok:true without a result (absent or null) is a truncated or rewritten node
-        # answer, not a success: the broken node must reach the breaker (audit 16.12.2026),
+        # answer, not a success: the broken node must reach the breaker,
         # and callers get the same sanitized RuntimeError as for any other relay
         # failure instead of a silent None that reads like a delivered call.
         await _handle_proxy_failure(f"ответе {method}")
@@ -942,17 +944,17 @@ def _normalize_telegram_base_url(url: str) -> str:
 TELEGRAM_API_BASE_URL = _normalize_telegram_base_url(os.getenv("TELEGRAM_API_BASE_URL", "https://api.telegram.org"))
 log.info("[setup] Using Telegram API Base URL: %s", _safe_proxy_host(TELEGRAM_API_BASE_URL))
 
-# Rotate a list of fallback proxies instead of relying on a single point of failure (audit, August 2026).
+# Rotate a list of fallback proxies instead of relying on a single point of failure.
 _TELEGRAM_PROXY_FALLBACKS = [
     _normalize_telegram_base_url(u) for u in os.getenv("TELEGRAM_API_BASE_URL_FALLBACKS", "").split(",") if u.strip()
 ]
 _TELEGRAM_PROXY_CANDIDATES: list[str] = [TELEGRAM_API_BASE_URL] + [u for u in _TELEGRAM_PROXY_FALLBACKS if u != TELEGRAM_API_BASE_URL]
 # Rotation reads and replaces TELEGRAM_API_BASE_URL and the session under the lock, or two
-# concurrent failures can read the same old address and skip a candidate (AUD-E-004).
+# concurrent failures can read the same old address and skip a candidate.
 _proxy_rotation_lock = asyncio.Lock()
 # Relays with a hard body limit (Vercel Hobby: 4.5 MB) are unsuitable for sending
 # media. The host list is set in env; the aiogram session head is selected only
-# from “large” relays, otherwise video/audio are guaranteed to fail (prod 17.11.2026).
+# from “large” relays, otherwise video/audio are guaranteed to fail.
 _SMALL_BODY_PROXY_HOSTS = {
     h.strip().lower() for h in os.getenv("TELEGRAM_API_SMALL_BODY_HOSTS", "").split(",") if h.strip()
 }
@@ -990,7 +992,7 @@ async def _probe_telegram_base(base_url: str, timeout_sec: float = 5.0) -> bool:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout_sec),
         ) as probe:
-            # Round 29 (panel P3 + critics): by default aiohttp follows a 302 and
+            # By default aiohttp follows a 302 and
             # repeats custom headers to a different host - that is, gives out
             # LUMEN_PROXY_SECRET to wherever the relay was redirected. For production,
             # a redirect of an authenticated relay = node unavailable
@@ -1028,7 +1030,7 @@ async def _telegram_media_relay_watchdog() -> None:
         except Exception as exc:
             # One failed probe must not end the watchdog: the loop is the only
             # thing that switches the media relay away from a dead node, and it
-            # died without a log record before (audit 24.12.2026).
+            # died without a log record before.
             log.warning(
                 "[telegram] Media relay watchdog tick failed (%s): %s",
                 type(exc).__name__, exc,

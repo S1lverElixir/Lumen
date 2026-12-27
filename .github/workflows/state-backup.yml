@@ -1,18 +1,18 @@
 name: State backup
 
 # Daily automatic backup of /export_state (see README, section
-# "Диагностика") — previously this was a manual curl by the owner without a schedule.
+# "Diagnostics"). Previously this was a manual curl without a schedule.
 # Requires secrets in repository settings:
-#   SPACE_HOST         — HF Space host (for example, silverelixir-lumen.hf.space)
-#   ADMIN_PANEL_KEY    — see curl -H "Authorization: Bearer <BOT_TOKEN>" .../admin_keys
-#   STATE_BACKUP_REPO  — private repository for backups, for example S1lverElixir/Lumen-state
+#   SPACE_HOST — HF Space host (for example, silverelixir-lumen.hf.space)
+#   ADMIN_PANEL_KEY — see curl -H "Authorization: Bearer <BOT_TOKEN>" .../admin_keys
+#   STATE_BACKUP_REPO — private repository for backups, for example S1lverElixir/Lumen-state
 #   STATE_BACKUP_TOKEN — fine-grained PAT with Contents: read+write only on STATE_BACKUP_REPO
-# Optional (failure alert, audit M11):
-#   STATE_ALERT_TOKEN    — scanner bot token (lumen_smoke_bot), without admin rights
-#   STATE_ALERT_CHAT     — owner's personal chat_id with this bot
+# Optional:
+#   STATE_ALERT_TOKEN — scanner bot token (lumen_smoke_bot), without admin rights
+#   STATE_ALERT_CHAT — owner's personal chat_id with this bot
 # Without them, failure is visible only in the Actions summary.
-#
-# PRIVACY (incident, September 2026): previously the file was uploaded as an
+
+# PRIVACY: previously the file was uploaded as an
 # Actions artifact, and anyone can download artifacts of a public repository. Now
 # the backup is pushed as a git commit to a separate PRIVATE repository — every day
 # a separate commit, and the history is the retention depth. Nothing sensitive
@@ -40,7 +40,7 @@ jobs:
     steps:
       - name: Fetch /export_state
         env:
-          # Secret via env, not in run text: the step does not expose it in YAML (review 17.11.2026).
+          # Secret via env, not in run text: the step does not expose it in YAML.
           ADMIN_PANEL_KEY: ${{ secrets.ADMIN_PANEL_KEY }}
           SPACE_HOST: ${{ secrets.SPACE_HOST }}
         run: |
@@ -162,10 +162,10 @@ jobs:
 
       - name: Alert backup failure to Telegram
         # Backup is the only reserve of chat history, and previously its failure lived only
-        # in Actions logs (audit M11, 10.2026). State is derived from secrets:
+        # in Actions logs. State is derived from secrets:
         # without them the step is silently skipped and the failure still goes to the summary below.
         #   STATE_ALERT_TOKEN — scanner bot token (lumen_smoke_bot), without admin rights
-        #   STATE_ALERT_CHAT  — owner's personal chat_id with this bot
+        #   STATE_ALERT_CHAT — owner's personal chat_id with this bot
         # We do not print the token or put it in the URL: it is in an extraheader-like Bearer.
         if: failure()
         env:
@@ -180,12 +180,12 @@ jobs:
             "https://api.telegram.org/bot${STATE_ALERT_TOKEN}/sendMessage" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg c "$STATE_ALERT_CHAT" \
-                   --arg t "Lumen: ежедневный бэкап состояния ПРОВАЛИЛСЯ. Проверь вкладку Actions." \
+                   --arg t "Lumen: daily state backup FAILED. Check the Actions tab." \
                    '{chat_id:$c, text:$t}')" \
             || echo "Telegram alert failed" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report backup failure
         if: failure()
         run: |
-          echo "## State backup FAILED — проверьте вкладку Actions" >> "$GITHUB_STEP_SUMMARY"
+          echo "## State backup FAILED - check the Actions tab" >> "$GITHUB_STEP_SUMMARY"
           exit 1

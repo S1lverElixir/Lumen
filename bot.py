@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Alias to prevent a duplicate module with `python bot.py` + `import bot`; otherwise there is a second instance,
-# empty state/quotas and permanent 503 (production incident, September 2026).
+# empty state/quotas and permanent 503.
 import sys as _sys
 from lumen import limits as lumen_limits
 from lumen import config as lumen_config
@@ -48,8 +48,8 @@ import uvicorn
 from sentry_sdk.integrations.logging import LoggingIntegration
 try:
     # Needed by name in disabled_integrations below. Renaming the class inside the SDK
-    # already crashed the process on import (29.11.2026), so the import is optional
-    # (review 30.11.2026).
+    # already crashed the process on import, so the import is optional
+
     from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
 except ImportError:
     GoogleGenAIIntegration = None
@@ -89,7 +89,7 @@ _LOG_LISTENER: logging.handlers.QueueListener | None = None
 
 def _current_log_secrets(_names=lumen_config._SECRET_NAMES, _getenv=os.getenv,
                          _min_len=lumen_config._MIN_SECRET_LEN) -> tuple[str, ...]:
-    # Round 30 (r30L1/r30L2): at interpreter finalization os and _SECRET_NAMES are already None,
+    # At interpreter finalization os and _SECRET_NAMES are already None,
     # and the mask silently stopped working exactly when the line goes to stdout.
     _cfgd = getattr(sys.modules.get("lumen.config"), "__dict__", {})
     values = [value for name in _names
@@ -109,9 +109,9 @@ class _SecretLogFormatter(logging.Formatter):
                _update=lumen_log_context._LOG_UPDATE,
                _base=logging.Formatter.format) -> str:
         # Bindings instead of globals: at interpreter finalization the chat dump is already None.
-        # Round 30 (r30L1/r30L2): handleError prints Message: ... unmasked,
+        # HandleError prints Message: ... unmasked,
         # so on any failure we return a stub, not the raw line.
-        # Round 32 (r32K1b/K1c): suppress also silenced the exception name, so a crashed
+        # Suppress also silenced the exception name, so a crashed
         # formatter was indistinguishable from a corrupted line; try/except gives the reason
         # and the same avoidance of globals at finalization.
         try:
@@ -256,13 +256,13 @@ def _setup_logging() -> logging.Logger:
     file_handler.setFormatter(fmt)
 
     _LOG_QUEUE_HANDLER.setFormatter(_SecretLogFormatter())
-    # Round 32: the handler lives once per process, and the stop filter is attached in
+    # The handler lives once per process, and the stop filter is attached in
     # _stop_logging and is never removed itself. Without cleanup, a repeated start left the log
     # silently dead: records went into the filter, with no error.
     del _LOG_QUEUE_HANDLER.filters[:]
 
     global _LOG_LISTENER
-    # Before startup, stop the old QueueListener: otherwise threads multiply on one queue and hang the exit after "N passed" (sentinel race, 04.09.2026).
+    # Before startup, stop the old QueueListener: otherwise threads multiply on one queue and hang the exit after "N passed".
     if _LOG_LISTENER is not None:
         with contextlib.suppress(Exception):
             _LOG_LISTENER.stop()
@@ -274,7 +274,7 @@ def _setup_logging() -> logging.Logger:
     for name in ("httpx", "google_genai", "aiohttp", "uvicorn.access"):
         logging.getLogger(name).setLevel(logging.WARNING)
     # aiogram logs the full Update repr at DEBUG for skipped/unknown updates; keep its
-    # INFO update line but never let user text through at DEBUG (logging audit 08.12.2026).
+    # INFO update line but never let user text through at DEBUG.
     logging.getLogger("aiogram").setLevel(logging.INFO)
     logging.getLogger("asyncio").setLevel(logging.WARNING)
     # A single "bot" logger: __main__ in production diverged from lumen_*.py (visible in Sentry).
@@ -302,7 +302,7 @@ def _stop_logging() -> None:
             listener.stop()
     handler = globals().get("_LOG_QUEUE_HANDLER")
     if handler is not None:
-        # Round 30 (r30L2): no one checks disabled on the handler in 3.13, and emit()
+        # No one checks disabled on the handler in 3.13, and emit()
         # on dead globals prints "--- Logging error ---" into the entire CI log.
         handler.addFilter(lambda record: False)
 
@@ -316,11 +316,11 @@ atexit.register(_stop_logging)
 
 # Wake word in groups: “Lumen, ...” works as a mention. The values are read in
 # lumen/message_parse.py, which owns the matcher; these module names stay the runtime
-# switch tests patch and group_wake_request reads (review S1, 08.12.2026).
+# switch tests patch and group_wake_request reads.
 GROUP_WAKE_ENABLED = lumen_message_parse.GROUP_WAKE_ENABLED
 GROUP_WAKE_WORDS = lumen_message_parse.GROUP_WAKE_WORDS
 # Order inside one turn prompt: with 1 the request is the last text the model reads and the
-# search/date blocks go before it; 0 restores the old order (group anchoring, 02.12.2026).
+# search/date blocks go before it; 0 restores the old order (group anchoring).
 PROMPT_REQUEST_LAST = lumen_limits._env_switch("PROMPT_REQUEST_LAST", True)
 
 def group_wake_request(text: str) -> tuple[bool, str]:
@@ -331,14 +331,14 @@ def group_wake_request(text: str) -> tuple[bool, str]:
 
 
 
-# TikWM proxy base: the HF IP is banned with an empty 403; only the proxy fixes it (incident 11–12.08.2026).
+# TikWM proxy base: the HF IP is banned with an empty 403; only the proxy fixes it (incident).
 # When empty, call both mirrors directly, as before.
 def _normalize_tikwm_base_url(url: str) -> str:
     """A bare host gets https:// and a plain http origin is upgraded; a base path is kept
     (the relay routes under it). Anything the session middleware would reject - another
     scheme, a torn scheme, credentials, query, fragment, an invalid or zero port, or a
     path that changes under yarl - becomes "" so one bad entry cannot break the shared
-    HTTP session for every feature (audit 2026-12-12, F11/R2)."""
+    HTTP session for every feature."""
     return lumen_proxy_url.normalize_proxy_url(url, default="")
 
 
@@ -433,7 +433,7 @@ def _scrub_sentry_value(value: Any, secrets: tuple[str, ...]) -> Any:
     if isinstance(value, str):
         for secret in secrets:
             # The same secret reaches an event raw, JSON-escaped and repr-escaped;
-            # replacing one form left the others (review 30.11.2026).
+            # replacing one form left the others.
             for variant in dict.fromkeys((
                 secret,
                 json.dumps(secret, ensure_ascii=False)[1:-1],
@@ -447,7 +447,7 @@ def _scrub_sentry_value(value: Any, secrets: tuple[str, ...]) -> Any:
     if isinstance(value, dict):
         # Keys change only on a full match: substring replacement renamed
         # event service fields («exception» → «excep<REDACTED>ion»), and the SDK silently
-        # lost all reports on KeyError event_id (review 30.11.2026).
+        # lost all reports on KeyError event_id.
         return {
             ("<REDACTED>" if isinstance(key, str) and key in secrets else key):
                 _scrub_sentry_value(item, secrets)
@@ -480,7 +480,7 @@ def _quiet_attr(obj: Any, name: str) -> Any:
     except BaseException:
         # SystemExit from a property escaped and cut off the logging path: the hourly tick
         # killed the maintenance loop, and a chat handler skipped the reply to the user, and the webhook
-        # returned 500 (review 30.11.2026, round 7).
+        # returned 500.
         return None
 
 
@@ -494,7 +494,7 @@ _EXPLICIT_STATUS_RES = (
 
 def _exception_http_status(exc: BaseException, text: str | None = None) -> int | None:
     """One status priority for routing classification, safe logs and Sentry: structured
-    response/exception field, then an explicit code in the text (review 30.11.2026)."""
+    response/exception field, then an explicit code in the text."""
     status = _safe_http_status(_quiet_attr(exc, "_lumen_http_status"))
     if status is not None:
         return status
@@ -534,7 +534,7 @@ def _exception_cause(exc: BaseException) -> BaseException | None:
 # the chain had, and the index mapping in _sentry_scrub_secrets shifted by the group width:
 # types and HTTP statuses landed on the wrong stack traces. Beyond the cap nodes are lost
 # together with their restored type, which is a cosmetic loss at worst, but the lengths must
-# stay equal (review 30.11.2026, round 13, Sentry panel).
+# stay equal.
 _EXCEPTION_CHAIN_LIMIT = 50
 
 
@@ -545,8 +545,8 @@ def _exception_group_children(exc: BaseException) -> tuple[BaseException, ...]:
     children = _quiet_attr(exc, "exceptions")
     if children is None or isinstance(children, (str, bytes, bytearray)):
         return ()
-    # Round 15 (Sentry panel): the SDK iterates ANY iterable in .exceptions and drops
-    # non-exceptions one by one, while the previous filter «весь список только из исключений» lost
+    # The SDK iterates any iterable in .exceptions and drops
+    # non-exceptions one by one; the previous exception-only filter lost
     # a sub-entry for a generator and a mixed list — the traversal became shorter than values, and
     # the index comparison drifted. The stream is limited by the same budget as the traversal: a custom
     # __iter__ can yield a million nodes or raise halfway through, and a raise in before_send
@@ -569,7 +569,7 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
     previous forward order bound types and statuses to the wrong stack traces.
 
     Iterative with a node cap: a recursive walk raised RecursionError on a long chain, and a
-    raise inside before_send makes Sentry drop the event without a trace (review 30.11.2026).
+    raise inside before_send makes Sentry drop the event without a trace.
     Real chains here are flat (max 8 raise...from sites, none in a loop)."""
     flattened: list[BaseException] = []
     seen: set[int] = set()
@@ -581,17 +581,17 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
         seen.add(id(current))
         flattened.append(current)
         if not _exception_node_ships(current):
-            # Round 15 (Sentry panel, critic D2): for a falsy node the SDK asks neither the cause
+            # For a falsy node the SDK asks neither the cause
             # nor the children, so its subtree is absent from the event, while our traversal carried it whole.
             continue
         cause = _exception_cause(current)
-        # Round 11 (Sentry panel): the SDK serializes EVERY member of the group regardless of
+        # The SDK serializes EVERY member of the group regardless of
         # truthiness (utils.py:925), so filtering by `if child` shifted the index
         # type comparison in _sentry_scrub_secrets and sank the falsy exception's status.
         children = [child for child in _exception_group_children(current) if child is not None]
         # The SDK skips a falsey link (`if causing_exception:`); an object with a custom
         # __bool__ is common among wrapper errors. Keeping it shifted the index mapping of
-        # original types in _sentry_scrub_secrets (review 30.11.2026).
+        # original types in _sentry_scrub_secrets.
         stack.extend(reversed(children))
         if cause is not None and _exception_node_ships(cause):
             stack.append(cause)
@@ -603,7 +603,7 @@ def _exception_node_ships(node: BaseException) -> bool:
     """Does the SDK serialize the subtree of this node. It asks the same question via `exc_value and ...`
     (utils.py:885, 899, 908, 923): for a falsy node neither the cause nor the children are asked, while the shared
     condition with if causing_exception also cuts off the falsy link. Hostile __bool__ must not
-    throw: traversal must remain total (round 15, Sentry panel, critic D2)."""
+    throw: traversal must remain total."""
     try:
         return bool(node)
     except BaseException:
@@ -624,8 +624,8 @@ def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
             # The same limit as in _exception_chain, spent in the same preorder position
             # (first duplicate skip, then slot): only this way both samples match
             # position for position in a wide group where depth is small but children exceed the limit
-            # (round 13, Sentry panel). Strict >= keeps lengths equal: strict > gave
-            # an extra value as far back as round 10.
+            # Strict >= keeps lengths equal: strict > gave
+            # an extra value as far back as .
             return None
         budget[0] += 1
         seen.add(id(current))
@@ -636,7 +636,7 @@ def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
         if isinstance(current, SystemExit) and isinstance(current.code, int):
             message += f" code={current.code}"
         # Cause before children: the serializer visits them in this order. The same gate as in
-        # _exception_chain: for a falsy node the SDK asks neither the cause nor the children (round 15).
+        # _exception_chain: for a falsy node the SDK asks neither the cause nor the children.
         ships = _exception_node_ships(current)
         cause = _exception_cause(current) if ships else None
         safe_cause = (
@@ -670,7 +670,7 @@ def _safe_exception(exc: BaseException, prefix: str) -> BaseException:
     except BaseException:
         # Hostile properties and pathological chains must not replace the error being
         # reported or break a caller's logging path: every safe-log site relies on this
-        # function being total (review 30.11.2026). BaseException, because a provider
+        # function being total. BaseException, because a provider
         # property can also raise SystemExit.
         return RuntimeError(f"{prefix}: {type(exc).__name__}")
     return built or RuntimeError(f"{prefix}: {type(exc).__name__}")
@@ -685,7 +685,7 @@ def _scrub_event_frames(event: dict) -> None:
     the threads interface, and the top-level frames that attach_stacktrace adds to
     exception-less events. The old loop covered only exception values, so a
     log.error("...: %s", exc) event kept frame vars and source lines — exactly the layer the
-    data_collection options are supposed to back up (review 30.11.2026)."""
+    data_collection options are supposed to back up."""
     traces: list[Any] = [event.get("stacktrace"), event.get("raw_stacktrace")]
     for holder_key in ("exception", "threads"):
         holder = event.get(holder_key)
@@ -713,11 +713,11 @@ def _sentry_scrub_secrets(event: dict, hint: dict) -> dict | None:
 
     Must never raise: Sentry swallows a callback error and loses the event completely
     (client._process_event, lost_reason callback_error), and a half-scrubbed event that
-    raises must not be shipped either. Privacy wins over telemetry (review 30.11.2026)."""
+    raises must not be shipped either. Privacy wins over telemetry."""
     try:
         return _scrub_event_secrets(event, hint)
     except BaseException:
-        # Round 11: _quiet_attr deliberately re-raises CancelledError, and the SDK wrapper
+        # _quiet_attr deliberately re-raises CancelledError, and the SDK wrapper
         # capture_internal_exceptions does not guarantee silence either — the event is simply
         # lost; privacy matters more than telemetry.
         # warning, not error: LoggingIntegration captures only ERROR and above, so this
@@ -740,14 +740,14 @@ def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
         # previous direct chain raised and lost the event.
         values = []
     else:
-        # Round 15 (critic D1): a non-dict is sent by the serializer as is, and its raw text
+        # A non-dict is sent by the serializer as is, and its raw text
         # went to Sentry. We cannot skip it — we replace it in place with a stub.
         for position, entry in enumerate(values):
             if not isinstance(entry, dict):
                 values[position] = {"type": "Exception", "value": "Exception (details redacted)"}
         if isinstance(exception, dict):
             exception["values"] = values
-    # Round 15 (Sentry panel): originals is our traversal truncated at _EXCEPTION_CHAIN_LIMIT,
+    # Originals is our traversal truncated at _EXCEPTION_CHAIN_LIMIT,
     # while values in the SDK is unlimited. For an event NOT from _safe_exception (LoggingIntegration catches
     # libraries' exc_info), comparing from the head shifted all labels: 61 values vs 50 originals
     # gave 61 wrong types out of 61. We match from the root — the last value is the raised
@@ -755,7 +755,7 @@ def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
     # Tail comparison is valid in two forms: lengths one-to-one, or our traversal hit the cap
     # while the SDK reached the end (then the cut nodes are a prefix of the reversed list). On any other
     # mismatch the type must not be overwritten: someone else's label is worse than the SDK type, and HTTP status
-    # would be attributed to the wrong node entirely (round 15, critic D1).
+    # would be attributed to the wrong node entirely.
     matched = len(originals) == len(values) or len(originals) == _EXCEPTION_CHAIN_LIMIT < len(values)
     for offset, value in enumerate(reversed(values)):
         original = None
@@ -778,14 +778,14 @@ def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
     if values:
         # The last value is the exception that was raised (Sentry order), not the cause.
         # Integrations put non-dicts into values too: values[-1].get crashed scrub, and a raise in
-        # before_send loses the event entirely (round 15, Sentry panel).
+        # before_send loses the event entirely.
         summary = values[-1].get("value", "Exception (details redacted)")
     else:
         summary = "Log message redacted"
     logentry = event.get("logentry")
     if isinstance(logentry, dict):
         # formatted alone was redacted: message and params carried the raw format string
-        # and its arguments into Sentry (review 30.11.2026).
+        # and its arguments into Sentry.
         logentry["message"] = "Log message redacted"
         logentry["params"] = []
         logentry["formatted"] = summary
@@ -805,7 +805,7 @@ def _scrub_event_secrets(event: dict, hint: dict) -> dict | None:
 def _sentry_init_options() -> dict:
     # Sentry 3 removed send_default_pii/include_local_variables. Keep the old
     # privacy level explicitly: prompts, histories and request data stay local
-    # (HF startup crash after the 3.0.0 bump, 29.11.2026).
+    # (HF startup crash after the 3.0.0 bump).
     return {
         "before_send": _sentry_scrub_secrets,
         # HTTP integrations create breadcrumbs independently of LoggingIntegration.
@@ -813,7 +813,7 @@ def _sentry_init_options() -> dict:
         "max_breadcrumbs": 0,
         # In Sentry 3 logs, spans and metrics go through their own before_send_* hooks that
         # never call before_send: with the logs pipeline enabled, raw messages would ship
-        # unscrubbed. This bot needs none of them (review 30.11.2026).
+        # unscrubbed. This bot needs none of them.
         "before_send_log": lambda *_args: None,
         "before_send_span": lambda *_args: None,
         "before_send_metric": lambda *_args: None,
@@ -832,7 +832,7 @@ def _sentry_init_options() -> dict:
         "trace_propagation_targets": [],
         # Pinned explicitly (the SDK default is True): exception-less events — log.error with
         # a format string but no exc_info — are identifiable only by their caller location.
-        # Those frames lose locals and source lines in _scrub_event_frames (review 30.11.2026).
+        # Those frames lose locals and source lines in _scrub_event_frames.
         "attach_stacktrace": True,
         "data_collection": {
             "user_info": False,
@@ -843,13 +843,13 @@ def _sentry_init_options() -> dict:
             "database_query_data": False,
             "queues": False,
             # Headers carry the webhook secret token and arbitrary client data; a denylist
-            # left every other header in the event (review 30.11.2026).
+            # left every other header in the event.
             "http_headers": {"request": {"mode": "off"}},
             "cookies": {"mode": "off"},
             "url_query_params": {"mode": "off"},
             "stack_frame_variables": False,
             # Sentry 3 ships 5 source lines around every frame even with locals off:
-            # after the 3.0.0 bump the raise site and prompt files reached Sentry (review 30.11.2026).
+            # after the 3.0.0 bump the raise site and prompt files reached Sentry.
             "frame_context_lines": 0,
         },
         "max_request_body_size": "never",
@@ -862,14 +862,14 @@ if SENTRY_DSN:
         log.info('[setup] Sentry error tracking enabled.')
     except Exception as exc:
         # A renamed option in an SDK bump used to raise here and crash the container at import
-        # (29.11.2026). Telemetry must never take the bot down. The message carries only the
+        # Telemetry must never take the bot down. The message carries only the
         # exception class: SENTRY_DSN is a secret and must not reach the log.
         log.error('[setup] Sentry init failed (%s) — error tracking disabled.', type(exc).__name__)
 
 
 TELEGRAM_AI_TIMEOUT = lumen_limits._env_number("TELEGRAM_AI_TIMEOUT", 45, min_value=1)
 # Global cap on concurrent media downloads: albums and TikTok slideshows from
-# different chats otherwise accumulated in memory without a shared limit (audit 28.10.2026).
+# different chats otherwise accumulated in memory without a shared limit.
 MEDIA_GLOBAL_CONCURRENCY = lumen_limits._env_number("MEDIA_GLOBAL_CONCURRENCY", 2, min_value=1)
 _media_semaphores: dict[Any, asyncio.Semaphore] = {}
 
@@ -881,7 +881,7 @@ def _media_semaphore() -> asyncio.Semaphore:
     sem = _media_semaphores.get(loop)
     if sem is None:
         # Closed loops hold a reference and everything attached to them: remove
-        # old entries when creating a new one (review 17.11.2026).
+        # old entries when creating a new one.
         for stale_loop in [lp for lp in _media_semaphores if lp.is_closed()]:
             _media_semaphores.pop(stale_loop, None)
         sem = asyncio.Semaphore(MEDIA_GLOBAL_CONCURRENCY)
@@ -914,16 +914,16 @@ async def _media_download_slot(timeout: float | None = None):
 TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT", 15, min_value=1)
 # Cooldown after HTML garbage from the proxy instead of JSON: without it, dozens of calls per second trigger an avalanche of WARNINGs (see _tg_call).
 # Cap a single Retry-After sleep in _tg_call: otherwise a long flood wait holds
-# the chat lock beyond the route budget (audit 10.2026). The retry itself is preserved.
+# the chat lock beyond the route budget. The retry itself is preserved.
 TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
 # TIKTOK_GROUP_REQUIRE_MENTION=1 — TikTok links in groups without addressing the bot
-# only written in the background, not downloaded (audit H2, 10.2026). Disabled by default.
+# only written in the background, not downloaded. Disabled by default.
 TIKTOK_GROUP_REQUIRE_MENTION = lumen_limits._env_switch("TIKTOK_GROUP_REQUIRE_MENTION", False)
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
 STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
 # "Live typing" pattern during streaming (see lumen/typing_pace.py)
 # Edits are drawn on a timer (the painter), not when a chunk arrives; the edit interval
-# one per chat for both the status ticker and the stream (review 11.11.2026).
+# one per chat for both the status ticker and the stream.
 # STREAM_EDIT_MIN_INTERVAL_SEC — the shared budget in private chats: the ticker (0.3) uses it
 # fits, totaling no more than ~3 edits/sec in one chat.
 STREAM_EDIT_MIN_INTERVAL_SEC = lumen_limits._env_number("STREAM_EDIT_MIN_INTERVAL_SEC", 0.3, min_value=0)
@@ -944,7 +944,7 @@ STREAM_TYPING_MAX_CATCHUP_GROUP_SEC = lumen_limits._env_number("STREAM_TYPING_MA
 # A finish-generation step is a pause PLUS an edit: through the relay it costs
 # 0.5-0.7 seconds, and
 # counting the budget only by sleep would exceed the message deadline
-# (review 11.11.2026: 40 ticks × 0.5s = 20s of sleep, about 40s wall-clock).
+
 STREAM_TYPING_STEP_RTT_SEC = lumen_limits._env_number("STREAM_TYPING_STEP_RTT_SEC", 0.7, min_value=0)
 # FIRST_CHUNK_TIMEOUT_SEC is half the wait for the first chunk (see
 # lumen_model_speed.first_chunk_limit_sec): drop a quickly stalled model early.
@@ -974,16 +974,16 @@ TTS_MAX_CHARS = lumen_limits._env_number("TTS_MAX_CHARS", 800, cast=int, min_val
 # Cap for a single TTS synthesis. Previously there was none at all: a
 # synchronous Gemini call
 # went into streaming without a timeout and without http_options on the client, and a stuck Google
-# held the chat lock indefinitely (audit 26.09.2026).
+# held the chat lock indefinitely.
 TTS_SYNTH_TIMEOUT_SEC = lumen_limits._env_number("TTS_SYNTH_TIMEOUT_SEC", 60, min_value=1)
 # A common deadline for all chunks of multi-chunk TTS: a hung synthesis otherwise held
-# per-chat lock without a bound (audit D2, 30.09.2026). Worst chunk ~100s (60 synthesis +
+# per-chat lock without a bound. Worst chunk ~100s (60 synthesis +
 # 30 ffmpeg + 10 probe); five typical chunks fit with room to spare.
 TTS_TOTAL_BUDGET_SEC = lumen_limits._env_number("TTS_TOTAL_BUDGET_SEC", 240, min_value=30)
 # Daily per-user limits (by user_id): total messages, including those through
 # Gemini (links/YouTube/media/freshness with search), plus /tts voiceover and images
 # /draw. 5, not 3: generation is iterative ("not that, redraw it"), and the stage does not preserve the budget
-# digit, while IMAGE_DAILY_LIMIT is lower (audit 09.11.2026).
+# digit, while IMAGE_DAILY_LIMIT is lower.
 DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 30, cast=int, min_value=1)
 DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 5, cast=int, min_value=1)
 DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 5, cast=int, min_value=1)
@@ -1025,7 +1025,7 @@ HISTORY_SUMMARY_BUDGET_SEC = lumen_limits._env_number("HISTORY_SUMMARY_BUDGET_SE
 #     46 s before the image arrived).
 IMAGE_ATTEMPT_TIMEOUT_SEC = lumen_limits._env_number("IMAGE_ATTEMPT_TIMEOUT_SEC", 20, min_value=1)
 # Translate the non-Latin prompt into English before generation: sana loses Cyrillic
-# into '?' (proof 09.11.2026). A translation failure does not break the image: the original is sent.
+# into '?' (proof). A translation failure does not break the image: the original is sent.
 DRAW_TRANSLATE_TIMEOUT_SEC = lumen_limits._env_number("DRAW_TRANSLATE_TIMEOUT_SEC", 12, min_value=1)
 # Space measurement 10.11.2026: a short request to the Munito head takes 6–9 s,
 # and pronoun-heavy prompts took 10 s. The preparation cap is 12 s; an 8 s cap
@@ -1036,21 +1036,21 @@ DRAW_CONTEXT_TIMEOUT_SEC = lumen_limits._env_number("DRAW_CONTEXT_TIMEOUT_SEC", 
 # flux-2-klein-4b costs 104 Neurons per 1024x1024 image (~96/day); an edit
 # adds about 21 Neurons per input megapixel. Around the 97th generation, Cloudflare
 # returns 429 for an exhausted allocation while the person sees "service unavailable"
-# (measurement 10.11.2026). Without a counter, every new request would keep hitting
+# Without a counter, every new request would keep hitting
 # a provider whose daily allocation is already over.
 IMAGE_DAILY_LIMIT = lumen_limits._env_number("IMAGE_DAILY_LIMIT", 80, cast=int, min_value=1)
 # Image budget in Neuron: 80 generations × 104.2 = 8336 out of 10,000 free,
-# 8300 leaves headroom; an edit weighs 1 + 0.2 per input MP (audit 16.11.2026).
+# 8300 leaves headroom; an edit weighs 1 + 0.2 per input MP.
 IMAGE_DAILY_NEURONS = lumen_limits._env_number("IMAGE_DAILY_NEURONS", 8300, cast=int, min_value=1)
 # An image is the bot's most expensive call in memory and budget. Previously, parallel
 # /draw calls from different chats each put up to 30 MB into RAM without a shared limit;
-# the semaphore bounds that peak (audit 09.11.2026, same class as MEDIA_GLOBAL_CONCURRENCY).
+# the semaphore bounds that peak.
 IMAGE_GLOBAL_CONCURRENCY = lumen_limits._env_number("IMAGE_GLOBAL_CONCURRENCY", 2, min_value=1)
 # How long to wait for a generation slot. The queue wait cannot consume the entire
 # lumen_limits.DRAW_TOTAL_BUDGET_SEC: the person cancels before the queue reaches their image.
 IMAGE_QUEUE_TIMEOUT_SEC = lumen_limits._env_number("IMAGE_QUEUE_TIMEOUT_SEC", 10, min_value=1)
 # How long after generation "add a star"/"make it blue" still refers to this
-# image: without a window, a weak verb would search for a photo indefinitely (prod 10.11.2026).
+# image: without a window, a weak verb would search for a photo indefinitely.
 DRAW_EDIT_CONTEXT_TTL_SEC = lumen_limits._env_number("DRAW_EDIT_CONTEXT_TTL_SEC", 600, min_value=1)
 # Provider pause after its 429/402 FREE_LIMIT: Pollinations returns Retry-After
 # ~35s, default 60s with headroom. Without a pause, the next person would repeat the same attempts.
@@ -1059,7 +1059,7 @@ IMAGE_PROVIDER_COOLDOWN_SEC = lumen_limits._env_number("IMAGE_PROVIDER_COOLDOWN_
 # The downside: while waiting, the user sees silence. Therefore do not keep it above the hardcoded
 # user wait while the lock remains protected: work under the lock
 # bounded by its own budget and always releases it in try/finally
-# (hostile review 27.09.2026: the value 150 s stayed silent for almost 2.5 minutes).
+
 # Only slash commands (/draw, /tts — their handlers are registered
 # the general @dp.message handler). Trigger phrases ("draw", "voice") go through
 # _handle_message_core UNDER the lock: rendering holds it until lumen_limits.DRAW_TOTAL_BUDGET_SEC,
@@ -1068,12 +1068,12 @@ IMAGE_PROVIDER_COOLDOWN_SEC = lumen_limits._env_number("IMAGE_PROVIDER_COOLDOWN_
 CHAT_LOCK_TIMEOUT_SEC = lumen_limits._env_number("CHAT_LOCK_TIMEOUT_SEC", 45, min_value=1)
 # How many messages from one chat may WAIT for the lock at once. Previously, a hundred
 # messages occupied all 100 in-flight slots, and other chats received 503
-# (audit 28.10.2026). The fourth and subsequent callers immediately get "busy".
+# The fourth and subsequent callers immediately get "busy".
 _MAX_CHAT_LOCK_WAITERS = 3
 _chat_lock_waiters: dict[int, int] = {}
 # Passive group background waits for the lock with a separate counter: it does not reply,
 # does not take a place in the people queue and does not receive "busy". Otherwise, replies in
-# a busy chat filled the people cap, and an addressed question was rejected (prod 18.11.2026).
+# a busy chat filled the people cap, and an addressed question was rejected.
 _MAX_CHAT_LOCK_BACKGROUND_WAITERS = 20
 _chat_lock_background_waiters: dict[int, int] = {}
 # INFLIGHT_TASKS_SHUTDOWN_TIMEOUT_SEC — how long main() waits for a graceful
@@ -1091,19 +1091,19 @@ TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024
 # source of truth; the duplicate here was dead — audit 26.09.2026).
 TIKTOK_SLIDESHOW_MAX_ITEMS = 35
 # Throttle ffprobe/ffmpeg subprocesses: concurrent media processing can exhaust
-#     CPU (measurement 28.08.2026).
+# CPU.
 # 2 slots, not 4: a live slide holds TWO processes simultaneously in one slot
 # (ffprobe + ffmpeg in _probe_and_thumbnail_from_path); otherwise the cap is 8 processes.
-# on two Space cores plus a temporary file of up to 50 MB per core (audit 01.11.2026).
+# on two Space cores plus a temporary file of up to 50 MB per core.
 TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY = lumen_limits._env_number("TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY", 2, cast=int, min_value=1)
 _tiktok_probe_semaphore = asyncio.Semaphore(TIKTOK_VIDEO_SLIDE_PROBE_CONCURRENCY)
-# Slide download limit is 8: 35 slides would otherwise occupy the entire session pool (limit=40) and stall other chats (audit 04.09.2026).
+# Slide download limit is 8: 35 slides would otherwise occupy the entire session pool (limit=40) and stall other chats.
 # It only bounds waiting tasks: every slide also holds the shared media slot, so the
-# effective parallelism is min(this, MEDIA_GLOBAL_CONCURRENCY) = 2 at defaults (audit 2026-12-12, F6).
+# effective parallelism is min(this, MEDIA_GLOBAL_CONCURRENCY) = 2 at defaults.
 TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY = lumen_limits._env_number("TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY", 8, cast=int, min_value=1)
 _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCURRENCY)
 # Shared RAM cap per post: 35 slides at 75MB in memory (up to ~2.6GB) crashed
-# container for all chats (audit D1, 30.09.2026). An ordinary post weighs up to 50MB.
+# container for all chats. An ordinary post weighs up to 50MB.
 TIKTOK_SLIDESHOW_MAX_BYTES = lumen_limits._env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 1024 * 1024, cast=int, min_value=1024 * 1024)
 
 # State/quotas/locks live in lumen/chat_state.py (P2): here only the re-export
@@ -1113,7 +1113,7 @@ from lumen import state_storage as lumen_state_storage
 
 # The simple rate-limit tracker and the clarification-button queue live in
 # lumen/limits.py (P2): read scalars from their owning module rather than copying them—
-# copy in bot.X would silently diverge from test patches (audit A5-8).
+# copy in bot.X would silently diverge from test patches.
 
 # Initialize clients inside the event-processing loop (fixes RuntimeError).
 dp = Dispatcher()
@@ -1245,7 +1245,7 @@ def _track_inflight_task(task: asyncio.Task) -> asyncio.Task:
 
     done_callback reads the result: otherwise an unhandled failure reaches
     asyncio's default handler and prints a raw traceback outside the sanitizer
-    (logging audit 08.12.2026).
+
     """
     _inflight_tasks.add(task)
     task.add_done_callback(_log_inflight_result)
@@ -1306,7 +1306,7 @@ def _log_inflight_result(task: asyncio.Task) -> None:
 
 # guest_message is a valid Update field from the Bot API (guest mode: changelog and
 # the Update section at core.telegram.org/bots/api, verified 2026-09-21).
-# Removing this was an AUD-J-001 audit error (check dated 2026-09-19
+# Removing this was an audit error (check dated 2026-09-19
 # is outdated): without this update type, the bot does not receive guest updates.
 ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "guest_message"]
 
@@ -1327,10 +1327,10 @@ GEMINI_EXHAUSTED_ALERT_COOLDOWN_SEC = 3600.0
 
 
 # downloading TikTok
-#
+
 # Downloader mechanics — in lumen/tiktok.py, orchestration — in lumen/tiktok_flow.py.
 # Nothing TikTok-specific is re-exported here: callers import those modules directly
-# (audit 2026-12-12, F10 — the old comment claimed re-exports that never existed).
+
 
 
 from lumen import streaming as lumen_streaming
@@ -1351,7 +1351,7 @@ _dots_sleep = asyncio.sleep
 # and reply markers live in lumen/message_parse.py.
 def clean_mention(text: str) -> str:
     # Boundaries matter: "@Lumen_helper" and "support@lumen.example" are somebody else's
-    # address, not a mention of this bot (review 14.12.2026). An empty username would make
+    # address, not a mention of this bot. An empty username would make
     # the pattern a bare "@" and eat it, so keep the text as is then.
     if not BOT_USERNAME:
         return text.strip()
@@ -1375,7 +1375,7 @@ def message_mentions_bot(message: Message) -> bool:
 # bot commands
 
 # /help is an alias for /start: people habitually ask for help this way, and without it
-# of the alias, its text was sent to the model (owner decision 11.11.2026). It is not duplicated in the menu.
+# of the alias, its text was sent to the model. It is not duplicated in the menu.
 dp.message.register(lumen_commands.cmd_start, Command("start", "help"))
 dp.message.register(lumen_commands.cmd_draw, Command("draw"))
 dp.callback_query.register(lumen_commands.handle_draw_more_callback, F.data == "draw:more")
@@ -1424,7 +1424,7 @@ PICK_BUTTONS_ENABLED = lumen_limits._env_switch("PICK_BUTTONS_ENABLED", True)
 @dp.errors()
 async def global_error_handler(event: Any) -> bool:
     # Raw text carries provider and user data, and this record reaches both BOT_LOG_PATH
-    # (served by /logs) and Space stdout (review 30.11.2026).
+    # (served by /logs) and Space stdout.
     try:
         safe = _safe_exception(event.exception, "Update error")
         log.error(
@@ -1436,7 +1436,7 @@ async def global_error_handler(event: Any) -> bool:
     except BaseException:
         # A hostile property on the exception object (KeyboardInterrupt from status_code)
         # escaped the sanitizer, the webhook answered 500, and Telegram replayed the same
-        # update for hours (review 30.11.2026). Nothing is printed about the cause: the same
+        # update for hours. Nothing is printed about the cause: the same
         # object may carry user text.
         log.error("Global error handler caught exception")
     return True
@@ -1476,7 +1476,7 @@ async def handle_message(message: Message) -> None:
 
 async def _handle_message(message: Message) -> None:
     # The command is unregistered, so it would otherwise reach the model as text: a paid turn
-    # in a DM and a passive background record in a group (review A, 09.12.2026).
+    # in a DM and a passive background record in a group.
     if _is_removed_lang_command(getattr(message, "text", None) or getattr(message, "caption", None)):
         # A caption item dropped here must take its already buffered album siblings
         # with it; otherwise they would be served as a plain captionless album.
@@ -1486,7 +1486,7 @@ async def _handle_message(message: Message) -> None:
         return
     # Owner-only commands typed by anyone else are dropped before the ban
     # check, media grouping and any chat-state access: no reply, no model
-    # turn, no passive record (owner decision 09.12.2026). The dedicated
+    # turn, no passive record. The dedicated
     # handlers enforce the same silence for the forms they match.
     if lumen_commands._is_foreign_owner_command(message):
         # Poison the whole album: siblings buffered earlier would otherwise
@@ -1522,7 +1522,7 @@ async def _handle_message(message: Message) -> None:
     # cut off at the earliest point, including media groups and passive background.
     # A message sent on behalf of a chat (channel post, anonymous admin) is authored
     # by that chat, never by Telegram's shared fake from_user: banning the fake id
-    # would silence every anonymous admin in every chat (review 09.12.2026). The
+    # would silence every anonymous admin in every chat. The
     # gate checks both identities a ban can match — the presented sender and, for
     # a forward, the original author — so neither a banned forwarder of an
     # innocent message nor an innocent forwarder of a banned author's text gets
@@ -1543,14 +1543,14 @@ async def _handle_message(message: Message) -> None:
     is_guest = lumen_rich.is_guest_message(message)
     mentioned = message_mentions_bot(message)
     # 'Lumen, ...' is also an address: without this, such a question would go through quiet background
-    # and did not get an honest "busy" reply in a busy chat (wake-word 18.11.2026).
+    # and did not get an honest "busy" reply in a busy chat (wake-word).
     if (
         not mentioned and not is_private and not is_guest
         and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
         and not getattr(message, "forward_origin", None)
     ):
         mentioned = group_wake_request(message.text or message.caption or "")[0]
-    # Always log incoming media: otherwise a silent drop (production 23.09.2026)
+    # Always log incoming media: otherwise a silent drop (production)
     # not diagnose anything at all.
     _in_src = lumen_media._msg_media_source(message)
     if _in_src is not None:
@@ -1560,7 +1560,7 @@ async def _handle_message(message: Message) -> None:
         )
 
     # An unaddressed group is also a chat-touching path: the same lock and deadline,
-    # otherwise background wrote history in parallel with the answer (review 17.11.2026).
+    # otherwise background wrote history in parallel with the answer.
     # background=True: background work does not reply "busy" and does not take a people queue slot
     # (production 18.11.2026: "Day by day" in the middle of an answer received an
     #     addressed "busy" reply).
@@ -1569,26 +1569,26 @@ async def _handle_message(message: Message) -> None:
         return
 
     # The lock, waiter cap, and message deadline belong in the shared helper so this path,
-    # album and guest diverged in their protections (audit 28.10.2026 + 01.11.2026).
+    # album and guest diverged in their protections.
     await lumen_message_core._run_under_chat_lock(message, lambda: lumen_message_core._handle_message_core(message))
 
 from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 
-# setWebhook: attempts with exponential backoff starting from a base (audit D4, 30.09.2026).
+# setWebhook: attempts with exponential backoff starting from a base.
 SETWEBHOOK_MAX_ATTEMPTS = 5
 SETWEBHOOK_BACKOFF_SEC = 5.0
 
 # /webhook returns 503 until startup has loaded state: otherwise an update
 # arriving during loading creates an empty chat and overwrites the deleted
-# history/index (28.10.2026 audit).
+# history/index.
 _state_ready = True
 
 
 # Profile locales are the same as for the command menu (the same ISO 639-1 gate, the same "fil"
 # outside the list). Keeping only the ten "most popular" languages would leave
 # Thai, Urdu, and Zulu with English
-# "About," even though command descriptions exist in their languages (verified 11.11.2026).
+# "About," even though command descriptions exist in their languages (verified).
 PROFILE_LANGS: tuple[str, ...] = (lumen_lang.DEFAULT_LANG,) + tuple(COMMAND_LOCALES)
 
 # the STRINGS key -> (Bot method, text argument name)
@@ -1681,14 +1681,14 @@ async def _register_bot_profile(limit: int | None = None) -> int:
         try:
             # retries=0: a 429 is a definite non-delivery and _tg_call gives it one bounded
             # Retry-After retry; other failures are not retried here (profile writes are
-            # idempotent and rescheduled on the next startup). R4-03 (audit 26.11.2026): an
+            # idempotent and rescheduled on the next startup). : an
             # unknown result is not success either.
             _profile_res = await lumen_transport._tg_call(getattr(lumen_app_context.APP.bot, method_name), **kwargs, call_timeout=15.0, retries=0)
             ok = _profile_res is not None and not lumen_transport._tg_outcome_unknown(_profile_res)
         except Exception as exc:
             # str(exc) here is the only path where the node text could get into the log
             # bypassing _tg_log_text: _tg_call does not raise but returns None/_TG_UNKNOWN,
-            # so this is insurance, not a fix for an active leak (round 20).
+            # so this is insurance, not a fix for an active leak.
             log.warning(
                 "[webhook] %s failed (%s): %s",
                 method_name, kwargs.get("language_code", lumen_lang.DEFAULT_LANG), type(exc).__name__,
@@ -1790,7 +1790,7 @@ async def _webhook_startup() -> None:
     # Drop the backlog left from downtime BEFORE loading state and only here. /webhook
     # answers 503 with retry while state loads, and a later setWebhook with
     # drop_pending_updates=True discarded exactly those retries: a person writing
-    # during a restart got no answer at all. The owner decision (27.09.2026) to drop
+    # during a restart got no answer at all. The owner decision to drop
     # the stale backlog stays, but it applies to what was pending before this start.
     # A failed early delete is not fatal: the later setWebhook without dropping then
     # keeps the backlog instead of losing it.
@@ -1818,7 +1818,7 @@ async def _webhook_startup() -> None:
         bool(lumen_config.MUNITO_API_KEY),
     )
     # On Space, the cap can be overridden by env: without this line, the logs do not show
-    # which limit actually works (26.10.2026 analysis).
+    # which limit actually works (analysis).
     log.info(
         "[setup] TikTok limits: post=%.0fMB, slide=%.0fMB, slide concurrency=%d, Telegram upload=%.0fMB",
         TIKTOK_SLIDESHOW_MAX_BYTES / (1024 * 1024),
@@ -1841,7 +1841,7 @@ async def _webhook_startup() -> None:
     log.info("[webhook] Space URL: https://%s", space_host)
     log.info("[webhook] Webhook endpoint: %s", webhook_url)
     # Full secrets are served only by /admin_keys with Bearer BOT_TOKEN; the log gets
-    # a boolean presence marker, never a fingerprint or a curl instruction (logging audit 08.12.2026).
+    # a boolean presence marker, never a fingerprint or a curl instruction.
     log.info("[webhook] WEBHOOK_SECRET configured: %s", bool(lumen_config.WEBHOOK_SECRET))
 
     commands = [
@@ -1877,12 +1877,12 @@ async def _webhook_startup() -> None:
                 BOT_USERNAME = me_data["username"].strip().lstrip("@")
                 log.info("[webhook] Dynamically fetched BOT_USERNAME: @%s", BOT_USERNAME)
         except Exception as exc:
-            # Round 22: telegram_api_call puts the node description into RuntimeError (and in the network
+            # Telegram_api_call puts the node description into RuntimeError (and in the network
             # wrapper the body bytes live), so startup logs contain only class names.
             log.warning("[webhook] Failed fetching BOT_USERNAME dynamically, using fallback @%s: %s", BOT_USERNAME, lumen_errors._exc_struct_label(exc))
 
         # setWebhook uses retries with exponential backoff: without them, a failure left
-        # a silent, dead bot (audit D4, 30.09.2026). After exhaustion, propagate RuntimeError
+        # a silent, dead bot. After exhaustion, propagate RuntimeError
         # so main stops the server and exits with code 1; the platform then restarts the
         # container instead of serving an empty webhook.
         webhook_ok = False
@@ -1960,7 +1960,7 @@ async def _webhook_startup() -> None:
         # The profile does not affect message reception, so its failure must not
         # go to main(): any startup error there means the container exits with code 1.
         # At startup, only the first fields: the hourly cycle adds the rest, otherwise
-        # 72 consecutive calls hit flood control (production 11.11.2026).
+        # 72 consecutive calls hit flood control (production).
         with contextlib.suppress(Exception):
             await _register_bot_profile(limit=_PROFILE_STARTUP_FIELDS)
         return webhook_ok
@@ -1974,7 +1974,7 @@ async def _webhook_startup() -> None:
     # Daily model rechecks in the hourly loop: otherwise an expired promotion is visible
     # only after a restart.
     # The day matches the quota day (America/Los_Angeles), not the container's UTC
-    # (review 17.11.2026).
+
     _last_daily_check_date = lumen_state_storage._current_quota_day()
     while True:
         await asyncio.sleep(3600)
@@ -2066,7 +2066,7 @@ def _require_bot_token() -> str:
 def _capture_signals_gracefully(server: Any):
     """SIGTERM/SIGINT: uvicorn re-raises the signal after
     serve() by default, so finally with the final state flush does not run
-    (audit 28.10.2026). Intercept the signal and only ask the server to exit."""
+    Intercept the signal and only ask the server to exit."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -2116,7 +2116,7 @@ async def main() -> None:
         )
     lumen_app_context.APP.bot = Bot(token=lumen_config.BOT_TOKEN, session=sess)
     # v1beta: system_instruction (“Developer instruction”) and response_modalities
-    # on v1 respond "not enabled for api version v1" (prod 17.11.2026).
+    # on v1 respond "not enabled for api version v1".
     lumen_app_context.APP.client = genai.Client(
         api_key=lumen_config.GEMINI_API_KEY,
         http_options=types.HttpOptions(api_version="v1beta"),
@@ -2142,7 +2142,7 @@ async def main() -> None:
     srv_config = uvicorn.Config(
         # log_level=None: uvicorn itself enables uvicorn.access at any level
         # back to INFO and overrides suppression in _setup_logging — health-check
-        # GET / was logged once a minute (production 27.10.2026).
+        # GET / was logged once a minute (production).
         app=lumen_admin.app, host=bind_host, port=bind_port, log_level=None, loop="asyncio", log_config=None,
         # Without a deadline the server waits forever for in-flight requests:
         # an admin request that hangs pushed the container past the platform
@@ -2162,7 +2162,7 @@ async def main() -> None:
         )
         # Startup is infinite (the hourly loop is at the end): if it ended, it crashed.
         # A failure was previously silent (await only in finally); the process kept serving
-        # /webhook that Telegram did not call (audit D4, 30.09.2026).
+        # /webhook that Telegram did not call.
         if startup_task in done and not startup_task.cancelled():
             exc = startup_task.exception()
             if exc is not None:
@@ -2203,12 +2203,12 @@ async def main() -> None:
                     exc_info=(RuntimeError, safe_exc, safe_exc.__traceback__),
                 )
                 unhandled_startup_error = pending_startup_error
-        # Round 11 (Sentry panel): BaseException also suppressed CancelledError — hard cancellation
+        # BaseException also suppressed CancelledError — hard cancellation
         # was lost, and the flush task remained hanging. We keep the wait limit.
         # The wait is limited: the cancellation loop in _flush_dirty_state holds the task until
         # the end of the deletion gather (10 s per request), and without the limit the final flush
         # did not manage to start before SIGKILL, specifically with degraded storage
-        # (review 30.11.2026, round 10).
+
         with contextlib.suppress(BaseException):
              await asyncio.wait_for(flush_task, 5.0)
         # A watchdog that died with an exception must not abort the shutdown:
@@ -2226,7 +2226,7 @@ async def main() -> None:
         # Synchronous write in a thread: the loop is already draining tasks, so it cannot hang.
         # Startup loading may have partially failed: we preserve the chats (this
         # sole copy of new messages), while the index and quota internally
-        # are skipped so deleted data is not overwritten (audit A5-2).
+        # are skipped so deleted data is not overwritten.
         if lumen_chat_state._dirty_chat_ids or lumen_chat_state._index_dirty or lumen_chat_state._pending_chat_deletions:
             _run_bounded_blocking(lumen_chat_state._flush_state_now, 15.0, name="final_state_flush")
         if lumen_chat_state._quota_load_failed:

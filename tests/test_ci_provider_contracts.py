@@ -9,7 +9,7 @@ import yaml
 
 _WORKFLOW_DIR = Path(__file__).parents[1] / ".github" / "workflows"
 
-# R9-02 (audit 26.11.2026): persona-eval used default munito targets without passing
+# Persona-eval used default munito targets without passing
 # MUNITO_API_KEY, and eval failed on the very first target. Every provider from default
 # must have its own key in the step env.
 _PROVIDER_KEY_ENV = {"gemini": "GEMINI_API_KEY", "munito": "MUNITO_API_KEY"}
@@ -31,12 +31,12 @@ def _step(workflow: dict, job: str, name: str) -> dict:
 
 def test_ci_pyflakes_gate_covers_eval_scripts():
     # eval/ holds the offline probes and their fakes; outside the gate a dead name or a
-    # typo ships unnoticed (audit 08.12.2026). The whole command is pinned, so dropping
+    # typo ships unnoticed. The whole command is pinned, so dropping
     # another directory from the same step fails this test too.
     workflow = _load_workflow("ci.yml")
     runs = [step.get("run", "") for step in workflow["jobs"]["test"]["steps"]]
     gates = [cmd for cmd in runs if cmd.startswith("pyflakes ")]
-    assert gates == ["pyflakes bot.py lumen/*.py tests/*.py eval/*.py"]
+    assert gates == ["pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py"]
 
 
 def test_persona_eval_passes_keys_for_its_default_providers():
@@ -44,16 +44,16 @@ def test_persona_eval_passes_keys_for_its_default_providers():
     inputs = _dispatch_inputs(workflow)
     targets = inputs["models"]["default"] + "," + inputs["judge"]["default"]
     providers = {part.split(":", 1)[0] for part in targets.split(",") if ":" in part}
-    assert providers <= set(_PROVIDER_KEY_ENV), f"неизвестный провайдер в дефолте: {providers}"
+    assert providers <= set(_PROVIDER_KEY_ENV), f"unknown provider in defaults: {providers}"
     env = _step(workflow, "eval", "Persona eval")["env"]
     for provider in sorted(providers):
         required = _PROVIDER_KEY_ENV[provider]
-        assert required in env, f"шаг Persona eval не передаёт {required} для {provider}-таргетов"
+        assert required in env, f"Persona eval step does not pass {required} for {provider} targets"
         assert f"secrets.{required}" in str(env[required])
 
 
 def test_deploy_proxy_steps_are_gated_off_by_default():
-    # README (R9-01, audit 26.11.2026) describes the job as green, while the deploy steps are
+    # README describes the job as green, while the deploy steps are
     # disabled until relay migration; the test guards this equality between the description and config.
     workflow = _load_workflow("deploy-proxy.yml")
     steps = [
@@ -81,7 +81,7 @@ def test_trace_backup_retention_uses_month_names_not_clone_mtime():
 
 
 def _docker_ignored(path: str) -> bool:
-    # R8-04: check the simple Docker include rules used here without
+    # Check the simple Docker include rules used here without
     # an external matcher; nested devtrace is covered by a separate ** pattern.
     patterns = [
         line.strip() for line in

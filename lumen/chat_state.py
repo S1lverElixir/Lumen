@@ -51,7 +51,7 @@ from lumen.state_storage import (
 )
 
 # Re-export for the bot.py/tests seam: bot.X and lcs.X see the same quota objects.
-# GLOBAL_QUOTA is only mutated, never rebound — re-export shares the object (audit F-02, 09.11.2026).
+# GLOBAL_QUOTA is only mutated, never rebound — re-export shares the object.
 # __all__ is explicit so pyflakes sees imports used for the public API rather
 # than reporting them as unused.
 from lumen.quotas import (
@@ -180,7 +180,7 @@ try:
 except Exception as _state_dir_exc:
     log.warning('[setup] STATE_DIR %s is not writable (%s), using a private temp directory instead.', _STATE_DIR, _state_dir_exc)
     # Private subdirectory with mode 0o700: a bare gettempdir() is readable by others on the machine,
-    # where the chat histories are (audit M4, 10.2026).
+    # where the chat histories are.
     _STATE_DIR = Path(tempfile.mkdtemp(prefix="lumen-state-"))
     os.chmod(_STATE_DIR, 0o700)
 STATE_FILE_PATH = _STATE_DIR / "chat_state.json"
@@ -630,16 +630,16 @@ def _save_chat_to_storage(chat_id: int, state: dict[str, Any]) -> bool:
     if _state_load_failed:
         # Index not read: we do not know which chats already exist remotely. While the flag
         # is set, do not write to any chat — otherwise the first message to an old chat overwrites
-        # history earlier than a retry lists ids (the third pass on 16.11.2026).
+        # history earlier than a retry lists ids (the third pass on).
         log.debug("[state] Skip chat %s shutdown save: chat index unreadable.", chat_id)
         return False
     if chat_id in _chat_snapshot_unloaded:
         # The same protective skip as in the async flush: the shutdown path on HF Space
-        # runs on almost every restart (run-2 audit, review 08.11.2026).
+        # runs on almost every restart.
         log.debug("[state] Skip chat %s shutdown save: remote snapshot was never restored.", chat_id)
         return False
     try:
-        # Round 19 (R-F2, critic B): the same contract as for the quota record. Dumps with NaN writes
+        # The same contract as for the quota record. Dumps with NaN writes
         # a literal that the next load rejects, and the chat goes into _chat_snapshot_unloaded
         # until restart. Rejecting the write is cheaper than corrupting the snapshot.
         optout, clean_after = _chat_consent_mirror(chat_id, state)
@@ -789,7 +789,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
             if ctx_sender:
                 entry["sender"] = ctx_sender
             history.append(entry)
-    # Round 26 (critics C8/C9): the role "model" passes the v2 validator
+    # The role "model" passes the v2 validator
     # (lumen/state_storage.py:280) and in the payload builder is read as a user turn -
     # the provider gets a fabricated message. Normalization is idempotent for clean
     # records, so we call it for any schema, not just legacy v0/v1.
@@ -822,7 +822,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
         "lang": normalize_lang(s.get("lang")),
         "memory_enabled": memory_enabled,
         # The language survives restart for the same reason; old snapshots without the field give False,
-        # and a fully completed turn resets the flag even before the snapshot is written (r33A).
+        # and a fully completed turn resets the flag even before the snapshot is written.
         "interrupted": bool(s.get("interrupted", False)),
         # Context for image editing/regeneration (the serializer writes it; old snapshots get nothing).
         "last_drawn_message_id": _restore_int_field(s, "last_drawn_message_id"),
@@ -839,7 +839,7 @@ Legacy model fields are ignored: routing is automatic; schema is only a placehol
 
 def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
     """Legacy v0/v1 wrote raw provider objects into content and non-lists into media:
-    old appends did not normalize the shape to the contract (round 19). Such a snapshot crashed
+    old appends did not normalize the shape to the contract. Such a snapshot crashed
     history readers on the very first message, and the next write turned it into
     invalid v2 -> chat quarantine and 503 on /export_state for the whole instance.
     A legacy record is copied: the same object is returned only to a record with an already prepared
@@ -858,7 +858,7 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
         media = item.get("media")
         # A record without a media key is the shape append_user produces: it is
         # already clean. Copying it stripped the whitespace of every restored
-        # message on every restore (audit 16.12.2026).
+        # message on every restore.
         valid_media = media is None or (isinstance(media, list) and all(
             isinstance(ref, dict)
             and isinstance(ref.get("file_id"), str)
@@ -877,7 +877,7 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
             entry["role"] = "assistant"
         text = entry_plain_text(entry)
         if not text and isinstance(entry.get("content"), list):
-            # Round 23 (panel W-B F1 + critic Z1): chunks {"type": "text", "text": "..."} were
+            # Chunks {"type": "text", "text": "..."} were
             # read by neither entry_plain_text nor format_entry, and the reply landed empty.
             chunks = []
             for part in entry["content"]:
@@ -888,7 +888,7 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
                     if isinstance(value, str):
                         chunks.append(value)
             text = "".join(chunks).strip()
-        # Round 28 (panel B2 + critic V1): the {"role", "text"} record is accepted
+        # The {"role", "text"} record is accepted
         # by the contract, but context builders read only content - without this
         # assignment, the restored reply vanished from context silently.
         entry["content"] = text
@@ -916,7 +916,7 @@ def _normalize_legacy_history(raw_history: list[Any]) -> list[dict[str, Any]]:
 
 
 def _restore_draw_versions(raw: Any) -> list[dict[str, Any]]:
-    """Image versions after a restart: dictionaries with file_id, at most five, with the description truncated like last_draw_prompt (review 10.11.2026)."""
+    """Image versions after a restart: dictionaries with file_id, at most five, with the description truncated like last_draw_prompt."""
     if not isinstance(raw, list):
         return []
     out = []
@@ -945,7 +945,7 @@ def _restore_last_drawn_at(s: dict[str, Any]) -> float:
 
 def _restore_int_field(s: dict[str, Any], key: str) -> int | None:
     """An integer from the snapshot: bool is also an int in Python, and garbage in the id field
-    turned every "Show another option" tap into a permanent refusal (review 10.11.2026)."""
+    turned every "Show another option" tap into a permanent refusal."""
     raw = s.get(key)
     if isinstance(raw, bool):
         return None
@@ -1003,7 +1003,7 @@ def _note_sender(state: dict[str, Any], user_id: int | None, username: str | Non
                 bucket.pop(old_key, None)
         display = _sender_display(username, first_name)
         # Two people may share one first_name and have no @username at all: one label for both
-        # is how the model merged their facts and answered the wrong person (02.12.2026).
+        # is how the model merged their facts and answered the wrong person.
         rivals = [other_key for other_key, other in bucket.items()
                   if other_key != key and isinstance(other, dict)
                   and _sender_display(other.get("username"), other.get("first_name")) == display]
@@ -1065,7 +1065,7 @@ Checks both directions: "blin" matches "Blinchik", and "blinchika" also matches 
                     matched.append(_sender_display(entry.get("username"), entry.get("first_name")))
                     break
         # Two people can answer to one nickname: naming the first of them is how the hint
-        # sent the answer to the wrong person (group, 02.12.2026).
+        # sent the answer to the wrong person (group).
         if len(matched) == 1:
             return matched[0]
     except Exception:
@@ -1161,7 +1161,7 @@ def _index_document(
 def _fetch_index_ids(*, migration_pending: set[int] | None = None) -> set[int] | None:
     """Throttles and reads the remote index WITHOUT mutating shared sets.
 
-Called from to_thread: the previous version changed _index_extra_ids and _chat_snapshot_unloaded directly in a worker thread, and the window between update and clear removed protection from a chat created in the meantime (review 17.11.2026)."""
+Called from to_thread: the previous version changed _index_extra_ids and _chat_snapshot_unloaded directly in a worker thread, and the window between update and clear removed protection from a chat created in the meantime."""
     global _state_load_failed, _index_retry_last_ts
     if not _state_load_failed:
         return set()
@@ -1177,7 +1177,7 @@ Called from to_thread: the previous version changed _index_extra_ids and _chat_s
         return None
     if raw is None:
         # None means both "there is no key" and "the gateway returned no result". An empty index
-        # must not be counted this way (audit 16.11.2026).
+        # must not be counted this way.
         log.warning('[state] Chat index retry returned no body — keeping the write guard.')
         return None
     parsed = _parse_index_document(raw)
@@ -1199,7 +1199,7 @@ def _apply_recovered_ids(ids: set[int], migration_pending: set[int] | None = Non
         # shutdown warns when it skips the index save).
         log.debug('[state] Chat index recovery blocked: replacement journal is unreadable.')
         return False
-    # Do not resurrect evicted or deleted ids (second audit pass 16.11.2026).
+    # Do not resurrect evicted or deleted ids.
     ids = {cid for cid in ids if cid not in _pending_chat_deletions and cid not in _deleted_chat_ids}
     recovered_pending = (
         (set(migration_pending or ()) | _legacy_migration_pending_ids)
@@ -1241,7 +1241,7 @@ def _recover_index_ids() -> bool:
 
 
 def _save_chat_index() -> bool:
-    """True/False for retry in _flush_state_now: failure was previously lost silently (audit A5-1)."""
+    """True/False for retry in _flush_state_now: failure was previously lost silently."""
     try:
         return _save_chat_index_payload(json.dumps(_index_document()), generation=_index_generation)
     except Exception as exc:
@@ -1427,7 +1427,7 @@ def _bump_index_generation() -> int:
 
     `+=` on a global int is load/add/store: the event loop and an executor thread can
     interleave and lose one increment, after which the fence in _save_chat_index_payload
-    cannot tell an older payload from a newer one (audit 08.12.2026). The lock is a leaf:
+    cannot tell an older payload from a newer one. The lock is a leaf:
     it never wraps I/O or another lock."""
     global _index_generation
     with _index_meta_lock:
@@ -1437,11 +1437,11 @@ def _bump_index_generation() -> int:
 # otherwise can commit its older payload after the final flush.
 _index_write_lock = threading.Lock()
 # Guards _index_generation increments: the event loop and executor threads both bump it,
-# and a lost increment lets the index fence accept an older payload (audit 08.12.2026).
+# and a lost increment lets the index fence accept an older payload.
 _index_meta_lock = threading.Lock()
 _quota_write_lock = threading.Lock()
 # Guards _quota_generation and its dirty fences: marks come from the load thread, fences
-# from the event loop and executor threads (audit 08.12.2026).
+# from the event loop and executor threads.
 _quota_meta_lock = threading.Lock()
 _quota_generation = 0
 
@@ -1457,15 +1457,15 @@ def _bump_quota_generation() -> int:
 
 # Startup load failure: while this is set, do not overwrite the index or quota,
 # otherwise the first flush would overwrite good remote data with an empty
-# snapshot (audit A5-2).
+# snapshot.
 _state_load_failed = False
 # True while load_state_from_disk runs in its worker thread: the periodic flush
-# must not write partially loaded state (audit 08.12.2026).
+# must not write partially loaded state.
 _state_loading = False
 _replacement_journal_load_failed = False
 # A QUOTA READ failure has its own flag: lifting index protection after a successful
 # a retry must not unblock a write of an empty quota over bans and
-# daily counters (audit 16.11.2026).
+# daily counters.
 _quota_load_failed = False
 # IDs read from a deleted index must not return after a startup failure: recovery
 # rebuilds the index by merging instead of replacing it with only our chats
@@ -1484,16 +1484,16 @@ _INDEX_RETRY_SEC = 60.0
 _PARALLEL_CHAT_READS = 8
 # Chats whose remote snapshot was NOT restored: their keys must not be overwritten
 # a one-line in-memory snapshot; the remote copy is fuller (run-2 audit,
-# 08.11.2026).
+
 _chat_snapshot_unloaded: set[int] = set()
 # A subset of the frozen chats: the remote key does not exist at all (the read
 # returned nothing), so there is no history to keep discoverable. A chat whose
 # read FAILED may still have its snapshot, and must stay in the index
-# (audit 16.12.2026).
+
 _chat_snapshot_missing: set[int] = set()
 FLUSH_INTERVAL_SEC = 10.0
 # A storage outage must not write a per-chat line and a traceback every 10 s:
-# one warning per minute with a count, per-chat details stay at DEBUG (logging audit 08.12.2026).
+# one warning per minute with a count, per-chat details stay at DEBUG.
 _flush_failure_count = 0
 _flush_failure_logged_at: float | None = None
 _flush_failure_warned = False
@@ -1580,7 +1580,7 @@ async def _save_chat_to_storage_limited(chat_id: int, state: dict[str, Any]) -> 
             # The same protective skip as the locked writer, hoisted before the
             # snapshot is built: serializing a full history that the writer then
             # refuses burned the event loop for every frozen chat on every
-            # flush (audit 16.12.2026). The load-failure gate stays in the writer:
+            # flush. The load-failure gate stays in the writer:
             # that path is pinned separately.
             return False
         # The JSON snapshot is taken HERE, not in the stream: dumps without await is atomic for the loop,
@@ -1708,7 +1708,7 @@ def _keep_frozen_chat_indexed(chat_id: int) -> None:
     that copy discoverable again after a restart. The replacement barrier must
     not be used here: it hides the chat from the index until a NEW snapshot is
     durable, and a frozen chat never gets one — the barrier would stay forever
-    and drop the chat from the index (audit 16.12.2026).
+    and drop the chat from the index.
     """
     global _index_dirty
     with _replacement_state_lock:
@@ -1754,7 +1754,7 @@ async def _flush_dirty_state_once() -> None:
     if _state_loading:
         # Startup loading is still running in its thread: a flush now would publish a
         # partial index (not-yet-read chats silently vanish) and could dump a half-filled
-        # quota (audit 08.12.2026). The webhook already answers 503 until loading ends.
+        # quota. The webhook already answers 503 until loading ends.
         return
     attempted_ids: list[int] = []
     failed_ids: set[int] = set()
@@ -1771,7 +1771,7 @@ async def _flush_dirty_state_once() -> None:
             to_delete = [cid for cid in to_delete if cid not in revived]
             # Deletion is also a storage write: a frozen chat and a chat during a failure
             # on load retain the deleted copy until a successful read. Previously, protection
-            # was only on the write (review 17.11.2026).
+            # was only on the write.
             guarded = {cid for cid in to_delete
                        if _state_load_failed or cid in _chat_snapshot_unloaded
                        or cid in _legacy_migration_pending_ids}
@@ -1832,7 +1832,7 @@ async def _flush_dirty_state_once() -> None:
         if _state_load_failed and _dirty_chat_ids:
             # Deleted histories are not overwritten: the in-memory file is either a new chat,
             # either everything left after a failed load; the index and quota must
-            # are not written there (audit A5-2, 28.10.2026).
+            # are not written there.
             if not cycle_failed:
                 cycle_failed = True
                 _note_flush_failure("startup load failed")
@@ -1900,7 +1900,7 @@ async def _flush_dirty_state_once() -> None:
                 cid for cid in to_save
                 if cid in chat_state and (cid not in _unindexed_chat_ids or _state_load_failed)
                 # A frozen chat cannot be written until a restart: attempting it marked the
-                # whole cycle failed every 10 s and muted the real-outage warning (audit 16.12.2026).
+                # whole cycle failed every 10 s and muted the real-outage warning.
                 and cid not in _chat_snapshot_unloaded
             ]
             # A failed index write leaves new chats queued, not silently clean.
@@ -1915,7 +1915,7 @@ async def _flush_dirty_state_once() -> None:
                 )
             except asyncio.CancelledError:
                 # Cancellation (shutdown/restart) must not lose dirty chats:
-                # ids are already removed from the set; return them before exiting (audit 29.10.2026).
+                # ids are already removed from the set; return them before exiting.
                 _dirty_chat_ids.update(attempted_ids)
                 raise
             # Failed IDs return to the dirty set for retry instead of being lost on Upstash 5xx/429 errors.
@@ -1992,11 +1992,11 @@ def _flush_state_now() -> None:
         # Startup loading runs in a thread and shutdown only cancels the await, so its
         # view is partial and still mutating. Nothing user-visible changed during the
         # load (the webhook answers 503), so skipping keeps remote state intact instead
-        # of overwriting it with a partial index (audit 08.12.2026).
+        # of overwriting it with a partial index.
         log.warning('[state] Shutdown during startup load: skipping the final flush.')
         return
     # Failure goes back into the queue with a loud log, as in the async flush: silently
-    # clearing queues on shutdown would silently lose records (audit A5-1).
+    # clearing queues on shutdown would silently lose records.
     for cid in list(_pending_chat_deletions):
         if cid in chat_state:
             _cancel_chat_deletion(cid)
@@ -2004,7 +2004,7 @@ def _flush_state_now() -> None:
         if (_state_load_failed or cid in _chat_snapshot_unloaded
                 or cid in _legacy_migration_pending_ids):
             # Shutdown does not bypass deletion protection: a frozen chat retains
-            # the deleted copy until a successful read (adversarial pass 17.11.2026).
+            # the deleted copy until a successful read (adversarial pass).
             log.warning('[state] Shutdown: skip deleting chat %s, snapshot not restored.', cid)
             continue
         try:
@@ -2265,7 +2265,7 @@ def _load_state_from_disk() -> None:
         parsed_index = _parse_index_document(index_raw)
         if parsed_index is None:
             # The set of deleted chats is unknown: overwriting the index would lose
-            # per-chat records absent from the legacy blob (audit 16.11.2026).
+            # per-chat records absent from the legacy blob.
             _state_load_failed = True
             log.warning('[state] Failed to parse chat index.')
             chat_ids = None
@@ -2293,7 +2293,7 @@ def _load_state_from_disk() -> None:
 
             # Reads run in parallel: sequentially walking 4500 chats one
             # An HTTPS request took minutes of cold start, and throughout that time the webhook
-            # returned 503 (audit 16.11.2026). Restoration into memory remains in
+            # returned 503. Restoration into memory remains in
             # in this thread: do not touch shared dictionaries from the pool.
             workers = max(1, min(_PARALLEL_CHAT_READS, len(ids)))
             with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -2314,7 +2314,7 @@ def _load_state_from_disk() -> None:
                             continue
                         # Otherwise there is no remote copy to protect: the chat is NOT
                         # frozen — the freeze plus the replacement barrier refused every
-                        # write forever and lost all new history (audit 16.12.2026). It
+                        # write forever and lost all new history. It
                         # takes the barrier via _mark_new_chat_id and becomes writable
                         # like a new chat.
                         continue
@@ -2384,7 +2384,7 @@ def _load_state_from_disk() -> None:
             _finish_load()
             return
         # The index is corrupt, but per-chat files may be intact; try the legacy blob:
-        # better to keep old data than empty chats (found by an external audit).
+        # better to keep old data than empty chats.
 
     # Legacy format (one blob for all chats, old key "lumen:chat_state")
     # There is no old index — first run on the new format. Restored chats
@@ -2434,7 +2434,7 @@ def _load_state_from_disk() -> None:
         if _state_load_failed or index_read_failed or index_raw is not None:
             # The index was not read (or is corrupt), while per-chat keys may be NEWER than the blob:
             # restored from the blob is suitable only for replies; writing it back
-            # is impossible, otherwise an old snapshot would overwrite newer history (audit 16.11.2026).
+            # is impossible, otherwise an old snapshot would overwrite newer history.
             for _cid in list(chat_state):
                 try:
                     _chat_snapshot_unloaded.add(int(_cid))
@@ -2469,7 +2469,7 @@ def get_state(chat_id: int) -> dict[str, Any]:
             # must stay discoverable. The replacement barrier would hide the chat
             # from the index, and it is never released because the writes stay
             # frozen - the chat and its history would be lost after the next
-            # restart (audit 16.12.2026). A missing key without legacy authority
+            # restart. A missing key without legacy authority
             # has no copy to protect and takes the barrier like a new chat.
             _keep_frozen_chat_indexed(chat_id)
         else:
@@ -3147,7 +3147,7 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     # Lock BUSY = a reply is in progress in the chat. Such a chat cannot be evicted: the active route
     # would keep writing to the detached state, while the next message would create
     # a new lock — two parallel answers in one chat and history corruption
-    # (audit 26.09.2026). Such a chat is simply excluded from the sample.
+    # Such a chat is simply excluded from the sample.
     def _is_busy(cid: int) -> bool:
         from lumen.app_context import APP
         lock = APP.chat_locks.get(cid)
@@ -3174,7 +3174,7 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
                  and not _state_load_failed]
     # Compute the cap from all state, not just the removable selection; otherwise, with
     # under heavy load there was nothing to evict, so chats accumulated without limit
-    # (hostile review 27.09.2026). Busy ones are skipped until the next runs.
+    # Busy ones are skipped until the next runs.
     to_remove = max(0, len(chat_state) - PRUNED_CHAT_TARGET)
     # At capacity, keep both live chats and existing barriers; unresolved work
     # remains retryable without allowing another prune deletion to grow it.
@@ -3188,7 +3188,7 @@ def _prune_old_chats(*, keep_chat_id: int | None = None) -> None:
     # handled in _flush_dirty_state along with the regular flush.
     _deleted_chat_ids.update(removed_ids)
     # Cap: without it, the set grows for the rest of the process lifetime. Old ids are already
-    # removed from storage; fresh ones matter more (review 17.11.2026).
+    # removed from storage; fresh ones matter more.
     if len(_deleted_chat_ids) > _DELETED_CHAT_IDS_CAP:
         for extra_id in list(_deleted_chat_ids)[:len(_deleted_chat_ids) - _DELETED_CHAT_IDS_CAP]:
             _deleted_chat_ids.discard(extra_id)
@@ -3217,7 +3217,7 @@ async def acquire_chat_lock(chat_id: int, timeout: float) -> asyncio.Lock:
     """Acquire the per-chat lock with a generation check: between get and acquire,
     pruning or eviction may have removed the chat and its lock — the acquired lock
     then belongs to someone else, so release it and retry. Without the check, two
-    messages could be answered concurrently, corrupting history (audit A5-10).
+    messages could be answered concurrently, corrupting history.
     The timeout applies to each attempt, with at most three rounds."""
     from lumen.app_context import APP
     for _ in range(_CHAT_LOCK_MAX_RETRIES):
@@ -3227,11 +3227,11 @@ async def acquire_chat_lock(chat_id: int, timeout: float) -> asyncio.Lock:
             return lock
         lock.release()
     # Without the generation check, a fourth attempt could acquire another caller's lock:
-    # two messages from one chat were then answered in parallel (review 17.11.2026, a hole in fix A5-10).
+    # two messages from one chat were then answered in parallel.
     raise TimeoutError("chat lock kept changing during acquisition")
 
 def _evict_orphan_chat_locks() -> int:
-    """Removes locks for chats that no longer exist in chat_state and are not held by anyone — otherwise _chat_locks grows forever (AUD-G-001). Busy locks are left alone."""
+    """Removes locks for chats that no longer exist in chat_state and are not held by anyone — otherwise _chat_locks grows forever. Busy locks are left alone."""
     from lumen.app_context import APP
     orphan = [cid for cid, lock in APP.chat_locks.items() if cid not in chat_state and not lock.locked()]
     for cid in orphan:
@@ -3655,7 +3655,7 @@ async def _trim_history(history: list[dict[str, Any]], state: dict[str, Any] | N
 
 The summary lives in state['memory_summary'] and goes into the system prompt. If it
 fails, old messages wait in state['memory_pending'] and are retried later; silently
-discarding facts is forbidden (owner's decision 06.11.2026)."""
+discarding facts is forbidden (owner's decision)."""
     from lumen import streaming as lumen_streaming
     import bot
     state = state if isinstance(state, dict) else {}
@@ -3668,7 +3668,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     over = len(history) > MAX_TOTAL_MEMORY_MESSAGES
     if not over and not pending:
         return
-    # Round 32 (r32N2): the passive background since 18.11.2026 runs under the same chat lock, so
+    # The passive background since 18.11.2026 runs under the same chat lock, so
     # the flag here protects only against a repeated trim of the same state within one run.
     if state.get("memory_trimming"):
         return
@@ -3709,7 +3709,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
         summary = await asyncio.wait_for(_summarize_text(digest), timeout=budget)
     except Exception as exc:
         summary = ""
-        # Round 22: str(exc) for genai/Munito errors contains model text and the conversation digest.
+        # Str(exc) for genai/Munito errors contains model text and the conversation digest.
         log.warning("[history] Summarization over budget/failed, keeping %d message(s) pending: %s", len(old), exc.__class__.__name__)
     finally:
         state.pop("memory_trimming", None)
@@ -3719,7 +3719,7 @@ discarding facts is forbidden (owner's decision 06.11.2026)."""
     if summary:
         state["memory_summary"] = summary
         # Only the beginning was consumed: the remainder stays in pending and goes into the next
-        # the summary instead of disappearing with the clearing (review 17.11.2026).
+        # the summary instead of disappearing with the clearing.
         leftover = old[consumed:]
         state["memory_pending"] = leftover[-MAX_MEMORY_PENDING:] if leftover else []
         state.pop("memory_retry_at", None)
@@ -3769,7 +3769,7 @@ async def _summarize_text(text: str) -> str:
                 lumen_quotas._record_quota_usage("gemini", gemini_model, service=True)
                 return answer
         except Exception as exc:
-            # Round 22: class name only — the genai error body may quote the digest.
+            # Class name only — the genai error body may quote the digest.
             log.warning("[history] Summary via %s failed, trying Munito: %s", gemini_model, exc.__class__.__name__)
     if not _munito_active() or time.monotonic() >= deadline:
         return ""

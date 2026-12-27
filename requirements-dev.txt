@@ -1,23 +1,10 @@
-# Зависимости для запуска тестов (tests/) — не нужны в рантайме,
-# ставятся отдельно от requirements.txt, который идёт в Docker-образ.
-#
-# Использование:
-#   pip install -r requirements.txt -r requirements-dev.txt
-#   pytest tests/<file>.py -v
-# pyflakes — обязательный линт-гейт перед каждой поставкой (см. правила проекта),
-# но раньше нигде не был задекларирован как зависимость — версия и сам факт его
-# наличия зависели от того, что оказалось установлено в окружении конкретного
-# разработчика. Пин версии как и у остального — воспроизводимость гейта.
+# Development and test dependencies; not included in the runtime image.
+# Install with: pip install -r requirements.txt -r requirements-dev.txt
 -r requirements.txt
 pytest==9.2.0
-# Branch coverage gate (CI step in .github/workflows/ci.yml); also used by the optional local check.
+# Branch coverage gate in CI.
 coverage==7.18.0
 pyflakes==4.1.0
-# Executable workflow-contract tests parse the actual YAML.
+# Workflow-contract tests parse the actual YAML files.
 PyYAML==6.0.5
-# pip-audit — сканирование requirements.txt на известные CVE (см. CI workflow
-# .github/workflows/ci.yml) — часть аудита техдолга (dependency debt): версии
-# зависимостей зафиксированы через == (см. requirements.txt) и без отдельной
-# проверки могли бы годами не замечать новую опубликованную уязвимость.
-# ОБНОВЛЕНО (16 августа 2026) вместе с остальными зависимостями.
 pip-audit==2.10.1

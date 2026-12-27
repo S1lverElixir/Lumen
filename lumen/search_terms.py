@@ -1,9 +1,9 @@
 """Trigger words for external search in the bot's 25 languages.
 
-Measurement 12.11.2026: «во сколько завтра рассвет» in the native language triggered
-the open-meteo layer in only two of 25 languages (Russian and English), the currency
-rate — in three, news — in two. The layers are free and stay silent
-without their word, so a miss is cheaper than a false trigger.
+A native-language request (for example, a sunrise question) triggered the open-meteo
+layer in only two of 25 languages, the currency rate in three, and news in two.
+The layers are free and stay silent without their word, so a miss is cheaper than
+a false trigger.
 """
 
 import re
@@ -14,7 +14,7 @@ import re
 # suffixes to the word keep substring matching: Arabic script writes the
 # article and prepositions inside the word («بالطقس»), Persian attaches the
 # ezafe («هوای»), Bengali/Devanagari attach case endings («আবহাওয়ার»); a
-# whole-word edge there silently lost real triggers (audit 16.12.2026).
+# whole-word edge there silently lost real triggers.
 _WORD_EDGE = r"(?<!\w){0}(?!\w)"
 _SUBSTRING_SCRIPT_RE = re.compile(
     r"[\u0e00-\u0e7f\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"

@@ -36,8 +36,8 @@ def _hold_back_open_tool_span(text: str) -> str:
     return text[:open_at] if open_at is not None else text
 # The group-turn labels are internal to the prompt, but a model that sees a
 # "[Lumen to @x, 21:33]" line in its own history can open the reply with that label, and the
-# person reads a marker instead of an answer (group, 02.12.2026). A line must begin with one of
-# our exact label shapes to be trimmed, so "[Встреча, 15:00] в парке" keeps its brackets.
+# person reads a marker instead of an answer (group). A line must begin with one of
+# our exact label shapes to be trimmed, so "[Meeting, 15:00] at the park" keeps its brackets.
 _INTERNAL_LABEL_LINE_RE = re.compile(
     r"^[ \t]*\[(?:@|Lumen\b|background\s+@)[^\]\n]{0,90}, \d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}\][ \t]*\n?",
     re.MULTILINE,
@@ -61,7 +61,7 @@ def _strip_provider_artifacts(text: str) -> str:
 
 
 def _safe_link_label(label: str, url: str) -> str:
-    """A URL label pointing to another host is ready-made phishing: show the real address. Ordinary text labels ("Reuters") are left alone (audit 28.10.2026)."""
+    """A URL label pointing to another host is ready-made phishing: show the real address. Ordinary text labels ("Reuters") are left alone."""
     if not _URL_LABEL_RE.match(label.strip()):
         return label
     try:
@@ -91,7 +91,7 @@ def _is_table_separator(line: str, header_line: str | None = None) -> bool:
     return header_line is None or len(cells) == len(_split_table_cells(header_line))
 
 def _split_table_cells(line: str) -> list[str]:
-    r"""GFM table cells: \\| is a literal pipe, not a separator. An even number of slashes before a pipe marks a real boundary (audit 26.11.2026)."""
+    r"""GFM table cells: \\| is a literal pipe, not a separator. An even number of slashes before a pipe marks a real boundary."""
     s = line.strip()
     if s.startswith("|"):
         s = s[1:]
@@ -119,7 +119,7 @@ def _split_table_cells(line: str) -> list[str]:
 
 def _convert_orphan_table_rows(text: str) -> str:
     """Headerless table rows (an answer split across several messages) become
-    "• a — b"; otherwise the user saw raw "|" (external audit 16.11.2026).
+    "• a — b"; otherwise the user saw raw "|".
     Leave single lines untouched: "| sort -u |" and "|a| = |b|" are not tables."""
     if "|" not in text:
         return text
@@ -233,13 +233,13 @@ _LATEX_TEXT_RE = re.compile(r"\\(?:text|mathrm|mathbf|operatorname)\{([^{}]*)\}"
 _LATEX_ENV_RE = re.compile(r"\\(?:begin|end)\{[^{}]+\}")
 _CURRENCY_MATH_RE = re.compile(r"\d[\d\s.,]*")
 # Commands are replaced in one pass with a (?!letters) boundary; otherwise \le consumes
-# an unknown \left prefix and turns the formula into ≤ft (audit 26.11.2026).
+# an unknown \left prefix and turns the formula into ≤ft.
 _LATEX_SYMBOL_MAP: dict[str, str] = {
     r"\times": "×", r"\cdot": "·", r"\approx": "≈", r"\infty": "∞",
     r"\leq": "≤", r"\le": "≤", r"\geq": "≥", r"\ge": "≥", r"\neq": "≠", r"\ne": "≠",
     r"\rightarrow": "→", r"\Rightarrow": "⇒", r"\to": "→",
     r"\forall": "∀", r"\exists": "∃", r"\emptyset": "∅", r"\cup": "∪", r"\cap": "∩",
-    r"\int": "∫",  # BEFORE \in: otherwise "\int" was consumed as "\in" and produced "∈t" (adversarial review 27.09.2026)
+    r"\int": "∫",  # BEFORE \in: otherwise "\int" was consumed as "\in" and produced "∈t"
     r"\in": "∈",
     r"\pi": "π", r"\pm": "±", r"\mp": "∓", r"\sum": "∑", r"\prod": "∏",
     r"\alpha": "α", r"\beta": "β", r"\gamma": "γ", r"\Gamma": "Γ", r"\theta": "θ",
@@ -257,7 +257,7 @@ _CI_NEEDLE_RE: dict[str, re.Pattern] = {}
 
 def _find_ci(text: str, needle: str, start: int) -> int:
     """Index without a text.lower() copy: lowercasing İ/ß changes the length, so
-    positions from the copy shifted (adversarial pass 17.11.2026)."""
+    positions from the copy shifted (adversarial pass)."""
     pattern = _CI_NEEDLE_RE.get(needle)
     if pattern is None:
         pattern = re.compile(re.escape(needle), re.IGNORECASE)
@@ -270,7 +270,7 @@ def _replace_delimited(
     text: str, open_delim: str, close_delim: str, wrap,
     *, allow_newlines: bool = True, min_len: int = 0,
 ) -> str:
-    """Paired delimiter replacement in one pass: an unmatched opening previously made the regex scan the rest of the line from every position, O(n²) (review 17.11.2026)."""
+    """Paired delimiter replacement in one pass: an unmatched opening previously made the regex scan the rest of the line from every position, O(n²)."""
     out: list[str] = []
     i = 0
     while True:
@@ -440,18 +440,18 @@ def _scrub_latex(text: str, *, force_scripts: bool = False) -> str:
     """Raw LaTeX to Unicode. Call only after removing code, otherwise slashes in regexes/Windows paths are corrupted."""
     # European decimals come from the model as 6{,}25 or 1{\,}55 with no `$` or `\` anywhere else,
     # so this runs BEFORE the early return: after it the braces reached the chat literally
-    # (live group answer 02.12.2026).
+    # (live group answer).
     text = re.sub(r"\{\\?,\}", ",", text)
     if "\\" not in text and "$" not in text:
         if not force_scripts:
             return text
         # The forced path runs for every cell of a table that has LaTeX anywhere:
         # without the mention mask, "@The_6JluH4ik" in such a cell became a subscript
-        # handle (audit 16.12.2026).
+        # handle.
         text, held_mentions = _mask_telegram_mentions(text)
         return _restore_telegram_mentions(_scrub_math_scripts(text), held_mentions)
     # A handle is not a formula: the subscript rule below turned @The_6JluH4ik into
-    # "The₆JluH4ik", and the person could not tell who was meant (group, 02.12.2026).
+    # "The₆JluH4ik", and the person could not tell who was meant (group).
     text, _held_mentions = _mask_telegram_mentions(text)
     # Inline math is removed only by a tight pair "$...$"; numeric
     # content remains currency. Thus '$100, and the formula $x^2$' is not merged.
@@ -529,7 +529,7 @@ def _normalize_bullet_markers(text: str) -> str:
 # three-item lists — the most common case, and with a threshold of 3 they were missed).
 # Short "tea • coffee" strings (one separator) and short paragraphs are ordinary prose; leave them alone.
 # Prod 07.10.2026: lines like “Telegram: • ...” (~140 characters) were not caught; threshold 200→120.
-# A separator with optional spaces catches concatenation without spaces (prod 05.10.2026).
+# A separator with optional spaces catches concatenation without spaces.
 _INLINE_BULLETS_MIN_SEPS = 2
 _INLINE_BULLETS_MIN_LEN = 120
 _INLINE_BULLET_SEP_RE = re.compile(r"\s*[•·]\s*")
@@ -562,7 +562,7 @@ def _split_inline_bullets(text: str) -> str:
     return "\n".join(out)
 
 # Service markup lines: the splitter must neither consume the heading nor extract
-# list items inside a quote, nor break a markdown table row (hostile review 27.09.2026).
+# list items inside a quote, nor break a markdown table row.
 # The check is needed in BOTH dispatchers and BOTH rendering paths.
 _STRUCT_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s|>|\|)")
 
@@ -570,7 +570,7 @@ def _is_structural_line(line: str) -> bool:
     return bool(_STRUCT_LINE_RE.match(line))
 
 # Numbered items merged into one paragraph ("1. ... 2. ... 3. ...", prod
-# 25.09.2026: the model put all 3 reasons the sky is blue on one line) —
+# The model put all 3 reasons the sky is blue on one line) —
 # split across lines. Strictly: a sequence starting with 1, with 3+ items, each
 # meaningful; otherwise prose such as "see points 1. and 2. below" would be split.
 _INLINE_NUMBERED_MIN_ITEMS = 3
@@ -663,7 +663,7 @@ def _convert_blockquotes(text: str) -> str:
 
 def _split_bare_url(url: str) -> tuple[str, str]:
     """(address without the tail, tail). Return the tail to the text: "_" is italics,
-    ")" closes a parenthetical phrase, and Cyrillic continues the sentence (review 17.11.2026)."""
+    ")" closes a parenthetical phrase, and Cyrillic continues the sentence."""
     cut = len(url)
     # A host that starts with a non-ASCII letter is an IDN and stays whole; a Cyrillic or
     # Arabic word glued after an ASCII host is a sentence tail and is cut (review 17.11.2026,
@@ -824,10 +824,10 @@ def _md_to_html(text: str) -> str:
     # Extract links as code: "_" in a URL breaks italic/bold. Markdown inside label is not supported.
     # Parentheses in a URL form one balanced pair (wiki titles such as "X_(1993)"); double
     # nesting is deliberately unsupported: there are no real titles with it, and recursive
-    # the regex risks backtracking (review 16.11.2026).
+    # the regex risks backtracking.
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", _save_block, text)
     # Hide bare URLs before inline markup: "__b__" and "*x*" in a path are part
-    # addresses, not bold/italic (external audit 16.11.2026).
+    # addresses, not bold/italic.
     text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+", _save_bare_block, text)
     text, _escaped_emphasis = _protect_escaped_emphasis(text)
 
@@ -868,7 +868,7 @@ def _md_to_html(text: str) -> str:
     # inside code (for example, bitwise OR in Rust/C) does not reach here.
     text = _convert_markdown_tables_to_lists(text)
     # A table tail without a header: after the main parse, so we do not touch
-    # recognized tables (external audit 16.11.2026).
+    # recognized tables.
     text = _convert_orphan_table_rows(text)
 
     # Phase 2: escape everything else in HTML
@@ -878,11 +878,11 @@ def _md_to_html(text: str) -> str:
     # Handle triple emphasis first; otherwise "***x***" produced crossed
     # <b><i>…</b></i>; Telegram rejected this HTML and the entire chunk lost its
     # markup
-    # (external audit 16.11.2026).
+
     text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<b><i>\1</i></b>", text, flags=re.DOTALL)
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text, flags=re.DOTALL)
     # Underscores inside a word indicate a filename or URL, not italics: a word boundary,
-    # as in _strip_markdown (external audit 16.11.2026).
+    # as in _strip_markdown.
     text = re.sub(r"(?<!\w)__([^\n]+?)__(?!\w)", r"<b>\1</b>", text)
     text = re.sub(r"\*(.*?)\*", r"<i>\1</i>", text)
     text = re.sub(r"(?<!\w)_([^_\n]+?)_(?!\w)", r"<i>\1</i>", text)
@@ -947,11 +947,11 @@ def _rich_inline(text: str) -> str:
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     # Triple emphasis first: otherwise "***x***" produced crossed
     # <b><i>…</b></i>, which Telegram rejected, causing the entire chunk to lose its markup
-    # (external audit 16.11.2026).
+
     text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<b><i>\1</i></b>", text, flags=re.DOTALL)
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text, flags=re.DOTALL)
     # Underscores inside a word indicate a filename or URL, not italics: the word boundary,
-    # as in _strip_markdown (external audit 16.11.2026).
+    # as in _strip_markdown.
     text = re.sub(r"(?<!\w)__([^\n]+?)__(?!\w)", r"<b>\1</b>", text)
     text = re.sub(r"\*(.*?)\*", r"<i>\1</i>", text)
     text = re.sub(r"(?<!\w)_([^_\n]+?)_(?!\w)", r"<i>\1</i>", text)
@@ -1092,7 +1092,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
         tag_level = 2 if level == 1 else (3 if level == 2 else 4)
         # Scrub residual LaTeX in the heading immediately: the heading goes into a placeholder
         # BEFORE the general _scrub_latex below, and the user saw "\alpha" in <h3> instead of α
-        # (adversarial review 27.09.2026).
+
         return _take(_heads, "HD", (tag_level, _scrub_latex(m.group(2).strip())))
 
     text = re.sub(r"^[ \t]*(#{1,6})[ \t]+(.+)$", _take_heading, text, flags=re.MULTILINE)
@@ -1121,12 +1121,12 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 
     # Remaining LaTeX OUTSIDE delimiters ($…$, \[…\]) → Unicode, as in the normal path.
     # Previously, the rich path did not touch it, and the user saw "\frac{1}{2}" and "\alpha\times\beta"
-    # in the final message, while the stream/HTML fallback showed 1/2 and α×β (audit 26.09.2026).
+    # in the final message, while the stream/HTML fallback showed 1/2 and α×β.
     # Code/math/table placeholders are safe: they contain neither slashes nor "^"/"_".
     text = _scrub_latex(text)
 
     text = _normalize_bullet_markers(text)
-    # The same separation of merged lists as in the ordinary path (Phase 1.405/1.406):
+    # The same separation of merged lists as in the ordinary path (Phase 1.4 6):
     # otherwise the stream (HTML) and final output (rich) of the same answer look different.
     text = _split_inline_bullets(text)
     text = _split_inline_numbered(text)
@@ -1136,11 +1136,11 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 
     # Triple emphasis first: otherwise "***x***" produced overlapping
     # <b><i>…</b></i>, Telegram rejected such HTML and the entire chunk lost its formatting
-    # (external audit 16.11.2026).
+
     text = re.sub(r"\*\*\*(.+?)\*\*\*", r"<b><i>\1</i></b>", text, flags=re.DOTALL)
     text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text, flags=re.DOTALL)
     # Underscores inside a word are a filename or URL, not italics: a word boundary,
-    # as in _strip_markdown (external audit 16.11.2026).
+    # as in _strip_markdown.
     text = re.sub(r"(?<!\w)__([^\n]+?)__(?!\w)", r"<b>\1</b>", text)
     text = re.sub(r"\*(.*?)\*", r"<i>\1</i>", text)
     text = re.sub(r"(?<!\w)_([^_\n]+?)_(?!\w)", r"<i>\1</i>", text)
@@ -1151,7 +1151,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     # Prod 07.10.2026: in a rich message, a bare newline is NOT a break — Telegram
     # joins paragraphs, and a spread-out list arrived as one blob (in normal
     # HTML paths support
-    # , so the bug was visible only in the final version). Line breaks
+    # So the bug was visible only in the final version). Line breaks
     # replace them with <br/> — exactly as the docs show them for <blockquote>.
     # Moment: code/links/tables/headings are still in placeholders (without
     #  inside),
@@ -1230,7 +1230,7 @@ def _strip_markdown(text: str) -> str:
     text = re.sub(r"~~(.*?)~~", r"\1", text)
     text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
     # Restore EM before code/URL: their original text may contain the same
-    # the marker, and a late replacement would corrupt the data (review I25, round 4).
+    # the marker, and a late replacement would corrupt the data.
     text = _restore_escaped_emphasis(text, _escaped_emphasis)
     # Reversed: a later placeholder can wrap an earlier one (inline code around an
     # extracted fence), so restore the outer one first; forward order left the
@@ -1405,7 +1405,7 @@ def _merge_short_chunks(chunks: list[str], max_len: int) -> list[str]:
 def _split_text_chunks(text: str, max_len: int = 4096) -> list[str]:
     """Splits long text into parts no longer than max_len, preferring paragraph, line, or sentence boundaries rather than cutting through words. Messages over Telegram's limit (4096 characters) previously went unsent, so users saw nothing.
 
-Extracted from bot.py (monolith split, September 2026): a pure string function with no Telegram or runtime dependencies, like _md_to_html above. The 4096 default duplicates TG_MAX_LEN from bot.py verbatim (importing that constant would create a circular import): both locations track Telegram's limit and must change with it.
+Extracted from bot.py (monolith split): a pure string function with no Telegram or runtime dependencies, like _md_to_html above. The 4096 default duplicates TG_MAX_LEN from bot.py verbatim (importing that constant would create a circular import): both locations track Telegram's limit and must change with it.
 
 The limit is enforced twice: the markdown itself is split in units (non-BMP emoji count as 2), then each chunk is checked against the length of the resulting HTML. Markup expands text, so a "4095-character" chunk could otherwise get a 400 response from Telegram. Code fences are not split; long ones are divided line by line and reopened."""
     text = _sanitize_text(text)
@@ -1441,7 +1441,7 @@ The limit is enforced twice: the markdown itself is split in units (non-BMP emoj
             md_chunks.extend(_chunk_fence_block(seg, max_len))
         else:
             # Separate stuck-together bullets BEFORE splitting: otherwise the chunker tears the list
-            # by “. ” and chunks with one marker miss the splitter threshold (production 07.10.2026).
+            # by “. ” and chunks with one marker miss the splitter threshold (production).
             # Inline code is hidden meanwhile: a numbered list or bullets INSIDE a code span
             # must not be torn by inserted line breaks (_md_to_html extracts code before
             # the same splitters for exactly this reason).
@@ -1520,7 +1520,7 @@ def _pull_dangling_headings(chunks: list[str], max_len: int) -> list[str]:
 def _truncate_html_to_fit(md_text: str, limit: int) -> str:
     """Cut HTML at a source-text boundary, not a tag boundary: slicing finished HTML
     by codepoint can land inside <b>/a link — Telegram will reply
-    "can't parse entities" (AUD-J-002). Binary search finds the longest
+    "can't parse entities". Binary search finds the longest
     source prefix whose HTML fits the limit. Extracted from bot.py (guest
     answers are a single InlineQueryResultArticle with no plain-text fallback)."""
     full = _md_to_html(md_text)
@@ -1535,6 +1535,6 @@ def _truncate_html_to_fit(md_text: str, limit: int) -> str:
             hi = mid - 1
     # Telegram counts limits in UTF-16 units, not characters: an emoji takes
     # two. Slicing by len() produced HTML longer than the limit and a 400 on the guest response,
-    # where there is no fallback to plain text (corpus check 05.11.2026).
+    # where there is no fallback to plain text.
     return _take_prefix_by_units(_md_to_html(md_text[:lo]), limit - 1) + "…"
 

@@ -78,16 +78,16 @@ log = logging.getLogger("bot")
 def _append_note_fit(md_text: str, note: str, limit: int) -> str:
     """An HTML chunk already trimmed to Telegram's limit, plus a note: trim the BODY,
     not the concatenation — otherwise the line exceeds 4096, Telegram returns 400, and the
-    note itself (\"truncated\" / \"without live search\") is lost (audit 01.11.2026)."""
+    note itself (\"truncated\" / \"without live search\") is lost."""
     note_html = _md_to_html(note)
     return _truncate_html_to_fit(md_text, limit - len(note_html) - 1) + "\n" + note_html
 
 
 # The first stream edit shows at least this many characters: at Claude, the indicator
 # lives until the first letter, then text starts immediately; a zero first frame caught
-# frozen “Thinking…” for an entire painter interval (review 11.11.2026).
+# frozen “Thinking…” for an entire painter interval.
 FIRST_PAINT_MIN_CHARS = 36
-# partial-safe markup for intermediate edits (review 11.11.2026)
+# partial-safe markup for intermediate edits
 # Bare markdown showed users "**" and "```" in the bubble, while the final version changed
 # formatting again and caused double reflow. On each frame, close markup that may remain
 # unclosed and cut dangling markers or a broken link back to a safe boundary, keeping HTML
@@ -181,7 +181,7 @@ both for a network failure and for \"message is not modified\" — a valid API r
 where the content is already on screen. We leave transport alone (someone else's scope) and catch the difference
 here, before swallowing the exception: not-modified is a semantic success.
 Otherwise a series of \"failures\" treated the message as dead and the entire answer was sent as a duplicate
-over what was already shown (review 11.11.2026). None after
+over what was already shown. None after
 _tg_call's internal retries (the real network) remains unverified and, as before, counts as
 a stream-series failure."""
     async def edit_text(text, **kwargs):
@@ -203,7 +203,7 @@ async def _tick_waiting_dots(placeholder: Message, *, started: float | None = No
     with errors swallowed; cancellation is a normal stop."""
     import bot
     # started is the common start of route waiting: after one model fails, the timer
-    # continues instead of rolling back to zero (review 28.10.2026).
+    # continues instead of rolling back to zero.
     started = started if started is not None else time.monotonic()
     try:
         await bot._dots_sleep(bot._DOTS_START_AFTER_SEC)
@@ -216,7 +216,7 @@ async def _tick_waiting_dots(placeholder: Message, *, started: float | None = No
         while True:
             elapsed = max(0, int(time.monotonic() - started))
             glyph = _spinner_glyph(frame_idx)
-            # The ticker and stream share one per-chat edit budget (review 11.11.2026);
+            # The ticker and stream share one per-chat edit budget;
             # before the first letter, the indicator must remain alive (item 2).
             if _pace_take_edit_slot(getattr(chat, "id", None)):
                 with contextlib.suppress(Exception):
@@ -360,7 +360,7 @@ def _note_stream_usage(stream_meta: dict | None, prompt: Any, completion: Any, t
 def _stream_wait(bot: Any, deadline: float | list[float] | None) -> float:
     """Timeout for ONE streaming operation: no longer than the inter-chunk gap and no longer than
 the remaining route budget. Previously the wait bypassed the budget, so a chunk could wait
-STREAM_CHUNK_TIMEOUT_SEC after it had already been exhausted (audit 26.09.2026). We do not lower
+STREAM_CHUNK_TIMEOUT_SEC after it had already been exhausted. We do not lower
 the value below 0.1s: that would still be an immediate TimeoutError."""
     return max(0.1, min(bot.STREAM_CHUNK_TIMEOUT_SEC, _remaining_budget(_deadline_now(deadline))))
 
@@ -415,13 +415,13 @@ async def _sse_pieces(
     `data: {\"choices\":[{\"delta\":{\"content\":...}}]}` and a final `data: [DONE]`).
 
     Previously there were several 45-line copies that differed in details: one
-    lacked checks for an HTTP error and an error inside a chunk (26.09.2026 audit).
+    lacked checks for an HTTP error and an error inside a chunk.
     An error inside a chunk (HTTP 200, stream already open) is raised: an early
     failure falls back to the next model; a late one marks \"connection interrupted\"."""
     import bot
     post_cm = session.post(url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=None, connect=12.0))
     try:
-        # Headers without a total hung forever and held the chat lock until restart (audit 29.09.2026).
+        # Headers without a total hung forever and held the chat lock until restart.
         # Bound admission by the route attempt while still consuming the stream body chunk by chunk.
         resp = await asyncio.wait_for(
             post_cm.__aenter__(), timeout=lumen_routes._attempt_timeout(bot, _deadline_now(deadline)),
@@ -433,7 +433,7 @@ async def _sse_pieces(
     try:
         if resp.status >= 400:
             # Read the error body with a cap: the 200-OK path limits each read, while
-            # here the provider could return multi-megabyte HTML (run-2 audit).
+            # here the provider could return multi-megabyte HTML.
             body = await resp.content.read(65536)
             raise err_cls(f"HTTP {resp.status}: {body[:300]!r}", status_code=resp.status)
         line_iter = resp.content.__aiter__()
@@ -487,7 +487,7 @@ async def _sse_pieces(
 
 def _history_safe_answer(text: str) -> str:
     """Use the same scrubber as on the successful path: disconnects and /stop previously
-    put raw text with provider labels into history (review 17.11.2026)."""
+    put raw text with provider labels into history."""
     if not text:
         return text
     try:
@@ -523,7 +523,7 @@ async def _munito_stream_pieces(
     deadline: float | list[float] | None = None, effort: str | None = None,
     stream_meta: dict | None = None,
 ):
-    """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured 05.11.2026: first token 0.24s at the chain head)."""
+    """Chunks from Munito AI: the same OpenAI-SSE through the shared _sse_pieces (measured first token 0.24s at the chain head)."""
     if not lumen_config.MUNITO_API_KEY:
         raise lumen_routes.MunitoAPIError("MUNITO_API_KEY is not set")
     headers = {
@@ -632,7 +632,7 @@ async def _clear_stop_keyboard(reply_to: Message | None) -> None:
         # A cancellation is NOT suppressed here: the caller decides whether the
         # cleanup may finish first (see _run_streaming_reply). Swallowing it here
         # kept a cancelled stream alive, and it kept the shutdown waiting for
-        # more Telegram calls (audit 24.12.2026).
+        # more Telegram calls.
         remove = await lumen_transport._tg_call(
             lumen_rich._answer_sender(reply_to), ".", parse_mode=None,
             reply_markup=ReplyKeyboardRemove(), disable_notification=True,
@@ -681,10 +681,10 @@ async def _run_streaming_reply(
     sent_messages: list[Message] = []
     full_text = ""
     leak_scan = _LeakScanState()
-    # Finalized chunk boundaries are frozen once (review 11.11.2026):
+    # Finalized chunk boundaries are frozen once:
     # _split_text_chunks is recalculated only for the tail full_text[covered_len:].
     # The previous full recalculation shifted the boundaries of chunks already shown; text flowed
-    # between bubbles, while editing fixed it (_resync_finalized, 01.11.2026 audit) —
+    # between bubbles, while editing fixed it —
     # resync was removed along with the recalculation. covered_len is computed from chunk lengths,
     # spaces at chunk boundaries are trimmed from both sides by the chunker — coverage is not lost.
     frozen: list[str] = []
@@ -696,7 +696,7 @@ async def _run_streaming_reply(
     edits_dead = False
     # Index of the last chunk whose finalization edit was confirmed: the dead-edits
     # fallback re-sends from the first unconfirmed chunk, never from the head of
-    # an answer whose earlier bubbles are already complete (audit 16.12.2026).
+    # an answer whose earlier bubbles are already complete.
     last_finalized_idx = -1
     delivery_unknown = False
     # last_painted_plain is the markdown slice actually visible in the growing
@@ -715,7 +715,7 @@ async def _run_streaming_reply(
     # The first frame where text appears on screen: the human wait ends here, not at the first chunk.
     first_paint_ts: float | None = None
     # header_md — a short activity line "✻ Thought for N s" above the first bubble with
-    # the first edit, while at Claude it does not disappear (item 8, review 11.11.2026);
+    # the first edit, while at Claude it does not disappear;
     # empty when sec < 1 (item 11). Calculated once on the first chunk.
     header_md = ""
     # Speed/latency measurements — see lumen/typing_pace.py (overall is measured once for the whole answer, arrival anew for each new message).
@@ -769,7 +769,7 @@ async def _run_streaming_reply(
         # The header must fit: a chunk that already fills the 4096 limit plus the
         # header was rejected by Telegram with 400, and the tail of the first chunk
         # was lost with it. The header is dropped at the boundary, the answer is not
-        # (the same rule the composed answer uses, audit 16.12.2026): the chunk
+        # The chunk
         # alone always fits, because the splitter guarantees it.
         if _tg_len(head) + 2 + _tg_len(body) > lumen_limits.TG_MAX_LEN:
             return body
@@ -836,13 +836,13 @@ async def _run_streaming_reply(
     paint_task: asyncio.Future | None = None
     first_task = asyncio.ensure_future(piece_agen.__anext__())
     read_task: asyncio.Future | None = None
-    # Round 30 (panel Y): the turn is recorded synchronously inside _remember_turn - after that
+    # The turn is recorded synchronously inside _remember_turn - after that
     # it must not be appended again in the cancellation branch.
     turn_committed = False
     try:
         if reuse_placeholder is not None:
             # Fallback model after an early stream failure: the same bubble,
-            # a second “Thinking…” in the chat is unnecessary (audit 28.10.2026).
+            # a second “Thinking…” in the chat is unnecessary.
             placeholder = reuse_placeholder
         elif status is not None:
             # The status bubble is already in the chat: reuse it, do not send a second one.
@@ -859,9 +859,9 @@ async def _run_streaming_reply(
                 **send_kwargs,
             )
         if lumen_transport._tg_outcome_unknown(placeholder):
-            # Review I21 (26.11.2026): the bubble continues to live as a Message; it is edited
+            # The bubble continues to live as a Message; it is edited
             # and delete it. With an unknown outcome this is AttributeError on the sentinel, so
-            # here it collapses to None (as before R4-03): a repeated bubble
+            # here it collapses to None: a repeated bubble
             # cheaper than a stream failure; duplicate bubbles are harmless to the text.
             placeholder = None
         if placeholder is None:
@@ -891,7 +891,7 @@ async def _run_streaming_reply(
         first_chunk_limit = _model_first_chunk_limit(_model_speed_key(provider, model_id), bot.FIRST_CHUNK_TIMEOUT_SEC)
         if deadline is not None:
             # The first chunk must not wait longer than the overall message budget: before it
-            # the deadline was not checked and the wait could exceed the budget (audit 27.10.2026).
+            # the deadline was not checked and the wait could exceed the budget.
             first_chunk_limit = min(first_chunk_limit, max(0.5, deadline - time.monotonic()))
         piece_agen = _pieces_with_waiting_feedback(
             piece_agen, placeholder,
@@ -932,7 +932,7 @@ async def _run_streaming_reply(
             if first_piece_ts is None:
                 # Wake once every half second: otherwise /stop before the first chunk
                 # waits for the first-chunk timeout and is treated as a model failure
-                # (review 17.11.2026).
+
                 wait_left = 0.5
                 if deadline is not None:
                     wait_left = min(wait_left, max(0.0, deadline - time.monotonic()))
@@ -984,7 +984,7 @@ async def _run_streaming_reply(
                 reveal_base_ts = now_piece
                 _pace_arm_edit_gate(chat_id, gate_interval)
                 # The Activity line is set once on the first chunk: sec < 1 —
-                # empty, as in Claude (items 8 and 11, review 11.11.2026).
+                # empty, as in Claude.
                 if status is not None:
                     header_md = status.paint_header_md()
             else:
@@ -1033,7 +1033,7 @@ async def _run_streaming_reply(
 
             # Trim provider artifacts and outer whitespace in the same coordinates
             # the finalizer uses: freezing raw text shifts the covered offset once
-            # the final scrub drops leading lines/spaces (audit 16.12.2026).
+            # the final scrub drops leading lines/spaces.
             visible_text = _strip_provider_artifacts(
                 _hold_back_open_tool_span(full_text[:leak_scan.safe_length(len(full_text))])
             )
@@ -1053,10 +1053,10 @@ async def _run_streaming_reply(
                 tail_updated_len = len(visible_tail)
             # The painter edits the same bubble on the way that finalization is about to
             # it: a late frame overwrote the final slice. The order of edits
-            # Telegram server does not guarantee it (review 17.11.2026).
+            # Telegram server does not guarantee it.
             await _await_paint()
             # The collapsed “Thought for N s” block counts before the first text appears on screen:
-            # Otherwise the status froze at “2 s” while the answer kept crawling for another twenty seconds (prod 17.11.2026).
+            # Otherwise the status froze at “2 s” while the answer kept crawling for another twenty seconds.
             if status is not None and first_paint_ts is not None:
                 status.note_extra_thought(first_paint_ts - overall_start_ts)
                 # The line above the body is rebuilt too: otherwise, until the end of the answer
@@ -1088,7 +1088,7 @@ async def _run_streaming_reply(
                     **lumen_transport._reply_context(message),
                 )
                 if lumen_transport._tg_outcome_unknown(new_msg):
-                    # Review I21 round 2 (26.11.2026): the continuation bubble is edited
+                    # The continuation bubble is edited
                     # as Message; unknown outcome = "not created", then follow the None path.
                     new_msg = None
                 if new_msg is None:
@@ -1165,7 +1165,7 @@ async def _run_streaming_reply(
         )
 
         # Final scrub BEFORE the last edit: otherwise the user saw the answer,
-        # which had already entered history cleaned (audit 28.10.2026).
+        # which had already entered history cleaned.
         raw_full = full_text.strip()
         _polish_src = f"{provider}_stream_final:{model_id}"
         full_text = _polish_answer(raw_full, source=_polish_src)
@@ -1174,7 +1174,7 @@ async def _run_streaming_reply(
         # would shift already displayed boundaries (point 5; _resync_finalized was removed).
         # The boundary is calculated in offsets BEFORE polishing: editing shortens the text,
         # and slicing by covered_len lost exactly as many characters as were trimmed
-        # (review 11.11.2026: 11 characters disappeared from the second bubble).
+
         shown_len = covered_len
         if len(full_text) != len(raw_full):
             shown_len = _polished_prefix_len(raw_full, min(covered_len, len(raw_full)), source=_polish_src)
@@ -1187,7 +1187,7 @@ async def _run_streaming_reply(
         if not edits_dead and len(final_chunks) > len(sent_messages):
             # Incremental splitting lags by 1000 characters: by the final
             # a new chunk could arrive, and the last edit erased the answer
-            # the tail. Send the missing messages (audit 28.10.2026).
+            # the tail. Send the missing messages.
             while len(final_chunks) > len(sent_messages):
                 idx = len(sent_messages) - 1
                 _pace_take_edit_slot(chat_id, force=True)
@@ -1202,7 +1202,7 @@ async def _run_streaming_reply(
                     break
                 # None from _tg_call meant both flood-429 and "message is not modified"—
                 # a semantic no-op is now intercepted in _stream_editor as
-                # a success, it does not join the failure streak (point 7, review 11.11.2026).
+                # a success, it does not join the failure streak.
                 edit_fail_streak = 0 if edit_ok is not None else edit_fail_streak + 1
                 edits_dead = edit_fail_streak >= 3
                 if edit_ok is not None and idx == last_finalized_idx + 1:
@@ -1220,7 +1220,7 @@ async def _run_streaming_reply(
                 )
                 if lumen_transport._tg_outcome_unknown(new_msg):
                     # The continuation may already be delivered. Stop without the definite-failure
-                    # fallback, which would send the complete answer a second time (review 27.11.2026).
+                    # fallback, which would send the complete answer a second time.
                     delivery_unknown = True
                     edits_dead = True
                     break
@@ -1248,7 +1248,7 @@ async def _run_streaming_reply(
             if deadline is not None:
                 catchup_sec = min(catchup_sec, max(0.0, deadline - time.monotonic()))
             # A tick is a pause + edit: an edit through the relay costs 0.5–0.7 s, and without
-            # of this step, the budget counted only sleep (review 11.11.2026).
+            # of this step, the budget counted only sleep.
             step_sec = bot.STREAM_TYPING_TICK_SEC + bot.STREAM_TYPING_STEP_RTT_SEC
             max_ticks = _catchup_tick_budget(catchup_sec, step_sec)
             # When the tail cannot be shown at <=60-char frames within max_ticks, the
@@ -1259,7 +1259,7 @@ async def _run_streaming_reply(
                 if _stream_stop_requested(chat_id):
                     # /stop during completion: stop appending and the flag
                     # consume it; otherwise it leaks into the next update
-                    # (review 17.11.2026).
+
                     _consume_stream_stop(chat_id)
                     raise _StoppedByUser()
                 await bot._typing_sleep(bot.STREAM_TYPING_TICK_SEC)
@@ -1275,11 +1275,11 @@ async def _run_streaming_reply(
             # stream: send the remainder as a new message (_send_text inside splits it into parts
             # itself), otherwise the user will not see it. The remainder starts at the last
             # bubble's chunk, not at the first character: earlier bubbles stay visible, and
-            # re-sending the whole answer duplicated it (audit 16.12.2026).
+            # re-sending the whole answer duplicated it.
             if frozen:
                 # Re-send from the first chunk whose finalization was not confirmed:
                 # a chunk whose edit succeeded is fully on screen, while a chunk that
-                # only got its preview would be lost (audit 16.12.2026).
+                # only got its preview would be lost.
                 start = min(last_finalized_idx + 1, len(final_chunks) - 1)
                 remainder = "".join(final_chunks[start:])
             else:
@@ -1287,7 +1287,7 @@ async def _run_streaming_reply(
             await lumen_rich._safe_reply(message, remainder)
         elif len(final_chunks) == 1 and status is not None:
             # The final composition is a mandatory edit: it takes the shared per-chat
-            # slot so a concurrent status tick does not race it into a 429 (audit 16.12.2026).
+            # slot so a concurrent status tick does not race it into a 429.
             _pace_take_edit_slot(chat_id, force=True)
             # The activity block remains only where there were real stages
             # (search/media/link). Claude currently shows a simple answer without it.
@@ -1320,7 +1320,7 @@ async def _run_streaming_reply(
                 )
                 if edited is None and not edits_dead:
                     # One HTML retry after a pause: a one-off 429 must not cost
-                    # markup to the entire response (prod 17.11.2026: ** remained raw).
+                    # markup to the entire response.
                     await asyncio.sleep(0.7)
                     edited = await lumen_transport._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])), html_text,
@@ -1339,7 +1339,7 @@ async def _run_streaming_reply(
             if not tail_already_final and not delivery_unknown:
                 # HTML->plain fallback — inside _edit_message_quietly (previously duplicated manually here).
                 # The sent tail already contains the final HTML: another edit
-                # would receive "not modified" and strip links/markup (audit 28.10.2026).
+                # would receive "not modified" and strip links/markup.
                 # An unknown continuation is not in sent_messages; editing its predecessor
                 # with final_text would overwrite the first chunk with the tail.
                 _pace_take_edit_slot(chat_id, force=True)
@@ -1385,7 +1385,7 @@ async def _run_streaming_reply(
         keep_placeholder_live = True
         # Not a model failure: cooldown, quarantine, and model_failures have nothing to do with it.
         # But the provider call already cost the provider money: record the spend; the limit
-        # for the person — no (the real answer will charge it; audit 16.11.2026).
+        # for the person — no.
         lumen_quotas._record_quota_usage(provider, model_id)
         raise
     except Exception as exc:
@@ -1436,7 +1436,7 @@ async def _run_streaming_reply(
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
-        # Round 32 (panel I, 3/3): if the turn was already recorded by an earlier branch (identity leak or
+        # If the turn was already recorded by an earlier branch (identity leak or
         # unsent continuation bubble), the answer is whole both in history and on screen. The edit
         # below would target someone else's already-shown bubble (line 811 invariant) and would mark
         # a complete answer as interrupted, so the branch is skipped entirely.
@@ -1459,7 +1459,7 @@ async def _run_streaming_reply(
             # The partial answer is already displayed and will be saved to history below; remember that
             # it was cut off: the word “continue” will resume from the interruption point (_continue_after_interrupt).
             # stream_interrupted survives a successful return: otherwise _handle_message_core
-            # cleared the shared flag and 'continue' stopped working (audit 27.10.2026).
+            # cleared the shared flag and 'continue' stopped working.
             state["interrupted"] = True
             state["stream_interrupted"] = True
             lumen_chat_state.mark_state_dirty(chat_id)
@@ -1469,15 +1469,15 @@ async def _run_streaming_reply(
         if not full_text.strip() and sent_messages and not keep_placeholder_live:
             with contextlib.suppress(BaseException):
                 await lumen_rich._delete_message_quietly(sent_messages[0])
-        # Round 28 (panel F + critics F1/F2): hard task cancellation on graceful
+        # Hard task cancellation on graceful
         # shutdown (bot._drain_inflight_tasks) bypassed the Exception branch, and the turn
         # vanished from history entirely: the user saw half the response on screen, and
-        # after restart «продолжи» denied it. We write only synchronously — await
+        # after restart a continuation request denied it. We write only synchronously — await
         # here is interrupted by re-cancellation, and the snapshot goes out via the final
         # _flush_state_now after task draining.
-        # Round 30 (panel Y + critics): a cancellation arriving inside await
+        # A cancellation arriving inside await
         # _remember_turn reached here with the pair of utterances already recorded; a repeated
-        # append duplicated the turn, and flags marked the full response as interrupted, and «продолжи»
+        # append duplicated the turn, flags marked the full response as interrupted, and a continuation request
         # re-read what was already complete.
         if not turn_committed:
             state["interrupted"] = True
@@ -1501,7 +1501,7 @@ async def _run_streaming_reply(
         _end_stream_stop_scope(chat_id)
         # First stop everyone who can still edit the bubble. Button cleanup must
         # be the last Telegram edit, otherwise a late frame would restore it (review
-        # 24.11.2026: reproduced with a controlled Telegram double).
+        # Reproduced with a controlled Telegram double).
         if read_task is not None and not read_task.done():
             read_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1521,7 +1521,7 @@ async def _run_streaming_reply(
         status_cleared_markup = False
         # A cancellation must not skip the rest of the cleanup: the Stop square
         # stayed in the composer and the per-chat edit gate leaked, so the chat
-        # stayed throttled (audit 24.12.2026). Every cleanup await is guarded
+        # stayed throttled. Every cleanup await is guarded
         # separately and the cancellation is re-raised at the very end.
         pending_cancel: asyncio.CancelledError | None = None
 
@@ -1555,7 +1555,7 @@ async def _run_streaming_reply(
             ):
                 await _cleanup(_clear_group_markup(sent_messages[-1]))
         # The gate dicts are process-lifetime state: a finished stream must not leave
-        # stale throttle entries behind (audit 08.12.2026). A live placeholder hands
+        # stale throttle entries behind. A live placeholder hands
         # over to the next pass, which re-arms the gate on its first chunk.
         if not keep_placeholder_live:
             _pace_clear_edit_gate(chat_id)
@@ -1568,7 +1568,7 @@ async def _run_streaming_reply(
     lumen_router_config._record_model_outcome(provider, model_id,
                               bad=_detect_garbled_mix(full_text.strip()) and not _is_garbled_echo(full_text.strip(), user_text))
     final_answer = _history_safe_answer(final_answer)
-    # Round 32 (r32T1/r32T3): the identity-leak and send-fail branches record the turn themselves and only
+    # The identity-leak and send-fail branches record the turn themselves and only
     # then return control; if a non-cancellation
     # exception occurred between the write and return, the common handler reached here and the same pair was written to history again.
     # The flag is already set in both early branches; the check is the same as in the cancellation branch.
@@ -1632,15 +1632,15 @@ async def _try_munito_streaming(chat_id: int, user_text: str, message: Message, 
 
 # Stream-stop flags and per-update deadline (B2.3 from bot.py).
 # Overall message deadline: every stage takes min(its timeout, remaining time), or
-# lock + search + route + summary together took up to two minutes (audit 27.10.2026).
+# lock + search + route + summary together took up to two minutes.
 _MSG_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("msg_deadline", default=None)
 
 # One update = one daily-limit charge. The second and third route passes
 # (retry after [[SEARCH]], a freshness retry, auto-continuation) — this is the same
-# a response to the person, not a new one: without the flag, 30 messages were consumed in 15 (audit 16.11.2026).
+# a response to the person, not a new one: without the flag, 30 messages were consumed in 15.
 _ANSWER_COUNTED: contextvars.ContextVar[bool] = contextvars.ContextVar("answer_counted", default=False)
 
-# Stopping an answer (audit 16.11.2026): /stop sets the flag; the stream loop exits at
+# Stopping an answer: /stop sets the flag; the stream loop exits at
 # next chunk; partial text stays on screen and is saved to history. One
 # active stream per chat; the user is the question's author, and refusal is silent.
 _STREAM_STOPS: dict[int, dict[str, object]] = {}
@@ -1659,7 +1659,7 @@ def _begin_stream_stop_scope(chat_id: int, user_id: int | None, *, stream: bool 
     depth = int(entry.get("depth") or 0)
     # The queue may open the external area of the next message before completion
     # the current one. Change the token only when entering a new stream, so the button
-    # of the previous answer did not clear the next one (review 24.11.2026).
+    # of the previous answer did not clear the next one.
     if stream and depth == 1:
         entry["token"] = secrets.token_hex(4)
         entry["user_id"] = user_id
@@ -1687,7 +1687,7 @@ def _stream_stop_requested(chat_id: int) -> bool:
 
 
 def _consume_stream_stop(chat_id: int) -> None:
-    """Stop completed: the flag and author are reset, otherwise the next queued update in the same chat silently turns off (second audit pass 16.11.2026)."""
+    """Stop completed: the flag and author are reset, otherwise the next queued update in the same chat silently turns off."""
     entry = _STREAM_STOPS.get(chat_id)
     if not entry:
         return

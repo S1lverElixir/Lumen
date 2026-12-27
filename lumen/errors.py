@@ -14,9 +14,9 @@ from lumen.system_prompt import SYSTEM_PROMPT
 
 # OpenAI-compatible providers return a placeholder instead of an answer: choices is non-empty,
 # text. Prod 17.09.2026 fixed only empty choices — the literal "Empty response"
-# continued reaching the chat (backup sample 05.11.2026: 7 cases in one conversation).
+# continued reaching the chat (backup sample 7 cases in one conversation).
 # "none"/"n/a" were removed from the set: they are valid short answers (what the function returns
-# without return) gave the model a quarantine and the user a refusal (review 17.11.2026).
+# without return) gave the model a quarantine and the user a refusal.
 _EMPTY_LIKE_TEXTS = frozenset({"empty response", "no response", "no answer"})
 
 
@@ -30,7 +30,7 @@ def _is_empty_like(text: Any) -> bool:
 log = logging.getLogger("bot")
 
 def _error_text(e: Exception) -> str:
-    # Round 13 (message-core panel): str() and provider error properties can throw
+    # Str() and provider error properties can throw
     # a non-AttributeError — the same totality class already closed in _tg_failure_text. Here a failure
     # cost more than logs: the function is called from the except tail of the chat handler, and a person
     # was left without a service response.
@@ -61,7 +61,7 @@ _HTTP_STATUS_RANGE = range(100, 600)
 def _http_status_of(obj: object) -> int | None:
     for a in ("status_code", "status", "code", "http_status"):
         # getattr with a default swallows only AttributeError: a property throwing another exception
-        # escaped outward from response assembly (Round 13, message-core panel).
+        # escaped outward from response assembly.
         try:
             val = getattr(obj, a, None)
             if val is None:
@@ -69,7 +69,7 @@ def _http_status_of(obj: object) -> int | None:
             code = int(val)
         except BaseException:
             continue
-        # Round 15 (errors panel): in google-genai, .status holds the channel close code (1008),
+        # In google-genai, .status holds the channel close code (1008),
         # while the HTTP code is in .code. Without a range check, the first number encountered became
         # the status: rate_limit was lost, the cooldown was not set, the user saw a generic phrase,
         # and the same exception got a different status in bot._exception_http_status.
@@ -101,7 +101,7 @@ def _error_status(e: Exception, text: str) -> int | None:
 def _classify_model_error(status: int | None, text: str) -> str:
     low = text.lower()
     # Status 402 takes priority over dictionary tokens: “billing quota exceeded” went to
-    # rate_limit and masked an exhausted paid plan (review 17.11.2026).
+    # rate_limit and masked an exhausted paid plan.
     if status == 402:
         return "paid"
     if status == 429 or any(tok in low for tok in ("resource_exhausted", "too many requests", "rate limit", "quota", "лимит")):
@@ -110,7 +110,7 @@ def _classify_model_error(status: int | None, text: str) -> str:
         return "paid"
     if status in {401, 403} or any(tok in low for tok in ("unauthorized", "forbidden", "permission", "blocked")):
         return "forbidden"
-    # Round 33 (r33B-2): a "bare" 503 from Envoy/ALB arrives without the word unavailable,
+    # A "bare" 503 from Envoy/ALB arrives without the word unavailable,
     # and the model was not parked — exactly incident 05.10.2026 from the docstring. 500 remains other.
     if status in {400, 404, 503} or any(tok in low for tok in ("not found", "invalid argument", "invalid model", "unsupported", "unavailable")):
         return "unavailable"
@@ -165,10 +165,10 @@ def _gemini_error_msg(e: Exception, model_id: str, lang: str = DEFAULT_LANG) -> 
 
 
 def get_system_prompt(model_id: str | None = None) -> str:
-    # model_id is deliberately not read: the prompt is common to all; otherwise identity would diverge (review 28.08.2026).
+    # model_id is deliberately not read: the prompt is common to all; otherwise identity would diverge.
     # The zone is the same as for the fresh-question marker (lumen_message_core._fresh_date_context):
     # a bare datetime.now() gives the container's UTC, and “what time is it” was off by 3 hours
-    # earlier than Moscow, and the header requires trusting only it (audit 01.11.2026).
+    # earlier than Moscow, and the header requires trusting only it.
     now = datetime.now(ZoneInfo("Europe/Moscow"))
     now_str = now.strftime("%d %B %Y (current time: %H:%M Europe/Moscow)")
     now_year = now.year
@@ -189,7 +189,7 @@ def get_system_prompt(model_id: str | None = None) -> str:
 
 # Moved out of bot.py (B1 errors family): structured exc diagnostics.
 def _exc_struct_status(exc: BaseException) -> int | None:
-    """Only an integer from attributes: node text must not control the log (round 23, W-B L3)."""
+    """Only an integer from attributes: node text must not control the log."""
     # status before code: in aiohttp ClientResponseError, .code is a deprecated alias, and its
     # reading raises DeprecationWarning in prod (verified on aiohttp 3.14.5).
     for attr in ("_lumen_http_status", "status_code", "status", "code"):
@@ -205,7 +205,7 @@ def _exc_struct_status(exc: BaseException) -> int | None:
 def _exc_struct_label(exc: BaseException) -> str:
     """Class name + number: 400/403/409/429 are distinguishable, and node text never reaches the log.
 
-    Stricter than transport _tg_log_text: startup (round 22) and media download (round 25)
+    Stricter than transport _tg_log_text: startup and media download
     print only the class name, while diagnostics come from attributes.
     """
     name = type(exc).__name__
@@ -217,7 +217,7 @@ def _exc_struct_label(exc: BaseException) -> str:
     tail = f" HTTP {status}" if status else ""
     if isinstance(code, int) and not isinstance(code, bool):
         tail += f" error_code={code}"
-    # Round 26 (PB panel, critic C2): TelegramRetryAfter carries the pause in an attribute, and without it
+    # TelegramRetryAfter carries the pause in an attribute, and without it
     # a 429 in the log stopped being useful - you cannot see how long we intended to wait. The integer from
     # the attribute; node text does not appear in the line.
     try:

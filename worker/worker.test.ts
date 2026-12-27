@@ -31,7 +31,7 @@ test("target resolution keeps the allowlist and path rules", () => {
 });
 
 test("private addresses cover the usual ranges", () => {
-  // R6-05: special-purpose inside 2000::/3 from IANA registry.
+  // Special-purpose inside 2000::/3 from IANA registry.
   for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1", "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1", "2001:1::3", "2001:1::4", "::ffff:0:7f00:1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
@@ -97,7 +97,7 @@ test("truncation closes the stream in close mode without an error", async () => 
   assert.equal(text, "abcdef");
 });
 
-// Parity with Deno relay (review 17.11.2026): the contract is the same.
+// Parity with Deno relay: the contract is the same.
 
 test("buildResponseHeaders drops content-encoding and length, keeps the rest", () => {
   const headers = buildResponseHeaders(new Headers({
@@ -257,7 +257,7 @@ test("response body over the cap is cut with an error", async () => {
     new Request("https://proxy/fetch/api.telegram.org/bot1/getMe", { headers: { [PROXY_AUTH_HEADER]: SECRET } }),
     fakeFetch, SECRET, 4,
   );
-  // Review 26.11.2026: /fetch on both relays fails with an error (mode "error"),
+  // /fetch on both relays fails with an error (mode "error"),
   // close truncation remained only in /read.
   assert.equal(resp.status, 200);
   await assert.rejects(() => resp.text(), /exceeds 4 byte cap/);
@@ -299,10 +299,10 @@ test("full and mapped IPv6 forms are private", () => {
   }
 });
 
-// Parity I18 (audit 26.11.2026): R6-02/03/04 in /read.
+// The /read route follows the same contract.
 
-test("read: кап отменяет апстрим, а не досчитывает его до EOF", async () => {
-  // R6-02: previously the entire remainder after the cap was drained — the stream pulled traffic
+test("read: the cap cancels upstream instead of reading to EOF", async () => {
+  // Previously the entire remainder after the cap was drained — the stream pulled traffic
   // and time until the upstream closed itself.
   let cancelled = false;
   let pulled = 0;
@@ -316,13 +316,13 @@ test("read: кап отменяет апстрим, а не досчитывае
   });
   const capped = warnOnTruncation(src, 4 * 1024, "example.com", "close");
   const body = await new Response(capped).arrayBuffer();
-  assert.ok(body.byteLength <= 5 * 1024, "тело не перерастает кап больше чем на чанк");
-  assert.ok(cancelled, "апстрим обязан быть отменён на капе");
-  assert.ok(pulled < 512, "остаток не должен вычитываться досуха: pulls=" + pulled);
+  assert.ok(body.byteLength <= 5 * 1024, "body must not exceed the cap by more than one chunk");
+  assert.ok(cancelled, "upstream must be cancelled at the cap");
+  assert.ok(pulled < 512, "the tail must not be drained: pulls=" + pulled);
 });
 
-test("read: отказ по типу, статусу и редиректу отменяет непрочитанное тело", async () => {
-  // R6-03: the failure response body previously remained unopened on the connection.
+test("read: type, status, and redirect refusals cancel the unread body", async () => {
+  // The failure response body previously remained unopened on the connection.
   // Workers have redirect:"manual", so the 3xx branch here is its own too.
   const mkSpy = (status: number, contentType: string) => {
     let cancelled = false;
@@ -340,17 +340,17 @@ test("read: отказ по типу, статусу и редиректу от�
   const pubDns = async () => ["93.184.216.34"];
   const png = mkSpy(200, "image/png");
   assert.equal((await handleReadPage(req, u, png.res as typeof fetch, pubDns)).status, 415);
-  assert.ok(png.isCancelled(), "415 обязан отменить тело апстрима");
+  assert.ok(png.isCancelled(), "415 must cancel the upstream body");
   const err500 = mkSpy(500, "text/html");
   assert.equal((await handleReadPage(req, u, err500.res as typeof fetch, pubDns)).status, 502);
-  assert.ok(err500.isCancelled(), "нестандовый статус обязан отменить тело апстрима");
+  assert.ok(err500.isCancelled(), "a non-standard status must cancel the upstream body");
   const redir = mkSpy(302, "text/html");
   assert.equal((await handleReadPage(req, u, redir.res as typeof fetch, pubDns)).status, 502);
-  assert.ok(redir.isCancelled(), "редирект обязан отменить тело апстрима");
+  assert.ok(redir.isCancelled(), "a redirect must cancel the upstream body");
 });
 
-test("read: дедлайн тикает и во время DNS", async () => {
-  // R6-04: AbortSignal.timeout was created after resolution — slow DNS was not
+test("read: the deadline also ticks during DNS", async () => {
+  // AbortSignal.timeout was created after resolution — slow DNS was not
   // limited by anything. Now the deadline starts at the beginning of the request.
   const u = new URL("https://proxy.test/read?url=" + encodeURIComponent("https://example.com/"));
   let fetched = false;
@@ -361,11 +361,11 @@ test("read: дедлайн тикает и во время DNS", async () => {
   }) as typeof fetch;
   const res = await handleReadPage(new Request(u), u, fetchImpl, slowDns, 20);
   assert.equal(res.status, 504);
-  assert.ok(!fetched, "fetch не должен стартовать после истечения дедлайна");
+  assert.ok(!fetched, "fetch must not start after the deadline expires");
 });
 
-test("read: зависший DNS отсекается дедлайном, а не дожидается резолвера", async () => {
-  // Review 26.11.2026 (R6-04): without a DNS-and-deadline race, a hanging resolution
+test("read: a hanging DNS lookup is cut by the deadline, not awaited", async () => {
+  // Without a DNS-and-deadline race, a hanging resolution
   // outlived readTimeoutMs; here the resolver never returns.
   const u = new URL("https://proxy.test/read?url=" + encodeURIComponent("https://example.com/"));
   let fetched = false;
@@ -378,13 +378,13 @@ test("read: зависший DNS отсекается дедлайном, а н�
   const guard = new Promise<"hang">((res) => { timer = setTimeout(() => res("hang"), 500); });
   const raced = await Promise.race([handleReadPage(new Request(u), u, fetchImpl, hangDns, 20), guard]);
   clearTimeout(timer);
-  assert.notEqual(raced, "hang", "зависший резолв не должен переживать дедлайн");
+  assert.notEqual(raced, "hang", "a hanging resolution must not outlive the deadline");
   assert.equal((raced as Response).status, 504);
   assert.ok(!fetched);
 });
 
-test("/fetch: редирект отменяет непрочитанное тело апстрима (R6-03)", async () => {
-  // Round 30 (P3 panel + critics): the 3xx branch in handleRequest returned 502
+test("/fetch: a redirect cancels the unread upstream body", async () => {
+  // The 3xx branch in handleRequest returned 502
   // without closing the body, unlike the three failures in handleReadPage.
   let cancelled = false;
   const stream = new ReadableStream({
@@ -399,11 +399,11 @@ test("/fetch: редирект отменяет непрочитанное те�
     fakeFetch, SECRET,
   );
   assert.equal(resp.status, 502);
-  assert.ok(cancelled, "R6-03: отказ на 3xx обязан отменить тело апстрима");
+  assert.ok(cancelled, "a 3xx refusal must cancel the upstream body");
 });
 
-test("DoH: отказной ответ резолвера отменяет непрочитанное тело", async () => {
-  // Round 30 (P3 panel + critics): when !resp.ok, the body was not read at all.
+test("DoH: a resolver failure cancels the unread body", async () => {
+  // When !resp.ok, the body was not read at all.
   let cancelled = false;
   const stream = new ReadableStream({
     cancel() { cancelled = true; },
@@ -415,11 +415,11 @@ test("DoH: отказной ответ резолвера отменяет не�
   } finally {
     globalThis.fetch = originalFetch;
   }
-  assert.ok(cancelled, "отказ DoH обязан отменить тело апстрима");
+  assert.ok(cancelled, "a DoH failure must cancel the upstream body");
 });
 
-test("/fetch: 304 без тела тоже даёт 502", async () => {
-  // Round 30: if-none-match passes through forward headers, the origin responds 304 with a null body,
+test("/fetch: a bodyless 304 also returns 502", async () => {
+  // If-none-match passes through forward headers, the origin responds 304 with a null body,
   // so optional chaining in body cancellation is mandatory.
   const fakeFetch = (async () => new Response(null, { status: 304 })) as typeof fetch;
   const resp = await handleRequest(

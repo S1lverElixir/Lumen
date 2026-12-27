@@ -1,50 +1,19 @@
 # requirements.txt — Lumen Bot
-# Python 3.10+
+# Python 3.13
 #
-# NOTE: versions are pinned with == (not >=) because HF Spaces rebuilds the
-# Docker image from scratch on every deploy — without an upper bound a fresh
-# `pip install` could silently pull a new major with breaking API changes.
-# This matters most for google-genai, whose API (types.GoogleSearch,
-# types.GoogleMaps, types.UrlContext, etc.) is used heavily in bot.py and
-# has changed between majors. Bumping a version here is a deliberate decision
-# followed by a /diag check plus a manual smoke test of the main commands,
-# never a side effect of a random redeploy.
-#
-# UPDATED (dependency audit, 2026-08-16) — all packages raised to the PyPI
-# versions current at the time, each changelog checked for breaking changes
-# against the API actually used in bot.py (see commit history).
-# aiohttp/mutagen/pytest/pyflakes were already latest — left untouched.
-# UPDATED AGAIN (tech-debt audit, 2026-09-07) — aiogram/google-genai/
-# sentry-sdk/uvicorn had lagged a few minor releases (no known CVEs per
-# pip-audit); raised to the stable versions current at the time.
-# fastapi/aiohttp/mutagen/tzdata were already latest — untouched.
-# Full suite (390 tests) passed under the new versions with zero code changes —
-# that does not cover live API behavior (Gemini/Telegram), so a manual
-# /diag + main-commands smoke test is still due before deploy.
-# UPDATED (audit 22.10.2026): aiohttp raised 3.14.3 -> 3.14.4 — на 3.14.3
-# опубликованы 8 CVE (CVE-2026-111063/64/65/66/48/49/50 + GHSA-2g87-pp6c-29x5),
-# pip-audit в CI из-за них краснел. Патч-версия: тесты на 3.14.4 зелёные
-# (999 passed), но после деплоя нужен ручной смок /diag + основные команды.
+# Versions are pinned with == because Hugging Face Spaces rebuilds the Docker
+# image from scratch on every deploy. Bumping a pin is a deliberate change that
+# needs the /diag check and the manual smoke test described in docs/OPERATIONS.md.
 aiohttp==3.14.5
-# bot.py imports yarl directly (URL normalization scope of the proxy base). It was always
-# installed transitively via aiohttp; the explicit pin keeps a direct import honest.
+# bot.py imports yarl directly for proxy URL normalization; aiohttp also uses it.
 yarl==1.25.1
 aiogram==3.34.0
 fastapi==0.168.4
 google-genai==3.12.0
 mutagen==1.48.1
 uvicorn==0.58.0
-# tzdata — python:3.13-slim (see Dockerfile) ships no system timezone database
-# via apt, while stdlib zoneinfo (used in _current_quota_day for the daily
-# quota reset on America/Los_Angeles — Google's midnight for RPD limits)
-# raises ZoneInfoNotFoundError without it. The code already falls back to UTC
-# safely (see try/except in _current_quota_day), but then the quota reset
-# drifts 7-8 hours off Google's real reset — with this package it lands right.
-# Pure-pip IANA tzdb data, no compilation — does not bloat the image.
+# python:3.13-slim has no system tzdata; zoneinfo needs it for the daily quota day
+# in America/Los_Angeles, with a safe UTC fallback in code.
 tzdata==2026.6
-# sentry-sdk — optional (see SENTRY_DSN in bot.py) persistent error tracking:
-# bot.log lives on the ephemeral HF Spaces disk and is lost on every redeploy
-# (see README, "Known limitations" — that used to be the only open item there).
-# Without SENTRY_DSN, sentry_sdk.init() is never called — the package just
-# sits unused and changes nothing for whoever did not configure it.
+# Optional Sentry error tracking; enabled only when SENTRY_DSN is set.
 sentry-sdk==3.1.0

@@ -32,13 +32,13 @@ from lumen import transport_calls as lumen_transport
 log = logging.getLogger("bot")
 
 # Answers with links must stay compact, as in Claude: Telegram
-# otherwise inflates them with a preview card across the whole block (prod 23.11.2026).
+# otherwise inflates them with a preview card across the whole block.
 NO_LINK_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 
 def _rich_html_with_limit(text: str) -> str:
     """Rich formatting for the entire message: if splitting a table inflated the HTML,
-    repeat the conversion without split while preserving the table itself (prod 24.11.2026)."""
+    repeat the conversion without split while preserving the table itself."""
     rich_html = _md_to_rich_html(text)
     if _tg_len(rich_html) > lumen_limits.TG_MAX_LEN:
         rich_html = _md_to_rich_html(text, split_tables=False)
@@ -58,7 +58,7 @@ async def _answer_guest_text(message: Message, text: str) -> None:
     payload = _truncate_html_to_fit(text, lumen_limits.TG_MAX_LEN)
     res_id = hashlib.sha1(payload.encode("utf-8", errors="ignore")).hexdigest()[:32]
     res_art = InlineQueryResultArticle(
-        # Round 30 (panel X): language is taken via _t_no_create - the regular _t triggers
+        # Language is taken via _t_no_create - the regular _t triggers
         # get_state and creates a chat record, i.e. a denial to a guest returned exactly the
         # garbage index that _t_no_create was introduced to prevent.
         id=res_id, title=lumen_chat_state._t_no_create(message.chat.id, "inline_answer_title"),
@@ -71,7 +71,7 @@ async def _answer_guest_text(message: Message, text: str) -> None:
             "result": res_art.model_dump(exclude_none=True),
         }, request_timeout=10)
     except Exception as exc:
-        # Round 22: RuntimeError from telegram_api_call includes the node description.
+        # RuntimeError from telegram_api_call includes the node description.
         log.warning("[guest] Failed answering guest: %s", lumen_errors._exc_struct_label(exc))
 
 def _is_real_telegram_message(res: Any) -> bool:
@@ -82,7 +82,7 @@ def _is_real_telegram_message(res: Any) -> bool:
 def _edit_with_not_modified_success(editor: Any, msg: Message) -> Any:
     """Not-modified is a semantic success, not a reason to remove formatting.
     The transport returns None for this response too, so catch the exception locally
-    before _tg_call (R5-12, audit 26.11.2026).
+    before _tg_call.
     """
     async def edit(*args: Any, **kwargs: Any) -> Any:
         try:
@@ -109,7 +109,7 @@ def _answer_sender(message: Message):
         async def _send(text: str, **kwargs: Any):
             # Text as a separate kwarg: partial(chat_id=...) + positional text
             # caused "multiple values for argument 'chat_id'" and killed the stream
-            # with responses in DMs (production 28.10.2026).
+            # with responses in DMs (production).
             return await APP.bot.send_message(
                 chat_id=chat.id, text=text, **lumen_transport._reply_context(message), **kwargs,
             )
@@ -188,7 +188,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             # When Rich is disabled, do not spend time on conversion (0.3-0.7 ms/chunk).
             # Rich HTML length was not checked: a chunk within the 4096 markdown limit
             # became bloated with markup and got a 400 with a silent fallback to HTML
-            # (external audit 16.11.2026). Send an overly long item immediately via the normal path.
+            # Send an overly long item immediately via the normal path.
             rich_html = _rich_html_with_limit(chunk)
             if _tg_len(rich_html) <= lumen_limits.TG_MAX_LEN:
                 rich_res = await _try_send_rich(message, rich_html, is_first_chunk=(i == 0), **chunk_kwargs)

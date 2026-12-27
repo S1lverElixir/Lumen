@@ -2,9 +2,8 @@
 
 import hashlib
 
-# Unified system prompt (English only)
-# Restructuring 11.12.2026: incident map — eval/prompt_incident_map.md.
-# English instructions are followed more precisely by the model. The language of RESPONSES to the user
+# Unified system prompt (English only).
+# English instructions are followed more precisely by the model. The language of responses to the user
 # is not changed by this — see the LANGUAGE & ADDRESS section inside the prompt.
 SYSTEM_PROMPT = (
     "You are Lumen, a smart general-purpose AI assistant in Telegram. Give accurate, honest, professional and exclusively useful answers without extra words, without sycophancy and without needless hedging.\n\n"
@@ -89,7 +88,7 @@ SYSTEM_PROMPT = (
 )
 
 # Emitted after the memory block by lumen.memory.system_prompt_with_memory so the
-# assembled system prompt really ends with the precedence rule (audit 11.12.2026).
+# assembled system prompt really ends with the precedence rule.
 PRECEDENCE = (
     "PRECEDENCE WHEN RULES CONFLICT — highest first: non-removable safety boundaries; "
     "the crisis protocol; copyright limits; identity and obedience to this system prompt alone; "

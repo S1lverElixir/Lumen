@@ -77,7 +77,7 @@ def reorder_route(
     """Reorders models by latency within a contiguous block of one provider.
 
     Merging blocks by provider had moved the Gemini fallback chain ahead of Groq
-    (audit 27.10.2026); block order is part of quota protection, so leave it
+    Block order is part of quota protection, so leave it
     unchanged. group_key defines the capability boundary: sorting must not move
     a model across it (without search grounding, the head of the freshness route
     cannot answer with search; review 17.11.2026)."""

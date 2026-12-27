@@ -3,15 +3,15 @@
 import contextvars
 import re
 
-# Chat id links log lines to one chat so a single request's path is traceable (prod 27.10.2026).
+# Chat id links log lines to one chat so a single request's path is traceable.
 _LOG_CHAT: contextvars.ContextVar[str] = contextvars.ContextVar("log_chat", default="")
-# User id separates people when several users contribute to one chat (audit 16.11.2026).
+# User id separates people when several users contribute to one chat.
 _LOG_USER: contextvars.ContextVar[str] = contextvars.ContextVar("log_user", default="")
-# Update id distinguishes two simultaneous turns in one chat (logging audit 08.12.2026).
+# Update id distinguishes two simultaneous turns in one chat.
 _LOG_UPDATE: contextvars.ContextVar[str] = contextvars.ContextVar("log_update", default="")
 
 # C0/C1 controls plus bidi/zero-width marks: a contextvar or query value must
-# never forge a log record or re-order it in a terminal (logging audit 08.12.2026).
+# never forge a log record or re-order it in a terminal.
 _CONTROL_CHARS_RE = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
 )

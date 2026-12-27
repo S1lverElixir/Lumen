@@ -58,7 +58,7 @@ IMAGE_PROMPT_MAX_CHARS = 600
 IMAGE_MAX_BYTES = 30 * 1024 * 1024
 IMAGE_URL_ENCODED_MAX_CHARS = 4000
 # Responses from both providers are JPEG; PNG/WebP are allowed, GIF is not: sendPhoto, animation
-# does not accept, and these APIs do not return a static GIF (audit 09.11.2026).
+# does not accept, and these APIs do not return a static GIF.
 _IMAGE_SIGNATURES = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG", ".png"), (b"RIFF", ".webp"))
 
 
@@ -75,7 +75,7 @@ class ImageRateLimitedError(ImageProviderError):
 
 
 class ImageModerationError(ImageProviderError):
-    """Provider content filter: not a network failure and not a budget issue. The fallback can draw the same content without filtering, so the chain must stop (review 10.11.2026)."""
+    """Provider content filter: not a network failure and not a budget issue. The fallback can draw the same content without filtering, so the chain must stop."""
 
 
 class ImageBudgetExhaustedError(ImageProviderError):
@@ -95,7 +95,7 @@ def image_provider_names() -> tuple[str, ...]:
 
 def _random_seed() -> int:
     """Without a seed, Pollinations returns seed=42 and a byte-for-byte identical
-    image when the prompt is repeated (measured 09.11.2026); without a random
+    image when the prompt is repeated (measured); without a random
     seed, the feature appears broken."""
     return secrets.randbelow(2_000_000_000) + 1
 
@@ -147,7 +147,7 @@ def _error_strings(payload: Any, cap: int | None = 400) -> str:
             out.append(payload["message"])
         # In the Workers AI wrapper, refusal text also lives in messages[] and in result —
         # a string or short dictionary fields. Long ones are excluded: detail goes into
-        # the log, while result contains the base64 image on success (review 10.11.2026).
+        # the log, while result contains the base64 image on success.
         for item in _error_items(payload.get("messages")):
             if isinstance(item, dict):
                 _append_item(item)
@@ -173,7 +173,7 @@ def _error_strings(payload: Any, cap: int | None = 400) -> str:
 
 def _error_strings_full(data: Any) -> str:
     """One retry on status 400: that status is a transient backend failure rather than
-    a bad request; on 403/500 it is not retried (measurement 17.11.2026)."""
+    a bad request; on 403/500 it is not retried."""
     return _error_strings(data, cap=None)
 
 
@@ -191,7 +191,7 @@ def _retry_after_sec(resp: aiohttp.ClientResponse) -> float | None:
     if seconds is not None:
         # inf/1e309 — garbage header: use a daily cap instead of a permanent cooldown.
         # None here would mean “no header”, and a 402 without FREE_LIMIT would
-        # into "budget exhausted" (review 17.11.2026). nan does not equal itself.
+        # into "budget exhausted". nan does not equal itself.
         if seconds != seconds:
             return 0.0
         return min(max(0.0, seconds), 86400.0)
@@ -204,7 +204,7 @@ def _retry_after_sec(resp: aiohttp.ClientResponse) -> float | None:
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
     # Same daily cap as the numeric branch: an HTTP-date years ahead would park the
-    # provider forever, and the header is not ours (review 16.11.2026).
+    # provider forever, and the header is not ours.
     return min(max(0.0, (when - datetime.now(timezone.utc)).total_seconds()), 86400.0)
 
 
@@ -230,7 +230,7 @@ async def _read_capped_image(resp: aiohttp.ClientResponse) -> bytes | None:
 
 async def _error_detail(resp: aiohttp.ClientResponse) -> str:
     """Apply the same cap to provider error text as to the image: the error branch need
-    not load an unbounded third-party response into memory (audit 09.11.2026)."""
+    not load an unbounded third-party response into memory."""
     if int(resp.status) not in (402, 429):
         return ""
     with contextlib.suppress(Exception):
@@ -259,7 +259,7 @@ def _timeout(total_sec: float | None) -> aiohttp.ClientTimeout:
 
 def _take_image_bytes(body: bytes, ctype: str, provider: str) -> bytes:
     """Whether the response is really an image: a third-party Content-Type is no more
-    reliable than magic bytes, so trust either one (regression AUD-E-001)."""
+    reliable than magic bytes, so trust either one."""
     if not body:
         raise ImageProviderError(f"{provider} вернул пустое тело")
     if image_filename(body) is not None:
@@ -271,7 +271,7 @@ def _take_image_bytes(body: bytes, ctype: str, provider: str) -> bytes:
 
 # Aspect ratios as in the ChatGPT generator: size is set by a marker in the prompt.
 # All variants are about 1 megapixel (21:9 is 0.77 MP), so the price in Neuron does not grow
-# (measurement 10.11.2026).
+
 _SIZES: dict[str, tuple[int, int]] = {
     "16:9": (1344, 768),
     "9:16": (768, 1344),
@@ -281,7 +281,7 @@ _SIZES: dict[str, tuple[int, int]] = {
     # 3:2 and 4:5 are ChatGPT formats for a poster and a story portrait; sides are
     # multiples
     # 32 and the area is back to ~1 MP, so the price in Neuron does not jump
-    # (10.11.2026).
+
     "3:2": (1248, 832),
     "2:3": (832, 1248),
     "4:5": (896, 1120),
@@ -310,7 +310,7 @@ _SIZE_WORDS: tuple[tuple[str, str], ...] = (
     ("portrait format", "4:5"), ("square format", "1:1"),
     ("квадрат", "1:1"),
     # English "portrait"/"landscape" — genre, not orientation ("portrait of a woman"):
-    # do not force a size, or every portrait would come out vertical (review 10.11.2026).
+    # do not force a size, or every portrait would come out vertical.
     ("square", "1:1"),
 )
 
@@ -321,7 +321,7 @@ _SIZE_WORDS: tuple[tuple[str, str], ...] = (
 # Patterns — with word boundaries and a required link word for ambiguous
 # English nouns: "imposter" and "posterior view" are not posters, while "a cat
 # telling stories" and "fisherman with reels" describe a subject, not a format
-# (review 10.11.2026).
+
 _SIZE_DEFAULTS: tuple[tuple[str, str], ...] = (
     (r"обои на (?:телефон|смартфон)|phone wallpaper", "9:16"),
     (r"\bсторис\b|(?:для|for)\s+(?:моей\s+|my\s+)?(?:сторис|story|stories|reels?)\b", "9:16"),
@@ -329,7 +329,7 @@ _SIZE_DEFAULTS: tuple[tuple[str, str], ...] = (
     (r"\btiktok\b", "9:16"),
     (r"в полный рост", "9:16"),
     # Stems with \w*: "cat on a poster", "column in a banner" are the same formats as
-    # and in the nominative case (review 10.11.2026).
+    # and in the nominative case.
     (r"\b(?:постер\w*|плакат\w*|обложк\w*|posters?|book cover)\b", "2:3"),
     (r"\b(?:баннер\w*|превью|banners?|thumbnails?)\b", "16:9"),
     (r"(?:desktop|рабочего стол\w*) wallpaper|wallpaper for desktop"
@@ -342,7 +342,7 @@ def detect_image_size(prompt: str) -> tuple[int, int]:
     """Size from the prompt marker; defaults to 1024x1024. Only explicit aspect
     formats/words are matched so "wide range" does not become 16:9. Formats are
     matched with digit boundaries; otherwise "13:45" contains "3:4" (found in
-    review 10.11.2026)."""
+    11.2026)."""
     low = (prompt or "").lower()
     for token, key in _SIZE_WORDS:
         if any(c.isdigit() for c in token) and any(c in token for c in (":", "х", "x")):
@@ -358,7 +358,7 @@ def detect_image_size(prompt: str) -> tuple[int, int]:
 
 def image_dimensions(data: bytes) -> tuple[int, int] | None:
     """Read width/height from the file header without Pillow: edits must preserve the
-    reference's proportions (measurement 10.11.2026: a 16:9 photo came out square)."""
+    reference's proportions."""
     try:
         if data.startswith(b"\xff\xd8"):
             i = 2
@@ -369,7 +369,7 @@ def image_dimensions(data: bytes) -> tuple[int, int] | None:
                 marker = data[i + 1]
                 if marker == 0xDA:
                     # SOF always precedes SOS; after it comes entropy, and a byte-by-byte scan
-                    # 8-10 MB held the GIL for 0.4-0.5 s (review 17.11.2026).
+                    # 8-10 MB held the GIL for 0.4-0.5 s.
                     return None
                 if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
                     i += 2
@@ -414,7 +414,7 @@ def size_for_reference(dimensions: tuple[int, int] | None) -> tuple[int, int]:
         return (1024, 1024)
     ratio = w / h
     # All supported aspect ratios, not just five: 3:2/21:9 previously shifted to 4:3/16:9
-    # and the frame drifted during editing (review 17.11.2026).
+    # and the frame drifted during editing.
     target = {name: int(name.split(":")[0]) / int(name.split(":")[1]) for name in _SIZES}
     best = min(_SIZES, key=lambda name: abs(math.log(ratio / target[name])))
     return _SIZES[best]
@@ -438,9 +438,9 @@ def _cloudflare_model_url(model: str) -> str:
     )
 
 
-# Round 22 (panel M + critics): a raised exception must carry an honest status from the
+# A raised exception must carry an honest status from the
 # response, otherwise the calling code reads the number from the node text and parks the provider on a false
-# 503 (30.11.2026). Round 23 (panel W-C): the helper was raised to module level because the tag
+# 503. the helper was raised to module level because the tag
 # was missing from _cloudflare_request and all Pollinations paths.
 def _tag(e, st):
     try:
@@ -503,10 +503,10 @@ def _cloudflare_image_result(status: int, retry_after: float | None, data: Any) 
     # so the user
     # is more honest than "generation error, rephrase it." The same flag also arrives in the body
     # (Workers AI wrapper) on any status, so check before the status branches:
-    # otherwise sana would draw in the rejected content (review 10.11.2026).
+    # otherwise sana would draw in the rejected content.
     if (status != 200 or (isinstance(data, dict) and not data.get("success", True)))             and _is_moderation_detail(full_detail):
         # Full, untruncated text: otherwise "flagged" beyond the 400 cap is invisible,
-        # and 403/500 fell back to the reserve (review 17.11.2026).
+        # and 403/500 fell back to the reserve.
         raise _tag(ImageModerationError(f"Cloudflare отклонил содержимое по модерации: {full_detail[:200]}"), status)
     if status != 200:
         raise _tag(ImageProviderError(f"Cloudflare HTTP {status} {detail}".strip()), status)
@@ -566,7 +566,7 @@ async def _cloudflare_edit_to_image(
     second_reference: bytes | None = None,
     timeout_sec: float | None = None, width: int = 1024, height: int = 1024,
 ) -> bytes:
-    """Editing an existing image: the reference is sent in input_image_0 (measured 10.11.2026: red apple -> green; 1024x1024 input is accepted as-is)."""
+    """Editing an existing image: the reference is sent in input_image_0 (measured red apple -> green; 1024x1024 input is accepted as-is)."""
     if not cloudflare_configured():
         raise ImageProviderError("Cloudflare не настроен: нужны CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN")
     if not reference:
@@ -591,8 +591,8 @@ async def _pollinations_text_to_image(
     ignored, so the watermark remains."""
     if not (prompt or "").isascii():
         # sana turns Cyrillic into '?' during URL parsing and draws random
-        # (proof 09.11.2026): refusing without translation is more honest than a garbage image for
-        # daily budget count (review 10.11.2026).
+        # (proof): refusing without translation is more honest than a garbage image for
+        # daily budget count.
         raise ImageProviderError("Pollinations: описание не переведено на английский")
     encoded = _encoded_prompt(prompt)
     # safe=true: without it, the NSFW filter is disabled (according to their docs),

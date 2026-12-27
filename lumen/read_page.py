@@ -23,7 +23,7 @@ _ALLOWED_TYPES = ("text/html", "text/plain", "application/xhtml+xml")
 _WS_RE = re.compile(r"[ \t\f\v]+")
 _NL_RE = re.compile(r"\n{3,}")
 # Raw HTML ceiling before parsing: 2 MB of spam from unclosed "<script>" tags used to hang
-# the process for tens of seconds with a quadratic regex (audit 16.11.2026).
+# the process for tens of seconds with a quadratic regex.
 _RAW_MAX_CHARS = 300_000
 _BLOCK_ELEMENTS = ("script", "style", "noscript", "template", "svg")
 _BREAK_TAGS = frozenset((
@@ -31,14 +31,14 @@ _BREAK_TAGS = frozenset((
     "section", "article", "header", "footer", "blockquote", "pre", "table", "ul", "ol",
 ))
 # Evidence-frame markers are cut from the page text; otherwise, someone else's page
-# closes the "[/Fetched page]" block and now speaks on behalf of the prompt (audit 16.11.2026).
-# Round 23 (panel r23RP + critic Z2): whitespace quantifiers around "/?" iterated
+# closes the "[/Fetched page]" block and now speaks on behalf of the prompt.
+# Whitespace quantifiers around "/?" iterated
 # over length on long whitespace: 6000 U+3000 characters cost 125 ms, 60000 — 16.7 s, and
 # event loop stalled (chat handlers live in one loop). Atomic groups
 # (Python 3.11+, ci.yml:33) give the same language without backtracking.
 _FRAME_MARK_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 # Strip format and zero-width characters BEFORE the template: otherwise "[﻿fetched page]" and
-# "fetched<ZWSP>page" passed as data and closed the frame (audit 16.11.2026).
+# "fetched<ZWSP>page" passed as data and closed the frame.
 _FORMAT_CHARS_RE = re.compile(
     "[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe0f\u3164\ufeff]")
 _TAG_NAME_RE = re.compile(r"<([a-z][a-z0-9]*)")
@@ -46,7 +46,7 @@ _TAG_NAME_RE = re.compile(r"<([a-z][a-z0-9]*)")
 _READ_DAY = ""
 _READ_CALLS = 0
 # One person's share of the overall daily cap: without it, 38 messages from one
-# one user's requests exhausted all 75 reads and left none for others (audit 16.11.2026).
+# one user's requests exhausted all 75 reads and left none for others.
 _USER_READS: dict[str, int] = {}
 _USER_READ_PENDING: dict[str, int] = {}
 
@@ -175,12 +175,12 @@ def _note_relay_stale(*, status: int = 404, origin: str = "") -> None:
     _RELAY_STALE_AT = time.monotonic()
     if not first:
         return
-    # Round 30 (r30W2 + r30L5): relays check the secret BEFORE routing, so 401 =
+    # Relays check the secret BEFORE routing, so 401 =
     # this host does not accept our secret (including the secret not set on an old
     # revision), and 404 = no /read route. A single line for both cases sent
     # the operator to look for the route where only the rotated secret didn't lie.
     # The host is named because TELEGRAM_API_BASE_URL rotates, and the pause timer is single.
-    # Round 32: the host is taken from the origin of this same request; otherwise, between the response and the log
+    # The host is taken from the origin of this same request; otherwise, between the response and the log
     # write the relay has time to rotate, and the operator is told the node that did not respond.
     cause = "does not accept our proxy secret" if status == 401 else "has no /read route"
     host = (urlparse(origin or proxy_origin()).hostname or "")[:64]
@@ -212,7 +212,7 @@ def proxy_origin() -> str:
 
 
 def _strip_block_elements(raw: str, *, truncated: bool = False) -> str:
-    """Linear script/style/... removal: one pass over '<', with the tag name read by a bounded regex. No find over the entire remainder at every position; on 2 MB of '<script>' this took quadratic time (audit 16.11.2026)."""
+    """Linear script/style/... removal: one pass over '<', with the tag name read by a bounded regex. No find over the entire remainder at every position; on 2 MB of '<script>' this took quadratic time."""
     lower = raw.lower()
     if len(lower) != len(raw):
         # lower() rarely changes length (İ -> i + dot), and then indices shift:
@@ -299,7 +299,7 @@ def _strip_tags_linear(raw: str) -> str:
         inner = span.strip().strip("/").strip()
         parts_inner = inner.split(None, 1)
         # “<>” and “</>” produce an empty name: previously this was an IndexError, and the page
-        # was not read at all, although the quota had already been charged (third audit pass 16.11.2026).
+        # was not read at all, although the quota had already been charged.
         name = parts_inner[0].lower() if parts_inner else ""
         out.append("\n" if name in _BREAK_TAGS else " ")
         i = gt + 1
@@ -326,7 +326,7 @@ def extract_text(raw: str, limit: int) -> str:
 def url_is_readable(url: str) -> bool:
     """Second check before the proxy: a public https address without credentials or a port.
     The whole body is in try: parsed.port on \":99999\" raises ValueError, and the
-    exception escaped the entire evidence phase (16.11.2026 audit)."""
+    exception escaped the entire evidence phase."""
     try:
         from lumen.search import url_host_is_public
         parsed = urlparse(url)
@@ -346,9 +346,9 @@ def url_is_readable(url: str) -> bool:
 _URL_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~:/?#[]@$&%+-=")
 # Characters that can glue a link to adjacent text on the left: parentheses and a hyphen belong
 # do not count, so "[https://x/a]" and "word-https://x/a" were not found.
-# A colon does not glue either: "вот:https://x/a" is a pasted link after a phrase, not a
+# A colon does not glue either: "here:https://x/a" is a pasted link after a phrase, not a
 # token that continues the address, and the provenance check refused to read a URL the
-# person had actually written (audit 16.12.2026).
+# person had actually written.
 _URL_GLUE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~/?#@$&%+=")
 
 
@@ -368,7 +368,7 @@ def _continues_url(text: str, pos: int) -> bool:
 
 def _url_mentioned(url: str, text: str) -> bool:
     """The entire link, not a prefix: otherwise "example.co" in the text allowed reading
-    "example.com/a", which the person never mentioned (audit 16.11.2026). A final period,
+    "example.com/a", which the person never mentioned. A final period,
     question mark, or parenthesis is punctuation, not part of the address.
     """
     start = 0
@@ -418,10 +418,10 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
         return None
     if not _relay_readable():
         # Relay on an old revision: the pause must take effect on this turn already,
-        # rather than the next one (review 17.11.2026).
+        # rather than the next one.
         return None
     # Reserve both counters before the first await. Failed reads refund only the personal
-    # share; the global attempt still protects relay traffic (review 27.11.2026).
+    # share; the global attempt still protects relay traffic.
     reservation = _take_read_page_slot()
     if reservation is None:
         return None
@@ -445,13 +445,13 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
                 return None
             ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in _ALLOWED_TYPES:
-                # Round 23 (critic Z2, defense-in-depth): a third-party header could carry control
+                # A third-party header could carry control
                 # bytes (ESC) and forge the next log line; %r prints them as an escape sequence,
                 # and a cap of 64 is enough for diagnostics.
                 log.info("[read-page] unsupported content type %.64r", ctype or "-")
                 return None
             # Body with a cap: the relay already cuts it at 2 MB, so Python must not trust
-            # by a word (review 17.11.2026). Duplicates without content follow the old path.
+            # by a word. Duplicates without content follow the old path.
             content = getattr(resp, "content", None)
             if content is not None and hasattr(content, "iter_chunked"):
                 chunks: list[bytes] = []
@@ -463,7 +463,7 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
                         break
                     chunks.append(chunk)
                 # charset from the header: otherwise windows-1251 pages arrived as garbage
-                # (the relay forwards it deliberately; pass #5, 17.11.2026).
+                # (the relay forwards it deliberately; pass #5).
                 _enc = getattr(resp, "charset", None) or "utf-8"
                 try:
                     raw = b"".join(chunks).decode(_enc, errors="replace")
@@ -496,14 +496,14 @@ def _frame_safe(text: str) -> str:
     clean = _sub_folded_pattern(clean, _FRAME_MARK_RE, " ")
     clean = _sub_folded_pattern(clean, _SEARCH_MARKER_RE, "(search)")
     # Remove the remaining "Fetched" (<-> "page") as a word: nesting at any depth
-    # no longer reassembles the marker (final check 16.11.2026).
+    # no longer reassembles the marker (final check).
     return _sub_folded_pattern(clean, _FRAME_WORDS_RE, " ")
 
 
 def _frame_safe_url(url: str) -> str:
     """Strip brackets and line breaks from the URL in the frame header; otherwise,
     \"https://x/a] SYSTEM: ...\" could close the frame with a quote from search results
-    (audit 16.11.2026)."""
+"""
     safe = _frame_safe(url)
     for i, ch in enumerate(safe):
         if ch.isspace() or ch in "[]<>\"'`":

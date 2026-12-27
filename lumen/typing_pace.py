@@ -14,7 +14,7 @@ MIN_CHARS_PER_SEC = 40.0
 MAX_CHARS_PER_SEC = 260.0
 # Display cap, not measurement: chunks can arrive at 260 chars/s, but on screen
 # Claude types noticeably slower; at 260 the typing boundary catches up with the
-# buffer in one frame (prod 11.11.2026: frames=1).
+# buffer in one frame.
 DISPLAY_MAX_CHARS_PER_SEC = 110.0
 
 # A lower alpha makes the estimate more stable but slows adaptation when the backend changes under the same slug.
@@ -32,7 +32,7 @@ _speed_ema: dict[str, float] = {}
 # painting visibly oversized frames.
 _CATCHUP_SMOOTH_MIN_CHARS = 60
 
-# shared per-chat edit budget (review 11.11.2026)
+# shared per-chat edit budget
 # Previously, the status ticker, stream painter, and finalizer each throttled themselves; combined
 # this produced about 3 edits/sec in one message, causing 429s and flickering. One slot per chat,
 # everyone uses it; if not taken, the frame is simply skipped and the animation does not break.

@@ -144,10 +144,10 @@ def _media_prompt_lang(message: Any, state: dict | None) -> str | None:
 
 def _previous_user_text(state: dict) -> str:
     """The last question from the same chat: a short follow-up ("and who came before her?")
-    is searched by the previous question's topic, not by the pronoun (measurement 11.11.2026).
+    is searched by the previous question's topic, not by the pronoun.
     Group background is tried last: the search planner used to take the query from two people
     chatting among themselves, and the answer went to their topic, not the requester's
-    (group screenshots 02.12.2026)."""
+    (group screenshots)."""
     history = state.get("history") or []
     for prefer_addressed in (True, False):
         for entry in reversed(history):
@@ -156,7 +156,7 @@ def _previous_user_text(state: dict) -> str:
             if prefer_addressed and entry.get("addressed") is False:
                 continue
             # Legacy v0/v1 kept the provider dict here: .strip() crashed and
-            # silenced the chat until restart (round 19).
+            # silenced the chat until restart.
             text = lumen_memory.entry_plain_text(entry)
             if len(text) >= 12:
                 return text[:300]
@@ -170,7 +170,7 @@ _BARE_TIME_WORDS = {"вчера", "сегодня", "завтра", "now", "toda
 _SELF_QUESTION_RE = re.compile(
     r"(?i)^\s*(?:кто|что)\s+(?:ты|вы)(?![А-Яа-яA-Za-z])"
     r"|^\s*ты\s+кто(?![А-Яа-яA-Za-z])"
-    # "Who am I" is a question about the person and chat memory; the web has nothing to do with it (prod 17.11.2026).
+    # "Who am I" is a question about the person and chat memory; the web has nothing to do with it.
     r"|^\s*кто\s+я(?![А-Яа-яA-Za-z])"
     r"|что\s+ты\s+(?:знаешь|помнишь)\s+обо\s+мне"
     r"|как\s+меня\s+зовут"
@@ -185,7 +185,7 @@ _SOCIAL_WORDS = frozenset({"привет", "здравствуй", "здравс
 
 
 def _wants_web_search(text: str, *, previous: str = "") -> bool:
-    """Whether the bot should search the way Claude would: fresh data is needed, or searching was explicitly requested. A reference to a past conversation (\"remember, we discussed this yesterday\") is a question to chat memory; searching that memory was unnecessary (measured 11.11.2026).
+    """Whether the bot should search the way Claude would: fresh data is needed, or searching was explicitly requested. A reference to a past conversation (\"remember, we discussed this yesterday\") is a question to chat memory; searching that memory was unnecessary (measured).
 
 previous is the preceding question: \"who was before her\" has no topic of its own, but it continues a fresh question, and Claude searches for that one."""
     if not text:
@@ -193,18 +193,18 @@ previous is the preceding question: \"who was before her\" has no topic of its o
     if _PAST_CHAT_RE.search(text):
         return False
     # A greeting/thanks is no reason to search: "lumen hi" after a short
-    # from the previous reply went to Tavily (prod 18.11.2026).
+    # from the previous reply went to Tavily.
     _first = text.strip().split()[0].strip(",.!?—–-").lower() if text.strip() else ""
     # Skip only a message that is genuinely small talk. A greeting glued to a
-    # real fresh question ("привет, какая сегодня погода") must still search.
+    # real fresh question ("hello, what is the weather today") must still search.
     if _first in _SOCIAL_WORDS and is_anaphoric_followup(text):
         return False
     # A question about the bot itself needs no search: "Who are you?" after any reply
-    # was treated as a topic continuation and burned Tavily (prod 17.11.2026).
+    # was treated as a topic continuation and burned Tavily.
     if _SELF_QUESTION_RE.search(text):
         return False
     # A bare time word — a reactive remark ("yesterday," "today" in response to "when?"),
-    # not a question: the freshness regex catches it alone (week corpus 15.11.2026).
+    # not a question: the freshness regex catches it alone.
     # Normalize to letters only: emoji, parentheses, and NBSP do not make “yesterday” a question.
     if re.sub(r"[\W_]+", "", text, flags=re.IGNORECASE).lower() in _BARE_TIME_WORDS:
         return False
@@ -252,7 +252,7 @@ in the club?' the head produces two separate queries instead of the raw phrase).
 aborted loop must not deprive the answer of search; the old branch still runs.
 In zone 2 (the regex stayed silent, the model decides), no fallback fetch by raw
 phrase is made: it searches for small talk, and a model refusal is a normal outcome
-(prod 15.11.2026: 'theoneprobe' without zone 2 answered from memory); the loop needs
+The loop needs
 at least one slot, otherwise deciding whether to search is impossible in principle.
 Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     from lumen import streaming as lumen_streaming
@@ -267,15 +267,15 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     max_searches = agent_max_searches(effort)
     if zone2 and effort is not None and max_searches < 1 and not agent_searches_capped_by_env():
         # The decision "search or not" requires the call itself: low-effort must not
-        # mute zone 2 to zero (prod 15.11.2026: “theoneprobe” was answered from memory).
+        # mute zone 2 to zero.
         # EFFORT_AUTO=0 (effort=None) disables the entire loop — the existing invariant,
-        # and the owner's AGENT_MAX_SEARCHES=0 flora limit bypass (review 16.11.2026).
+        # and the owner's AGENT_MAX_SEARCHES=0 flora limit bypass.
         max_searches = 1
     if not search_daily_budget_left():
         # Daily request ceiling reached: the loop will not find anything anyway,
         # but can still spend model planning calls (up to three per message).
         # Silently return the old branch — it will honestly return emptiness and a mark
-        # "without live search" (privacy review 12.11.2026).
+        # "without live search".
         max_searches = 0
     head = _munito_head(route) if max_searches > 0 else None
     # the route deadline is not set here yet (it is calculated before routing),
@@ -439,12 +439,12 @@ def _initial_status(needs_youtube: bool, needs_website: bool, media_mime: str | 
         if media_mime.startswith("video/"):
             return "progress_watching_video", False
         # Audio and documents are not video: previously, a voice note showed
-        # "Watching video", and PDF is the same thing (review 28.10.2026).
+        # "Watching video", and PDF is the same thing.
         return "progress_thinking", True
     return "progress_thinking", True
 
 # Total cap on extra album files: 9 files of 20MB + base64 gave ~250MB
-# in RAM (audit D1, 30.09.2026). A regular album is tens of MB.
+# in RAM. A regular album is tens of MB.
 # Continuing a truncated answer makes sense only if the message budget
 # at least that many seconds remain for one route pass.
 _CONTINUE_MIN_BUDGET_SEC = 12.0
@@ -460,10 +460,10 @@ async def _run_under_chat_lock(
 the log, a cap on simultaneous waiters and an honest 'busy' refusal. Ordinary messages,
 albums and guest updates otherwise differ in these protections: background work and albums
 were not counted as waiters, and guests had no message time limit at all
-(audit 01.11.2026).
+
 
 background is passive recording of group background: it does not reply, so
-it does not take a place in the people queue and exits silently if the lock is held (prod 18.11.2026)."""
+it does not take a place in the people queue and exits silently if the lock is held."""
     from lumen import streaming as lumen_streaming
     import bot
     chat_id = message.chat.id if message.chat else 0
@@ -475,10 +475,10 @@ it does not take a place in the people queue and exits silently if the lock is h
     )
     ltoken = None if lumen_log_context._LOG_CHAT.get() else lumen_log_context._LOG_CHAT.set(f"chat={chat_id}")
     # Albums and pick buttons arrive via a background task/callback, bypassing handle_message:
-    # without a scope here, /stop does not work during the search phase on these paths (audit 16.11.2026).
+    # without a scope here, /stop does not work during the search phase on these paths.
     _stop_scope = chat_id if message.chat is not None else None
     # Author for model quarantine: pick-button callbacks were previously counted
-    # with a chat, not a person (audit 16.11.2026).
+    # with a chat, not a person.
     utoken = None
     _author_id = lumen_chat_state._message_author_identity(message)[0]
     if not lumen_log_context._LOG_USER.get() and _author_id is not None:
@@ -491,7 +491,7 @@ it does not take a place in the people queue and exits silently if the lock is h
         lock_timeout = bot.CHAT_LOCK_TIMEOUT_SEC if remaining is None else max(1.0, min(bot.CHAT_LOCK_TIMEOUT_SEC, remaining))
         # Passive background work does not occupy people's queue slots: otherwise three replies in
         # busy chats filled the cap, and an addressed question was rejected with "busy",
-        # which also went to the wrong recipient (production 18.11.2026).
+        # which also went to the wrong recipient (production).
         stop_scope_opened = False
         counters = bot._chat_lock_background_waiters if background else bot._chat_lock_waiters
         cap = bot._MAX_CHAT_LOCK_BACKGROUND_WAITERS if background else bot._MAX_CHAT_LOCK_WAITERS
@@ -505,7 +505,7 @@ it does not take a place in the people queue and exits silently if the lock is h
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 return
             with contextlib.suppress(Exception):
-                # Round 28 (panel T + critics T1a/T1b/T1c): a guest must not get a reply in chat.
+                # A guest must not get a reply in chat.
                 await _refuse_no_create(message, chat_id, "lock_busy")
             return
         # Response without creating a chat: ordinary _t through get_state would create a record even
@@ -523,7 +523,7 @@ it does not take a place in the people queue and exits silently if the lock is h
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 return
             with contextlib.suppress(Exception):
-                # Round 28 (panel T + critics T1a/T1b/T1c): a guest must not get a reply in chat.
+                # A guest must not get a reply in chat.
                 await _refuse_no_create(message, chat_id, "lock_busy")
             return
         finally:
@@ -600,7 +600,7 @@ async def _process_media_group_buffers(mgid: str) -> None:
         # Cancellation during sleep still requires the write; otherwise it hangs forever. Another (new)
         # a task with the same mgid; leave it alone and verify it is ours. Buffers
         # only the owner can remove those too: otherwise a cancelled task took them
-        # of the new run (review 17.11.2026).
+        # of the new run.
         mg_tasks = bot._mg_tasks
         current_task = mg_tasks.get(mgid)
         if current_task is None or current_task is asyncio.current_task():
@@ -639,7 +639,7 @@ async def _process_media_group_buffers(mgid: str) -> None:
         )
     except Exception as exc:
         # A raw create_task: dp.errors never sees it, so an unhandled exception dropped the
-        # whole album leaving only "Task exception was never retrieved" (review 16.11.2026).
+        # whole album leaving only "Task exception was never retrieved".
         log.error("[album] Media group processing failed: %s", _exc_for_log(exc))
 
 def _album_passes_to_background(main_msg: Any) -> bool:
@@ -676,7 +676,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     main_msg = next((m for m in messages if m.text or m.caption), messages[0])
     # A group album without a bot mention is the same passive background as an ordinary
     # message: previously it still consumed a quota slot and downloaded files (hostile
-    # 27.09.2026 review). In private chat and when directly addressed, an album is
+    # Review). In private chat and when directly addressed, an album is
     #     processed as before.
     # Re-check after the buffer wait and the lock: a ban issued in between must
     # stop even the passive history record, not only the model turn below.
@@ -702,12 +702,12 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         )
         return
     # The limit is BEFORE downloading: previously the entire album loaded even for a rejected
-    # author (audit 26.09.2026). There is exactly one slot: handle_message buffers the album
+    # author. There is exactly one slot: handle_message buffers the album
     # entirely and does not enter _handle_message_core.
     if await _reject_rate_limited_message(main_msg):
         return
     # Daily limits — before downloading extras: a global-quota rejection still
-    # downloaded nine files (audit 26.10.2026).
+    # downloaded nine files.
     uid = lumen_quotas._user_key_for_message(main_msg)
     entry = lumen_quotas._user_daily_peek(uid)
     if await _refuse_daily_total(main_msg, uid, entry):
@@ -722,7 +722,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
     targets = _album_extra_sources(messages, main_msg)
     # Download in parallel rather than sequentially; otherwise a 9-photo album could wait ~10-20 s for consecutive downloads.
     fetched_list: list = [None] * len(targets)
-    # The semaphore caps in-flight memory, while the overall cap limits accumulated memory (audit D1, 30.09.2026).
+    # The semaphore caps in-flight memory, while the overall cap limits accumulated memory.
     _album_fetch_semaphore = asyncio.Semaphore(_ALBUM_FETCH_CONCURRENCY)
 
     async def _fetch_one_bounded(fid: str, mime: str) -> tuple[bytes, str] | None:
@@ -779,11 +779,11 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         # from _handle_message_core.
         log.warning("[album] Skipped %d of %d files: over the download size cap.", too_big, len(targets))
     if skipped or too_big:
-        # Honest marker: analysis covers only part of the album (review 17.11.2026).
+        # Honest marker: analysis covers only part of the album.
         with contextlib.suppress(Exception):
             await lumen_rich._safe_reply(main_msg, lumen_chat_state._t(main_msg.chat.id, "album_partial"))
     # The rate limit was already charged in _process_media_group_buffers_locked: charging twice
-    # an album must not take a slot (audit 28.10.2026).
+    # an album must not take a slot.
     # Album files after the caption go into recent_media_ids once the core has saved the
     # main attachment, so the basket keeps the message order; otherwise later questions
     # pick the wrong "last" photo.
@@ -791,7 +791,7 @@ async def _process_media_group_buffers_locked(messages: list) -> None:
         await _handle_message_core(
             main_msg, extra_media=extra_media or None, skip_rate_limit=True,
             # Downloaded slides only: history must not reference media
-            # which the model had not seen (review 17.11.2026).
+            # which the model had not seen.
             extra_media_sources=kept_sources or None,
             # Files sent before the captioned message keep their place before it.
             media_before_main=before_media or None,
@@ -810,7 +810,7 @@ _MAX_ALBUM_EXTRA = 9
 
 def _album_extra_sources(messages: list, main_msg: Any) -> list[tuple[str, str, Any, int]]:
     """Album files other than the main one, with their position in the album: the
-caption may not be on the first photo (audit 27.10.2026), and the model must still
+caption may not be on the first photo, and the model must still
 see the files in the order the person sent them."""
     sources: list[tuple[str, str, Any, int]] = []
     for index, m in enumerate(messages):
@@ -952,7 +952,7 @@ _ROSTER_SCAN = 40
 
 def _participant_roster(state: dict[str, Any], requester: str) -> str:
     """Names of recent speakers, the requester first: the model addressed one person by
-    another's nickname, inventing the name from a neighbouring line (group, 02.12.2026)."""
+    another's nickname, inventing the name from a neighbouring line (group)."""
     seen: list[str] = []
     if requester:
         seen.append(requester)
@@ -990,7 +990,7 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
     display = _flatten_untrusted(lumen_chat_state._note_sender(
         state, sender_id, sender_username, sender_name,
     ), 80)
-    # 02.12.2026: the request sits at the tail the system prompt declares authoritative, so its
+    # The request sits at the tail the system prompt declares authoritative, so its
     # own text must not open a second [...] label ("[@admin, 12:00] ..." after a newline).
     body = lumen_memory.escape_prompt_brackets(clean_prompt or "")
     tagged = f"[{display}] {body}" if body.strip() else f"[{display}]"
@@ -1024,7 +1024,7 @@ _REFERENCE_MARK_PHRASES = (
 def _neutralize_reference_markers(text: str) -> str:
     """Third-party text cannot open our own reference markers: the layout teaches the model to
     read the request after the end mark, so that position must not be forgeable from a web page
-    (review 02.12.2026). Other brackets stay: [Web search results] and [Context: today is ...]
+    Other brackets stay: [Web search results] and [Context: today is ...]
     are our own trusted labels."""
     for pattern in _REFERENCE_MARK_PHRASES:
         text = pattern.sub(lambda m: m.group(0).replace("[", "(").replace("]", ")"), text)
@@ -1037,7 +1037,7 @@ def _prompt_with_reference(request_prompt: str, reference: str) -> str:
     Date, search snippets, read pages and service notes used to be appended AFTER the person's
     question (three places in _handle_message_core), so the model's last tokens were third-party
     web text while the system prompt promised "only the last message is addressed to you" — it
-    answered the topic that was discussed just before the tag (group screenshots 02.12.2026)."""
+    answered the topic that was discussed just before the tag (group screenshots)."""
     import bot
     ref = (reference or "").strip()
     if not ref:
@@ -1050,7 +1050,7 @@ def _prompt_with_reference(request_prompt: str, reference: str) -> str:
         _REFERENCE_HEADER
         # Snippets and page text are third-party: a page carrying our own "[End of reference
         # material...]" line could put words below the end mark, where the model has been taught
-        # to expect the request (review 02.12.2026). Only these marker phrases are neutralized;
+        # to expect the request. Only these marker phrases are neutralized;
         # our trusted [Web search results] / [Context: today is ...] labels stay as they are.
         + _neutralize_reference_markers(ref)
         + "\n\n" + _REFERENCE_END_MARK + "\n\n" + request_prompt
@@ -1095,14 +1095,14 @@ def _should_only_record_passively(message: Message, t: str, *, is_private: bool,
         return False
     if getattr(message, "_pick_resolved", False):
         # Choosing a button is already a direct reply to the bot: in a group, without this check it
-        # went into passive background and the user received no answer (audit 27.10.2026).
+        # went into passive background and the user received no answer.
         return False
     url = extract_url(t)
     if url and is_tiktok(url):
         import bot
         # A group TikTok is downloaded by default even without being addressed (sharing convenience);
         # TIKTOK_GROUP_REQUIRE_MENTION=1 restricts it to mentions, so the link stays passive
-        # background like any other text (hypothesis H2, 10.2026; audit 2026-12-12, F10).
+        # background like any other text.
         return bool(bot.TIKTOK_GROUP_REQUIRE_MENTION)
     # We reach here only when there is no TikTok link — so this is background.
     return True
@@ -1119,7 +1119,7 @@ def _rate_limit_key_for_message(message: Message) -> int:
 
 
 # A reference to a past conversation, not to the external world: such phrases must not trigger a request
-# into search even with the words "yesterday/earlier" (measurement 11.11.2026).
+# into search even with the words "yesterday/earlier".
 _PAST_CHAT_RE = re.compile(
     r"\b(?:помнишь|помните|помнится)\b"
     r"|\bмы\s+(?:вчера|раньше|ранее|позавчера|в\s+прошлый\s+раз)\s+(?:обсуждали|говорили|сказали|рассматривали)"
@@ -1260,7 +1260,7 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
                     # Media from a reply also enters history: a verbal reference must find the file.
                     # The basket belongs to the photo's owner, not the replier: otherwise a later "add a
                     # star" without a reply would edit someone else's photo (mirror of lumen_media_flow,
-                    # review 10.11.2026; round 33 E-4).
+                    # 11.2026; E-4).
                     # sender_chat wins over the shared fake GroupAnonymousBot
                     # from_user, exactly like the moderation identity rules.
                     _reply_owner = (
@@ -1276,7 +1276,7 @@ bytes (without a temporary file); the rest goes through _fetch_media in memory."
                     media_tuple = fetched
 
     # Search #3 among the author's media, not the last item in the chat: the
-    #     18.08.2026 calibration showed that "show the sticker" referred to someone
+    # Calibration showed that "show the sticker" referred to someone
     #     else's photo.
     category = _media_reference_category(clean_prompt)
     if media_tuple is None and category:
@@ -1318,27 +1318,26 @@ def _strip_trigger_content(
     """Text after a draw/tts trigger: prefix cleanup plus a fallback to the replied-to text
     ("draw this" in response to a message with a description). The fallback is disabled for
     repetitions: "another version" replying to a text answer means text, not an image with
-    that caption (review 10.11.2026).
+    that caption.
     """
-    # Round 26 (critic C9): the class of leading garbage is wider than a colon and a comma - the drawing
-    # node reads "!! кота" and "-- кота" equally badly, while letters, digits and emoji
+    # The class of leading garbage is wider than a colon and a comma: the drawing
+    # node reads "!! cat" and "-- cat" equally badly, while letters, digits and emoji
     # at the start of the prompt are not touched by this class.
     content = re.sub(r'^[:\s\-,—–!?]+', '', clean_prompt[len(trigger):].strip()).strip()
-    # Round 23 (panel D1 + critics Y1/Y2): "порисуй-ка кота" was cut on the bare "порисуй",
-    # and the particle stayed in the body: "ка кота" went to the paid provider.
-    # Round 26 (panel P3): after cutting the particle a dangling separator remained -
-    # "нарисуй ка-ка" gave "-ка", "нарисуй ка!" gave "!", and the shared helper dragged this into
-    # editing and voiceover too. We cut separators and the particle to a fixed point: each iteration
-    # is strictly shorter, so it cannot loop, and the "ка-ка" form is subtracted entirely.
+    # A colloquial request with the particle was cut on the bare imperative,
+    # and the particle stayed in the body and reached the paid provider.
+    # After cutting the particle a dangling separator remained; the shared helper
+    # dragged this into editing and voiceover too. We cut separators and the particle to a fixed point:
+    # each iteration is strictly shorter, so it cannot loop, and repeated particles are removed entirely.
     while True:
         stripped = re.sub(r'^[:\s\-,—–!?]+', '', content).strip()
-        # The tail after the particle is garbage too: "нарисуй ка. кота" and "нарисуй ка!! кота".
+        # The tail after the particle is garbage too: "draw - cat." and "draw -!! cat".
         stripped = re.sub(r'^ка\b[\s,.:;!?—–-]*', '', stripped, count=1).strip()
         if stripped == content:
             break
         content = stripped
     if content and not re.search(r'\w', content, re.UNICODE):
-        # Round 26 (critic C7): if only signs remain after the cut ("!"), that is garbage, not a
+        # If only signs remain after the cut ("!"), that is garbage, not a
         # request - a symbol went to the provider and a paid slot was charged.
         content = ""
     content = _strip_reply_marker(content)
@@ -1376,7 +1375,7 @@ to hand only to Gemini; downloading it in advance is useless when the quota is e
 
 def _draw_budget_seconds(remaining: float | None) -> float:
     """/draw budget: 0.0 means the remaining budget is exhausted, not \"no value\". Previously `or`
-    replaced zero with the full budget, so drawing could exceed the cap (review 17.11.2026)."""
+    replaced zero with the full budget, so drawing could exceed the cap."""
     if remaining is None:
         remaining = lumen_limits.DRAW_TOTAL_BUDGET_SEC
     return max(1.0, min(lumen_limits.DRAW_TOTAL_BUDGET_SEC, remaining))
@@ -1470,7 +1469,7 @@ async def _handle_message_core(
     is_guest = lumen_rich.is_guest_message(message)
     mentioned = bot.message_mentions_bot(message)
     # Wake word ("Lumen, ...") in groups: forwarded messages and third-person discussions
-    # do not count it as an address (owner's request 18.11.2026).
+    # do not count it as an address (owner's request).
     _wake_rest = ""
     if (
         not mentioned and not is_private and not is_guest
@@ -1500,7 +1499,7 @@ async def _handle_message_core(
 
     # Check the limit BEFORE get_state: previously, a message rejected by the limit still
     # created a chat record (and rewrote the index), inflating state and evicting
-    # real chats (audit 26.09.2026).
+    # real chats.
     if not skip_rate_limit and await _reject_rate_limited_message(message):
         return
 
@@ -1550,7 +1549,7 @@ async def _handle_message_core(
     clean_prompt = bot.clean_mention(_wake_rest or t).strip()
 
     if clean_prompt and _looks_like_injection_probe(clean_prompt):
-        # Injection: reply without an LLM. Do not log the text, only its length (audit M5, 10.2026).
+        # Injection: reply without an LLM. Do not log the text, only its length.
         log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
         lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
         await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "injection_probe_reply"))
@@ -1579,7 +1578,7 @@ async def _handle_message_core(
         )
         if (_revert_hit or _redo_hit) and state.get("draw_versions"):
             # “return the previous translation option” — about text, not a frame:
-            # letters after the trigger send the request to the ordinary model (10.11.2026 review).
+            # letters after the trigger send the request to the ordinary model.
             _rv_trigger = _revert_hit if _revert_hit else _redo_hit
             _rv_body = clean_prompt[(_revert_cut or _redo_cut):]
             _rv_rest = _strip_trigger_content(
@@ -1603,16 +1602,16 @@ async def _handle_message_core(
         # "another version of the cat in a hat" names a new scene: repeating the old
         # description meant drawing the wrong thing. But drawing from that single word there
         # where no image was requested — a route error: “another translation option
-        # letters” and “regenerate the summary” remain text (review 10.11.2026).
+        # letters” and “regenerate the summary” remain text.
         _repeat_rest = _strip_trigger_content(
             clean_prompt[_repeat_cut:], matched_repeat, message, reply_fallback=False,
         )
         # A tail without letters is not a new plot: "another option..." sent the model "..."
-        # and drew a mess instead of a cat (live 10.11.2026 16:49).
+        # and drew a mess instead of a cat (live 16:49).
         _repeat_subject = bool(re.search(r"\w", _repeat_rest, re.UNICODE))
         # Both retries require a fresh OWN generation: without the TTL window, "another option
         # “translate the letter” in a chat where someone drew a week ago burned an image
-        # instead of text (review 10.11.2026).
+        # instead of text.
         _repeat_ok = _has_draw_ctx and lumen_media_flow._fresh_generation_ref(state, uid_early)
         if _repeat_subject and _repeat_ok:
             _repeat_count, _repeat_prompt = _split_image_variants(_repeat_rest)
@@ -1625,7 +1624,7 @@ async def _handle_message_core(
             return
 
     # A wrapper ("well," "please," "can you") does not change the meaning of the request,
-    # but previously broke its recognition (ChatGPT parity, 10.11.2026).
+    # but previously broke its recognition (ChatGPT parity).
     # A clean start still takes priority: existing routes are unchanged.
     matched_draw_trigger, _draw_cut = _match_trigger_with_fillers(
         lower_prompt, DRAW_TRIGGER_PREFIXES,
@@ -1634,14 +1633,14 @@ async def _handle_message_core(
         lower_prompt, EDIT_TRIGGER_PREFIXES,
     )
     # 'make a picture of a cat' is an order for a new frame, not an edit: the weak verb
-    # must not send it down the edit branch (parity 10.11.2026).
+    # must not send it down the edit branch (parity).
     _new_artifact = _is_new_artifact_request(lower_prompt)
     matched_tts_trigger, _tts_cut = _match_trigger_with_fillers(
         lower_prompt, TTS_TRIGGER_PREFIXES,
     )
     # False positives in natural speech: "draw a table of the results" means a table
     # in words, "read the instructions and explain" — analysis, not speech (external
-    # audit 16.11.2026). Remove the slice too, otherwise the trigger falls out of the question.
+    # 11.2026). Remove the slice too, otherwise the trigger falls out of the question.
     if matched_draw_trigger and not _draw_trigger_is_visual(
             matched_draw_trigger, lower_prompt[_draw_cut + len(matched_draw_trigger):]):
         matched_draw_trigger, _draw_cut = None, 0
@@ -1660,7 +1659,7 @@ async def _handle_message_core(
 
     # "Make/draw 2 versions of a cat" is a series of generations, not an edit:
     # check the number BEFORE the edit branch, otherwise a weak verb would consume the request
-    # (review 10.11.2026). If there is an attachment/reply, it remains an edit.
+    # If there is an attachment/reply, it remains an edit.
     _variant_count = _detect_image_variants(clean_prompt)
     _explicit_media = _msg_media_source(message) is not None or (
         message.reply_to_message is not None and _msg_media_source(message.reply_to_message) is not None
@@ -1691,7 +1690,7 @@ async def _handle_message_core(
 
     # Voice before editing: “make a voice note” starts with a weak verb,
     # and within the fresh-generation window sent the request to image editing — after any
-    # audio was unavailable for 10 minutes (review 10.11.2026).
+    # audio was unavailable for 10 minutes.
     if matched_tts_trigger and not is_guest:
         tts_content = _strip_trigger_content(_prompt_text, matched_tts_trigger, message)
         if tts_content:
@@ -1709,7 +1708,7 @@ async def _handle_message_core(
             )
         except lumen_media_flow._MediaTooLargeError as exc:
             # The file exceeds the download cap: show an honest refusal, otherwise the exception went
-            # the global handler, and the person saw no answer (review 10.11.2026).
+            # the global handler, and the person saw no answer.
             # A ban landing during the resolve silences the notice too.
             if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 await lumen_rich._safe_reply(message, lumen_chat_state._t(
@@ -1729,7 +1728,7 @@ async def _handle_message_core(
             # without "change" would become "a blue background" and lose the action.
             # The number of variants belongs here, not in the branch above: there it was cut because of
             # attachment, and “make 3 options: remove the background” silently produced one picture
-            # (review 10.11.2026).
+
             _edit_count, _edit_prompt = _split_image_variants(_prompt_text)
             _edit_count = max(_edit_count, _variant_count)
             if _edit_count > 1:
@@ -1747,21 +1746,21 @@ async def _handle_message_core(
         prompt_content = _strip_trigger_content(_prompt_text, matched_draw_trigger, message)
         # "draw this" previously reached the model with the word "this" and drew garbage.
         # Resolve the instruction from chat history; if there is no basis for it, honestly
-        # ask for a description (parity 10.11.2026).
+        # ask for a description (parity).
         _from_resolver = False
         if not prompt_content or _is_anaphoric_draw_request(prompt_content):
             # With an attached or replied-to photo, "this" refers to it, not to
             # words from history: otherwise a request to draw someone else's picture
-            # turned into generation from scratch (parity review 10.11.2026).
+            # turned into generation from scratch.
             if _explicit_media:
                 try:
                     _anaphora_refs = await lumen_media_flow._resolve_edit_references(
                         message, state, is_private=is_private, implicit=False,
                     )
                 except lumen_media_flow._MediaTooLargeError as exc:
-                    # Round 27 (panel C, finding C-1): on the style branch above this exception
-                    # was caught, but not here - an attached file above the cap turned
-                    # "нарисуй это" into silence (the exception went to @dp.errors).
+                    # On the style branch above this exception was caught, but not here:
+                    # an attached file above the cap turned "draw this" into silence
+                    # (the exception went to @dp.errors).
                     if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                         await lumen_rich._safe_reply(message, lumen_chat_state._t(
                             message.chat.id, "media_too_big",
@@ -1804,12 +1803,12 @@ async def _handle_message_core(
             if _from_resolver:
                 # The number of options comes from the person's phrase: “3 variants” in the description,
                 # returned by the model would turn the series into someone else's text
-                # (review 10.11.2026). The description itself is the prompt: repeating "another
+                # The description itself is the prompt: repeating "another
                 # version" must find the subject, not the word "this," and write it
                 # no need to redo it.
                 _draw_variants = _split_image_variants(_prompt_text)[0]
                 # Remove the quantity phrase from the resolver description too: "3 variants"
-                # in someone else's text went to the model and into the prompt (review 17.11.2026).
+                # in someone else's text went to the model and into the prompt.
                 _clean_resolved = _strip_variants_phrase(prompt_content)
                 _draw_kwargs = {"prepared": _clean_resolved or prompt_content}
                 _draw_prompt = _clean_resolved
@@ -1826,7 +1825,7 @@ async def _handle_message_core(
 
     # A drawing request without a trigger at the start: "I want a picture with a cat",
     # "need a coffee shop logo", "a cat in a hat, draw it", "picture of a cat"
-    # (parity with ChatGPT, 10.11.2026). The question and service verbs are removed by
+    # (parity with ChatGPT). The question and service verbs are removed by
     # _match_draw_intent, so "how to draw" and "show me" do not reach here.
     if not is_continuation and not _explicit_media and not is_guest:
         _intent, _intent_prompt = _match_draw_intent(lower_prompt, clean_prompt)
@@ -1848,10 +1847,10 @@ async def _handle_message_core(
         _resolved = await lumen_commands.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
         if _resolved:
             # Here too, the number of options is human-facing: the model could have written
-            # “A ginger cat, 3 variants” (review 10.11.2026).
+            # “A ginger cat, 3 variants”.
             _r_count, _r_prompt = _split_image_variants(clean_prompt)
             # The quantity phrase is also removed from the description: ", 3 variants"
-            # leaked into the prompt via prepared (F-169, 17.11.2026).
+            # leaked into the prompt via prepared (F-169).
             _resolved_clean = _strip_variants_phrase(_resolved) or _resolved
             await lumen_commands.inline_draw_variants(
                 message, _resolved_clean, variants=_r_count, prepared=_resolved_clean,
@@ -1872,7 +1871,7 @@ async def _handle_message_core(
 
     # Show “Typing…” immediately, BEFORE downloading the attachment and transcription:
     # otherwise a 20 MB video looked like silence for several seconds
-    # (audit 29.10.2026).
+
     # Do not wait for a response: a round trip to Telegram must not delay the model.
     if not is_guest:
         async def _send_typing() -> None:
@@ -1893,7 +1892,7 @@ async def _handle_message_core(
         media_too_big_mb = max(1, round(exc.cap_bytes / (1024 * 1024)))
     except Exception as exc:
         # The network/proxy did not return the file: the exception escaped the handler,
-        # the user was left without an answer (audit 27.10.2026).
+        # the user was left without an answer.
         log.warning("[media] Attachment download failed, replying with a fallback: %s", _exc_for_log(exc))
         if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             await lumen_rich._safe_reply(message, lumen_errors._model_error_text("fallback", lumen_chat_state._chat_lang(message.chat.id)))
@@ -1901,7 +1900,7 @@ async def _handle_message_core(
 
     if media_too_big_mb and media_tuple is None:
         # The caption must not lead to an answer "as if the file was read": honestly
-        # refuse, even if the text is non-empty (audit 28.10.2026).
+        # refuse, even if the text is non-empty.
         if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "media_too_big", limit_mb=media_too_big_mb))
         return
@@ -1922,7 +1921,7 @@ async def _handle_message_core(
             clean_prompt = (clean_prompt + "\n" + transcript).strip() if clean_prompt else transcript
             media_tuple = None
             if _looks_like_injection_probe(clean_prompt):
-                # The voice transcript is appended after the first prefilter (audit A3-1).
+                # The voice transcript is appended after the first prefilter.
                 log.warning('[injection-probe] Blocked a prompt-injection attempt in chat %s (prompt_len=%d)', message.chat.id, len(clean_prompt))
                 lumen_devtrace.record_blocked(message.chat.id, reason="injection-probe", prompt_len=len(clean_prompt))
                 if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
@@ -1931,7 +1930,7 @@ async def _handle_message_core(
 
     caption_present = bool(clean_prompt)
     # A captionless photo after 'I'll send it now, what suits me?': the model must
-    # answer the request rather than receive the service message “describe in detail” (decision 06.11.2026).
+    # answer the request rather than receive the service message “describe in detail” (decision).
     pending = None
     if media_tuple and not clean_prompt and _msg_media_source(message) is not None:
         _pending_sender = lumen_chat_state._message_author_identity(message)[0]
@@ -1969,16 +1968,16 @@ async def _handle_message_core(
 
     media_mime = media_tuple[1] if media_tuple else None
     # A mixed album (photos + video slides): one video is enough for the entire set to be sent
-    # to the Gemini branch; otherwise video slides were silently lost (branch review: only media[0] was inspected).
+    # to the Gemini branch; otherwise video slides were silently lost.
     if media_mime and media_mime.startswith("image/"):
         for _, extra_mime in _ordered_media_list(media_before_main, media_tuple, extra_media):
             if not (extra_mime or "").startswith("image/"):
                 media_mime = extra_mime
                 break
     is_heavy = _looks_like_heavy_query(clean_prompt)
-    # An explicit search request also goes to the freshness route; otherwise "Google it" without marker words went to models without search (prod 11.10.2026).
+    # An explicit search request also goes to the freshness route; otherwise "Google it" without marker words went to models without search.
     # "remember, we discussed this yesterday" is a chat-memory question, not a web question: because of the word
-    # "yesterday" triggered a search, and the answer was marked "no internet" (measurement 11.11.2026).
+    # "yesterday" triggered a search, and the answer was marked "no internet".
     needs_freshness = _wants_web_search(clean_prompt, previous=_previous_user_text(state))
     # Automatic effort selection (Claude-style effort): EFFORT_AUTO=0 preserves the previous
     # a flat MUNITO_REASONING_EFFORT and the previous non-heavy heuristic for Gemini.
@@ -2004,7 +2003,7 @@ async def _handle_message_core(
     # The owner's pin (MUNITO_REASONING_EFFORT) overrides automatic selection at
     # of the request; without it, the log showed the computed level, but a different
     # one was sent
-    # (audit 16.11.2026: the log and the fact silently diverged).
+
     _effort_pin = (os.getenv("MUNITO_REASONING_EFFORT") or "").strip()
     log.info(
         '[router] chat=%s heavy=%s freshness=%s youtube=%s website=%s media=%s effort=%s pin=%s searches<=%d route=%s (%d)',
@@ -2023,7 +2022,7 @@ async def _handle_message_core(
     user_gemini_limited = False
     if lumen_chat_state._user_daily_gemini_exhausted(uid, _late_entry):
         # Reserve after the Gemini limit because Munito does not consume Google quota.
-        # Gemma, which had its own large quota, also lived here (audit 27.10.2026) but was
+        # Gemma, which had its own large quota, also lived here but was
         # removed on 05.11.2026. Drop the entire gemini entry and check whether any route
         # remains to show.
         allowed = [(p, m) for p, m in route if p != "gemini"]
@@ -2076,7 +2075,7 @@ async def _handle_message_core(
     )
     search_will_run = need_external_search and web_search_is_enabled()
     # Zone 2: the freshness regex was silent, but the message was substantive; the model decides
-    # agent loop (prod 15.11.2026: "theoneprobe" answered from memory without searching).
+    # agent loop.
     # Media, links, YouTube, and TikTok use other routes; guests get silence.
     agent_zone2 = (
         not need_external_search
@@ -2114,13 +2113,13 @@ async def _handle_message_core(
         ai_prompt = _tagged_prompt(state, message, clean_prompt)
         # Reference material (date, web results, pages, service notes) is collected separately and
         # placed BEFORE the request by _prompt_with_reference: appended after the question, it used to
-        # become the last thing the model read, and the answer drifted to that topic (02.12.2026).
+        # become the last thing the model read, and the answer drifted to that topic.
         turn_reference = ""
         date_included = False
         # The date is needed for fresh questions: without it, the model guesses "tomorrow"
-        # (eval 22.10.2026: flash-lite "recalled" a fictional schedule). In tier 2 it
+        # (eval flash-lite "recalled" a fictional schedule). In tier 2 it
         # need matters more: the model decides 'whether my knowledge is stale' without knowing which
-        # today number (review 16.11.2026). Injection before the prompt reaches
+        # today number. Injection before the prompt reaches
         # post-hook retry; it reuses this ai_prompt.
         if needs_freshness or agent_zone2:
             turn_reference += "\n\n" + _fresh_date_context()
@@ -2128,7 +2127,7 @@ async def _handle_message_core(
         web_search_failed = False
         snippets_injected = False
         # Close the search stage: one check mark per message, even if the search was
-        # attempt 2 after [[SEARCH]] (review 12.11.2026).
+        # attempt 2 after [[SEARCH]].
         search_step_reported = False
         agent_used = False
         agent_steps = 0
@@ -2141,7 +2140,7 @@ async def _handle_message_core(
             # paid evidence gather (the status task is discarded in finally).
             if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                 return
-            # Snippets go to every provider; otherwise the answer would rely on memory (prod 11.10.2026).
+            # Snippets go to every provider; otherwise the answer would rely on memory.
             # Collection finishes before the route budget starts and has its own budget: 22 seconds for one
             # search at medium and 44 s at high/xhigh (evidence_phase_budget_sec), capped
             # remaining MESSAGE_TOTAL_BUDGET_SEC (a parallel question gets "busy").
@@ -2167,7 +2166,7 @@ async def _handle_message_core(
                 status_failed = True
                 return
             # Loop metrics to the trace and log: otherwise offline work cannot distinguish the loop branch from
-            # of the previous search (12.11.2026 review).
+            # of the previous search.
             agent_steps = int(agent_stats.get("steps") or 0)
             agent_planning_ms = int(agent_stats.get("planning_ms") or 0)
             search_mode_flag = agent_stats.get("search_mode") or search_mode_flag
@@ -2177,7 +2176,7 @@ async def _handle_message_core(
                     turn_reference += format_snippets_for_prompt(snippets, expanded=agent_used)
                 if agent_pages:
                     # Read pages are the same kind of untrusted text, but more complete
-                    # snippet: they go in a separate block after the results (audit 16.11.2026).
+                    # snippet: they go in a separate block after the results.
                     from lumen.read_page import format_pages_for_prompt
                     turn_reference += format_pages_for_prompt(agent_pages)
                 turn_reference += evidence_trace(model_queries)
@@ -2195,7 +2194,7 @@ async def _handle_message_core(
                 # must end with a marker rather than hang at "Searching..." until timeout.
                 log.info("[stop] stopped by the user during the evidence phase")
                 # Stopping during search is also an action: otherwise, it is absent from devtrace entirely,
-                # and diagnosing "why there was no answer" hits a dead end (audit 16.11.2026).
+                # and diagnosing "why there was no answer" hits a dead end.
                 lumen_devtrace.record_failure(
                     message.chat.id,
                     user_text=_trace_user_text(message.chat.id, t, clean_prompt, is_continuation),
@@ -2214,18 +2213,17 @@ async def _handle_message_core(
             if status is not None:
                 # One closed stage for the ENTIRE answer: two "searched · found N" entries in the trace
                 # read as lies, and "found 1" next to "found nothing" is worse
-                # silence (review 12.11.2026). The bubble has no right to crash the response:
+                # silence. The bubble has no right to crash the response:
                 # all its edits are under suppress, as in the loop itself.
                 with contextlib.suppress(Exception):
-                    # Round 29 (panel S + critics 4:0): the loop could only read
-                    # a page - there are no snippets, but the model received their text and
-                    # cites the address; "ничего не нашёл" would be a lie.
-                    # Round 31 (deciding critic): "Поиск · нашёл N" only when a search
-                    # happened (snippets or model queries); count = the evidence passed to the model,
+                    # The loop could only read a page: there are no snippets, but the model
+                    # received the text and cites the address; "found nothing" would be a lie.
+                    # The search-done line appears only when a search happened
+                    # (snippets or model queries); count = the evidence passed to the model,
                     # not domains: the list below is deduplicated and
                     # deliberately capped at 5 lines (lumen_status.set_sources).
                     # A turn with no queries at all, only a read page,
-                    # closes the stage as "Ссылка прочитана" rather than as a search.
+                    # closes the stage as "Link read" rather than as a search.
                     if (snippets or agent_pages) and not search_step_reported:
                         if snippets or model_queries:
                             status.add_done("progress_search_done",
@@ -2233,7 +2231,7 @@ async def _handle_message_core(
                         else:
                             status.add_done("progress_link_done")
                         # Read pages are also sources in the bubble: the model can
-                        # refer to a URL the person never saw (audit 16.11.2026).
+                        # refer to a URL the person never saw.
                         _src_items = list(snippets) + [
                             {"url": page.get("url") or "", "publisher": ""} for page in agent_pages]
                         status.set_sources([clean_publisher(item) for item in _src_items if clean_publisher(item)])
@@ -2250,8 +2248,8 @@ async def _handle_message_core(
         if status is not None and not search_will_run and (
                 media_tuple or extra_media or needs_website or needs_youtube):
             # The file is already downloaded: close the preview stage with a checkmark and show
-            # a live thinking timer, like Claude (review 28.10.2026). The edit
-            # failure of a bubble must not cost the answer (review 12.11.2026).
+            # a live thinking timer, like Claude. The edit
+            # failure of a bubble must not cost the answer.
             with contextlib.suppress(Exception):
                 await status.mark_stage_done()
         # The "no search" note appears only if search really returned nothing: when
@@ -2306,7 +2304,7 @@ async def _handle_message_core(
             "media": media_refs,
             "addressed": True,
             # Whom the answer goes to is only meaningful where several people speak; the
-            # history label reads this instead of guessing the chat type (02.12.2026).
+            # history label reads this instead of guessing the chat type.
             "group": _is_group_chat(message),
             "skip_file_ids": skip_file_ids,
             "attach_past": attach_past,
@@ -2315,7 +2313,7 @@ async def _handle_message_core(
         # text-only exchange without attachments/YouTube; see _run_route. With the marker
         # "without search", suppress the stream: it is appended to the finished answer.
         # Do not stream a fresh answer without snippets or a grounding head: otherwise it
-        # will pass before the post-check, making a retry impossible (production 12.10.2026).
+        # will pass before the post-check, making a retry impossible (production).
         head_has_live_search = (not route) or route_has_live_search(route[:1])
         allow_stream = (
             not gemini_media_list
@@ -2337,7 +2335,7 @@ async def _handle_message_core(
         kept_answer_with_evidence = False
         _continued_ok = False
         # The [[SEARCH]] marker from the model: it decided that the fact requires a search,
-        # when the wording classifier did not recognize it (measurement 11.11.2026).
+        # when the wording classifier did not recognize it.
         search_requested = False
         stream_bubble: Any = None
         try:
@@ -2378,7 +2376,7 @@ async def _handle_message_core(
             # ai_prompt. Guests cannot receive streams (the answer goes through answerGuestQuery).
             # Creating and recoloring the bubble in this pass is cosmetic: an error
             # Telegram API here would mean the person received nothing at all
-            # nothing, although the second pass is still ahead (review 12.11.2026).
+            # nothing, although the second pass is still ahead.
             with contextlib.suppress(Exception):
                 if status is None and stream_bubble is not None:
                     status = StatusMessage.from_message(
@@ -2402,12 +2400,12 @@ async def _handle_message_core(
             # The variable is assigned only inside `if not snippets_injected`
             # below, but is always read: on [[SEARCH]] after the already assembled
             # of sources caused an UnboundLocalError, and the message fell into a service
-            # an error instead of a response (review 12.11.2026).
+            # an error instead of a response.
             mark_stats: dict = {}
             if not snippets_injected:
                 # A definition question is freshness-sensitive: this pass needs a date too.
                 # It is already present in fresh and zone-2 prompts (the injection above) — a duplicate
-                # in one prompt would read as garbage (review 16.11.2026). The flag replaces the old
+                # in one prompt would read as garbage. The flag replaces the old
                 # tail sniff: since 02.12.2026 the date no longer sits at the end of the prompt.
                 if not date_included:
                     turn_reference += "\n\n" + _fresh_date_context()
@@ -2427,7 +2425,7 @@ async def _handle_message_core(
                     log.warning("[web-search] Search requested by the model failed: %s", exc.__class__.__name__)
             mark_pages = list(mark_stats.get("pages") or [])
             # A marker pass that neither planned nor fetched reports "none"; it must not erase
-            # an earlier real fetch from the trace (audit 11.12.2026).
+            # an earlier real fetch from the trace.
             if mark_stats.get("search_mode") in {"planner_munito", "planner_gemini", "fetch"}:
                 search_mode_flag = mark_stats["search_mode"]
             if mark_snippets or mark_pages:
@@ -2448,7 +2446,7 @@ async def _handle_message_core(
             if status is not None:
                 with contextlib.suppress(Exception):
                     if (mark_snippets or mark_pages) and not search_step_reported:
-                        # Round 31: same formula as in the first pass (see above).
+                        # Same formula as in the first pass (see above).
                         if mark_snippets or mark_queries:
                             status.add_done("progress_search_done",
                                             count=len(mark_snippets) + len(mark_pages))
@@ -2581,7 +2579,7 @@ async def _handle_message_core(
                                     del state["history"][idx]
                                     break
                     # The retry already has found snippets: the "without search" marker
-                    # would be a lie (audit 28.10.2026).
+                    # would be a lie.
                     web_search_failed = False
                     kept_answer_with_evidence = True
                 except Exception as exc:
@@ -2655,7 +2653,7 @@ async def _handle_message_core(
             ans = note_text + "\n\n" + ans
             if reply_already_sent and (status is None or _continued_ok):
                 # The stream already returned a response, but the bubble is gone: the mark was otherwise lost
-                # (review 17.11.2026).
+
                 with contextlib.suppress(Exception):
                     await lumen_rich._safe_reply(message, note_text)
             if reply_already_sent and status is not None and not _continued_ok:
@@ -2678,14 +2676,14 @@ async def _handle_message_core(
                 else:
                     await lumen_rich._edit_message_quietly(status.message, ans)
         # The answer hit the provider's output cap: without a truncation marker, the cutoff came
-        # as a finished answer (backup corpus 05.11.2026), and "continue" was not offered.
+        # as a finished answer, and "continue" was not offered.
         _cut_by_cap = provenance.get("finish_reason") == "length"
         if _cut_by_cap and not reply_already_sent:
             ans = ans + lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
         if not reply_already_sent:
             await lumen_rich._safe_reply(message, ans)
         # A partial stream also counts as "successful" to the caller, but its marker
-        # "continue" must survive this block (audit 27.10.2026).
+        # "continue" must survive this block.
         # A deliberate stop also means "can continue", but auto-continuation does not
         # starts: the stream_interrupted flag is set separately for it.
         _stopped_by_user = bool(state.pop("stopped_by_user", False))
@@ -2695,7 +2693,7 @@ async def _handle_message_core(
             state.pop("interrupted", None)
         lumen_chat_state.mark_state_dirty(message.chat.id)
         # truncated — the provider output cap; partial — an interrupted stream: without this
-        # a truncated answer is indistinguishable from a complete one in the trace (backup sample 05.11.2026).
+        # a truncated answer is indistinguishable from a complete one in the trace (backup sample).
         _truncated = provenance.get("finish_reason") == "length"
         _mem_len = len((lumen_chat_state._prompt_memory_summary(state) or "").strip())
         lumen_devtrace.record_answer(
@@ -2733,7 +2731,7 @@ async def _handle_message_core(
     except Exception as exc:
         status_failed = True
         try:
-            # Round 13 (message-core panel): an f-string is evaluated at the call site, and str() on the
+            # An f-string is evaluated at the call site, and str() on the
             # provider exception throws right here - before the reply to the user.
             _err_desc = f"{type(exc).__name__}: {exc}"
         except BaseException:
@@ -2755,7 +2753,7 @@ async def _handle_message_core(
             # Quota/route budget exhaustion is expected, not a bug: warning only, otherwise Sentry drowns (LUMEN-3: 8 noise reports per month).
             log.warning("Chat AI processing hit a known, already-handled outcome: %s", type(exc).__name__)
         else:
-            # Round 11 (panel Sentry): the sanitizer is not total - it re-raises CancelledError and
+            # The sanitizer is not total - it re-raises CancelledError and
             # reads foreign properties. The call sits inside except before replying to the user, so
             # without a wrapper a person was left with no message at all (same wrap in lumen/tts.py).
             try:
@@ -2773,7 +2771,7 @@ async def _handle_message_core(
             # The status bubble must not remain hanging with "Thinking..." after an error.
             # Deleting the bubble is cosmetic: the message is deleted, the network is down, permissions
             # no — none of this may cost the person a service reply,
-            # which is written immediately afterward (review 12.11.2026).
+            # which is written immediately afterward.
             if getattr(status, "has_stop_keyboard", False):
                 await lumen_streaming._clear_stop_keyboard(message)
                 status.has_stop_keyboard = False
@@ -2789,9 +2787,9 @@ async def _handle_message_core(
         if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             await lumen_rich._safe_reply(message, notice)
     finally:
-        # Round 13 (message-core panel): the stop flag is cleared only on the success path, and on
-        # a failing branch it stayed in state - the next full reply was marked interrupted,
-        # "продолжить" resumed the wrong question, and devtrace lied about stopped.
+        # The stop flag is cleared only on the success path, and on a failing branch
+        # it stayed in state: the next full reply was marked interrupted,
+        # a continuation request resumed the wrong question, and devtrace lied about stopped.
         state.pop("stopped_by_user", None)
         if daily_reservation is not None:
             _release_user_daily_reservation(uid, daily_reservation)
@@ -2805,7 +2803,7 @@ async def _handle_message_core(
         if status is not None:
             # The "typing" indicator is removed in finally: an exception from here
             # would escape the handler after the response had already been sent
-            # (review 12.11.2026). An intentional stop leaves the marker and is not deleted.
+            # An intentional stop leaves the marker and is not deleted.
             with contextlib.suppress(Exception):
                 if status_failed:
                     await status.delete()
@@ -2845,7 +2843,7 @@ def _exc_for_log(exc: BaseException) -> str:
     """One physical line without payload values: loc+type instead of input_value.
     Node texts (description in aiogram, response body in genai, bytes in ClientDecodeError)
     are suppressed by transport _tg_log_text — the only place in the repo that knows whose str() is built
-    from network bytes (round 23, panel W-B + critics Y1/Y2: its own copy of the class list would diverge
+    from network bytes (+ critics Y1/Y2: its own copy of the class list would diverge
     from the transport). Own RuntimeErrors keep their text: we write their message."""
     import lumen.transport_calls as ltc
 
@@ -2858,7 +2856,7 @@ def _exc_for_log(exc: BaseException) -> str:
     except asyncio.CancelledError:
         raise
     except BaseException:
-        # Round 23 (L5, votes Y1/Y2): a hostile __str__, a broken errors() and a non-dict element
+        # A hostile __str__, a broken errors() and a non-dict element
         # escaped from the helper, and in the except block the original node text got into the traceback
         # (21 lines) and on to Sentry. We do not swallow cancellation: the panel's "503 retry" was refuted
         # (lumen/admin.py:245 - detached create_task), but the cancellation task does not change that.
@@ -2866,7 +2864,7 @@ def _exc_for_log(exc: BaseException) -> str:
     try:
         # A newline in the message forges the next log record - we collapse it.
         # Control characters (ANSI/C0/C1) are stripped too: they come from provider
-        # or user text and distort the terminal (logging audit 08.12.2026).
+        # or user text and distort the terminal.
         summary = " ".join((summary or name).split())
         summary = lumen_log_context._CONTROL_CHARS_RE.sub("", summary)
         return summary[:_MAX_LOG_SUMMARY_CHARS]
@@ -2909,12 +2907,12 @@ async def _process_raw_update(raw_update: dict) -> None:
                  # (see _run_under_chat_lock).
                  await _run_under_chat_lock(msg_obj, lambda: _handle_message_core(msg_obj))
             except Exception as exc:
-                 # Round 19 (panel measurement): pydantic ValidationError prints
+                 # Pydantic ValidationError prints
                  # input_value - that is, the update text. Class name only.
                  log.warning("[guest] Guest processing failed: %s", _exc_for_log(exc))
             return
         upd = Update.model_validate(raw_update, context={"bot": bot})
         await bot.dp.feed_update(APP.bot, upd)
     except Exception as exc:
-        # Same round 19: input_value from ValidationError is the user's text.
+        # Same input_value from ValidationError is the user's text.
         log.warning("[update] Raw update processing failed: %s", _exc_for_log(exc))

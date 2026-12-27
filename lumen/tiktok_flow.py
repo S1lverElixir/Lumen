@@ -44,14 +44,14 @@ from lumen import chat_state as lumen_chat_state
 # Telegram limits per file: photos 10 MB, videos 50 MB. A slide is downloaded with
 # with a fallback up to TIKTOK_DOWNLOAD_MAX_BYTES; discard a slide whose type overflows,
 # otherwise Telegram rejects the entire group at once (external audit
-# 16.11.2026).
+
 _TG_PHOTO_MAX_BYTES = 10 * 1024 * 1024
 _TG_VIDEO_MAX_BYTES = 50 * 1024 * 1024
 
 # Upload budgets: TELEGRAM_MEDIA_TIMEOUT (25 s) suits small media, but a 50 MB video at a
 # poor uplink exceeds it and the whole file was reported as unknown/unconfirmed. Add one
 # second per MiB of payload, capped so the per-chat lock cannot be held indefinitely
-# (audit 2026-12-12, N2).
+
 _TG_MEDIA_SEND_BYTES_PER_SEC = 1024 * 1024
 _TG_MEDIA_SEND_TIMEOUT_MAX_SEC = 180.0
 
@@ -68,7 +68,7 @@ def _tiktok_request_timeout(call_timeout: float) -> int:
 
     IPv4AiohttpSession defaults to TELEGRAM_REQUEST_TIMEOUT; a payload-derived upload
     budget must be passed explicitly so the session total does not cut it and report an
-    unknown delivery (audit 2026-12-12, N2)."""
+    unknown delivery."""
     return max(1, math.ceil(call_timeout))
 
 
@@ -285,7 +285,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          return
 
     # DSP metadata (TikTok -> iTunes) does not depend on mp3: run it in parallel
-    # with downloading, so as not to add 1-6s after it (audit 29.10.2026).
+    # with downloading, so as not to add 1-6s after it.
     dsp_task = asyncio.create_task(_fetch_dsp_track_metadata(session, media_data))
     try:
          async with media_slot():
@@ -294,7 +294,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    return
               # The cap is Telegram's sending limit, not the default 75 MB: a track larger
               # send_audio will not accept it at all, and downloading, ffprobe, and a temporary file
-              # would already have burned silently (the same fix as for video — audit 01.11.2026).
+              # would already have burned silently.
               # Bounded like every other TikTok download: the shared session's 60 s total would
               # otherwise hold the chat lock and the status bubble past the message deadline (N1).
               music_bytes = await _await_with_message_budget(
@@ -315,7 +315,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          author_uniq = video_author.get("unique_id") or ""
          author_uniq_clean = author_uniq.lstrip("@")
 
-        # Check all dictionary languages (11.08.2026: previously only ru/en — the title is generated in the video author's language, so is_original_sound falsely dropped).
+        # Check all dictionary languages (previously only ru/en — the title is generated in the video author's language, so is_original_sound falsely dropped).
          m_title_lower = raw_music_title.lower()
          mentions_generic_phrase = any(phrase in m_title_lower for phrase in _GENERIC_ORIGINAL_SOUND_PHRASES)
          # But "original sound" in the title is not proof that it is unnamed: TikTok
@@ -328,7 +328,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          residual_title = residual_title.strip(" \t-–—:")
          # Read the full handle BEFORE the nickname: the nickname is its prefix, and after removal
          # "Hhh" from "hhh31721" left the tail "31721", which was accepted as
-         # the track title (prod 28.10.2026: the audio was named "31721 — Hhh").
+         # the track title.
          if author_uniq_clean:
               residual_title = re.sub(re.escape(author_uniq_clean), "", residual_title, flags=re.IGNORECASE).strip(" \t-–—:")
          if author_nick:
@@ -337,7 +337,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          if residual_title.isdigit():
               residual_title = ""
          # Also remove the audio author's handle: TikTok inserts it into the title
-         # an unnamed sound (prod 22.09.2026); otherwise the remainder was treated as the title.
+         # an unnamed sound; otherwise the remainder was treated as the title.
          if raw_music_author:
               residual_title = re.sub(re.escape(raw_music_author), "", residual_title, flags=re.IGNORECASE).strip(" \t-–—:")
          is_original_sound = mentions_generic_phrase and not residual_title
@@ -345,7 +345,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          sender_language_code = message.from_user.language_code if message.from_user else None
 
          # Diagnostics: original TikWM fields on every decision ('facts first, then the fix').
-         # Do not write signed URLs to the log, only their presence (audit M7, 10.2026).
+         # Do not write signed URLs to the log, only their presence.
          log.info(
               "[tiktok-music][diag] raw_title_len=%d raw_author_len=%d has_cover=%s has_avatar=%s "
               "residual_title_len=%d sender_language_len=%d -> is_original_sound=%s",
@@ -367,7 +367,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    _stripped = re.sub(r"\s+[–—-]\s+" + re.escape(raw_music_author) + r"\s*$", "", cleaned_title, flags=re.IGNORECASE).strip()
                    if _stripped:
                         cleaned_title = _stripped
-              # TikWM sometimes returns title/author reversed (prod 22.09.2026).
+              # TikWM sometimes returns title/author reversed.
               # Fix the obvious case: a title without spaces matched the handle,
               # but in "the author" there is a phrase with spaces.
               _title_handle = cleaned_title.strip().lower().lstrip("@")
@@ -397,7 +397,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               performer_name = dsp_track.get("artist") or performer_name
 
          # fetch the track cover: for preview only, so use a small cap instead of
-         # the default 75MB (audit M6, 10.2026).
+         # the default 75MB.
          cover_url = music_info.get("cover") or music_info.get("avatar") or video_author.get("avatar")
          if dsp_track and dsp_track.get("cover"):
               cover_url = dsp_track["cover"]
@@ -420,7 +420,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          # prepare a preview: Telegram accepts only 320×320/≤200 KB
          # The resize is a CPU subprocess like video probing, so it shares the same cap:
          # concurrent music sends across chats otherwise spawned up to 2N ffmpeg processes
-         # outside the documented ceiling (audit 2026-12-12, F5).
+         # outside the documented ceiling.
          try:
               # The wait for the shared probe slot is part of the stage: bound it too, or a
               # large slideshow holding the slots keeps this handler past the deadline.
@@ -436,10 +436,10 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          if thumb_bytes:
               thumbnail_file = BufferedInputFile(thumb_bytes, filename="cover.jpg")
 
-         # Slashes and control characters from someone else's title → "_" (AUD-E-005),
+         # Slashes and control characters from someone else's title → "_",
          # otherwise the multipart filename is corrupted.
          safe_title = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", cleaned_title[:60]).strip() or "track"
-         # Round 27 (panel C, finding C-4): Telegram has hard audio caption limits -
+         # Telegram has hard audio caption limits -
          # title 128 characters, performer 64. aiogram does not check them, the request goes out in full
          # and Telegram responds 400 -> _tg_call returns None -> the track silently does not arrive.
          send_title = cleaned_title[:128]
@@ -447,7 +447,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
 
          # Embed metadata and cover art in the MP3, then upload from the temporary file:
          # no second full copy is allocated for the tagged track, and the download buffer
-         # is released before the upload starts (audit 2026-12-12, N3).
+         # is released before the upload starts.
          music_duration = 0
          audio_payload = None
          audio_bytes = len(music_bytes) + len(thumb_bytes or b"")
@@ -495,7 +495,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                    music_duration = await _await_with_message_budget(_duration_under_semaphore())
                    audio_payload = FSInputFile(tmp_mp3_path, filename=f"{safe_title}.mp3")
                    # The temp file owns the track now: drop the download buffer before the
-                   # upload so only one full copy is retained (audit 2026-12-12, N3).
+                   # upload so only one full copy is retained.
                    music_bytes = None
          except asyncio.TimeoutError:
               # Only the bounded probe raises this; tagging itself is never cancelled.
@@ -578,7 +578,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               await dsp_task
          except asyncio.CancelledError:
               # Our own cancellation (message deadline) must propagate: suppress
-              # muted it, and the handler continued past the budget (review 17.11.2026).
+              # muted it, and the handler continued past the budget.
               if asyncio.current_task().cancelling():
                    raise
          except Exception:
@@ -656,7 +656,7 @@ async def _try_send_tiktok_slideshow(
           # TikTok allows up to 35 slides, Telegram 10 per call: take the whole post and send it in several groups.
          images_to_fetch = images[:bot.TIKTOK_SLIDESHOW_MAX_ITEMS]
          # Timings and counters in the final line: previously success was written nowhere and
-         # checking came down to screenshots (prod 27.10.2026).
+         # checking came down to screenshots.
          started_at = time.perf_counter()
          # Slideshow status uses translations (previously hardcoded in Russian).
          await _status_set(status, lumen_chat_state._t(
@@ -668,10 +668,10 @@ async def _try_send_tiktok_slideshow(
          # Overall RAM cap per post: stop downloading and skip the rest.
          post_budget = [bot.TIKTOK_SLIDESHOW_MAX_BYTES]
          # The reserve is taken under the lock: otherwise concurrent slides break through
-         # cap (audit H4, 10.2026). If the budget is occupied by reservations, wait for
+         # cap. If the budget is occupied by reservations, wait for
          # it to free up,
          # rather than skipping the slide: they chose a 75 MB reserve for a 200 MB post and took the first three
-         # slide, and the rest were lost (prod 08-26.10.2026).
+         # slide, and the rest were lost.
          _budget_cond = asyncio.Condition()
          _reserved = [0]
 
@@ -734,7 +734,7 @@ async def _try_send_tiktok_slideshow(
                         # A declared/observed size above the video ceiling cannot fit on any
                         # retry: skip it. With an unknown size one retry is kept, because the
                         # squeezed first cap may hide a file that still fits under 50 MB
-                        # (audit 2026-12-12, R1/NF3).
+
                         size_hint = getattr(data, "size_hint", None)
                         known_over_ceiling = isinstance(size_hint, int) and size_hint > _TG_VIDEO_MAX_BYTES
                         if (
@@ -774,7 +774,7 @@ async def _try_send_tiktok_slideshow(
          ))
          # Without return_exceptions, one failed link would kill the entire post. Because the
          # gather task was not canceled, the remaining downloads kept shared slots and memory
-         # alive (audit 01.11.2026).
+         # alive.
          for _slide_res in downloaded:
              if isinstance(_slide_res, BaseException):
                  log.warning("[tiktok] Slide download raised (error=%s)", type(_slide_res).__name__)
@@ -788,7 +788,7 @@ async def _try_send_tiktok_slideshow(
          if video_indices:
               log.info('[tiktok] In the slideshow, %d of %d slides were recognized as video (live_images/magic bytes).', len(video_indices), len(downloaded))
          # A video slide above Telegram's cap is discarded: skip it before spending an ffprobe
-         # and an ffmpeg run on bytes that will never be sent (audit 2026-12-12, F12).
+         # and an ffmpeg run on bytes that will never be sent.
          capped_slides = 0
          capped_video = {idx for idx in video_indices if len(downloaded[idx]) > _TG_VIDEO_MAX_BYTES}
          for idx in sorted(capped_video):
@@ -856,7 +856,7 @@ async def _try_send_tiktok_slideshow(
                    raise _TikTokStopped()
               # Video slides are correctly handled by the ordinary video branch, but only if play
               # really a video: on a photo post, play is audio, and via live_images.mp4
-              # it was sent as video (regression 16.11.2026, review 17.11.2026).
+              # it was sent as video.
               play_url = str(
                    media_data.get("play") or media_data.get("hdplay")
                    or media_data.get("wmplay") or "")
@@ -873,7 +873,7 @@ async def _try_send_tiktok_slideshow(
                         message.chat.id, len(getattr(only_item.media, "data", b"") or b""))
                    if isinstance(only_item, InputMediaVideo):
                         # The same duration/size/thumbnail as for a group: without them
-                        # a single slide went out as a raw 0:00 file (external audit 16.11.2026).
+                        # a single slide went out as a raw 0:00 file.
                         slide_kwargs: dict[str, Any] = {}
                         for attr in ("duration", "width", "height", "thumbnail"):
                              value = getattr(only_item, attr, None)
@@ -949,7 +949,7 @@ async def _try_send_tiktok_slideshow(
               if skipped_slides or capped_slides:
                    # Fewer frames arrived than the status promised. The same localized
                    # a counter template without animation: silently showing 5 of 12 —
-                   # looks like "the bot ate half the post" (audit 01.11.2026).
+                   # looks like "the bot ate half the post".
                    await lumen_rich._safe_reply(message, lumen_chat_state._t(
                        message.chat.id, "tiktok_dl_slideshow",
                        shown=len(media_items), total=len(images),
@@ -999,7 +999,7 @@ async def _send_tiktok_single_video(
                    video_bytes = await _await_with_message_budget(lumen_tiktok._download_url_bin(
                        session, candidate["url"], headers=headers,
                        # A video over the send limit will not go out anyway — cut it with the cap
-                       # being sent, not the general 75MB (audit A7-5: 50-75MB were downloaded for nothing).
+                       # being sent, not the general 75MB.
                        cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
                    ))
               if not video_bytes:
@@ -1017,7 +1017,7 @@ async def _send_tiktok_single_video(
                         await asyncio.to_thread(_write_file_sync, raw_path, video_bytes)
                         # Specify duration/dimensions explicitly: Telegram does not always parse a
                         # TikTok container itself (otherwise the "file" shows 0:00).
-                        # Shared ffprobe/ffmpeg cap: single videos respect it too (audit 28.10.2026).
+                        # Shared ffprobe/ffmpeg cap: single videos respect it too.
                         # The semaphore wait and both subprocesses are bounded by the message
                         # budget like the slideshow probe: after /stop or the deadline the chat
                         # lock must not wait for another video probe.
@@ -1107,7 +1107,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
          session = await lumen_transport._get_http_session()
          # A canonical post URL is already what TikWM needs: resolving it through TikTok.com
          # cost an extra request and up to ~18 s on degraded egress. Short links still resolve
-         # (audit 2026-12-12, F4).
+
          if lumen_tiktok._looks_like_resolved_tiktok_url(url):
               resolved_url = url
          else:
@@ -1130,7 +1130,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
               return
 
          # &hd=1 selects the hdplay field. A 403 with an empty body for a valid URL on
-         # 11-13.08.2026 was an HF IP block; route through proxy.KWM_API_BASE_URL.
+         # Was an HF IP block; route through proxy.KWM_API_BASE_URL.
          media_data = _normalize_tikwm_media_data(
               await _await_with_message_budget(
                    _fetch_tikwm_media_data_with_proxy_fallback(session, resolved_url, headers)
@@ -1141,7 +1141,7 @@ async def handle_tiktok(message: Message, url: str) -> None:
               raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_fetch_fail"))
 
           # Log the images/live_images structure to reveal a TikWM format change.
-         # Do not log full signed URLs, only counters (M7 audit, 10.2026).
+         # Do not log full signed URLs, only counters.
          if images_debug := media_data.get("images"):
               log.info(
                    '[tikwm][diag] slideshow post: images=%d, has_live_images=%s, has_play=%s has_hdplay=%s has_wmplay=%s',

@@ -66,7 +66,7 @@ class MunitoAPIError(RuntimeError):
 def _attempt_timeout(bot: Any, deadline: float | None) -> float:
     """Timeout for one attempt: no more than ROUTE_MODEL_TIMEOUT_SEC and no more than
     the route's remaining budget. Previously each attempt waited the full 22s, so
-    the route held the chat lock for up to 40+22s instead of the stated 40s (audit 26.09.2026).
+    the route held the chat lock for up to 40+22s instead of the stated 40s.
     The 0.5s lower bound makes an expired budget fail quickly instead of hanging."""
     if deadline is None:
         return lumen_limits.ROUTE_MODEL_TIMEOUT_SEC
@@ -80,7 +80,7 @@ def _provider_deadline(route_deadline: float, *, has_next_provider: bool) -> flo
     to burn the whole route budget (streaming attempt plus regular-call
     fallback), and the documented failover to the reserve provider never
     happened - the person waited the full budget and got "service overloaded"
-    although the reserve was healthy (measured 24.12.2026).
+    although the reserve was healthy (measured).
     """
     if not has_next_provider:
         return route_deadline
@@ -129,9 +129,9 @@ async def _read_capped_body(resp: Any, cap: int) -> bytes:
 
 
 def _munito_error_message(payload: Any) -> str:
-    # Round 33 (r33B-1): OpenAI-compatible gateways put an object, a bare
+    # OpenAI-compatible gateways put an object, a bare
     # string ("Too Many Requests"), or null in "error", and the load balancer page is not JSON at all.
-    # .get(...) on a string raised AttributeError, which went to the network except below, and the status
+    # Get(...) on a string raised AttributeError, which went to the network except below, and the status
     # was lost: 429 without status_code gives neither cooldown nor quarantine.
     if isinstance(payload, dict):
         err = payload.get("error")
@@ -204,7 +204,7 @@ def _or_extract_text(data: Any) -> str:
     return ""
 
 def _note_provenance(provenance: dict | None, provider: str, out: dict) -> None:
-    """Who actually answered and how the answer ended: without a model in the provenance, the trace cannot be tied to a model (backup sample 05.11.2026: OR/Groq wrote None)."""
+    """Who actually answered and how the answer ended: without a model in the provenance, the trace cannot be tied to a model (backup sample OR/Groq wrote None)."""
     if provenance is None:
         return
     provenance.update(provider=provider, model=out.get("model"), finish_reason=str(out.get("finish_reason") or ""))
@@ -248,7 +248,7 @@ def _usage_from_gemini_response(resp: Any) -> tuple[Any, Any, Any]:
 def _is_gemini_daily_quota(text: str) -> bool:
     """Gemini daily quota versus per-minute request limit. Both arrive as 429,
     but only the former should lock the model until morning: the per-minute limit at Google can
-    trigger on any spike (adversarial review 27.09.2026). Error texts follow Google's
+    trigger on any spike. Error texts follow Google's
     documentation (RESOURCE_EXHAUSTED with \"per day\"/\"daily limit\"). We also catch joined
     PerDay in metric names such as GenerateRequestsPerDayPerProjectPerModel; otherwise a
     real daily quota looked like a per-minute spike."""
@@ -283,7 +283,7 @@ the cooldown expires on its own, and a successful response clears the mark anywa
         if lumen_errors._classify_model_error(status, txt) != "unavailable":
             return False
         # 400 — a deterministic error for one request (an oversized image),
-        # rather than model unavailability: cooldown disabled the head for everyone (review 17.11.2026).
+        # rather than model unavailability: cooldown disabled the head for everyone.
         if status == 400:
             # Only a refusal about the MODEL: "File ... does not exist" and "Requested
             # entity does not exist" — a request error and cooldown do not deserve
@@ -297,7 +297,7 @@ the cooldown expires on its own, and a successful response clears the mark anywa
 
 
 def _raise_if_search_requested(answer: str, provider: str, model_id: str) -> str:
-    """The response is exactly the [[SEARCH]] marker: data was insufficient and the model requests a search. Stops the route BEFORE writing to chat memory (the marker in history would prime subsequent turns); the call quota is still recorded because the call really happened (measured 11.11.2026)."""
+    """The response is exactly the [[SEARCH]] marker: data was insufficient and the model requests a search. Stops the route BEFORE writing to chat memory (the marker in history would prime subsequent turns); the call quota is still recorded because the call really happened (measured)."""
     if not search_marker_requested(answer):
         return strip_search_marker(answer)
     log.info('[router] %s/%s asked for a web search instead of answering', provider, model_id)
@@ -314,9 +314,9 @@ async def _chat_completion_chain(
 ) -> tuple[str, str]:
     """Shared fallback loop over a chain of OpenAI-compatible models (currently Munito).
 
-    extra_payload contains provider-specific fields on top of the standard body (for Munito, reasoning_effort): a payload copy in one branch must not diverge from the others (audit 26.09.2026). extra_payload_fn is needed where fields depend on the attempted model: not all catalog models accept reasoning_effort (measurement 12.11.2026: gemma-4-12b returns 400), and the field must be recalculated after falling back to another model.
+    extra_payload contains provider-specific fields on top of the standard body (for Munito, reasoning_effort): a payload copy in one branch must not diverge from the others. extra_payload_fn is needed where fields depend on the attempted model: not all catalog models accept reasoning_effort, and the field must be recalculated after falling back to another model.
 
-    Exactly one attempt per model: retries of the same model during widespread instability slowed the entire route. This loop previously lived in three copies that silently diverged from the original (audit 26.09.2026). Returns (answer, used_model); otherwise raises the last exception or RouteBudgetExceededError.
+    Exactly one attempt per model: retries of the same model during widespread instability slowed the entire route. This loop previously lived in three copies that silently diverged from the original. Returns (answer, used_model); otherwise raises the last exception or RouteBudgetExceededError.
 
     log_label is a tag for logs/scrub sources: providers historically used a short tag (\"or\"), so it is supplied externally rather than derived from the provider string."""
     label = log_label or provider
@@ -331,7 +331,7 @@ async def _chat_completion_chain(
         system_text = lumen_errors.get_system_prompt(model_trial)
         if chat_id is not None:
             # The builder already includes memory; overwriting it with a bare prompt lost the memory
-            # on every non-streaming Munito attempt (review 17.11.2026).
+            # on every non-streaming Munito attempt.
             system_text = lumen_memory.system_prompt_with_memory(
                 system_text, lumen_chat_state.get_state(chat_id))
         messages[0]["content"] = system_text
@@ -372,7 +372,7 @@ async def _chat_completion_chain(
                            phase="answer" if record_latency else "probe")
             if record_latency:
                 # A service probe (selftest) does not feed the overall EMA: four tokens
-                # would shift the model order for all chats (review 08.11.2026).
+                # would shift the model order for all chats.
                 _record_model_latency(_model_speed_key(provider, model_trial), total_sec=time.monotonic() - attempt_start)
             return answer, model_trial
         except RouteBudgetExceededError:
@@ -396,8 +396,8 @@ async def _chat_completion_chain(
             except Exception:
                 pass
             # Logs are publication (AGENTS.md): str() on google-genai APIError equals
-            # "429 RESOURCE_EXHAUSTED. {тело ответа провайдера}", and into the public stdout
-            # of Space went the prompt echo and other people's keys (round 20). Only
+            # "429 RESOURCE_EXHAUSTED. <provider response body>", and into the public stdout
+            # of Space went the prompt echo and other people's keys. Only
             # the class, HTTP status, and failure kind remain in the line — the same set as in the gemini branch below.
             reason = f"{kind}/{status}" if status else f"{kind}/{exc_class}"
             log.warning("[%s] Model %s failed (%s). Switching to next candidate...", label, model_trial, reason)
@@ -446,7 +446,7 @@ async def ask_munito_multimodal(
     provenance: dict | None = None, history_meta: dict[str, Any] | None = None,
     effort: str | None = None,
 ) -> str:
-    """Images through Munito AI (vision verified by a live call on 05.11.2026): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
+    """Images through Munito AI (vision verified by a live call on): all images in one message as image_url blocks, one per photo; otherwise 2-9 album photos were silently lost. Video and audio do not reach this path: the Gemini branch handles them because the OpenAI format does not accept non-images. Everything else follows ask_munito_text."""
     from lumen import chat_state as lumen_chat_state
     from lumen.router_config import _MUNITO_ORDER, _munito_payload_extras
     state = lumen_chat_state.get_state(chat_id)
@@ -557,7 +557,7 @@ async def selftest_llm_head(provider: str, *, chat_id: Any = None) -> tuple[bool
             _log_llm_usage(chat_id=chat_id, provider="gemini", model_id=model,
                            prompt=_gpt, completion=_gct, total=_gtt, phase="probe")
             # A few-token ping does not feed the overall latency EMA: it would shift
-            # model order and the first timeout for all chats (audit run-2).
+            # model order and the first timeout for all chats.
             lumen_quotas._record_quota_usage("gemini", model, service=True)
             return True, "", round(time.monotonic() - start, 2)
         raise ValueError(f"unknown selftest provider: {provider}")
@@ -599,14 +599,14 @@ async def _transcribe_audio(audio_bytes: bytes, mime: str, chat_id: int, deadlin
                 except _ProviderResponseTooLarge:
                     log.warning("[groq] Whisper HTTP %s: response body exceeds the cap", resp.status)
                     return None
-                # Round 22: the response body is the node's text (it was already going to logs with fragments
+                # The response body is the node's text (it was already going to logs with fragments
                 # of the conversation); only the code and size go to the log.
                 log.warning("[groq] Whisper HTTP %s: %d byte(s) of provider body", resp.status, len(body))
                 return None
             body = await _read_capped_body(resp, _TRANSCRIBE_RESPONSE_MAX_BYTES)
             data = json.loads(body.decode("utf-8", "replace"))
     except Exception as exc:
-        # Round 22: str(exc) on aiohttp includes the node's body bytes (texts, header chunks),
+        # Str(exc) on aiohttp includes the node's body bytes (texts, header chunks),
         # and replacing one GROQ_API_KEY does not cover this — only the class name remains.
         log.warning("[groq] Whisper request failed: %s", exc.__class__.__name__)
         return None
@@ -649,7 +649,7 @@ def _build_gemini_call_config(
     kwargs["system_instruction"] = lumen_memory.system_prompt_with_memory(
         lumen_errors.get_system_prompt(model_id), {"memory_summary": memory_summary},
     )
-    # Tools — only for those with free quota on the dashboard (3.5/preview map is 0/0).
+    # Tools — only for those with free quota on the dashboard.
     tools_list = []
     if conf.get("search_grounding", True):
         try:
@@ -741,7 +741,7 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
         if not ans and (tool_calls or reasons):
             if tool_calls or any("MALFORMED_FUNCTION_CALL" in r for r in reasons):
                 # A response without text: a broken call or a bare tool_call — the user
-                # Do not show tool JSON (production 07.10.2026); retry without it.
+                # Do not show tool JSON (production); retry without it.
                 if tool_calls:
                     log.warning("[gemini] Model %s returned only tool calls without text, retrying without tools.", model_id)
                 try:
@@ -780,19 +780,19 @@ async def _extract_gemini_answer_text(resp: Any, *, model_id: str, call_contents
                         # ask_gemini will move to the next model.
                         log.warning("[gemini] Retry after MALFORMED_FUNCTION_CALL skipped: route budget is exhausted, trying the next model.")
                 except Exception as retry_exc:
-                    # Round 22: str(genai APIError) contains the model response body.
+                    # Str(genai APIError) contains the model response body.
                     log.warning("[gemini] Retry without tools after MALFORMED_FUNCTION_CALL also failed: %s", retry_exc.__class__.__name__)
                     # The retry failed — return empty: the route will move to the next model,
                     # rather than stopping at the first broken one.
             # A block (SAFETY/RECITATION) is not an answer: an empty string advances the chain
             # further, and the user sees the localized refusal only if no answer was produced
-            # anyone (27.10.2026 audit: a Russian placeholder stopped the route).
+            # anyone.
     # An empty line without blocking is not “Empty response”: ask_gemini tries the next model.
     return ans.strip()
 
 def _user_mime_label(mime: str | None) -> str:
     """Attachment type label for an error message: a client-supplied MIME type must
-    not become markup (a markdown link) in the bot message (run-2 audit, low).
+    not become markup (a markdown link) in the bot message.
     Type parameters (charset) are allowed; parentheses and angle brackets are
     not."""
     if mime and mime.isascii() and all(c.isalnum() or c in "._+-/:;= " for c in mime):
@@ -871,7 +871,7 @@ async def ask_gemini(
                 resp = gem_out["_usage_resp"]
             ans = _strip_provider_artifacts(ans)
             if _is_empty_like(ans):
-                # Empty response — try the next model (prod 17.09.2026: a user saw the literal “Empty response”).
+                # Empty response — try the next model.
                 lumen_router_config._record_model_outcome("gemini", curr_model_id, bad=True)
                 raise RuntimeError(f"Model {curr_model_id} returned an empty response")
             break
@@ -897,7 +897,7 @@ async def ask_gemini(
             if kind == "rate_limit":
                 # A 429 from Google is usually a per-minute request limit, not a daily quota.
                 # Previously, any 429 set a daily mark, and one burst removed the model from
-                # route until midnight (adversarial review 27.09.2026). The daily Google quota
+                # route until midnight. The daily Google quota
                 # identify it by the error text — then the marker stays until morning.
                 if _is_gemini_daily_quota(txt):
                     lumen_chat_state._mark_quota_exhausted("gemini", curr_model_id)
@@ -1088,9 +1088,9 @@ def _reorder_route_by_speed(
     route: list[tuple[str, str]], *, preserve_grounded_head: bool = False,
 ) -> list[tuple[str, str]]:
     """Order by measured speed. On a fresh route, do not cross the search-grounding
-    boundary: otherwise a model without live search is at the head (review 17.11.2026).
+    boundary: otherwise a model without live search is at the head.
     On the regular route, pinning the head is unnecessary — the sorting was created
-    to remove a slow model (prod 17.09.2026), and an adversarial pass showed
+    to remove a slow model, and an adversarial pass showed
     that a shared pin froze the slow head of the heavy chain."""
     if not preserve_grounded_head:
         return _speed_reorder_route(route)
@@ -1121,7 +1121,7 @@ async def _run_route(
     if not route:
         raise RuntimeError("Empty route — no model to choose from.")
     # Write the clean user query to history, not ai_prompt with snippets
-    # and date: third-party text must not survive a turn (audit 28.10.2026).
+    # and date: third-party text must not survive a turn.
     # An empty string is valid text for a photo without a caption, so use None, not or.
     if history_text is None:
         history_text = ai_prompt
@@ -1133,7 +1133,7 @@ async def _run_route(
 
     # Blocks go in order, as assembled: Munito → Gemini reserve.
     # Provider-based merging placed 11 Gemini models ahead of an independent provider
-    # and consumed the entire 40-second budget before it (audit 27.10.2026).
+    # and consumed the entire 40-second budget before it.
     runs: list[tuple[str, list[str]]] = []
     for provider, model_id in route:
         if runs and runs[-1][0] == provider:
@@ -1146,7 +1146,7 @@ async def _run_route(
     # provider; it does not need its own daily mark.
     def _count_user_answer(provider_name: str) -> None:
         # One update means one charge: a retry after [[SEARCH]] or a freshness retry
-        # and auto-continuation re-enter _run_route (audit 16.11.2026).
+        # and auto-continuation re-enter _run_route.
         from lumen import streaming as lumen_streaming
         if lumen_streaming._ANSWER_COUNTED.get():
             return
@@ -1154,19 +1154,19 @@ async def _run_route(
         lumen_chat_state._record_user_daily(lumen_quotas._user_key_for_message(message), gemini=provider_name == "gemini")
         lumen_quotas._record_stats_event("answers_sent")
 
-    # Who actually answered (production 12.10.2026): for post-checking live search.
+    # Who actually answered (production): for post-checking live search.
     def _note_answered(provider_name: str, model_id: str | None) -> None:
         if provenance is not None:
             provenance.update(provider=provider_name, model=model_id)
 
     # Try streaming on every model in the route, not just the head: previously
     # a head-model failure (quota/404/timeout) permanently deprived the chat of the effect
-    # of typing, although the reserve models answered (prod 28.10.2026).
+    # of typing, although the reserve models answered.
     # An early stream failure does not cancel a normal call: the model is tried again
     # without a stream; otherwise a broken provider SSE would leave no answer at all.
     reusable_placeholder: Message | None = status.message if status is not None else None
     # One wait start covers the entire route: the "Thinking... N s" timer must not
-    # restart when moving to the next model (review 28.10.2026).
+    # restart when moving to the next model.
     stream_wait_started: float | None = None
     stop_keyboard_cleared = False
     inline_stop_cleared = False
@@ -1225,7 +1225,7 @@ async def _run_route(
                 if streamed is not None:
                     log.info('[router] chat=%s response received via streaming (%s:%s)', chat_id, provider, stream_model)
                     # Stop before the first chunk: the bubble is closed with a marker, there is no answer,
-                    # do not deduct a slot (low-severity audit finding 16.11.2026).
+                    # do not deduct a slot.
                     if (streamed or "").strip():
                         _count_user_answer(provider)
                         _note_answered(provider, stream_model)
@@ -1258,7 +1258,7 @@ async def _run_route(
             inline_stop_cleared = True
             # The non-streaming fallback cannot respond to Stop: remove the button,
             # so it does not look active during a normal request (review
-            # 24.11.2026). Never assign to the frozen aiogram Message; the server
+            # ). Never assign to the frozen aiogram Message; the server
             # edit (or the DM keyboard removal above) is the source of truth.
             if not isinstance(reusable_markup, ReplyKeyboardMarkup):
                 clear = getattr(status, "clear_reply_markup", None) if status is not None else None
@@ -1280,7 +1280,7 @@ async def _run_route(
                 ans = await ask_munito_text(chat_id, ai_prompt, model_chain=ids, deadline=provider_deadline, history_text=history_text, provenance=provenance, history_meta=history_meta, effort=effort)
             else:
                 # An explicit provider instead of “everything else = Munito”: a typo in the name
-                # silently gone to someone else's API with our key (review 05.11.2026).
+                # silently gone to someone else's API with our key.
                 raise RuntimeError(f"Route has unknown provider {provider!r}")
 
             if status is not None:
@@ -1317,7 +1317,7 @@ async def _run_route(
                 reusable_placeholder = None
                 if reused:
                     # An empty response (stopped before the first chunk) does not consume a slot:
-                    # the person received nothing, and the limit concerns responses (audit 16.11.2026).
+                    # the person received nothing, and the limit concerns responses.
                     if (ans or "").strip():
                         _count_user_answer(provider)
                     return ans, True
@@ -1353,12 +1353,12 @@ async def _run_route(
                 if not ai_prompt.endswith(lumen_message_parse._NO_MEDIA_NOTE):
                     ai_prompt += lumen_message_parse._NO_MEDIA_NOTE
                 media_note_added = True
-            # Round 22: exc is provider text (for genai APIError, str carries the response body);
+            # Exc is provider text (for genai APIError, str carries the response body);
             # the class name and HTTP status go to the log only if already present in the attributes.
-            # Round 23 (panel W-B, critics Y1/Y2): in genai, code may be a string from the response
+            # In genai, code may be a string from the response
             # body (errors.py returns the body when status is falsy), and getattr throws on
             # partially constructed objects. The canonical priority already lives in
-            # bot._exception_http_status. Round 25 (panel P1): the claim about
+            # bot._exception_http_status. the claim about
             # _safe_http_status was wrong — with empty attributes, _exception_http_status
             # reaches a number pulled by regex from str(exc), that is, from text
             # written by the provider, and such a number went into the log as fact. Here only
@@ -1385,6 +1385,6 @@ async def _run_route(
     if last_exc is None and time.monotonic() > deadline:
         # The budget ended before the first attempt: raise RouteBudgetExceededError,
         # not a vague RuntimeError, or the response text and statistics will be wrong
-        # (review 17.11.2026).
+
         raise RouteBudgetExceededError([])
     raise last_exc or RuntimeError("No route candidate returned an answer.")

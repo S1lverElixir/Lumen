@@ -82,7 +82,7 @@ def _upstash_get(url: str, token: str, key: str) -> str | None:
     result = _upstash_request(url, token, f"get/{urllib.parse.quote(key, safe='')}", method="GET")
     if not isinstance(result, dict) or "result" not in result:
         # A response without a result field is a gateway failure, not "no key": a silent None
-        # at startup allowed the first flush to overwrite the remote index (review 17.11.2026).
+        # at startup allowed the first flush to overwrite the remote index.
         raise RuntimeError("upstash response has no result field")
     return result.get("result")
 
@@ -159,7 +159,7 @@ def _storage_write_text(cfg: StorageConfig, key: str, path: Path, text: str) -> 
         with open(temp_path, "w", encoding="utf-8") as f:
             f.write(text)
             # fsync before rename: otherwise a hard kill lost the latest snapshot even though the file
-            # had already changed (F-048, 17.11.2026). A filesystem that cannot fsync this file is
+            # had already changed (F-048). A filesystem that cannot fsync this file is
             # tolerated; a real I/O failure is not. Suppressing every OSError meant an ENOSPC or EIO
             # still renamed a possibly empty file into place, which is the loss F-048 was about.
             try:
@@ -228,7 +228,7 @@ def _serialize_chat_state(
     keep in state. Old persistent records that still contain these fields
     (created before the corresponding changes) are silently ignored on read;
     see _restore_single_chat in lumen/chat_state.py, which never attempts to read them.
-    \"quota\" was removed on August 26, 2026 (technical-debt audit) because the
+    \"quota\" was removed on August 26, 2026 because the
     field was dead: it was written to ChatState and serialized here but never
     read. Actual quota accounting lives entirely in the module-level
     GLOBAL_QUOTA (lumen/quotas.py); per-chat quota was never actually used. Old records
@@ -263,16 +263,16 @@ def _serialize_chat_state(
         "lang": state.get("lang", "en"),
         "memory_enabled": bool(state.get("memory_enabled", True)),
         # Truncated-turn flag: without it, after deploy “continue” denies the answer
-        # that a person saw cut off on screen (round 33, r33A).
+        # that a person saw cut off on screen.
         "interrupted": bool(state.get("interrupted", False)),
         # Edit/repeat context for the last image: without it, after deployment
-        # “add a star” and the “Another option” button cannot find the generation (review 10.11.2026).
+        # “add a star” and the “Another option” button cannot find the generation.
         "last_drawn_message_id": state.get("last_drawn_message_id"),
         "last_drawn_at": state.get("last_drawn_at", 0.0),
         "last_drawn_user": state.get("last_drawn_user"),
         "last_draw_prompt": state.get("last_draw_prompt", ""),
         # Versions for “return the previous option”: without them, after deployment, returning
-        # replied "no versions" (review 10.11.2026).
+        # replied "no versions".
         "last_drawn_file_id": state.get("last_drawn_file_id", ""),
         "last_drawn_file_mime": state.get("last_drawn_file_mime", ""),
         "draw_versions": [
@@ -429,7 +429,7 @@ def _validate_chat_snapshot(snapshot: Any, *, expected_version: int = CHAT_STATE
         if media is None:
             # The log shape has no media key; an explicit null is the same "no media".
             # Rejecting it quarantined a chat whose own writer normalized the record
-            # (audit 16.12.2026).
+
             media = []
         if not isinstance(media, list):
             return False

@@ -3,11 +3,11 @@ name: Trace backup
 # Cursor export of the owner-only diagnostic trace into the same private
 # repository as the state backup. The Space disk is ephemeral, so without this
 # step a redeploy silently loses the evidence used to diagnose search failures.
-#
+
 # Required repository secrets (shared with State backup):
 #   SPACE_HOST, ADMIN_PANEL_KEY, STATE_BACKUP_REPO, STATE_BACKUP_TOKEN
 # Optional alert secrets: STATE_ALERT_TOKEN, STATE_ALERT_CHAT.
-#
+
 # The export contains user text and is therefore written only to a private
 # repository. Logs print counts and timestamps, never event bodies.
 on:

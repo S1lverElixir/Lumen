@@ -48,12 +48,12 @@ export const ALLOWED_HOSTS = new Set([
   "api.telegram.org",
   "www.tikwm.com",
   "tikwm.com",
-  // Workers AI: api.cloudflare.com silently drops connections from HF Spaces IPs (prod
-  // 09.11.2026: TimeoutError on every /draw attempt), same class as TikWM above.
+  // Workers AI: api.cloudflare.com silently drops connections from HF Spaces IPs
+  // (TimeoutError on every /draw attempt), same class as TikWM above.
   "api.cloudflare.com",
 ]);
 
-// Cap on declared request body (audit 26.09.2026). Telegram itself caps uploads
+// Cap on declared request body. Telegram itself caps uploads
 // at 50 MB, and the proxy shares account traffic, so the bound has headroom
 // for genuinely large files, but is not "unlimited".
 export const MAX_REQUEST_BODY_BYTES = 100 * 1024 * 1024;
@@ -65,7 +65,7 @@ export const MIN_PROXY_SECRET_LENGTH = 32;
 export class BodyTooLargeError extends Error {}
 
 // Response cap with a visible trace: without it, truncation looked like a successful 200 with
-// a short body (JSON failed parsing, file silently corrupted; audit 16.11.2026).
+// a short body.
 // Only the host and limit go to the log, no path or query (Telegram token lives in the path).
 export function warnOnTruncation(
   stream: ReadableStream<Uint8Array> | null,
@@ -80,7 +80,7 @@ export function warnOnTruncation(
   const reader = stream.getReader();
   // Explicit reader instead of pipeThrough: at the limit, the upstream is CANCELLED, not
   // drained to EOF — otherwise an oversized page kept consuming
-  // traffic and Deno quota after truncation (R6-02, audit 26.11.2026).
+  // traffic and Deno quota after truncation.
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -267,7 +267,7 @@ export function resolveTarget(pathname: string, search: string): TargetResolutio
   // debugging in the project history).
   const parts = pathname.split("/");
   if (parts.length < 3 || parts[1] !== "fetch" || parts[2] === "") {
-    return { ok: false, status: 404, message: "Not found — ожидаемый формат пути: /fetch/<host>/<путь>" };
+    return { ok: false, status: 404, message: "Not found — expected path format: /fetch/<host>/<path>" };
   }
   const host = parts[2];
   if (!ALLOWED_HOSTS.has(host)) {
@@ -275,10 +275,10 @@ export function resolveTarget(pathname: string, search: string): TargetResolutio
   }
   const path = "/" + parts.slice(3).join("/");
   if (host === "api.telegram.org" && !isTelegramBotPath(path)) {
-    return { ok: false, status: 404, message: "Not found — путь Telegram обязан иметь форму /bot<token>/<метод> или /file/bot<token>/<путь>" };
+    return { ok: false, status: 404, message: "Not found — Telegram path must match /bot<token>/<method> or /file/bot<token>/<path>" };
   }
   if (host === "api.cloudflare.com" && !isCloudflareAiPath(path)) {
-    return { ok: false, status: 404, message: "Not found — разрешён только путь /client/v4/accounts/<account>/ai/..." };
+    return { ok: false, status: 404, message: "Not found — only /client/v4/accounts/<account>/ai/... is allowed" };
   }
   return { ok: true, url: `https://${host}${path}${search}` };
 }
@@ -294,7 +294,7 @@ function isTelegramBotPath(path: string): boolean {
 // account API (DNS, Workers, R2), not just image generation.
 function isCloudflareAiPath(path: string): boolean {
   // Generation and model catalog (catalog calls /diag); the rest of the subtree — no
-  // (review 17.11.2026, pass #5: /diag without the catalog failed).
+
   return /^\/client\/v4\/accounts\/[^/]+\/ai\/(run|models)\//.test(path);
 }
 
@@ -332,7 +332,7 @@ export function combineAbortSignals(first: AbortSignal, second: AbortSignal): Ab
 
 // Page reading (/read).
 // A separate route, not an entry in ALLOWED_HOSTS: the allowlist does not scale to
-// "any public site", and an open relay would expose the account to abuse (audit 16.11.2026).
+// "any public site", and an open relay would expose the account to abuse.
 // Rules mirror the Claude reference: https only, public names only, no
 // credentials or non-standard ports, no redirects, text only.
 export const READ_PAGE_MAX_BYTES = 2 * 1024 * 1024;
@@ -387,7 +387,7 @@ export function isPrivateAddress(ip: string): boolean {
   }
   // Numeric ranges, not string prefixes: full form with leading
   // zeros, IPv4-mapped in full form, Teredo and site-local passed as
-  // public (review 17.11.2026).
+  // public.
   const n = ipv6ToBigInt(ip);
   // Fail closed: an unparsable resolver answer must never be treated as public.
   if (n === null) return true;
@@ -407,14 +407,14 @@ export function isPrivateAddress(ip: string): boolean {
   const site = n >> 118n;
   if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 and fec0::/10
   if ((n >> 120n) === 0xffn) return true; // ff00::/8 multicast
-  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits (01.12.2026, round 33)
-  // R6-05: special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
+  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits
+  // Special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
   // they passed as public and bypassed the /read SSRF check.
   if ((n >> 105n) === 0x100080n) return true; // 2001::/23 IETF special-purpose
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((n >> 80n) === 0x200100020000n) return true; // 2001:2::/48 benchmarking
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
-  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, review 26.11.2026)
+  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2
   if (n === 0x20010001000000000000000000000001n) return true; // 2001:1::1/128 RTBH
   if (n === 0x20010001000000000000000000000002n) return true; // 2001:1::2/128 TURN anycast
   if ((n >> 96n) === 0x20010003n) return true; // 2001:3::/32 AMT
@@ -422,7 +422,7 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 100n) === 0x2001003n) return true; // 2001:30::/28 Drone Remote ID
   if ((n >> 112n) === 0x5f00n) return true; // 5f00::/16 SRv6 SIDs
   if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, reserved)
-  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (review 26.11.2026)
+  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP
   return false;
 }
 
@@ -495,17 +495,17 @@ export async function handleReadPage(
   readTimeoutMs: number = READ_PAGE_TIMEOUT_MS,
 ): Promise<Response> {
   if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
-  // R6-04 (audit 26.11.2026): the deadline is counted from request start — previously
+  // The deadline is counted from request start — previously
   // AbortSignal.timeout was created after DNS, and slow resolution was not bounded.
   const deadline = AbortSignal.timeout(readTimeoutMs);
-  // R6-01: resolution here and resolution inside fetchImpl are two different answers; an honest
+  // Resolution here and resolution inside fetchImpl are two different answers; an honest
   // pin (fetch to the verified IP with Host/SNI by name) Deno fetch cannot do, and
   // a manual HTTP client over connectTls is disproportionate to the task — the rebinding window
   // remains narrow (between check and connect) and is documented in the report.
   if (deadline.aborted) return new Response("Read timed out", { status: 504 });
   const target = await Promise.race<ReadTarget | "timeout">([
     resolveReadTarget(url.searchParams.get("url") ?? "", resolveDnsImpl),
-    // Review 26.11.2026 (R6-04): a check after resolution does not save from
+    // A check after resolution does not save from
     // a hung Deno.resolveDns — a DNS/deadline race is mandatory.
     new Promise<"timeout">((res) => deadline.addEventListener("abort", () => res("timeout"), { once: true })),
   ]);
@@ -530,7 +530,7 @@ export async function handleReadPage(
   const rawType = upstream.headers.get("content-type") ?? "";
   const type = rawType.split(";")[0].trim().toLowerCase();
   if (!READ_ALLOWED_TYPES.has(type)) {
-    // R6-03: a rejection must close the upstream — otherwise the unread body hung
+    // A rejection must close the upstream — otherwise the unread body hung
     // on the connection and held Deno quota.
     await upstream.body?.cancel();
     return new Response("Unsupported content type", { status: 415 });
@@ -591,7 +591,7 @@ export async function handleRequest(
 
   // Request body cap by declared content-length: without it, anyone with the
   // secret poured a stream of any size into the proxy and ate the shared Deno account limit
-  // (exactly what the proxy protects against — audit 26.09.2026). A streaming body without
+  // A streaming body without
   // the header is also capped on the fly, not passed: otherwise the cap was bypassed via chunked.
   const declaredLength = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {

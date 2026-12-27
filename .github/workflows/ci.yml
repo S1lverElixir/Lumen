@@ -12,7 +12,7 @@ on:
   push:
   pull_request:
   schedule:
-    # Weekly run without a single push (tech-debt audit, August 26, 2026):
+    # Weekly run without a single push:
     # requirements.txt is pinned via == (see the comment in the file itself) —
     # pip-audit checks against the CVE database on EVERY push/PR, but if there are no pushes for a long time,
     # a new CVE in an already deployed version would remain unnoticed until the next
@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # Pins by SHA (audit 06.10.2026): tags move, SHAs do not. The commit on the right is
+      # Pins by SHA: tags move, SHAs do not. The commit on the right is
       # the snapshot of the tag on the pin date.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -36,7 +36,7 @@ jobs:
 
       # the same gate that used to be run manually (see README) —
       # an explicit list plus a glob over directories to catch cross-file issues
-      - run: pyflakes bot.py lumen/*.py tests/*.py eval/*.py
+      - run: pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py
 
       # Tests run under branch coverage, and the total may not fall below the floor:
       # a change that adds code without tests fails here instead of eroding the suite.
@@ -55,7 +55,7 @@ jobs:
 
       # Proxy types and lint: until now CI checked nothing except tests,
       # so @ts-ignore on duplex:"half" and typos in proxy.ts passed silently
-      # (audit 26.09.2026). deno check catches both types and unused imports.
+      # deno check catches both types and unused imports.
       - run: deno check proxy/proxy.ts
 
       - run: deno lint proxy/proxy.ts
@@ -69,14 +69,14 @@ jobs:
       - run: node --test worker/worker.test.ts
 
       # checking requirements.txt for known CVEs in pinned versions —
-      # we do not scan requirements-dev.txt (pytest/pyflakes/pip-audit): these are
+      # we do not scan requirements-dev.txt: these are
       # dev tools that do not go into the runtime image (see Dockerfile/.dockerignore)
       - run: pip-audit -r requirements.txt
 
   docker:
     # The image used to be checked only on Space after merge: a broken Dockerfile or
-    # .dockerignore that left the runtime missing a file took down prod while
-    # tests were green (audit 16.11.2026). A build without a run catches this class.
+    # dockerignore that left the runtime missing a file took down prod while
+    # tests were green. A build without a run catches this class.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

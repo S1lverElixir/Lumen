@@ -1,9 +1,8 @@
 name: Sync to HF Space
 
-# CI GATE (tech debt audit, August 26, 2026): previously triggered on push: [main]
-# INDEPENDENTLY of ci.yml — both workflows started in parallel on the same push,
-# and red pytest/pyflakes/pip-audit did not prevent deploying code to prod HF Space.
-# Now we wait for workflow "CI" to finish and deploy only if it actually passed.
+# Deploy waits for workflow "CI" to finish and only runs when it passed. Earlier
+# the sync ran in parallel with CI, so a red pytest/pyflakes/pip-audit run could
+# still deploy code to the production Space.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -24,7 +23,7 @@ jobs:
     # Only pushes to THIS repository. Without the second check, a pull request from a fork with
     # branch `main` (the fork's default branch) passed the branches: [main] filter above,
     # and its merge commit went to prod Space with HF_TOKEN and all Space secrets
-    # (audit 26.09.2026).
+
     if: >-
       github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'push'
@@ -47,13 +46,13 @@ jobs:
         run: |
           set -euo pipefail
           # The token is not in the URL or .git/config: HF accepts it only as a basic-auth
-          # password on push (extraheader worked for fetch, but push asked for a login,
-          # prod 17.11.2026), so we pass it via a credential helper. The runner is ephemeral.
+          # password on push (extraheader worked for fetch, but push asked for a login),
+          # so we pass it via a credential helper. The runner is ephemeral.
           HF_CRED='!f() { echo "username=user"; echo "password=${HF_TOKEN}"; }; f'
           git remote add hf "https://huggingface.co/spaces/${HF_SPACE_REPO}"
           # A network/auth failure reading the prod branch must not be swallowed with `|| true`:
           # then the else branch was taken and the commit was pushed WITHOUT a lease, silently overwriting
-          # a hotfix on Space — exactly the case the check below guards against (audit 16.11.2026).
+          # a hotfix on Space — exactly the case the check below guards against.
           if ! git -c credential.helper="$HF_CRED" fetch hf main; then
             set +e
             git -c credential.helper="$HF_CRED" ls-remote --exit-code --heads hf main >/dev/null 2>&1
@@ -68,7 +67,7 @@ jobs:
           fi
           # A hotfix pushed directly to Space must not be silently overwritten:
           # first check that the remote branch is an ancestor of the commit being deployed,
-          # and only then push with a lease on the specific SHA (audit 28.10.2026).
+          # and only then push with a lease on the specific SHA.
           if git rev-parse --verify -q hf/main >/dev/null; then
             if ! git merge-base --is-ancestor hf/main HEAD; then
               echo "HF Space has commits not in this deploy branch (hotfix?) — refusing to overwrite." >&2

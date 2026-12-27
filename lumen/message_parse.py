@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from lumen.errors import _is_empty_like
 from lumen.limits import _env_switch
 
-# Group wake word (owner request 18.11.2026): “Lumen, ...” works as a mention. The
+# Group wake word: “Lumen, ...” works as a mention. The
 # constants live next to strip_group_wake_word so the /start hint reads the same switch
 # that decides whether the bot answers. bot.py re-exports them as `bot.GROUP_WAKE_*`,
 # which `group_wake_request` and the tests read; a runtime toggle must update both copies.
@@ -33,7 +33,7 @@ def extract_url(text: str) -> str | None:
          return None
     url = m.group(0)
     # Trim the closing bracket only when unbalanced; otherwise the address
-    # "…/Doom_(1993_video_game)" lost the parenthesis and could not be read (external audit 16.11.2026).
+    # "…/Doom_(1993_video_game)" lost the parenthesis and could not be read.
     while url and url[-1] in ".,!?;:>'\"])":
         if url[-1] == ")" and url.count("(") >= url.count(")"):
             break
@@ -64,14 +64,14 @@ DRAW_TRIGGER_PREFIXES = [
     "нарисуй мне", "нарисуй", "нарисуйте", "рисуй", "рисуйте", "порисуй",
     "изобрази картинку", "изобрази", "нарисуй-ка", "нарисуйте-ка", "рисуй-ка", "рисуйте-ка",
     "порисуй-ка", "порисуйте-ка", "изобрази-ка", "порисуйте",
-    # Round 18 (panels T/W1/W2): "рисуй кота" is the most common request form, but the list had
-    # only "нарисуй": the request went to the text model. Prefixes do not match: startswith
-    # plus the word-boundary check in _match_trigger_prefix leave "дорисуй/перерисуй" as editing.
+    # The bare imperative is a common draw request, but the list had only the prefixed
+    # imperative: the request went to the text model. Prefixes do not match: startswith
+    # plus the word-boundary check in _match_trigger_prefix leave prefixed forms as editing.
     "сгенери картинку", "сгенери изображение", "можешь нарисовать", "можешь нарисовать мне",
     "ты можешь нарисовать", "можешь нарисовать мне", "сможешь нарисовать", "можете нарисовать",
     "не мог бы ты нарисовать", "мог бы ты нарисовать", "can you draw",
     "could you draw", "please draw", "i want you to draw",
-    # EN: /start promises 'draw a cat'; fix it (found by an external audit: only Russian had it).
+    # EN: /start promises 'draw a cat'; fix it.
     "generate an image", "generate me an image", "create an image", "draw a picture",
     "draw me", "draw an", "draw a", "paint me", "paint", "sketch",
 ]
@@ -106,7 +106,7 @@ REPEAT_TRIGGER_PREFIXES = [
     "another version", "another variant", "regenerate",
 ]
 # Reverting to the previous version: the photo is already at Telegram; no provider is needed
-# and the daily slot is not consumed (parity with Undo/Redo in ChatGPT, 10.11.2026).
+# and the daily slot is not consumed (parity with Undo/Redo in ChatGPT).
 REVERT_TRIGGER_PREFIXES = [
     "верни предыдущий вариант", "верни прошлый вариант", "верни предыдущую картинку",
     "верни прошлую картинку", "верни предыдущее изображение", "предыдущий вариант",
@@ -145,7 +145,7 @@ def _strip_of_after_quantity(tail: str) -> str:
     """Drop an "of" that sat directly after the removed quantity phrase
     ("2 pictures of a cat" -> "a cat"). Text that follows the phrase is passed
     here as the tail: an "of" anywhere else in the prompt ("a bird of prey")
-    is part of the request and must stay (audit 16.12.2026)."""
+    is part of the request and must stay."""
     return re.sub(r"^\s*,?\s*of\s+", "", tail, count=1, flags=re.IGNORECASE)
 
 
@@ -195,7 +195,7 @@ _VARIANTS_WORD_RE = re.compile(
 
 
 def _strip_variants_phrase(text: str) -> str:
-    """Removes only the phrase about options: \"3 versions\" and \"3 images\" in the resolver description are part of the story, so they are left alone (pass 5, 17.11.2026)."""
+    """Removes only the phrase about options: \"3 versions\" and \"3 images\" in the resolver description are part of the story, so they are left alone (pass 5)."""
     src = text or ""
     cleaned = _VARIANTS_STRIP_RE.sub(" ", src)
     cleaned = _VARIANTS_WORD_RE.sub(" ", cleaned)
@@ -207,13 +207,13 @@ def _strip_variants_phrase(text: str) -> str:
 
 
 # Wake word in groups: "Lumen, ..." instead of an @mention
-# Rules against false positives (review 18.11.2026):
-# - only at the start of a message (after short address words like
+# Rules against false positives:
+# Only at the start of a message (after short address words like
 # "hey"/"listen"/"okay");
-#   - regular form: name + punctuation ("," ":" "—" "!" "?" "." + a space);
-#  - the spaced form is a heuristic: block third-person forms ("can," "good");
-# - a dot is a delimiter only before a space or the end: 'lumen.example.com' is not a name;
-#   - do not touch a name inside a word, mid-phrase, an @mention, or a URL.
+# Regular form: name + punctuation ("," ":" "—" "!" "?" "." + a space);
+# The spaced form is a heuristic: block third-person forms ("can," "good");
+# A dot is a delimiter only before a space or the end: 'lumen.example.com' is not a name;
+# Do not touch a name inside a word, mid-phrase, an @mention, or a URL.
 _WAKE_PARTICLE_RE = re.compile(
     r"^(?:эй|слушай|окей|okay|hey)\s*[,.!—–-]?\s+", re.IGNORECASE,
 )
@@ -254,7 +254,7 @@ def strip_group_wake_word(text: str, words: tuple[str, ...] = ("люмен", "lu
             # A possessive ("lumen's answer") continues the word, like a letter does.
             continue
         if after[:1] == "-" and after[1:2].isalnum():
-            # "lumen-bot is broken" is a compound name, not an address (audit 16.12.2026).
+            # "lumen-bot is broken" is a compound name, not an address.
             continue
         after = after.lstrip().lstrip("\"'»”)")
         punct_delim = False
@@ -294,7 +294,7 @@ def _detect_image_variants(text: str) -> int:
 
 
 
-# ChatGPT parity (10.11.2026): it draws on any request where
+# ChatGPT parity: it draws on any request where
 # the meaning of "make a picture," not the first word. A person writes "come on, draw
 # a cat", "a cat in a hat, draw it", "I want a picture with a cat", "I need a logo
 # cafes", "make me an image of a cat". Meanwhile, "how to draw a cat"
@@ -310,7 +310,7 @@ _DRAW_BLOCK_LEAD_RE = re.compile(
     # Wrapper before the verb: "come on, draw", "please draw for me", "can you..."
     # One filler word removed: cut the chain “well, another option” at word boundaries,
     # because "another" is both a connector and the first word of the repeat trigger
-    # (review 10.11.2026).
+
 _DRAW_FILLER_ONE_RE = re.compile(
     r"^(?:(?:ну|давай|а|и|вот|мне|пожалуйста|ещё|еще|тоже|также|сначала|для\s+начала|"
     r"please|pls|also|just)\b[,\s]*)",
@@ -354,7 +354,7 @@ _IMAGE_REQUEST_VERB_RE = re.compile(
     re.IGNORECASE,
 )
 # Artifact as a detail: "a book with a beautiful cover", "a house with a large
-# layout". Asking for drawing that way is not how people request it (review 10.11.2026). The artifact group
+# layout". Asking for drawing that way is not how people request it. The artifact group
 # we flag it: "make an image with a logo" is an image order, not a detail.
 _IMAGE_PART_RE = re.compile(
     r"\w+\s+(?:с|со|with)\s+(?:\w+\s+){0,2}"
@@ -364,7 +364,7 @@ _IMAGE_PART_RE = re.compile(
 )
 # An artifact as the first word is an implicit order, as in ChatGPT ('poster for a gig',
 # "coffee shop logo"). Before this, such phrases were lost: they contain a request verb
-# only by meaning (review 10.11.2026).
+# only by meaning.
 _IMAGE_HEAD_ARTIFACT_RE = re.compile(
     r"^(?:картинк|изображени|иллюстрац|постер|плакат|баннер|логотип|эмблем|маскот|"
     r"талисман|аватар|обложк|обои|заставк|стикер|стикерпак|наклейк|открытк|комикс|"
@@ -374,7 +374,7 @@ _IMAGE_HEAD_ARTIFACT_RE = re.compile(
     re.IGNORECASE,
 )
 # A complaint about an image or a statement about it is not a drawing request; this also covers
-# "the album cover was better" and "image not loading" (review 10.11.2026).
+# "the album cover was better" and "image not loading".
 _IMAGE_COMPLAINT_RE = re.compile(
     r"\b(?:не|ні|немає|ошибк\w*|error|бит\w*|сломан\w*|broken|failed)\b"
     r"|\bне\s+(?:работает|грузится|открыв\w*|видн\w*|загруз\w*)\b"
@@ -390,7 +390,7 @@ _IMAGE_EXISTING_RE = re.compile(
 )
     # A drawing imperative anywhere in the phrase: “cat in a hat, draw”.
     # generate/render vocabulary (including inflected forms) is not needed here: "generate a report" and "generate a
-    # summary" — text tasks (review 10.11.2026). They remain only in
+    # summary" — text tasks. They remain only in
     # prefixes containing an artifact word ('generate an image', 'generate a picture').
 _DRAW_IMPERATIVE_ANYWHERE_RE = re.compile(
     r"(?<![A-Za-zА-Яа-яЁё])(нарисуй-ка|нарисуйте-ка|порисуй-ка|порисуйте-ка|рисуйте-ка|изобрази-ка|порисуйте|нарисуй|нарисуйте|порисуй|рисуй-ка|рисуйте|рисуй|изобрази|"
@@ -399,7 +399,7 @@ _DRAW_IMPERATIVE_ANYWHERE_RE = re.compile(
 )
     # A phrase beginning with an artifact: "picture of a cat", "a logo for a coffee shop."
     # Only "artifact + subject preposition": "picture of a cat", "a logo for
-    # coffee shops". A bare word ("the image will not load") is not an order (review 10.11.2026).
+    # coffee shops". A bare word ("the image will not load") is not an order.
 _IMAGE_LED_RE = re.compile(
     r"^(?:картинка|картинку|картину|изображение|иллюстрация|иллюстрацию|постер|плакат|"
     r"баннер|логотип|эмблема|маскот|аватар|аватарка|обложка|обои|стикер|"
@@ -436,14 +436,14 @@ _DRAW_VISUAL_SIGNAL_RE = re.compile(
 def _is_anaphoric_draw_request(content: str) -> bool:
     """The body of the request refers to something already discussed. Search from the
     beginning: \"the cat, that is what I love\" is a specific subject, not a pronoun
-    (review 10.11.2026)."""
+"""
     text = (content or "").strip()
     return bool(_DRAW_ANAPHORA_RE.match(text))
 
 
 def _is_bare_trigger_request(rest: str) -> bool:
     """Empty or polite words only: "return the previous version, please" is still a return,
-    not a request for text (review 10.11.2026).
+    not a request for text.
     """
     text = (rest or "").strip()
     for _ in range(3):
@@ -460,7 +460,7 @@ def _has_visual_signal(text_lower: str) -> bool:
     if _DRAW_BLOCK_LEAD_RE.search(text_lower) or text_lower.startswith("/"):
         return False
     # "give a brief summary of https://…" — reading a site, not generating a frame;
-    # a question about an image is also not an order (review 10.11.2026).
+    # a question about an image is also not an order.
     if ("?" in text_lower or "？" in text_lower
             or "http://" in text_lower or "https://" in text_lower):
         return False
@@ -475,14 +475,14 @@ def _strip_trigger_fillers(text_lower: str) -> tuple[str, int]:
 
 
 # "draw a table of the results" — a request to write a table, not make a picture
-# (external audit 16.11.2026). A weak English verb without a visual object
+# A weak English verb without a visual object
 # at the start of the remainder goes to the regular model; Russian triggers are not restricted.
 _WEAK_DRAW_PREFIXES = frozenset(("draw a", "draw an", "draw me", "paint", "paint me", "sketch"))
 # Any trigger ending in a drawing verb is also weak: "can you draw" and
-# "please draw" otherwise bypassed the check (fix verification 16.11.2026).
+# "please draw" otherwise bypassed the check (fix verification).
 _WEAK_DRAW_LAST_WORDS = frozenset(("draw", "paint", "sketch"))
 # Textual artifacts are the model's answer in words. "summary card/poster/..." remain
-# images: this is a visual object, not a description (fix verification 16.11.2026).
+# images: this is a visual object, not a description (fix verification).
 _DRAW_TEXTUAL_TAIL_RE = re.compile(
     r"^(?:some\s+|a\s+few\s+)?(?:a |an |the )?"
     r"(?:tables?|lists?|comparisons?|conclusions?|summar(?:y|ies))\b"
@@ -502,7 +502,7 @@ def _draw_trigger_is_visual(trigger: str, rest: str) -> bool:
 
 
 # "read the instructions and explain what to do" — a request to analyze, not to read aloud
-# (external audit 16.11.2026). Bare “read/read aloud” without a retelling verb
+# Bare “read/read aloud” without a retelling verb
 # remain speech: "read this paragraph aloud" means TTS.
 _TTS_BARE_READ = frozenset(("прочти", "прочтите", "зачитай", "зачитайте"))
 _TTS_EXPLAIN_RE = re.compile(r"\b(?:объясни|объясните|расскажи|расскажите|перескажи|перескажите)\b")
@@ -519,7 +519,7 @@ def _match_trigger_with_fillers(text_lower: str, prefixes) -> tuple[str | None, 
     priority so existing routes do not change. We then try wrapper boundaries —
     \"well, another version\" starts at the second word, and the slice must match it exactly.
     If no trigger is found, we do not return the slice: otherwise \"please draw a cat\"
-    lost \"please draw\" twice and \"in a hat\" reached the model (10.11.2026 review)."""
+    lost \"please draw\" twice and \"in a hat\" reached the model."""
     for cut in _filler_offsets(text_lower):
         hit = _match_trigger_prefix(text_lower[cut:], prefixes)
         if hit:
@@ -541,7 +541,7 @@ def _is_new_artifact_request(text: str) -> bool:
         return head and not _IMAGE_COMPLAINT_RE.search(text)
     # With a verb, catch only "artifact as a detail of another object": if at least
     # a lone artifact word outside the phrase 'a book with a cover' is an order
-    # (review 10.11.2026: “make a picture with a cat logo”).
+
     parts = [m.span("part") for m in _IMAGE_PART_RE.finditer(text)]
     for m in _IMAGE_ARTIFACT_RE.finditer(text):
         if not any(a <= m.start() < b for a, b in parts):
@@ -556,7 +556,7 @@ def _match_draw_intent(text_lower: str, text_original: str) -> tuple[str, str]:
     core = text_lower[core_start:]
     # "well, show the picture" means display, not generation: check the lead after the framing.
     # A question ('which logo is better?') and a complaint ('image not loading')
-    # are not considered an order (review 10.11.2026).
+    # are not considered an order.
     if _DRAW_BLOCK_LEAD_RE.search(core) or "?" in core or "？" in core:
         return "", ""
     if _IMAGE_COMPLAINT_RE.search(core):
@@ -611,13 +611,13 @@ TTS_TRIGGER_PREFIXES = [
     "зачитай текст", "зачитай", "зачитайте текст", "зачитайте",
     "прочитай вслух", "прочти вслух", "прочтите вслух", "прочтите", "прочти",
     "сделай аудио", "сделай голосовое", "запиши голосовое",
-    # EN: /start promises "read this out loud" (found by an external audit).
+    # EN: /start promises "read this out loud".
     "read this out loud", "read it out loud", "read out loud", "read aloud",
     "voice this", "voice it", "speak this", "say this aloud", "narrate this",
 ]
 
 def _match_trigger_prefix(text_lower: str, prefixes: list[str]) -> str | None:
-    """The longest trigger at the start of a line: \"draw\" came before \"draw, please\" and truncated \"draw, please a cat\" to \"please a cat\" (review 10.11.2026). A word boundary is needed; otherwise \"read\"/\"drawcat\" would produce broken generation."""
+    """The longest trigger at the start of a line: \"draw\" came before \"draw, please\" and truncated \"draw, please a cat\" to \"please a cat\". A word boundary is needed; otherwise \"read\"/\"drawcat\" would produce broken generation."""
     best: str | None = None
     for prefix in prefixes:
         if not text_lower.startswith(prefix):
@@ -637,7 +637,7 @@ _REPLY_MARKER_RE = re.compile(
 )
 
 def _strip_reply_marker(content: str) -> str:
-    """Removes the demonstrative placeholder from the remainder after the trigger: if nothing else remains, a reply was intended (returns \"\"). Otherwise, the remainder is returned unchanged for literal use. Trailing punctuation (\"this.\", \"this!\") is stripped before the check; otherwise \"read this aloud.\" would only be fixed without the period (found in code review)."""
+    """Removes the demonstrative placeholder from the remainder after the trigger: if nothing else remains, a reply was intended (returns \"\"). Otherwise, the remainder is returned unchanged for literal use. Trailing punctuation (\"this.\", \"this!\") is stripped before the check; otherwise \"read this aloud.\" would only be fixed without the period."""
     if _REPLY_MARKER_RE.match(content.strip().rstrip(".,!?:;—-").strip()):
         return ""
     return content
@@ -657,10 +657,10 @@ _CONTINUE_INSTRUCTION = (
 )
 
 # Marks that close the reference block built by lumen_message_core._prompt_with_reference. History must keep
-# the person's own question, so everything up to this sentinel is cut (group, 02.12.2026).
+# the person's own question, so everything up to this sentinel is cut (group).
 _REFERENCE_END_MARK = "[End of reference material. The request is the text below.]"
 # Both marks must be present for the cut: one person can paste our own debug line into a message,
-# and then their real question must not disappear from memory (review 02.12.2026).
+# and then their real question must not disappear from memory.
 _REFERENCE_HEADER_START = "[Reference material for this turn:"
 
 
@@ -710,12 +710,12 @@ def _clean_history_entry(item: dict) -> dict | None:
     return {**item, "content": cleaned}
 
 # Only explicit media nouns: generic "this/show me" phrases pulled in someone else's photo and caused hallucinations.
-# Named groups show WHICH type was asked for (regression 18.08.2026: "show a sticker" described someone else's photo).
+# Named groups show WHICH type was asked for (regression "show a sticker" described someone else's photo).
 _MEDIA_REFERENCE_RE = re.compile(
     r"\b(?:"
     r"(?P<sticker>стикер\w*)|"
     # Negative tails: “graphics card,” “audiobook,” “photosynthesis,”
-    # "documentation", "file system" — these are not attachments (audit 29.10.2026).
+    # "documentation", "file system" — these are not attachments.
     r"(?P<video>видео(?!карт|звон|игр|плеер|редактор|наблюден|курс|связ)\w*|видос\w*|ролик\w*|клип(?!с)\w*|кружок\w*|gif\w*|гиф\w*)|"
     r"(?P<audio>аудио(?!книг|плеер)\w*|голосов(?:ое|ые|ого|ому|ым|ом|ая|ой|ую|ых|ыми)\b|войс\w*)|"
     r"(?P<photo>фото(?!синтез|н\b|ны\b|аппарат|элемент|эффект)\w*|снимок\w*|изображени\w*|скрин\w*|скриншот\w*|картинк\w*)|"
@@ -805,7 +805,7 @@ def match_pick_request(text_lower: str) -> str | None:
         if re.search(r"(?<!\w)" + re.escape(topic) + r"(?!\w)", text):
             return scenario
     for topic, scenario in _PICK_TOPICS.items():
-        # Latin strictly uses ; Cyrillic uses a prefix (AUD-E-006): "tiger" must not match "games".
+        # Latin strictly uses ; Cyrillic uses a prefix: "tiger" must not match "games".
         if topic.isascii():
             if re.search(r"\b" + re.escape(topic) + r"\b", text):
                 return scenario

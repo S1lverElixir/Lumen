@@ -122,7 +122,7 @@ async def run_search_turn(
         remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
         # Subtract the network fallback from planning, as in the Munito path: otherwise
         # the planning call consumed the entire budget and search started past the deadline
-        # (review 17.11.2026).
+
         net_reserve = web_search_timeout_sec()
         if remaining is not None and remaining < _MIN_STEP_BUDGET_SEC + net_reserve:
             result.failed = True
@@ -163,7 +163,7 @@ async def run_search_turn(
         await _record_preamble(result, status, raw_text)
         if not calls:
             # Bare [[SEARCH]] instead of a tool call: one direct fetch, no re-plan
-            # (audit 11.12.2026, T1b; same contract as the Munito planner).
+
             if (not result.marker_fetch_done and searches_left > 0
                     and search_marker_requested(raw_text)):
                 result.marker_fetch_done = True
@@ -184,7 +184,7 @@ async def run_search_turn(
                     )
             break
         # Filter empty entries BEFORE slicing: otherwise the first empty call consumed the budget
-        # and a valid second option was not tried (review 17.11.2026).
+        # and a valid second option was not tried.
         planned = [
             (call, _call_query(call)) for call in calls
             if getattr(call, "name", None) in (None, "web_search")
@@ -202,7 +202,7 @@ async def run_search_turn(
             seen_queries.add(normalized)
             deduped.append((call, query))
         # A slice after deduplication: identical calls do not consume the budget
-        # the next unique request (RG-03, audit 26.11.2026).
+        # the next unique request.
         planned = deduped[:searches_left]
         if not planned:
             # Every requested query was already executed: another planning call
@@ -230,7 +230,7 @@ async def run_search_turn(
             types.Part.from_function_response(name="web_search", response={
                 # The same untrusted-data frame and the same cleanup as Munito:
                 # a raw snippet could close the frame and bring in invisible characters
-                # (review 17.11.2026).
+
                 "results": format_snippets_for_prompt(snippets, expanded=True) or "no results",
             })
             for (_call, query), snippets in zip(planned, [

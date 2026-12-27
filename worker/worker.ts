@@ -42,7 +42,7 @@ export function warnOnTruncation(
   if (!stream) return stream;
   let total = 0;
   const reader = stream.getReader();
-  // Mirror of proxy/proxy.ts (R6-02, audit 26.11.2026): at the limit, the upstream
+  // Mirror of proxy/proxy.ts: at the limit, the upstream
   // is canceled rather than read to EOF.
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -278,7 +278,7 @@ export function isPrivateAddress(ip: string): boolean {
   }
   // Numeric ranges, not string prefixes: full form with leading
   // zeros, IPv4-mapped in full form, Teredo, and site-local passed as
-  // public (review 17.11.2026).
+  // public.
   const n = ipv6ToBigInt(ip);
   // Fail closed: an unparsable resolver answer must never be treated as public.
   if (n === null) return true;
@@ -298,14 +298,14 @@ export function isPrivateAddress(ip: string): boolean {
   const site = n >> 118n;
   if (site === 0x3fan || site === 0x3fbn) return true; // fe80::/10 and fec0::/10
   if ((n >> 120n) === 0xffn) return true; // ff00::/8 multicast
-  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits (01.12.2026, round 33)
-  // R6-05: special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
+  if ((n >> 64n) === 0x0100000000000000n) return true; // 100::/64 discard: top 64 bits
+  // Special-purpose inside 2000::/3 (IANA IPv6 Address Registry) — previously
   // passed as public and bypassed the /read SSRF check.
   if ((n >> 105n) === 0x100080n) return true; // 2001::/23 IETF special-purpose
   if ((n >> 96n) === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((n >> 80n) === 0x200100020000n) return true; // 2001:2::/48 benchmarking
   if ((n >> 100n) === 0x2001001n) return true; // 2001:10::/28 ORCHID (RFC 7285)
-  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2 (RFC 9375, review 26.11.2026)
+  if ((n >> 100n) === 0x2001002n) return true; // 2001:20::/28 ORCHIDv2
   if (n === 0x20010001000000000000000000000001n) return true; // 2001:1::1/128 RTBH
   if (n === 0x20010001000000000000000000000002n) return true; // 2001:1::2/128 TURN anycast
   if ((n >> 96n) === 0x20010003n) return true; // 2001:3::/32 AMT
@@ -313,7 +313,7 @@ export function isPrivateAddress(ip: string): boolean {
   if ((n >> 100n) === 0x2001003n) return true; // 2001:30::/28 Drone Remote ID
   if ((n >> 112n) === 0x5f00n) return true; // 5f00::/16 SRv6 SIDs
   if ((n >> 124n) === 0b0011n) return true; // 3000::-3fff:: (IANA GSE, reserved)
-  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP (review 26.11.2026)
+  if ((n >> 96n) === 0x26204f80n) return true; // 2620:4f80::/32 DCTP
   return false;
 }
 
@@ -329,7 +329,7 @@ export async function resolveViaDoh(host: string, type: "A" | "AAAA"): Promise<s
     { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(3_000) },
   );
   if (!resp.ok) {
-    // The body is not read here, but the worker would hold the socket until the end of the call (round 30).
+    // The body is not read here, but the worker would hold the socket until the end of the call.
     await resp.body?.cancel();
     throw new Error(`DoH HTTP ${resp.status}`);
   }
@@ -386,14 +386,14 @@ export async function handleReadPage(
   readTimeoutMs: number = READ_PAGE_TIMEOUT_MS,
 ): Promise<Response> {
   if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
-  // R6-04 (audit 26.11.2026): the deadline is counted from the start of the request, including DNS.
+  // The deadline is counted from the start of the request, including DNS.
   const deadline = AbortSignal.timeout(readTimeoutMs);
-  // R6-01: the DNS answer here and the resolve inside fetch are not coupled — workers cannot
-  // pin; the rebinding window remains and is documented in the audit report.
+  // The DNS answer here and the resolve inside fetch are not coupled — workers cannot
+  // pin; the residual rebinding window is documented in SECURITY.md.
   if (deadline.aborted) return new Response("Read timed out", { status: 504 });
   const target = await Promise.race<ReadTarget | "timeout">([
     resolveReadTarget(url.searchParams.get("url") ?? "", resolveDnsImpl),
-    // Review 26.11.2026 (R6-04): a post-resolve check would not protect against
+    // A post-resolve check would not protect against
     // a hung DoH — a DNS/deadline race is mandatory.
     new Promise<"timeout">((res) => deadline.addEventListener("abort", () => res("timeout"), { once: true })),
   ]);
@@ -415,7 +415,7 @@ export async function handleReadPage(
     }
     return new Response("Read failed", { status: 502 });
   }
-  // R6-03: any failure closes the unread upstream body.
+  // Any failure closes the unread upstream body.
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel();
     return new Response("Redirect not followed", { status: 502 });
@@ -515,7 +515,7 @@ export async function handleRequest(
   if (upstreamResp.status >= 300 && upstreamResp.status < 400) {
     // The upstream body is read only when status <= 299: a redirect rejection must
     // cancel the stream explicitly, otherwise the worker holds the socket until garbage collection.
-    // (round 30, panel P3; R6-03 is recorded for /read, the same order applies here)
+
     await upstreamResp.body?.cancel();
     return new Response("Upstream redirect not followed", { status: 502 });
   }
@@ -524,7 +524,7 @@ export async function handleRequest(
   if (!guardedBody) guard.clear();
   const cappedBody = req.method === "HEAD"
     ? null
-    // error — as in the Deno relay (proxy.ts:497, review 26.11.2026): the /fetch response
+    // error — as in the Deno relay: the /fetch response
     // over the cap fails with an error; close truncation remains only for /read.
     : warnOnTruncation(guardedBody, maxBodyBytes, new URL(target.url).host);
   if (req.method === "HEAD" && guardedBody) {

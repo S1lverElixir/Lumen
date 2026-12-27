@@ -16,7 +16,7 @@ from typing import Any
 
 # Animated Telegram stickers are Lottie: gzip data with a JSON animation, not an
 # image. It cannot be analyzed by any model, and attaching it ends the turn with
-# an "unsupported attachment" reply (audit 16.12.2026).
+# an "unsupported attachment" reply.
 TGSTICKER_MIME = "application/x-tgsticker"
 
 def _is_gemini_supported_mime(mime: str) -> bool:
@@ -76,7 +76,7 @@ def _sanitize_mime_type(file_path: str | None, mime: str | None, default_fallbac
                 ".heif": "image/heif",
                 ".mp4": "video/mp4",
                 ".mov": "video/quicktime",
-                # .m4v/.avi are supported by Gemini; otherwise sanitize returned a MIME type that it then rejected itself.
+                # M4v/.avi are supported by Gemini; otherwise sanitize returned a MIME type that it then rejected itself.
                 ".m4v": "video/mp4",
                 ".avi": "video/avi",
                 ".mp3": "audio/mpeg",
@@ -161,7 +161,7 @@ def _mime_suffix(mime: str, filename: str = "") -> str:
     m = (mime or "").lower()
     if m.startswith("image/"):
         return _safe_sub(m.split("/", 1)[1], {"jpeg": ".jpg", "jpg": ".jpg", "png": ".png", "gif": ".gif", "webp": ".webp"})
-    # Extension from content (AUD-E-005): ".mp3 for everything" was a lie.
+    # Extension from content: ".mp3 for everything" was a lie.
     if m.startswith("audio/"):
         sub = m.split("/", 1)[1].split(";")[0].strip()
         return _safe_sub(sub, {

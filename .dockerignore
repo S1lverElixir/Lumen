@@ -1,16 +1,14 @@
-# Секреты — не должны попасть в образ ни при каких обстоятельствах
+# Secrets must never enter the image.
 .env
 *.env
-# .env.local/.env.production и подобные: * .env их не ловит (аудит 16.11.2026)
 .env*
-# Вложенные .env (например eval/.env): паттерн без слэша ловит только корень контекста
 **/.env*
 
-# git-метаданные не нужны в контейнере
+# Git metadata is not needed in the container.
 .git
 .gitignore
 
-# Тесты и dev-инструменты — не нужны в рантайме, только раздувают образ
+# Tests and development tooling are not used at runtime.
 tests/
 requirements-dev.txt
 .pytest_cache/
@@ -21,7 +19,7 @@ assets/
 proxy/
 worker/
 
-# Внутренние доки и метаданные — в рантайме не читаются, в слои образа не едут
+# Internal docs and repository metadata are not read at runtime.
 AGENTS.md
 SECURITY.md
 CONTRIBUTING.md
@@ -30,21 +28,19 @@ audit-*.md
 opencode.json
 .github/
 
-# Байткод/кэш
+# Bytecode and local caches.
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# Локальные IDE и агентские каталоги: в CI их нет, но локальная сборка из
-# основного checkout тащила бы в образ чужие worktrees (.qoder/worktrees) со
-# всем их состоянием
+# Local IDE and agent worktree directories can contain unrelated state.
 .qoder/
 .freebuff/
 .idea/
 .vscode/
 
-# Эфемерное состояние — не должно "запекаться" в образ со старого билда
+# Ephemeral runtime state must not be baked into the image.
 bot.log
 bot.log.*
 *.log
@@ -57,7 +53,6 @@ chat_index.tmp
 chat_replacements.json*
 chat_replacements.tmp
 export_state.json*
-# Per-chat истории и devtrace: включая ротацию .1 и приватные варианты.
 chats/
 devtrace*.jsonl*
 **/devtrace*.jsonl*

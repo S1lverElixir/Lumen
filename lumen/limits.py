@@ -1,5 +1,5 @@
 """lumen/limits.py. Sliding-window rate limiting and a queue of clarification buttons.
-Split out from bot.py (P2 audit). Storage is in process memory, with no Telegram or LLM.
+Split out from bot.py. Storage is in process memory, with no Telegram or LLM.
 bot.py re-exports the names, so tests using bot.X did not change.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ def _env_number(name: str, default: float | int, *, cast: type = float,
     produced a bare ValueError at startup, meaning a crash loop with an unclear
     log instead of a clear message. Invalid values and values below the lower
     bound now fall back to the default with a WARNING (the bot keeps running)
-    instead of crashing (audit 26.09.2026)."""
+    instead of crashing."""
     raw = os.getenv(name)
     if raw is None or not str(raw).strip():
         return cast(default)
@@ -93,7 +93,7 @@ def _check_window(
     now = time.time()
     if user_id not in bucket and len(bucket) >= MAX_RATE_LIMIT_KEYS:
         _cleanup_bucket(bucket, window_sec)
-        # Cleanup removes only stale entries; when fresh IDs are flooding in, a hard purge is needed (audit).
+        # Cleanup removes only stale entries; when fresh IDs are flooding in, a hard purge is needed.
         # Trim to 90 percent of the cap so the dictionary is not scanned for every new ID.
         if len(bucket) >= MAX_RATE_LIMIT_KEYS:
             ordered = sorted(
@@ -144,7 +144,7 @@ def _enforce_pending_picks_cap(pending_add: int = 0) -> None:
     """Cap clarification buttons in memory by removing entries closest to expiry.
 
     pending_add accounts for the new token inserted immediately afterward;
-    otherwise the maximum would be MAX+1 (AUD-G-001).
+    otherwise the maximum would be MAX+1.
     """
     overflow = len(_pending_picks) + pending_add - MAX_PENDING_PICKS
     if overflow <= 0:
@@ -157,7 +157,7 @@ TG_MAX_LEN = 4096
 TELEGRAM_REQUEST_TIMEOUT = _env_number("TELEGRAM_REQUEST_TIMEOUT", 45, min_value=1)
 TELEGRAM_MEDIA_TIMEOUT = _env_number("TELEGRAM_MEDIA_TIMEOUT", 25, min_value=1)
 # Telegram download cap: the Bot API does not serve files larger than 20 MB via
-# getFile/path (audit D1, 30.09.2026) — reject a larger value before downloading.
+# getFile/path — reject a larger value before downloading.
 TELEGRAM_DOWNLOAD_MAX_BYTES = _env_number("TELEGRAM_DOWNLOAD_MAX_BYTES", 20 * 1024 * 1024, cast=int, min_value=1024 * 1024)
 # Automatic model router timings (see the "automatic model selection" below).
 # No retries of the same model: any error immediately advances to the next in the route; the overall ROUTE_TOTAL_BUDGET_SEC keeps the chat lock from hanging for minutes.
@@ -168,7 +168,7 @@ ROUTE_MODEL_TIMEOUT_SEC = _env_number("ROUTE_MODEL_TIMEOUT_SEC", 22, min_value=1
 # "service overloaded" although the reserve was healthy (measured 24.12.2026 with
 # the production budgets: 22 s per model, 40 s per route).
 ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC = _env_number("ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC", 15, min_value=0)
-# Shared /draw budget of 120s: otherwise 5 models × 90s produced up to 7.5 minutes of a hanging "Generating" message (review 28.08.2026).
+# Shared /draw budget of 120s: otherwise 5 models × 90s produced up to 7.5 minutes of a hanging "Generating" message.
 DRAW_TOTAL_BUDGET_SEC = _env_number("DRAW_TOTAL_BUDGET_SEC", 120, min_value=1)
 # RICH_MESSAGES_ENABLED — sending final answers via sendRichMessage /
 # editMessageText+rich_message (Bot API 10.1+: tables, headings, math).
