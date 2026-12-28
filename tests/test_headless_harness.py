@@ -746,13 +746,14 @@ def test_fake_pollinations_honors_provider_script():
         server.stop()
 
 
-def test_headless_harness_passes_pyflakes():
+def test_headless_harness_passes_ruff_lint():
     files = [
         _REPO_ROOT / "eval" / "headless" / name
         for name in ("bot_entry.py", "fake_server.py", "runner.py")
     ]
     result = subprocess.run(
-        [sys.executable, "-m", "pyflakes", *[str(path) for path in files]],
+        [sys.executable, "-m", "ruff", "check", "--config", str(_REPO_ROOT / "ruff.toml"),
+         *[str(path) for path in files]],
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr

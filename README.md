@@ -174,7 +174,7 @@ CI runs the same suite under branch coverage and fails below 88% total. Reproduc
 
 Test files in `tests/` follow the module split: direct module suites plus `test_bot_*` suites by domain, with shared fakes in `bot_test_helpers.py`. Eval, CI-contract, offline-isolation, state-backup and search-trigger suites protect the tooling and deployment contracts. `conftest.py` stubs required credentials and empties provider keys, so a local `.env` cannot send a test to a live API.
 
-CI (`.github/workflows/ci.yml`) runs `pyflakes`, `pytest` and `pip-audit`, the Deno proxy tests and checks, the Worker tests, and a Docker image build on every push and pull request, plus a weekly scheduled run. A green push run on `main` triggers `sync-to-hf.yml` (which refuses to overwrite a direct Space hotfix) and `deploy-proxy.yml` (which ships `proxy/` only when `DENO_PROXY_DEPLOY=1`).
+CI (`.github/workflows/ci.yml`) runs `ruff`, `pytest`, `pip-audit`, `actionlint`, `zizmor`, the Deno proxy tests and checks, the Worker tests, and a Docker image build on every push and pull request, plus a weekly scheduled run. A green push run on `main` triggers `sync-to-hf.yml` (which refuses to overwrite a direct Space hotfix) and `deploy-proxy.yml` (which ships `proxy/` only when `DENO_PROXY_DEPLOY=1`).
 
 ## Known limitations
 

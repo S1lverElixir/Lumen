@@ -10,10 +10,12 @@ boundary, not a reimplementation of behavior).
 Run:
     pytest tests/test_lumen_search.py -v
 """
+import ast
 import asyncio
 import json
 import logging
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import aiohttp
@@ -946,6 +948,25 @@ def test_public_host_filter_blocks_metadata_and_internal_targets():
         "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fcbr.ru%2Fx") == "https://cbr.ru/x"
 
 
+def test_unwrap_ddg_url_requires_duckduckgo_host_boundary():
+    spoof = "https://duckduckgo.com.evil.test/l/?uddg=https%3A%2F%2Fexample.com%2Fx"
+    assert lumen_search._unwrap_ddg_url(spoof) == spoof
+    assert lumen_search._unwrap_ddg_url(
+        "https://link.duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fx"
+    ) == "https://example.com/x"
+
+
+def test_parse_rss_snippets_does_not_treat_spoofed_google_news_host_as_redirect():
+    xml = (
+        "<rss><channel><item><title>T</title>"
+        "<link>https://news.google.com.evil.test/rss/articles/x</link>"
+        "<source>Fake Publisher</source>"
+        "<description>S</description></item></channel></rss>"
+    )
+    out = lumen_search.parse_rss_snippets(xml, kind="news")
+    assert out[0]["source_host"] == "news.google.com.evil.test"
+
+
 def test_publisher_human_name_survives_the_host_filter():
     # Address validation must not consume a publication's human-readable name:
     # "Central Bank of Russia" is not a host, but a normal source.
@@ -1540,6 +1561,20 @@ def test_official_targets_do_not_duplicate_the_brand_alias():
     targets = lumen_search.official_search_targets("сравни shure sm58 и rode podmic")
     forms = [form.lower() for form, _domains in targets]
     assert forms == ["shure sm58", "røde podmic"]
+
+
+def test_official_sites_table_has_no_duplicate_keys():
+    # A repeated dict key drops one alias silently; assert the literal stays unique.
+    source = (Path(__file__).resolve().parents[1] / "lumen" / "search.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                and node.target.id == "_OFFICIAL_SITES"):
+            keys = [key.value for key in node.value.keys if isinstance(key, ast.Constant)]
+            assert len(keys) == len(set(keys))
+            assert len(keys) > 1
+            return
+    raise AssertionError("_OFFICIAL_SITES assignment not found")
 
 
 def test_official_layer_drops_unrelated_fallback_results(monkeypatch):

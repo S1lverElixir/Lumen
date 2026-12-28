@@ -27,6 +27,8 @@ jobs:
       # Pins by SHA: tags move, SHAs do not. The commit on the right is
       # the snapshot of the tag on the pin date.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -34,9 +36,22 @@ jobs:
 
       - run: pip install -r requirements.txt -r requirements-dev.txt
 
-      # the same gate that used to be run manually (see README) —
-      # an explicit list plus a glob over directories to catch cross-file issues
-      - run: pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py
+      # same gate as before, replacing pyflakes with ruff (see README).
+      - run: ruff check bot.py lumen tests eval
+
+      # SC2016 is expected in existing jq filters and credential helpers that use single quotes.
+      - name: Lint GitHub Actions workflows
+        run: |
+          set -euo pipefail
+          actionlint_version=1.7.12
+          archive="actionlint_${actionlint_version}_linux_amd64.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/${archive}"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" actionlint
+          ./actionlint -ignore 'SC2016:' -color
+
+      - name: Audit GitHub Actions workflows and Dependabot config
+        run: zizmor --offline --no-progress --collect=all .
 
       # Tests run under branch coverage, and the total may not fall below the floor:
       # a change that adds code without tests fails here instead of eroding the suite.
@@ -81,6 +96,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Build the production image
         run: docker build -t lumen:ci .

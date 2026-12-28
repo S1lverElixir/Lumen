@@ -58,7 +58,7 @@ Project policy for AI coding agents. This file is the canonical repository-wide 
 
 Install dev dependencies only when missing or requirements changed: `pip install -r requirements.txt -r requirements-dev.txt`.
 
-Python gate: `pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py` and `pytest -q`. Targeted: `pytest tests/<file>.py -v` or `pytest tests/<file>.py::<name> -v`.
+Python gate: `ruff check bot.py lumen tests eval` and `pytest -q`. Targeted: `pytest tests/<file>.py -v` or `pytest tests/<file>.py::<name> -v`.
 
 CI runs the same suite under branch coverage with a total floor of 88% (`coverage run --branch --source=lumen,bot -m pytest -q`, then `coverage report --fail-under=88`). Run those two commands when a change adds substantial code.
 
@@ -66,11 +66,12 @@ Conditional gates:
 
 - `proxy/`: `deno test proxy/proxy_test.ts`, `deno check proxy/proxy.ts`, `deno lint proxy/proxy.ts`.
 - `worker/`: `node --test worker/worker.test.ts`.
+- `.github/` or `.github/dependabot.yml`: `zizmor --offline --collect=all .` and actionlint (pinned download in CI).
 - `requirements.txt`: `pip-audit -r requirements.txt`. Report a new CVE in an untouched pin; do not fix it by automatically raising the version.
 - Dependency pin updates require explicit approval and the owner smoke checks documented in `requirements.txt`.
 - Packaging: `docker build -t lumen:ci .`.
 
-On the owner's Windows machine (PowerShell 5.1): no bash syntax or `??`/`?:`, quote paths with spaces, and build file lists explicitly when globs do not expand, for example `pyflakes (Get-ChildItem bot.py, lumen/*.py, tests/*.py, eval/*.py, eval/headless/*.py | ForEach-Object FullName)`.
+On the owner's Windows machine (PowerShell 5.1): no bash syntax or `??`/`?:`, quote paths with spaces, and build file lists explicitly when globs do not expand.
 
 - Run targeted checks while developing, then the full Python gate after the final batch plus every conditional gate for touched components. Run the full gate before editing only when the baseline is unknown. If the baseline is red, report failures first and do not fix unrelated failures without authorization.
 - For docs-only changes check links, paths, size, line endings and diff scope; full pytest is not needed unless executable checks changed.

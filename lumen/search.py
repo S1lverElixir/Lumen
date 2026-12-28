@@ -977,7 +977,6 @@ _OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
     "baseus": ("Baseus", ("baseus.com",)),
     "базеус": ("Baseus", ("baseus.com",)),
     "ugreen": ("UGREEN", ("ugreen.com",)),
-    "ugreen": ("UGREEN", ("ugreen.com",)),
 }
 # Product-line transliterations seen in real chats. The brand layer normalizes
 # only known words; an unknown model keeps the person's spelling.
@@ -1346,6 +1345,11 @@ def _is_public_http_url(url: str) -> bool:
     return url_host_is_public(value)
 
 
+def _host_matches(host: str, domain: str) -> bool:
+    host = (host or "").strip(".").lower()
+    return host == domain or host.endswith("." + domain)
+
+
 def _unwrap_ddg_url(href: str) -> str:
     """Lite result links go through the //duckduckgo.com/l/?uddg=<url> redirect: extract the target and discard junk."""
     href = (href or "").strip()
@@ -1353,7 +1357,7 @@ def _unwrap_ddg_url(href: str) -> str:
         href = "https:" + href
     try:
         parts = urllib.parse.urlparse(href)
-        if "duckduckgo.com" in (parts.netloc or ""):
+        if _host_matches(parts.hostname or "", "duckduckgo.com"):
             target = urllib.parse.parse_qs(parts.query).get("uddg", [""])[0]
             # parse_qs already percent-decodes; a second unquote corrupts nested query strings.
             href = target.strip() or href
@@ -1465,15 +1469,16 @@ def parse_rss_snippets(xml_page: str, max_results: int = _DEFAULT_MAX_RESULTS,
             publisher_name = _clean_text(source.text or "", 80)
             source_url = (source.get("url") or "").strip()
             if _is_public_http_url(source_url):
-                source_domain = urllib.parse.urlparse(source_url).netloc.removeprefix("www.")
+                source_domain = (urllib.parse.urlparse(source_url).hostname or "").removeprefix("www.")
                 publisher_host = source_domain
         if date_iso:
             # Put the date in a separate field; no longer duplicate it in the text.
             snippet = _clean_text(snippet[:_SNIPPET_MAX_CHARS], _SNIPPET_MAX_CHARS)
         if url and not _is_public_http_url(url):
             continue
-        host = publisher_host or (urllib.parse.urlparse(url).netloc.removeprefix("www.") if url else "")
-        if "news.google.com" in host:
+        url_host = (urllib.parse.urlparse(url).hostname or "") if url else ""
+        host = publisher_host or url_host
+        if _host_matches(host, "news.google.com"):
             # A Google News redirect as the link: keep it, but cite the publisher.
             host = publisher_host or publisher_name or host
         if not url and not publisher_name:

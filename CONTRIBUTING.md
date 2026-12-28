@@ -14,10 +14,10 @@ Do not start the bot locally with production credentials unless you own them and
 
 ## Gates
 
-Run before opening a pull request (PowerShell does not expand globs; use Git Bash, or pass an explicit file list):
+Run before opening a pull request:
 
 ```bash
-pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py
+ruff check bot.py lumen tests eval
 pytest -q
 ```
 
@@ -27,6 +27,7 @@ Conditional gates for touched components:
 
 - `proxy/`: `deno test proxy/proxy_test.ts`, `deno check proxy/proxy.ts`, `deno lint proxy/proxy.ts`.
 - `worker/`: `node --test worker/worker.test.ts`.
+- `.github/` or `.github/dependabot.yml`: `zizmor --offline --collect=all .` and actionlint (CI uses pinned 1.7.12).
 - `requirements.txt`: `pip-audit -r requirements.txt`.
 - Packaging changes: `docker build -t lumen:ci .`.
 
