@@ -253,3 +253,66 @@ def test_recreated_chat_does_not_leave_durable_deletion_intent(monkeypatch):
         final_pending = writes[-1]["pending"] if writes else {}
         assert str(chat_id) not in final_pending
         lcs.chat_state.pop(chat_id, None)
+
+
+def test_video_slot_wait_is_bounded_by_deadline_and_stop(monkeypatch):
+    import asyncio
+    import time
+
+    import pytest
+
+    from lumen import streaming as lumen_streaming
+    from lumen import tiktok as lumen_tiktok
+    from lumen import tiktok_flow
+
+    incoming = SimpleNamespace(
+        chat=SimpleNamespace(id=991510, type="private"),
+        message_id=1, from_user=SimpleNamespace(id=2),
+    )
+    media = {"play": "https://tikwm.com/sd.mp4", "author": {"nickname": "N"}}
+    task = None
+
+    async def scenario():
+        nonlocal task
+        hold1 = bot._media_download_slot()
+        await hold1.__aenter__()
+        hold2 = bot._media_download_slot()
+        await hold2.__aenter__()
+        try:
+            token = lumen_streaming._MSG_DEADLINE.set(time.monotonic() + 0.1)
+            try:
+                task = asyncio.create_task(tiktok_flow._send_tiktok_single_video(
+                    None, media, incoming, None, "author", {}))
+                await asyncio.sleep(0.35)
+                assert task.done()
+                with pytest.raises(lumen_tiktok.TikTokUserFacingError):
+                    await task
+            finally:
+                lumen_streaming._MSG_DEADLINE.reset(token)
+                if not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except BaseException:
+                        pass
+            stop = [False]
+            monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stop[0])
+            task = asyncio.create_task(tiktok_flow._send_tiktok_single_video(
+                None, media, incoming, None, "author", {}))
+            await asyncio.sleep(0.02)
+            stop[0] = True
+            await asyncio.sleep(0.4)
+            assert task.done()
+            with pytest.raises(tiktok_flow._TikTokStopped):
+                await task
+        finally:
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except BaseException:
+                    pass
+            await hold1.__aexit__(None, None, None)
+            await hold2.__aexit__(None, None, None)
+
+    asyncio.run(scenario())
