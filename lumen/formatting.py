@@ -712,9 +712,9 @@ def _root_url_key(url: str) -> bool:
 
 
 _CITATION_LINK_RE = re.compile(
-    r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
+    r"\[([^\[\]]+)\]\((https?://(?:[^\s()\[\]\x00]|\([^()\s\[\]\x00]*\))+)\)"
 )
-_CITATION_BARE_URL_RE = re.compile(r"""https?://[^\s<>"'\x60*~|\x00]+""")
+_CITATION_BARE_URL_RE = re.compile(r"""https?://[^\s<>"'\x60*~|\[\]\x00]+""")
 
 
 def extract_urls(text: str) -> list[str]:

@@ -115,3 +115,15 @@ def test_time_only_lumen_label_is_stripped():
     assert formatting._strip_provider_artifacts("[Lumen, 21:33]\n\nОтвет") == "Ответ"
     assert formatting._strip_provider_artifacts("[Lumen to @bob, 21:33]\n\nОтвет") == "Ответ"
     assert formatting._strip_provider_artifacts("[Lumen]\n\nОтвет") == "[Lumen]\n\nОтвет"
+
+
+def test_citation_filter_preserves_url_labels_and_bracketed_links():
+    from lumen import formatting
+
+    url = "https://www.reuters.com/world/americas/story-2026-12-28/"
+    text = f"Source: [{url}]({url}) and more text."
+    assert formatting.filter_links_to_evidence(text, [url]) == text
+    bracketed = f"See [{url}] here."
+    assert formatting.filter_links_to_evidence(bracketed, [url]) == bracketed
+    assert formatting.extract_urls(bracketed) == [url]
+    assert formatting.extract_urls("see [https://example.com/a_(b)] ok") == ["https://example.com/a_(b)"]
