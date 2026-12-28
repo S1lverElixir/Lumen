@@ -21,7 +21,7 @@ Project policy for AI coding agents. This file is the canonical repository-wide 
 
 - Proceed with local, reversible work inside the explicit task: small bug fixes, tests and documentation.
 - Get plan approval before editing protected files, even one line: `lumen/system_prompt.py`, `lumen/security.py`, `lumen/router_config.py`, `Dockerfile`, `.github/workflows/*`; before adding a dependency; before new public behavior or changing external contracts; before a major internal rewrite or cross-module restructuring; before changes to security, privacy, auth, streaming, transport, failover, routing, provider or quota semantics. A plan states scope, affected paths and contracts, risks, verification and owner-only live checks; approval covers only that scope.
-- Changes to `opencode.json` or `.dockerignore` need plan approval because they alter enforcement or shipped files.
+- Changes to `.dockerignore` need plan approval because they alter shipped files.
 - Do not start the production bot locally; it needs live credentials and a webhook. The loopback harness in `eval/headless` is allowed.
 - Unless an explicit owner request already named the action, get separate confirmation before committing, pushing, merging, deploying, contacting the live bot, or making destructive or external-state changes.
 
@@ -108,4 +108,4 @@ On the owner's Windows machine (PowerShell 5.1): no bash syntax or `??`/`?:`, qu
 - Add a rule only for a repeated mistake, non-obvious constraint or owner decision; remove rules that no longer change behavior.
 - Prefer a check over prose: if a rule can be enforced by a test, linter, hook or CI gate, add or fix that check instead of growing this file. Keep this file short and link details; update `docs/README.md` when a living document or its trigger changes.
 - When behavior changes, update the owning document from the reading triggers in the same task; update `AGENTS.md` only when agent policy changes.
-- No YAML frontmatter or client-specific activation syntax in this file. Approved adapters only point here and hold no independent policy; no symlinks as Windows-safe adapters. When permissions or protected paths change, keep `opencode.json` and this list aligned.
+- No YAML frontmatter or client-specific activation syntax in this file. Approved adapters only point here and hold no independent policy; no symlinks as Windows-safe adapters. When protected paths change, keep any local agent permission settings aligned.

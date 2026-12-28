@@ -25,7 +25,6 @@ SECURITY.md
 CONTRIBUTING.md
 audit/
 audit-*.md
-opencode.json
 .github/
 
 # Bytecode and local caches.
