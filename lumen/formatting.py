@@ -39,7 +39,8 @@ def _hold_back_open_tool_span(text: str) -> str:
 # our exact label shapes to be trimmed, so "[Meeting, 15:00] at the park" keeps its brackets.
 _INTERNAL_LABEL_LINE_RE = re.compile(
     r"^[ \t]*\[(?:"
-    r"Lumen\s+to\s+\S[^\]\n]{0,90}(?:,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})?"
+    r"Lumen(?:\s+to\s+\S[^\]\n]{0,90}(?:,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})?"
+    r"|,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})"
     r"|(?:@|background\s+@)[^\]\n]{0,90},\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}"
     r")\][ \t]*\n?",
     re.MULTILINE,

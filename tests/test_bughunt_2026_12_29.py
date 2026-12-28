@@ -107,3 +107,11 @@ def test_bare_now_reply_does_not_trigger_search():
     for text in ("щас", "сейчас", "сейчас!", "щас 😢"):
         assert message_core._wants_web_search(text) is False, text
     assert message_core._wants_web_search("что щас в кубе") is True
+
+
+def test_time_only_lumen_label_is_stripped():
+    from lumen import formatting
+
+    assert formatting._strip_provider_artifacts("[Lumen, 21:33]\n\nОтвет") == "Ответ"
+    assert formatting._strip_provider_artifacts("[Lumen to @bob, 21:33]\n\nОтвет") == "Ответ"
+    assert formatting._strip_provider_artifacts("[Lumen]\n\nОтвет") == "[Lumen]\n\nОтвет"
