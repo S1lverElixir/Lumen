@@ -127,3 +127,16 @@ def test_citation_filter_preserves_url_labels_and_bracketed_links():
     assert formatting.filter_links_to_evidence(bracketed, [url]) == bracketed
     assert formatting.extract_urls(bracketed) == [url]
     assert formatting.extract_urls("see [https://example.com/a_(b)] ok") == ["https://example.com/a_(b)"]
+
+
+def test_citation_filter_leaves_urls_in_code_regions_untouched():
+    from lumen import formatting
+
+    allowed = ["https://www.reuters.com/story"]
+    unclosed_fence = 'See:\n```python\nurl = "https://cdn.example.com/lib.js"\nprint(url)'
+    assert formatting.filter_links_to_evidence(unclosed_fence, allowed) == unclosed_fence
+    raw_code = "Code: <code>https://cdn.example.com/a</code> done"
+    assert formatting.filter_links_to_evidence(raw_code, allowed) == raw_code
+    raw_pre = "Code: <pre>https://cdn.example.com/a</pre> done"
+    assert formatting.filter_links_to_evidence(raw_pre, allowed) == raw_pre
+    assert formatting.filter_links_to_evidence("Use https://cdn.example.com/x", allowed) == "Use "

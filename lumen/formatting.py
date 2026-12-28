@@ -752,7 +752,10 @@ def filter_links_to_evidence(text: str, allowed_urls) -> str:
         return key
 
     work = _FENCE_BLOCK_RE.sub(_save_code, text)
+    work = re.sub(r"[ \t]*```[ \t]*[a-zA-Z0-9_+#.-]*[ \t]*\n.*\Z", _save_code, work, flags=re.DOTALL)
     work = re.sub(r"\x60[^\x60\n]+\x60", _save_code, work)
+    work = re.sub(r"<(code|pre)\b[^>]*>.*?(?:</\1\s*>|\Z)", _save_code, work,
+                  flags=re.IGNORECASE | re.DOTALL)
 
     def _link(match: re.Match) -> str:
         label, url = match.group(1), match.group(2)
