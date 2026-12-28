@@ -4,7 +4,9 @@
 pytest==9.2.0
 # Branch coverage gate in CI.
 coverage==7.18.0
-pyflakes==4.1.0
+ruff==0.17.8
 # Workflow-contract tests parse the actual YAML files.
 PyYAML==6.0.5
 pip-audit==2.10.1
+# GitHub Actions workflow security audit in CI.
+zizmor==1.33.1

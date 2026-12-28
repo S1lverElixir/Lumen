@@ -10,10 +10,12 @@ boundary, not a reimplementation of behavior).
 Run:
     pytest tests/test_lumen_search.py -v
 """
+import ast
 import asyncio
 import json
 import logging
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import aiohttp
@@ -1540,6 +1542,20 @@ def test_official_targets_do_not_duplicate_the_brand_alias():
     targets = lumen_search.official_search_targets("сравни shure sm58 и rode podmic")
     forms = [form.lower() for form, _domains in targets]
     assert forms == ["shure sm58", "røde podmic"]
+
+
+def test_official_sites_table_has_no_duplicate_keys():
+    # A repeated dict key drops one alias silently; assert the literal stays unique.
+    source = (Path(__file__).resolve().parents[1] / "lumen" / "search.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                and node.target.id == "_OFFICIAL_SITES"):
+            keys = [key.value for key in node.value.keys if isinstance(key, ast.Constant)]
+            assert len(keys) == len(set(keys))
+            assert len(keys) > 1
+            return
+    raise AssertionError("_OFFICIAL_SITES assignment not found")
 
 
 def test_official_layer_drops_unrelated_fallback_results(monkeypatch):

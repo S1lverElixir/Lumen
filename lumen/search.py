@@ -977,7 +977,6 @@ _OFFICIAL_SITES: dict[str, tuple[str, tuple[str, ...]]] = {
     "baseus": ("Baseus", ("baseus.com",)),
     "базеус": ("Baseus", ("baseus.com",)),
     "ugreen": ("UGREEN", ("ugreen.com",)),
-    "ugreen": ("UGREEN", ("ugreen.com",)),
 }
 # Product-line transliterations seen in real chats. The brand layer normalizes
 # only known words; an unknown model keeps the person's spelling.

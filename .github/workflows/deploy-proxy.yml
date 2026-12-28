@@ -10,6 +10,7 @@ name: Deploy proxy
 # Plus a manual step in the Deno dashboard (once per project): Settings → Git →
 # connect the repository, deploy mode "GitHub Actions".
 on:
+  # zizmor: ignore[dangerous-triggers] -- gated on main, own-repo push, explicit CI SHA and freshness below
   workflow_run:
     workflows: ["CI"]
     types: [completed]
@@ -62,6 +63,7 @@ jobs:
           # run — the current main.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Report proxy changes on CI trigger
         id: proxy_changed_ci

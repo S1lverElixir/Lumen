@@ -1,9 +1,10 @@
 name: Sync to HF Space
 
 # Deploy waits for workflow "CI" to finish and only runs when it passed. Earlier
-# the sync ran in parallel with CI, so a red pytest/pyflakes/pip-audit run could
+# the sync ran in parallel with CI, so a red pytest/ruff/pip-audit run could
 # still deploy code to the production Space.
 on:
+  # zizmor: ignore[dangerous-triggers] -- gated on main, own-repo push and explicit CI SHA below
   workflow_run:
     workflows: ["CI"]
     types: [completed]
@@ -38,6 +39,7 @@ jobs:
           # as-yet-unverified commit from the same branch.
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Push to Hugging Face Space
         env:

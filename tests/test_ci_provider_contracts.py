@@ -29,14 +29,14 @@ def _step(workflow: dict, job: str, name: str) -> dict:
     return next(s for s in workflow["jobs"][job]["steps"] if s.get("name") == name)
 
 
-def test_ci_pyflakes_gate_covers_eval_scripts():
+def test_ci_ruff_gate_covers_eval_scripts():
     # eval/ holds the offline probes and their fakes; outside the gate a dead name or a
     # typo ships unnoticed. The whole command is pinned, so dropping
     # another directory from the same step fails this test too.
     workflow = _load_workflow("ci.yml")
     runs = [step.get("run", "") for step in workflow["jobs"]["test"]["steps"]]
-    gates = [cmd for cmd in runs if cmd.startswith("pyflakes ")]
-    assert gates == ["pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py"]
+    gates = [cmd for cmd in runs if cmd.startswith("ruff check ")]
+    assert gates == ["ruff check bot.py lumen tests eval"]
 
 
 def test_persona_eval_passes_keys_for_its_default_providers():

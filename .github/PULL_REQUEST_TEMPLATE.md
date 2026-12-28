@@ -4,9 +4,9 @@
 
 ## Checks run
 
-- [ ] `pyflakes bot.py lumen/*.py tests/*.py eval/*.py eval/headless/*.py`
+- [ ] `ruff check bot.py lumen tests eval`
 - [ ] `pytest -q`
-- [ ] Conditional gate for touched components (proxy, worker, dependencies, Docker)
+- [ ] Conditional gate for touched components (proxy, worker, dependencies, Docker, workflows)
 - [ ] Documentation updated in the owning file from `docs/README.md`
 
 ## Risk and rollback

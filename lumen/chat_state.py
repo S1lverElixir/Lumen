@@ -52,7 +52,7 @@ from lumen.state_storage import (
 
 # Re-export for the bot.py/tests seam: bot.X and lcs.X see the same quota objects.
 # GLOBAL_QUOTA is only mutated, never rebound — re-export shares the object.
-# __all__ is explicit so pyflakes sees imports used for the public API rather
+# __all__ is explicit so ruff sees imports used for the public API rather
 # than reporting them as unused.
 from lumen.quotas import (
     GLOBAL_QUOTA,
