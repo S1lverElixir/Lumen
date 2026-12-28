@@ -100,7 +100,7 @@ On the owner's Windows machine (PowerShell 5.1): no bash syntax or `??`/`?:`, qu
 - Replies to non-owners and user-facing errors must not name a provider or model; owner-only routing diagnostics such as `/stats` and `/selftest` are the explicit exception. `lumen/system_prompt.py` and `lumen/security.py` are sources of truth.
 - Routing changes need measured evidence in a comment next to the affected chain. Do not remove a model over a transient 429/503 or empty answer.
 - Code in the Python container must not depend on files excluded by `.dockerignore`, including tests, docs, proxy and CI files. The Deno relay and Workers port are separate runtimes with their own contracts.
-- Real streaming transport and failover lack automated tests. Before merge or deploy, give the owner the `docs/OPERATIONS.md` smoke checklist and record confirmation or explicit risk acceptance; never drive the live bot yourself.
+- Streaming transport and failover have HTTP-level loopback tests in `tests/test_twin_streaming.py`; live Gemini/Munito services and the Telegram app still require the owner smoke checklist in `docs/OPERATIONS.md` before merge or deploy. Record confirmation or explicit risk acceptance; never drive the live bot yourself.
 - Limits follow provider budget and existing per-feature families. Document arithmetic and whether a limit is an env variable or hardcoded.
 
 ## Maintenance

@@ -2,7 +2,7 @@
 
 At module level, bot.py reads environment variables (BOT_TOKEN, GEMINI_API_KEY, etc.) and writes a log file at BOT_LOG_PATH (default /app/bot.log). Safe stubs are set here before pytest collects and imports test modules, so tests can run anywhere, not just inside an HF Spaces Docker container where /app exists and is writable.
 
-This needs no network and creates no real Bot()/genai.Client(); those are created only inside main(), which tests never call.
+This needs no network and creates no real Bot()/genai.Client() at import time; the loopback twin in tests/test_twin_streaming.py builds them only against 127.0.0.1 doubles.
 """
 import asyncio
 import atexit

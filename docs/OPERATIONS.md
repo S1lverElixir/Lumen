@@ -101,7 +101,7 @@ Quota recovery is attempted once during startup, before the bot reports ready. I
 
 ## Manual smoke test
 
-Streaming is covered only by mocked clients; no automated test exercises a real Gemini or Munito SSE stream. Before merging changes to `_run_streaming_reply`, `_gemini_stream_pieces`, `_munito_stream_pieces`, `_sse_pieces` or `lumen/typing_pace.py`, check by hand in a real chat:
+Streaming now has an HTTP-level twin (`tests/test_twin_streaming.py`): the real aiogram session and SSE parser run against loopback doubles of the Bot API and the providers. The real Gemini and Munito services and the Telegram app on the user's device still have no automated coverage. Before merging changes to `_run_streaming_reply`, `_gemini_stream_pieces`, `_munito_stream_pieces`, `_sse_pieces` or `lumen/typing_pace.py`, check by hand in a real chat:
 
 1. A short plain-text message (fits in one edit): once through Munito and once through Gemini (one restart with `MUNITO_ENABLED=0`).
 2. A long message (past `TG_MAX_LEN`): confirm it splits into multiple messages and continues correctly.

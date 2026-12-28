@@ -181,7 +181,7 @@ CI (`.github/workflows/ci.yml`) runs `pyflakes`, `pytest` and `pip-audit`, the D
 - Chat history and quota counters survive redeploys only with Upstash configured; otherwise they live on the container's ephemeral disk.
 - YouTube downloading is not supported because Hugging Face egress is blocked at the TLS handshake level. Analyzing a video by link still works.
 - TikTok downloading depends on the unofficial TikWM API and needs the proxy to work from Hugging Face Spaces.
-- Streaming is tested against mocked clients; live SSE is checked by hand through the smoke bot. Use the [manual smoke test](docs/OPERATIONS.md#manual-smoke-test) before touching that code path.
+- Streaming runs at the HTTP level against loopback doubles of the Bot API and the providers; live SSE is still checked by hand through the smoke bot. Use the [manual smoke test](docs/OPERATIONS.md#manual-smoke-test) before touching that code path.
 
 ## Security
 
