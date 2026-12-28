@@ -95,6 +95,19 @@ def test_read_capped_telegram_body_accepts_exactly_cap_bytes(monkeypatch):
     assert asyncio.run(lumen_media_flow._read_capped_telegram_body(resp_hdr, "https://x/file")) == b"abcd"
 
 
+def test_download_accepts_declared_file_size_at_cap(monkeypatch):
+    from lumen import limits as lumen_limits
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", 4)
+
+    async def get_file(file_id):
+        return SimpleNamespace(file_path="documents/f.bin", file_size=4)
+
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_file=get_file))
+    _patch_session(monkeypatch, _FakeResp([b"abcd"], {"Content-Type": "image/png"}))
+    data, mime = asyncio.run(lumen_media_flow._download_telegram_file_bytes("fid", retries=0))
+    assert (data, mime) == (b"abcd", "image/png")
+
+
 def test_save_media_replaces_a_non_dict_bucket_map():
     state = {"recent_media_ids": "broken"}
     lumen_media_flow._save_media_to_history(

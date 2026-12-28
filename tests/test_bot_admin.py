@@ -909,7 +909,7 @@ def test_webhook_handler_rejects_oversized_body_before_reading():
 
 
 def test_webhook_handler_accepts_body_at_the_cap():
-    # The cap is inclusive: Content-Length exactly WEBHOOK_MAX_BODY_BYTES is accepted.
+    # The cap is inclusive in both the header precheck and the streamed byte count.
     from lumen import admin as lumen_admin
 
     original_secret = lumen_config.WEBHOOK_SECRET
@@ -920,6 +920,8 @@ def test_webhook_handler_accepts_body_at_the_cap():
     async def fake_process(raw_update):
         calls.append(raw_update)
 
+    raw = json.dumps({"update_id": 424244}).encode("utf-8")
+    raw += b" " * (lumen_admin.WEBHOOK_MAX_BODY_BYTES - len(raw))
     lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
     APP.bot = object()
     lumen_message_core._process_raw_update = fake_process
@@ -929,7 +931,7 @@ def test_webhook_handler_accepts_body_at_the_cap():
                 "X-Telegram-Bot-Api-Secret-Token": lumen_config.WEBHOOK_SECRET,
                 "Content-Length": str(lumen_admin.WEBHOOK_MAX_BODY_BYTES),
             },
-            body={"update_id": 424244},
+            chunks=[raw[:4096], raw[4096:]],
         )
         assert asyncio.run(_run_webhook_handler(req)) == {"ok": True}
         assert calls == [{"update_id": 424244}]
