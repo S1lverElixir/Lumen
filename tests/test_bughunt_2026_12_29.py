@@ -25,3 +25,41 @@ def test_non_command_slash_caption_does_not_poison_album():
         assert message_core._take_poisoned_media_group(draw_mgid) is True
     finally:
         message_core._take_poisoned_media_group(draw_mgid)
+
+
+def test_agent_turn_kill_switch_also_disables_gemini_planner(monkeypatch):
+    import asyncio
+
+    from lumen import agent as lumen_agent
+    from lumen import agent_gemini
+    from lumen import message_core as lumen_message_core
+
+    calls = {"gemini": 0, "fetch": 0}
+
+    async def fake_gemini(**kwargs):
+        calls["gemini"] += 1
+        turn = lumen_agent.AgentTurnResult()
+        turn.snippets = [{"title": "x", "url": "https://example.org/a", "snippet": "s"}]
+        turn.by_url = {"https://example.org/a": turn.snippets[0]}
+        return turn
+
+    async def fake_fetch(*args, **kwargs):
+        calls["fetch"] += 1
+        return []
+
+    monkeypatch.setenv("AGENT_TURN_ENABLED", "0")
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    monkeypatch.setattr(lumen_message_core, "web_search_is_enabled", lambda: True)
+    monkeypatch.setattr(lumen_message_core, "search_daily_budget_left", lambda: True)
+    monkeypatch.setattr(lumen_message_core, "fetch_web_snippets", fake_fetch)
+    monkeypatch.setattr(agent_gemini, "run_search_turn", fake_gemini)
+
+    snippets, queries, used, stats = asyncio.run(lumen_message_core._gather_web_evidence(
+        chat_id=1, user_prompt="x", clean_prompt="x", previous="",
+        route=[("gemini", "gemini-3.8-flash")], effort="medium",
+        status=None, deadline=None, history_meta=None,
+        allow_fallback_fetch=True, zone2=False,
+    ))
+    assert calls["gemini"] == 0
+    assert calls["fetch"] == 1
+    assert used is False and snippets == []

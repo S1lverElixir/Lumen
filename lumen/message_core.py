@@ -427,6 +427,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     from lumen.agent_gemini import gemini_agent_enabled, run_search_turn as _gemini_search_turn
     _gemini_head = next((m for p, m in route if p == "gemini"), None)
     if (gemini_agent_enabled() and _gemini_head is not None and max_searches > 0
+            and lumen_agent.agent_turn_enabled()
             and (head is None or munito_planner_failed)):
         try:
             _gturn = await _gemini_search_turn(
@@ -2132,8 +2133,10 @@ async def _handle_message_core(
     # Zone 2: the freshness regex was silent, but the message was substantive; the model decides
     # agent loop.
     # Media, links, YouTube, and TikTok use other routes; guests get silence.
+    from lumen import agent as lumen_agent
     agent_zone2 = (
         not need_external_search
+        and lumen_agent.agent_turn_enabled()
         and web_search_is_enabled()
         and not wants_tiktok
         and not needs_youtube
