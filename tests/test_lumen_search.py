@@ -948,6 +948,25 @@ def test_public_host_filter_blocks_metadata_and_internal_targets():
         "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fcbr.ru%2Fx") == "https://cbr.ru/x"
 
 
+def test_unwrap_ddg_url_requires_duckduckgo_host_boundary():
+    spoof = "https://duckduckgo.com.evil.test/l/?uddg=https%3A%2F%2Fexample.com%2Fx"
+    assert lumen_search._unwrap_ddg_url(spoof) == spoof
+    assert lumen_search._unwrap_ddg_url(
+        "https://link.duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fx"
+    ) == "https://example.com/x"
+
+
+def test_parse_rss_snippets_does_not_treat_spoofed_google_news_host_as_redirect():
+    xml = (
+        "<rss><channel><item><title>T</title>"
+        "<link>https://news.google.com.evil.test/rss/articles/x</link>"
+        "<source>Fake Publisher</source>"
+        "<description>S</description></item></channel></rss>"
+    )
+    out = lumen_search.parse_rss_snippets(xml, kind="news")
+    assert out[0]["source_host"] == "news.google.com.evil.test"
+
+
 def test_publisher_human_name_survives_the_host_filter():
     # Address validation must not consume a publication's human-readable name:
     # "Central Bank of Russia" is not a host, but a normal source.
