@@ -39,6 +39,7 @@ jobs:
       # same gate as before, replacing pyflakes with ruff (see README).
       - run: ruff check bot.py lumen tests eval
 
+      # SC2016 is expected in existing jq filters and credential helpers that use single quotes.
       - name: Lint GitHub Actions workflows
         run: |
           set -euo pipefail
@@ -47,7 +48,7 @@ jobs:
           curl -fsSL -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/${archive}"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  ${archive}" | sha256sum -c -
           tar -xzf "$archive" actionlint
-          ./actionlint -color
+          ./actionlint -ignore 'SC2016:' -color
 
       - name: Audit GitHub Actions workflows and Dependabot config
         run: zizmor --offline --no-progress --collect=all .
