@@ -79,3 +79,15 @@ def test_freshness_terms_do_not_match_inside_ordinary_words():
         assert router_config._looks_like_freshness_query(text) is False, text
     for text in ("какие акции купить", "нужна виза в Турцию", "отзывы о товаре", "тарифы связи"):
         assert router_config._looks_like_freshness_query(text) is True, text
+
+
+def test_minecraft_seed_regex_does_not_match_sitting_verbs():
+    from lumen import router_config
+    from lumen import search as lumen_search
+
+    for text in ("как сидеть на стуле?", "сколько сидеть в очереди", "где посидеть с друзьями"):
+        assert router_config._looks_like_freshness_query(text) is False, text
+        assert lumen_search.detect_intents(text)["minecraft"] is False, text
+    for text in ("какой сид выбрать в майнкрафте", "лучший сид майнкрафт"):
+        assert router_config._looks_like_freshness_query(text) is True, text
+        assert lumen_search.detect_intents(text)["minecraft"] is True, text

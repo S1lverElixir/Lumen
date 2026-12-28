@@ -675,7 +675,7 @@ _GAME_INTENT_RE = re.compile(
 )
 _MINECRAFT_INTENT_RE = re.compile(
     r"майнкрафт|minecraft|\bmc\b|крипер\w*|незерит\w*|эндер\w*|верстак\w*|зачаров\w*"
-    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид\w*|шейдер\w*|ресурспак\w*|датапак\w*",
+    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид(?:ы|а|у|е|ом|ов|ам|ами|ах)?\b|шейдер\w*|ресурспак\w*|датапак\w*",
     re.IGNORECASE,
 )
 _MOD_INTENT_RE = re.compile(
