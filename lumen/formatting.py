@@ -1015,8 +1015,10 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
 
     # A truncated answer can end inside a fence. Close it BEFORE extracting code:
     # otherwise its content is treated as prose and the inner placeholder is nested.
-    if _has_unclosed_fence(text) and not text.rstrip().endswith("```"):
-        text = text.rstrip() + "\n```"
+    if _has_unclosed_fence(text):
+        tail = text.rstrip()
+        if not re.fullmatch(r"`{3,}", tail.rsplit("\n", 1)[-1].strip()):
+            text = tail + "\n```"
 
     _code: dict[str, str] = {}
     _links: dict[str, str] = {}

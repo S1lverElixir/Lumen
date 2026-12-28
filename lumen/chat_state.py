@@ -2896,10 +2896,10 @@ def _drain_consent_migrations(*, persist: bool = True) -> bool:
                     failed_lines = applied_lines + failed_lines
         if malformed:
             log.warning("[devtrace] Dropped %d malformed consent migration line(s)", malformed)
-        # Each store keeps its own retained pairs: the local journal is
-        # ephemeral, the durable store is the one that survives a restart.
+        # The local journal is ephemeral, so every retained pair must stay in
+        # the durable store too, including a pair that was parked in both stores.
         retained_local = [line for line in failed_lines if line in local_set]
-        retained_durable = [line for line in failed_lines if line not in local_set]
+        retained_durable = list(failed_lines)
         if retained_local:
             # Atomic retain: write + fsync a sibling tmp, then replace. An
             # in-place write_text truncates first, so a crash mid-rewrite
