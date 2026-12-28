@@ -45,8 +45,7 @@ _SCRUB_KEYS = {
     "BOT_TOKEN", "TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY",
     "GROQ_API_KEY", "ADMIN_SECRET_SEED", "MUNITO_API_KEY", "WEBHOOK_SECRET",
     "ADMIN_PANEL_KEY", "UPSTASH_REDIS_REST_TOKEN", "LUMEN_PROXY_SECRET",
-    "CLOUDFLARE_API_TOKEN", "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY",
-    "YOUTUBE_API_KEY", "DEV_TRACE_SALT", "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
+    "CLOUDFLARE_API_TOKEN", "DEV_TRACE_SALT", "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
     "TEST_BOT_TOKEN", "STATE_BACKUP_TOKEN", "DENO_DEPLOY_TOKEN", "OPENCODE_CLI",
 }
 
@@ -261,10 +260,6 @@ def _base_env(server: FakeServer, run_dir: Path, bot_port: int) -> dict[str, str
         "SENTRY_DSN": "",
         "CLOUDFLARE_API_TOKEN": "headless-cloudflare-token",
         "CLOUDFLARE_ACCOUNT_ID": "headless-account",
-        "TAVILY_API_KEY": "",
-        "BRAVE_API_KEY": "",
-        "EXA_API_KEY": "",
-        "YOUTUBE_API_KEY": "",
         "WEB_SEARCH_ENABLED": "0",
         "READ_PAGE_ENABLED": "0",
         "READ_PAGE_AUTO": "0",

@@ -50,10 +50,7 @@ os.environ["STOP_BUTTON_ENABLED"] = "0"
 for _provider_key in ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "USE_UPSTASH",
                       "GROQ_API_KEY", "SENTRY_DSN",
                       "MUNITO_API_KEY", "MUNITO_ENABLED", "MUNITO_REASONING_EFFORT",
-                      "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
-                      # Agent-search keys: with a local .env, the test would call a paid API.
-                      "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
-                      "SEARCH_API_PROVIDER"):
+                      "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
     os.environ[_provider_key] = ""
 # unset STATE_DIR defaults to /app, and on Windows that is C:\app —
 # tests wrote the owner's real state outside the repository. We force paths into temp rather than
@@ -79,9 +76,9 @@ for _import_env in ("TIKWM_API_BASE_URL", "TIKTOK_GROUP_REQUIRE_MENTION", "LUMEN
                     "CLOUDFLARE_EDIT_MODEL", "POLLINATIONS_IMAGE_MODEL", "IMAGE_APP_REFERRER",
                     "SPACE_HOST", "SPACE_ID", "SPACE_REPO_NAME", "SPACE_AUTHOR_NAME",
                     # Limits and flags: some checks compare default values.
-                    "GEMINI_DAILY_LIMITS", "SEARCH_API_DAILY_LIMIT", "SEARCH_API_USER_DAILY_LIMIT",
-                    "SEARCH_API_MONTHLY_LIMIT", "WEB_SEARCH_AGENT_MAX_RESULTS", "READ_PAGE_AUTO",
-                    "DEV_TRACE_SALT", "YOUTUBE_DAILY_LIMIT", "YOUTUBE_USER_DAILY_LIMIT",
+                    "GEMINI_DAILY_LIMITS",
+                    "WEB_SEARCH_AGENT_MAX_RESULTS", "READ_PAGE_AUTO",
+                    "DEV_TRACE_SALT",
                     "MODEL_QUARANTINE_BAD_LIMIT", "QUARANTINE_WINDOW_SEC", "READ_PAGE_ENABLED",
                     "READ_PAGE_DAILY_LIMIT", "READ_PAGE_USER_DAILY_LIMIT", "READ_PAGE_MAX_CHARS",
                     "READ_PAGE_MAX_PER_TURN", "READ_PAGE_TIMEOUT_SEC", "WEB_SEARCH_ENABLED",
@@ -221,7 +218,6 @@ def _bot_global_state_guard():
     publication_dirty_snapshot = set(_chat_state_module._replacement_publication_dirty)
     flush_semaphore_snapshot = _chat_state_module._state_flush_semaphore
     pending_picks_snapshot = {k: dict(v) for k, v in lumen_limits._pending_picks.items()}
-    search_user_calls_snapshot = dict(_search_module._search_api_user_calls)
     reference_cache_snapshot = dict(_search_module._reference_cache)
     budget_warning_snapshot = _search_module._budget_warning_logged
     dsp_track_snapshot = dict(_tiktok_module._DSP_TRACK_CACHE)
@@ -276,8 +272,6 @@ def _bot_global_state_guard():
     lumen_limits.settings_rate_limits.update(settings_rate_snapshot)
     lumen_limits.settings_view_rate_limits.clear()
     lumen_limits.settings_view_rate_limits.update(settings_view_snapshot)
-    _search_module._search_api_user_calls.clear()
-    _search_module._search_api_user_calls.update(search_user_calls_snapshot)
     _search_module._reference_cache.clear()
     _search_module._reference_cache.update(reference_cache_snapshot)
     _search_module._budget_warning_logged = budget_warning_snapshot

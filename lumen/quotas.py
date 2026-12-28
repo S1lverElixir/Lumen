@@ -1029,7 +1029,7 @@ STATS_KEY = "stats"
 # unknown. The trace stays off until the owner restores a snapshot, but the bot may
 # serve and write a fresh snapshot again.
 CONSENT_UNKNOWN_KEY = "consent_unknown"
-# Monthly counter for the keyed search provider. It lives in the same persistent
+# Legacy monthly counter from the removed keyed search provider; kept so old persisted
 # object as the model quotas so a redeploy cannot hand out a second free month.
 SEARCH_USAGE_KEY = "search_api_usage"
 _STATS_FIELDS = (

@@ -33,9 +33,9 @@ log = logging.getLogger("bot")
 
 
 def gemini_agent_enabled() -> bool:
-    """Disabled by default: the function-calling shape is confirmed by the SDK, but no live run has been done on the reserve head. Enabled by a Space variable."""
+    """Enabled by default since 28.12.2026: the reserve head searches when Munito is unavailable. Set GEMINI_AGENT_TURN_ENABLED=0 to use the plain fetch fallback only."""
     from lumen.limits import _env_switch
-    return _env_switch("GEMINI_AGENT_TURN_ENABLED", False)
+    return _env_switch("GEMINI_AGENT_TURN_ENABLED", True)
 
 
 def _search_declaration() -> types.FunctionDeclaration:

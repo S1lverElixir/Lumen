@@ -21,7 +21,6 @@ from types import SimpleNamespace
 import aiohttp
 import pytest
 from lumen import search as lumen_search
-from lumen import config as lumen_config
 from lumen import state_storage as lumen_state_storage
 
 
@@ -124,9 +123,9 @@ def test_format_snippets_for_prompt_cuts_on_whole_lines():
     block = lumen_search.format_snippets_for_prompt(long_snippets)
     result_lines = [line for line in block.splitlines() if line.startswith("• ")]
     assert len(block) <= lumen_search._BLOCK_MAX_CHARS
-    assert len(result_lines) == 5
+    assert len(result_lines) == 6
     assert [f"https://example.com/{i}" in block for i in range(11)] == (
-        [True] * 4 + [False] * 6 + [True]
+        [True] * 5 + [False] * 5 + [True]
     )
     assert all(line.endswith(")") for line in result_lines)
     assert result_lines[0].startswith("• Title 0 ")
@@ -265,15 +264,17 @@ def test_fetch_web_snippets_falls_back_to_rss_when_ddg_returns_empty(monkeypatch
     assert "bing_web=1" in caplog.text
 
 
-def test_keyed_provider_empty_still_queries_scraping_layers(monkeypatch, caplog):
-    # when a keyed provider was configured but unavailable because of
-    # its daily cap, a stale key, or a name typo, the keyless layers were not used at all.
-    # The web stayed silent until the next day despite the documented fallback.
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    monkeypatch.setenv("TAVILY_API_KEY", "fake-key-for-test")
+def test_legacy_keyed_env_is_ignored_and_free_layers_run(monkeypatch, caplog):
+    # Tavily/Brave/Exa/YouTube keys were removed from the code: stale Space secrets
+    # must not trigger any API call, and the keyless layers keep working.
+    for var, value in (("SEARCH_API_PROVIDER", "tavily"), ("TAVILY_API_KEY", "fake"),
+                       ("BRAVE_API_KEY", "fake"), ("EXA_API_KEY", "fake"),
+                       ("YOUTUBE_API_KEY", "fake")):
+        monkeypatch.setenv(var, value)
     lumen_search.reset_search_counters_for_tests()
     session = _RoutedSession({
         lumen_search._BING_SEARCH_URL: _RSS_FIXTURE,
+        lumen_search._DDG_LITE_URL: _DDG_FIXTURE,
     })
     monkeypatch.setattr(
         lumen_search, "aiohttp",
@@ -283,10 +284,10 @@ def test_keyed_provider_empty_still_queries_scraping_layers(monkeypatch, caplog)
     try:
         with caplog.at_level(logging.INFO, logger="bot"):
             out = asyncio.run(lumen_search.fetch_web_snippets("что с ДЦ Яндекса"))
-        assert [item["url"] for item in out] == ["https://example.com/fresh"]
+        assert out
+        assert not any("tavily" in url or "brave" in url or "exa" in url or "googleapis" in url
+                       for url in session.requested)
         assert lumen_search._BING_SEARCH_URL in session.requested
-        assert "keyed provider empty" in caplog.text
-        assert "bing_web=1" in caplog.text
     finally:
         lumen_search.reset_search_counters_for_tests()
 
@@ -686,33 +687,6 @@ def test_wiki_page_score_survives_person_page_and_accents():
                                          "главный банк страны.") > 0
 
 
-def test_search_api_provider_autodetects_key(monkeypatch):
-    for var in ("TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "SEARCH_API_PROVIDER"):
-        monkeypatch.delenv(var, raising=False)
-    assert lumen_search.search_api_provider() == ""
-    monkeypatch.setenv("TAVILY_API_KEY", "x")
-    assert lumen_search.search_api_provider() == "tavily"
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "brave")
-    assert lumen_search.search_api_provider() == "brave"
-
-
-def test_tavily_provider_used_when_key_present(monkeypatch):
-    # With a key, the agentic source is more important than scraping: it returns clean URLs and quotes.
-    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
-    session = _RoutedSession({
-        "https://api.tavily.com/search":
-            '{"results":[{"title":"Title","url":"https://real.example/page",'
-            '"content":"Body text"}]}',
-    })
-    monkeypatch.setattr(
-        lumen_search, "aiohttp",
-        SimpleNamespace(ClientSession=lambda *a, **k: session, ClientTimeout=aiohttp.ClientTimeout),
-    )
-    out = asyncio.run(lumen_search.fetch_web_snippets("последние новости космоса сегодня"))
-    assert "https://real.example/page" in [item["url"] for item in out]
-    assert lumen_search._DDG_LITE_URL not in session.requested
-
-
 def test_weather_source_resolves_declined_city(monkeypatch):
     session = _RoutedSession({
         lumen_search._GEOCODE_URL: '{"results":[{"name":"Минск","latitude":53.9,"longitude":27.56}]}',
@@ -982,111 +956,6 @@ def test_publisher_human_name_survives_the_host_filter():
     assert lumen_search.clean_publisher(aggregator) == "bing.com"
 
 
-def test_keyed_provider_has_its_own_daily_ceiling(monkeypatch):
-    # the overall WEB_SEARCH_DAILY_LIMIT=300 cap under a monthly
-    # on the provider's free limit of about 1000 requests would exhaust the entire tier
-    # over three to four days. The keyed provider gets its own daily counter.
-    from unittest.mock import MagicMock
-
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("TAVILY_API_KEY", "fake-key-for-test")
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    monkeypatch.setenv("SEARCH_API_DAILY_LIMIT", "1")
-    try:
-        assert lumen_search.search_api_budget_left()
-        lumen_search.note_search_api_call()
-        assert not lumen_search.search_api_budget_left()
-        session = MagicMock()
-        snippets = asyncio.run(lumen_search._api_provider_snippets(
-            session, "погода в гомеле", 5, time.monotonic() + 2))
-        assert snippets == []
-        assert session.post.call_count == 0
-        assert session.get.call_count == 0
-    finally:
-        lumen_search.reset_search_counters_for_tests()
-
-
-class _KeyedSessionSpy:
-    """Record every get/post's kwargs and respond with a valid JSON body."""
-
-    def __init__(self, body: str):
-        self._body = body
-        self.calls: list[tuple[str, dict]] = []
-
-    def _request(self, url, **kwargs):
-        self.calls.append((url, kwargs))
-        outer = self
-
-        class _Resp:
-            status = 200
-
-            def raise_for_status(self):
-                return None
-
-            async def text(self, **kw):
-                return outer._body
-
-        class _Ctx:
-            async def __aenter__(self):
-                return _Resp()
-
-            async def __aexit__(self, *a):
-                return False
-
-        return _Ctx()
-
-    def get(self, url, **kwargs):
-        return self._request(url, **kwargs)
-
-    def post(self, url, **kwargs):
-        return self._request(url, **kwargs)
-
-
-@pytest.mark.parametrize("provider,keyname,body", [
-    ("tavily", "TAVILY_API_KEY",
-     '{"results": [{"url": "https://a.example/x", "title": "T", "content": "c"}]}'),
-    ("brave", "BRAVE_API_KEY",
-     '{"web": {"results": [{"url": "https://b.example/x", "title": "T", "description": "c"}]}}'),
-    ("exa", "EXA_API_KEY",
-     '{"results": [{"url": "https://e.example/x", "title": "T", "text": "c"}]}'),
-])
-def test_keyed_provider_requests_never_follow_redirects(monkeypatch, provider, keyname, body):
-    # on aiohttp redirection, only
-    # Authorization — X-Subscription-Token and x-api-key would be sent to a foreign domain.
-    from lumen import search as lumen_search
-
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv(keyname, "test-key-not-real")
-    monkeypatch.setenv("SEARCH_API_PROVIDER", provider)
-    session = _KeyedSessionSpy(body)
-    try:
-        out = asyncio.run(lumen_search._api_provider_snippets(
-            session, "квоты", 3, time.monotonic() + 5))
-        assert out and out[0]["url"]
-        assert len(session.calls) == 1
-        assert session.calls[0][1].get("allow_redirects") is False
-    finally:
-        lumen_search.reset_search_counters_for_tests()
-
-
-def test_keyed_provider_counter_rolls_with_the_quota_day(monkeypatch):
-    # The same quota-day as for models and quarantine: otherwise a request after midnight
-    # would be added to yesterday's counter and the cap would trigger earlier.
-
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("SEARCH_API_DAILY_LIMIT", "1")
-    today = {"d": "2099-01-01"}
-    monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: today["d"])
-    try:
-        lumen_search.note_search_api_call()
-        assert not lumen_search.search_api_budget_left()
-        today["d"] = "2099-01-02"
-        assert lumen_search.search_api_budget_left()
-        assert lumen_search.search_api_calls_today() == 0
-    finally:
-        lumen_search.reset_search_counters_for_tests()
-
-
 def test_public_host_filter_survives_an_out_of_range_port():
     # .port with ":99999" raised ValueError and
     # suppressed the entire DuckDuckGo layer.
@@ -1137,121 +1006,6 @@ def test_ddg_block_ignores_query_echo_with_html_layout():
     assert _is_ddg_blocked("<html><div class='anomaly-modal'>nope</div></html>") is True
 
 
-def test_take_search_api_credit_is_atomic_and_release_refunds():
-    from unittest import mock
-    # checking and charging the shared keyed limit — one
-    # synchronous step; otherwise two concurrent searches took the last credit
-    # together. The acquired credit is returned if the request fails (a failed request does not consume it).
-    import os
-    real_calls = lumen_search._search_api_calls
-    real_day = lumen_search._search_api_day
-    real_user = dict(lumen_search._search_api_user_calls)
-    real_user_day = lumen_search._search_api_user_day
-    with mock.patch.dict(os.environ, {"SEARCH_API_DAILY_LIMIT": "1"}):
-        lumen_search._search_api_day = lumen_state_storage._current_quota_day()
-        lumen_search._search_api_calls = 0
-        lumen_search._search_api_user_day = lumen_state_storage._current_quota_day()
-        lumen_search._search_api_user_calls.clear()
-        tok = lumen_search.set_search_actor(777)
-        try:
-            credit = lumen_search._take_search_api_credit()
-            assert credit is not None
-            assert lumen_search._search_api_calls == 1
-            assert lumen_search._search_api_user_calls.get(777) == 1
-            assert lumen_search._take_search_api_credit() is None  # cap 1, credit already taken
-            lumen_search._release_search_api_credit(credit)  # the failed request returned the credit
-            assert lumen_search._search_api_calls == 0
-            assert lumen_search._search_api_user_calls.get(777, 0) == 0
-            assert lumen_search._take_search_api_credit() is not None
-        finally:
-            lumen_search.reset_search_actor(tok)
-            lumen_search._search_api_calls = real_calls
-            lumen_search._search_api_day = real_day
-            lumen_search._search_api_user_calls.clear()
-            lumen_search._search_api_user_calls.update(real_user)
-            lumen_search._search_api_user_day = real_user_day
-
-
-def test_search_credit_refund_cannot_consume_next_day_budget():
-    from unittest import mock
-    import os
-    real_state = (
-        lumen_search._search_api_calls, lumen_search._search_api_day,
-        dict(lumen_search._search_api_user_calls), lumen_search._search_api_user_day,
-    )
-    today = lumen_state_storage._current_quota_day()
-    with mock.patch.object(lumen_config, "OWNER_ID", None), mock.patch.dict(
-        os.environ, {"SEARCH_API_DAILY_LIMIT": "1", "SEARCH_API_USER_DAILY_LIMIT": "1"}
-    ):
-        lumen_search._search_api_day = today
-        lumen_search._search_api_calls = 0
-        lumen_search._search_api_user_day = today
-        lumen_search._search_api_user_calls.clear()
-        tok = lumen_search.set_search_actor(777)
-        try:
-            credit = lumen_search._take_search_api_credit()
-            assert credit is not None
-            lumen_search._search_api_day = "next-day"
-            lumen_search._search_api_calls = 1
-            lumen_search._search_api_user_day = "next-day"
-            lumen_search._search_api_user_calls[777] = 1
-            with mock.patch.object(lumen_state_storage, "_current_quota_day", return_value="next-day"):
-                lumen_search._release_search_api_credit(credit)
-                assert lumen_search._search_api_calls == 1
-                assert lumen_search._search_api_user_calls[777] == 1
-                assert lumen_search.search_api_budget_left() is False
-                assert lumen_search.search_api_user_budget_left() is False
-        finally:
-            lumen_search.reset_search_actor(tok)
-            calls, day, users, user_day = real_state
-            lumen_search._search_api_calls = calls
-            lumen_search._search_api_day = day
-            lumen_search._search_api_user_calls.clear()
-            lumen_search._search_api_user_calls.update(users)
-            lumen_search._search_api_user_day = user_day
-
-
-def test_search_credit_refund_at_rollover_boundary_preserves_next_day_credit():
-    from unittest import mock
-    real_state = (
-        lumen_search._search_api_calls, lumen_search._search_api_day,
-        dict(lumen_search._search_api_user_calls), lumen_search._search_api_user_day,
-    )
-    today = lumen_state_storage._current_quota_day()
-    with mock.patch.object(lumen_config, "OWNER_ID", None):
-        lumen_search._search_api_day = today
-        lumen_search._search_api_calls = 0
-        lumen_search._search_api_user_day = today
-        lumen_search._search_api_user_calls.clear()
-        tok = lumen_search.set_search_actor(777)
-        try:
-            credit = lumen_search._take_search_api_credit()
-            assert credit is not None
-
-            def roll_then_charge_next_day():
-                # Midnight and a new-day request occur at the rollover seam.
-                lumen_search._search_api_day = "next-day"
-                lumen_search._search_api_calls = 1
-                lumen_search._search_api_user_day = "next-day"
-                lumen_search._search_api_user_calls[777] = 1
-
-            with mock.patch.object(
-                lumen_search, "_roll_search_api_day", side_effect=roll_then_charge_next_day
-            ):
-                lumen_search._release_search_api_credit(credit)
-            assert lumen_search._search_api_day == "next-day"
-            assert lumen_search._search_api_calls == 1
-            assert lumen_search._search_api_user_calls[777] == 1
-        finally:
-            lumen_search.reset_search_actor(tok)
-            calls, day, users, user_day = real_state
-            lumen_search._search_api_calls = calls
-            lumen_search._search_api_day = day
-            lumen_search._search_api_user_calls.clear()
-            lumen_search._search_api_user_calls.update(users)
-            lumen_search._search_api_user_day = user_day
-
-
 def test_intent_terms_reach_beyond_cyrillic_and_latin():
     # Measured 12.11.2026: “what time is sunrise tomorrow” armed the free open-meteo layer
     # in two languages out of 25, a currency rate in three. The inline regexes are
@@ -1294,23 +1048,6 @@ def test_search_daily_counter_rolls_over_on_a_new_quota_day(monkeypatch):
         lumen_search.reset_search_counters_for_tests()
 
 
-def test_search_api_user_counter_rolls_over_on_a_new_quota_day(monkeypatch):
-    # The per-person map is keyed by user: a stale day would keep a person blocked
-    # after midnight until restart.
-    lumen_search.reset_search_counters_for_tests()
-    token = lumen_search.set_search_actor(555001)
-    try:
-        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-07")
-        lumen_search._search_api_user_day = "2026-12-07"
-        lumen_search._search_api_user_calls[555001] = lumen_search._search_api_user_limit()
-        assert lumen_search.search_api_user_budget_left() is False
-        monkeypatch.setattr(lumen_state_storage, "_current_quota_day", lambda: "2026-12-08")
-        assert lumen_search.search_api_user_budget_left() is True
-        assert lumen_search._search_api_user_calls == {}
-    finally:
-        lumen_search.reset_search_actor(token)
-        lumen_search.reset_search_counters_for_tests()
-
 def test_comparison_objects_split_only_explicit_frames():
     assert lumen_search.comparison_objects("Сравни Shure SM58 и Rode PodMic") == ["Shure SM58", "Rode PodMic"]
     assert lumen_search.comparison_objects("Что лучше: iPhone 16 или Samsung S25") == ["iPhone 16", "Samsung S25"]
@@ -1336,74 +1073,6 @@ def test_expanded_block_keeps_more_rows_than_the_default():
     expanded_block = lumen_search.format_snippets_for_prompt(rows, expanded=True)
     assert default_block.count("\n• ") <= 5
     assert expanded_block.count("\n• ") == 8
-
-
-def test_keyed_provider_monthly_and_daily_caps(monkeypatch):
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    monkeypatch.delenv("SEARCH_API_DAILY_LIMIT", raising=False)
-    monkeypatch.delenv("SEARCH_API_MONTHLY_LIMIT", raising=False)
-    lumen_search._roll_search_api_day()
-    assert lumen_search._search_api_limit() == 30
-    assert lumen_search._search_api_month_limit() == 900
-    lumen_search._search_api_calls = 29
-    assert lumen_search.search_api_budget_left() is True
-    lumen_search.note_search_api_call()
-    assert lumen_search.search_api_budget_left() is False
-    # The month is a shared ceiling; a new day does not reset it.
-    lumen_search._search_api_calls = 0
-    lumen_search._search_api_month_calls = 900
-    assert lumen_search.search_api_budget_left() is False
-
-
-def test_owner_is_not_exempt_from_the_shared_monthly_cap(monkeypatch):
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    monkeypatch.delenv("SEARCH_API_MONTHLY_LIMIT", raising=False)
-    lumen_search._roll_search_api_day()
-    monkeypatch.setattr(lumen_config, "OWNER_ID", 42)
-    token = lumen_search.set_search_actor(42)
-    try:
-        lumen_search._search_api_month_calls = lumen_search._search_api_month_limit()
-        assert lumen_search.search_api_budget_left() is False
-    finally:
-        lumen_search.reset_search_actor(token)
-
-
-def test_exa_request_asks_for_highlights_so_snippets_are_not_empty(monkeypatch):
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "exa")
-    monkeypatch.setenv("EXA_API_KEY", "test-key")
-    payload = {"results": [{"title": "T", "url": "https://example.com/a",
-                            "highlights": ["The relevant paragraph."],
-                            "publishedDate": "2026-12-01T00:00:00Z"}]}
-
-    class _Capture:
-        def __init__(self):
-            self.body = None
-
-        def post(self, url, **kwargs):
-            self.body = kwargs.get("json")
-            return _StubResp(200, json.dumps(payload))
-
-    session = _Capture()
-    out = asyncio.run(lumen_search._api_provider_snippets(
-        session, "q", 5, time.monotonic() + 5.0))
-    assert session.body["type"] == "lite"
-    assert session.body["contents"] == {"highlights": True}
-    assert out[0]["snippet"] == "The relevant paragraph."
-
-
-def test_youtube_source_returns_video_rows(monkeypatch):
-    monkeypatch.setenv("YOUTUBE_API_KEY", "test-key")
-    payload = {"items": [{"id": {"videoId": "abc123"}, "snippet": {
-        "title": "Review", "channelTitle": "C", "description": "D",
-        "publishedAt": "2026-12-01T10:00:00Z"}}]}
-    out = asyncio.run(lumen_search._youtube_snippets(
-        _StubSession(_StubResp(200, json.dumps(payload))), "обзор", time.monotonic() + 5.0, 5))
-    assert out[0]["url"] == "https://www.youtube.com/watch?v=abc123"
-    assert out[0]["kind"] == "video"
-    assert out[0]["date"] == "2026-12-01"
 
 
 def test_steam_source_returns_price_and_app_url():
@@ -1443,76 +1112,12 @@ def test_three_video_rows_survive_the_publisher_cap():
     assert len(kept) == 3
 
 
-def test_monthly_keyed_counter_survives_a_restart(monkeypatch):
-    from lumen import chat_state as lumen_chat_state
-    from lumen import quotas as lumen_quotas
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    lumen_search._roll_search_api_day()
-    lumen_search._search_api_month_calls = 7
-    lumen_search._persist_search_month()
-    # Simulate a fresh process: the in-memory month is empty, the store is not.
-    lumen_search._search_api_month = ""
-    lumen_search._search_api_month_calls = 0
-    lumen_search._roll_search_api_day()
-    assert lumen_search.search_api_calls_this_month() == 7
-    assert lumen_chat_state.GLOBAL_QUOTA[lumen_quotas.SEARCH_USAGE_KEY]["calls"] == 7
-
-
-def test_youtube_daily_and_per_user_caps(monkeypatch):
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setattr(lumen_config, "OWNER_ID", 999)
-    crown = lumen_search.set_search_actor(501)
-    try:
-        lumen_search._roll_youtube_day()
-        lumen_search._youtube_user_calls[501] = lumen_search._youtube_user_limit()
-        assert lumen_search.youtube_budget_left() is False
-        lumen_search._youtube_calls = lumen_search.youtube_daily_limit()
-        assert lumen_search.youtube_budget_left() is False
-    finally:
-        lumen_search.reset_search_actor(crown)
-    # The owner bypasses the personal cap but not the shared free bucket.
-    own = lumen_search.set_search_actor(999)
-    try:
-        lumen_search._youtube_calls = lumen_search.youtube_daily_limit()
-        assert lumen_search.youtube_budget_left() is False
-        lumen_search._youtube_calls = 0
-        lumen_search._youtube_user_calls[999] = 99
-        assert lumen_search.youtube_budget_left() is True
-    finally:
-        lumen_search.reset_search_actor(own)
-
-
 def test_official_search_form_normalizes_brand_and_model():
     form, domains = lumen_search.official_search_form(
         "сравни фифайн аш9 и хатор хайперпанк 3х")
     assert "FIFINE H9" in form
     assert "HATOR Hyperpunk 3X" in form
     assert "hator.com" in domains and "fifine.com" in domains
-
-
-def test_official_site_query_is_sent_to_tavily_as_include_domains(monkeypatch):
-    lumen_search.reset_search_counters_for_tests()
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
-    payload = {"results": [{"title": "HATOR Hyperpunk 3X",
-                            "url": "https://hator.com/products/hyperpunk-3x-evo-wireless",
-                            "content": "40 mm drivers"}]}
-
-    class _Capture:
-        def __init__(self):
-            self.body = None
-
-        def post(self, url, **kwargs):
-            self.body = kwargs.get("json")
-            return _StubResp(200, json.dumps(payload))
-
-    session = _Capture()
-    out = asyncio.run(lumen_search._api_provider_snippets(
-        session, "HATOR Hyperpunk 3X", 5, time.monotonic() + 5.0,
-        include_domains=["hator.com", "hator.gg"]))
-    assert session.body["include_domains"] == ["hator.com", "hator.gg"]
-    assert out[0]["url"].startswith("https://hator.com/")
 
 
 def test_official_rows_rank_above_ordinary_web():
@@ -1582,7 +1187,6 @@ def test_official_layer_drops_unrelated_fallback_results(monkeypatch):
         return [{"title": "nonsense", "url": "https://unrelated.example/x",
                  "snippet": "s", "publisher": "unrelated.example", "kind": "web"}]
 
-    monkeypatch.setattr(lumen_search, "search_api_provider", lambda: "")
     monkeypatch.setattr(lumen_search, "_ddg_source", fake_ddg)
     out = asyncio.run(lumen_search._official_snippets(
         None, "JBL Wave Beam", ["jbl.com"], time.monotonic() + 5, 5))
@@ -1626,21 +1230,6 @@ def test_detect_intents_ignores_model_duzhdatsya_and_lunka():
     assert lumen_search.detect_intents("что такое лунка в гольфе")["weather"] is False
 
 
-def test_search_credit_refund_after_midnight_keeps_month_refund(monkeypatch):
-    from lumen import state_storage
-    import lumen.search as s
-
-    s.reset_search_counters_for_tests()
-    current = ["2026-12-01"]
-    monkeypatch.setattr(state_storage, "_current_quota_day", lambda: current[0])
-    credit = s._take_search_api_credit()
-    assert credit is not None
-    assert s._search_api_month_calls == 1
-    current[0] = "2026-12-02"
-    s._release_search_api_credit(credit)
-    assert s._search_api_month_calls == 0
-
-
 def test_reference_cache_key_includes_limit(monkeypatch):
     import lumen.search as s
     s.reset_reference_cache_for_tests()
@@ -1655,3 +1244,148 @@ def test_reference_cache_key_includes_limit(monkeypatch):
 def test_rss_human_publisher_keeps_source_host_for_authority():
     assert lumen_search._authority({"publisher": "Reuters", "source_host": "reuters.com"}) == 2
     assert lumen_search._authority({"publisher": "Reuters"}) == 0
+
+
+def test_tvmaze_source_returns_show_card():
+    payload = [{"show": {"name": "Breaking Bad", "url": "https://www.tvmaze.com/shows/169",
+                         "status": "Ended", "premiered": "2008-01-20",
+                         "genres": ["Drama", "Crime"], "rating": {"average": 9.2}}}]
+    out = asyncio.run(lumen_search._tvmaze_snippets(
+        _StubSession(_StubResp(200, json.dumps(payload))), "breaking bad", time.monotonic() + 5, 5))
+    assert out[0]["url"] == "https://www.tvmaze.com/shows/169"
+    assert "Ended" in out[0]["snippet"] and "rating 9.2" in out[0]["snippet"]
+
+
+def test_itunes_source_returns_media_row():
+    payload = {"results": [{"trackName": "Breaking Bad", "artistName": "Vince Gilligan",
+                            "primaryGenreName": "Drama",
+                            "releaseDate": "2008-01-20T08:00:00Z",
+                            "trackViewUrl": "https://tv.apple.com/us/show/breaking-bad/umc.cmc.1"}]}
+    out = asyncio.run(lumen_search._itunes_snippets(
+        _StubSession(_StubResp(200, json.dumps(payload))), "breaking bad", time.monotonic() + 5, 5))
+    assert out[0]["url"].startswith("https://tv.apple.com/")
+    assert out[0]["date"] == "2008-01-20"
+    assert "Vince Gilligan" in out[0]["snippet"]
+
+
+def test_openlibrary_source_returns_book_row():
+    payload = {"docs": [{"key": "/works/OL1W", "title": "1984", "author_name": ["George Orwell"],
+                         "first_publish_year": 1949}]}
+    out = asyncio.run(lumen_search._openlibrary_snippets(
+        _StubSession(_StubResp(200, json.dumps(payload))), "1984 orwell", time.monotonic() + 5, 5))
+    assert out[0]["url"] == "https://openlibrary.org/works/OL1W"
+    assert "George Orwell" in out[0]["snippet"] and "1949" in out[0]["snippet"]
+
+
+def test_github_and_hn_sources_return_rows():
+    gh = {"items": [{"title": "Event loop is closed", "html_url": "https://github.com/a/b/issues/1",
+                     "body": "Repro steps", "state": "open", "created_at": "2026-12-01T10:00:00Z"}]}
+    out = asyncio.run(lumen_search._github_snippets(
+        _StubSession(_StubResp(200, json.dumps(gh))), "event loop closed", time.monotonic() + 5, 5))
+    assert out[0]["kind"] == "code" and "state open" in out[0]["snippet"]
+    hn = {"hits": [{"title": "Asyncio notes", "url": "https://example.com/a", "points": 12,
+                    "num_comments": 3, "created_at": "2026-12-01T10:00:00Z"}]}
+    out = asyncio.run(lumen_search._hn_snippets(
+        _StubSession(_StubResp(200, json.dumps(hn))), "asyncio", time.monotonic() + 5, 5))
+    assert out[0]["url"] == "https://example.com/a"
+    assert "points 12" in out[0]["snippet"]
+
+
+def test_short_question_is_not_skipped_by_planner():
+    from lumen import router_config
+    assert router_config.search_planner_skipped("ok, thanks") is True
+    assert router_config.search_planner_skipped("btc price?") is False
+    assert router_config.search_planner_skipped("who won?") is False
+    assert router_config.search_planner_skipped("спасибо!") is True
+
+
+def test_freshness_catches_new_volatile_classes():
+    from lumen import router_config
+    for text in ("цена акций Apple сегодня", "сколько стоит виза в шенген",
+                 "какие характеристики у новый iPhone", "гайд по Elden Ring билд",
+                 "opening hours of the museum today"):
+        assert router_config._looks_like_freshness_query(text) is True, text
+
+
+def test_minecraft_wiki_and_modrinth_sources_return_game_rows():
+    wiki_payload = {"query": {"search": [
+        {"title": "Redstone", "snippet": "Redstone <span class=\"searchmatch\">circuits</span>",
+         "timestamp": "2026-11-07T20:12:17Z"},
+    ]}}
+    out = asyncio.run(lumen_search._minecraft_wiki_snippets(
+        _StubSession(_StubResp(200, json.dumps(wiki_payload))), "redstone", time.monotonic() + 5, 5))
+    assert out[0]["url"] == "https://minecraft.wiki/w/Redstone"
+    assert out[0]["kind"] == "game" and "Redstone circuits" in out[0]["snippet"]
+
+    mod_payload = {"hits": [{
+        "title": "Sodium", "slug": "sodium", "project_type": "mod",
+        "description": "Fast rendering engine", "categories": ["fabric", "optimization"],
+        "versions": ["1.20.1", "1.21", "1.21.1", "1.21.4"],
+        "downloads": 123456, "date_modified": "2026-12-08T17:00:43Z",
+    }]}
+    out = asyncio.run(lumen_search._modrinth_snippets(
+        _StubSession(_StubResp(200, json.dumps(mod_payload))), "sodium fabric", time.monotonic() + 5, 5))
+    assert out[0]["url"] == "https://modrinth.com/mod/sodium"
+    assert out[0]["kind"] == "game"
+    assert "fabric" in out[0]["snippet"] and "downloads 123456" in out[0]["snippet"]
+
+
+def test_game_intents_detect_minecraft_and_mods():
+    intents = lumen_search.detect_intents("какой мод на майнкрафт 1.21 fabric лучше для fps")
+    assert intents["minecraft"] is True and intents["mods"] is True and intents["game"] is True
+    plain = lumen_search.detect_intents("как сделать незеритовый меч в майнкрафте")
+    assert plain["minecraft"] is True and plain["mods"] is False
+    assert lumen_search.detect_intents("модная одежда из кожи")["mods"] is False
+
+
+def test_game_questions_trigger_freshness_and_survive_short_skip():
+    from lumen import router_config
+    for text in ("какой мод на майнкрафт улучшает fps", "какой мод лучше",
+                 "как сделать незеритовый меч", "как установить шейдеры fabric",
+                 "когда выйдет gta 6"):
+        assert router_config._looks_like_freshness_query(text) is True, text
+    assert router_config._looks_like_freshness_query("обожаю майнкрафт") is False
+    assert router_config._looks_like_freshness_query("играю в гта вечером") is False
+    assert router_config.search_planner_skipped("моды майнкрафт") is False
+
+
+def test_recipe_and_place_sources_return_rows():
+    meal_payload = {"meals": [{
+        "idMeal": "52772", "strMeal": "Teriyaki Chicken", "strCategory": "Chicken",
+        "strArea": "Japanese", "strIngredient1": "Chicken", "strIngredient2": "Soy Sauce",
+        "strInstructions": "Cook the chicken and add sauce.",
+    }]}
+    out = asyncio.run(lumen_search._themealdb_snippets(
+        _StubSession(_StubResp(200, json.dumps(meal_payload))), "teriyaki chicken", time.monotonic() + 5, 5))
+    assert out[0]["url"] == "https://www.themealdb.com/meal/52772"
+    assert out[0]["kind"] == "fact" and "Chicken" in out[0]["snippet"]
+
+    place_payload = [{
+        "display_name": "Eiffel Tower, Paris, France", "name": "Eiffel Tower",
+        "lat": "48.8582", "lon": "2.2945", "type": "tower", "class": "man_made",
+    }]
+    out = asyncio.run(lumen_search._nominatim_snippets(
+        _StubSession(_StubResp(200, json.dumps(place_payload))), "Eiffel Tower", time.monotonic() + 5, 5))
+    assert out[0]["url"].startswith("https://www.openstreetmap.org/?mlat=48.8582")
+    assert out[0]["kind"] == "fact" and "Paris" in out[0]["snippet"]
+
+
+def test_domain_intents_detect_recipes_and_places():
+    assert lumen_search.detect_intents("как приготовить борщ")["recipes"] is True
+    assert lumen_search.detect_intents("где находится Эйфелева башня")["places"] is True
+    assert lumen_search.detect_intents("привет, как дела")["recipes"] is False
+    assert lumen_search.detect_intents("привет, как дела")["places"] is False
+
+
+def test_broader_domain_questions_trigger_freshness():
+    from lumen import router_config
+    for text in ("какой телефон лучше купить", "сколько стоит iphone",
+                 "какой фильм вышел", "как добраться до аэропорта",
+                 "какой штраф за превышение скорости", "какой ноутбук выбрать",
+                 "сколько стоит подписка chatgpt", "какой курс биткоина",
+                 "как починить телефон"):
+        assert router_config._looks_like_freshness_query(text) is True, text
+    for text in ("объясни, как работает рекурсия", "переведи слово на английский",
+                 "придумай шутку", "что такое любовь"):
+        assert router_config._looks_like_freshness_query(text) is False, text
+    assert router_config.search_planner_skipped("рецепт борща") is False

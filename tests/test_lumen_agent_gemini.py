@@ -1,4 +1,4 @@
-"""Tests for the Gemini fallback search loop: disabled by default, function calling, degradation."""
+"""Tests for the Gemini fallback search loop: default switch, function calling, degradation."""
 from __future__ import annotations
 
 import asyncio
@@ -65,9 +65,9 @@ def _contents_builder():
     return build, records, initial[0]
 
 
-def test_gemini_loop_is_off_by_default(monkeypatch):
-    # The function-calling shape is confirmed by the SDK, but there was no live run: the feature
-    # is enabled by a Space variable; there are no calls by default.
+def test_gemini_loop_is_enabled_by_default_and_can_be_disabled(monkeypatch):
+    # Enabled by default so the Gemini reserve decides whether to search when Munito
+    # is unavailable; GEMINI_AGENT_TURN_ENABLED=0 restores the plain fetch fallback.
     monkeypatch.delenv("GEMINI_AGENT_TURN_ENABLED", raising=False)
     state = {"n": 0}
 
@@ -81,8 +81,15 @@ def test_gemini_loop_is_off_by_default(monkeypatch):
         chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
         effort="medium", max_searches=1,
     ))
-    assert state["n"] == 0
+    assert state["n"] == 1
     assert result.snippets == [] and result.searches == 0
+
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "0")
+    asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
+        effort="medium", max_searches=1,
+    ))
+    assert state["n"] == 1
 
 
 def test_gemini_loop_executes_a_search_and_returns_evidence(monkeypatch):

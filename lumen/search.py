@@ -45,9 +45,17 @@ _GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 _WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 _COINGECKO_URL = "https://api.coingecko.com/api/v3/simple/price"
 _FX_URL = "https://open.er-api.com/v6/latest/{base}"
-_YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
 _STEAM_STORE_SEARCH_URL = "https://store.steampowered.com/api/storesearch/"
 _STACKEXCHANGE_SEARCH_URL = "https://api.stackexchange.com/2.3/search/advanced"
+_TVMAZE_SEARCH_URL = "https://api.tvmaze.com/search/shows"
+_ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+_OPENLIBRARY_SEARCH_URL = "https://openlibrary.org/search.json"
+_GITHUB_SEARCH_URL = "https://api.github.com/search/issues"
+_HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
+_MODRINTH_SEARCH_URL = "https://api.modrinth.com/v2/search"
+_MINECRAFT_WIKI_API = "https://minecraft.wiki/api.php"
+_THEMEALDB_SEARCH_URL = "https://www.themealdb.com/api/json/v1/1/search.php"
+_NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 
 # DDG lite has returned an anomaly page for almost every query since 11.11.2026, so status 202 and this marker are an immediate failure, not data.
 # Bare "blocked" was removed: an honest empty result containing that word was treated as an anomaly
@@ -59,14 +67,14 @@ _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 _NEWS_QUERY_RE = re.compile(r"\bновост\w*|\bnews\b|headlines|главные\s+новости", re.IGNORECASE)
 _TODAY_QUERY_RE = re.compile(r"\bсегодня\b|\btoday\b|за\s+сегодня", re.IGNORECASE)
 
-_DEFAULT_MAX_RESULTS = 5
+_DEFAULT_MAX_RESULTS = 6
 # The agent loop gets a wider evidence block: a comparison needs both objects and
-# their specs, which does not fit the five-row default used for a single fact.
-_AGENT_MAX_RESULTS = 8
-_SNIPPET_MAX_CHARS = 300
-_AGENT_SNIPPET_MAX_CHARS = 350
-_BLOCK_MAX_CHARS = 2000
-_AGENT_BLOCK_MAX_CHARS = 3600
+# their specs, which did not fit the old five-row default.
+_AGENT_MAX_RESULTS = 10
+_SNIPPET_MAX_CHARS = 350
+_AGENT_SNIPPET_MAX_CHARS = 450
+_BLOCK_MAX_CHARS = 2600
+_AGENT_BLOCK_MAX_CHARS = 4800
 # A link longer than this threshold contains percentages and redirect tails that consume
 # block budget, while the model still cites the publisher by name.
 _MAX_URL_IN_BLOCK = 90
@@ -105,14 +113,6 @@ def web_search_timeout_sec() -> float:
 WEB_SEARCH_DAILY_LIMIT = 300
 # One warning per exhausted budget, not one per message until midnight.
 _budget_warning_logged = False
-# YouTube Data API gives 100 search.list calls per day in its own free bucket.
-# The general 300-call ceiling is higher than that, so the video layer needs its
-# own counter; 80 leaves a reserve for retries and for the owner's checks.
-YOUTUBE_DAILY_LIMIT = 80
-_youtube_day = ""
-_youtube_calls = 0
-_youtube_user_day = ""
-_youtube_user_calls: dict[int, int] = {}
 _search_day = ""
 _search_calls = 0
 
@@ -149,18 +149,9 @@ def note_search_call() -> None:
 def reset_search_counters_for_tests() -> None:
     """The counter is global and daily: the test needs an explicit reset, otherwise file order
 decides who hits the cap."""
-    global _search_day, _search_calls, _search_api_day, _search_api_calls
-    global _search_api_month, _search_api_month_calls
-    global _search_api_user_day, _search_api_user_calls
-    global _youtube_day, _youtube_calls, _youtube_user_day, _youtube_user_calls
-    global _budget_warning_logged
+    global _search_day, _search_calls, _budget_warning_logged
     _budget_warning_logged = False
     _search_day, _search_calls = "", 0
-    _search_api_day, _search_api_calls = "", 0
-    _search_api_month, _search_api_month_calls = "", 0
-    _search_api_user_day, _search_api_user_calls = "", {}
-    _youtube_day, _youtube_calls = "", 0
-    _youtube_user_day, _youtube_user_calls = "", {}
     try:
         from lumen import chat_state as lumen_chat_state
         from lumen import quotas as lumen_quotas
@@ -169,104 +160,8 @@ decides who hits the cap."""
         pass
 
 
-# Provider call caps PER KEY, separate from WEB_SEARCH_DAILY_LIMIT.
-# The free plans are monthly, so a daily cap alone can exhaust them early or
-# leave them unused. Tavily Researcher: 1,000 credits/month, basic search = 1
-# credit. Exa Starter: $10/month (about 1,400-2,500 lite searches); Brave:
-# $5/month credit = 1,000 requests. The daily caps below are derived from a
-# 30-day month at 90% of the free allowance, and the monthly cap is the hard
-# guard. SEARCH_API_* environment variables override the numbers.
-_search_api_day = ""
-_search_api_calls = 0
-_search_api_month = ""
-_search_api_month_calls = 0
-
-# Monthly ceiling per provider: 90% of the free allowance, leaving a reserve
-# for retries and for a failed request that is refunded after the cutoff.
-_SEARCH_API_MONTHLY_PLANS = {"tavily": 900, "brave": 900, "exa": 1200}
-# Daily share of that plan: Tavily 30 (900/month), Exa 40 (1,200), Brave 30 (900).
-_SEARCH_API_DAILY_PLANS = {"tavily": 30, "brave": 30, "exa": 40}
-
-
-def _search_api_limit() -> int:
-    raw = (os.getenv("SEARCH_API_DAILY_LIMIT", "") or "").strip()
-    if raw:
-        try:
-            return max(0, int(raw))
-        except (TypeError, ValueError):
-            pass
-    return _SEARCH_API_DAILY_PLANS.get(search_api_provider(), 30)
-
-
-def _search_api_month_limit() -> int:
-    """Monthly free-plan ceiling (SEARCH_API_MONTHLY_LIMIT overrides the table)."""
-    raw = (os.getenv("SEARCH_API_MONTHLY_LIMIT", "") or "").strip()
-    if raw:
-        try:
-            return max(0, int(raw))
-        except (TypeError, ValueError):
-            pass
-    return _SEARCH_API_MONTHLY_PLANS.get(search_api_provider(), 900)
-
-
-def _roll_search_api_day() -> None:
-    from lumen import state_storage as lumen_state_storage
-    global _search_api_day, _search_api_calls, _search_api_month, _search_api_month_calls
-    today = lumen_state_storage._current_quota_day()
-    if today != _search_api_day:
-        _search_api_day, _search_api_calls = today, 0
-    month = (today or "")[:7]
-    if month != _search_api_month:
-        _search_api_month, _search_api_month_calls = month, 0
-        # The free plan is monthly: a restart must not hand out a fresh month.
-        try:
-            from lumen import chat_state as lumen_chat_state
-            from lumen import quotas as lumen_quotas
-            usage = lumen_chat_state.GLOBAL_QUOTA.get(lumen_quotas.SEARCH_USAGE_KEY)
-            if isinstance(usage, dict) and str(usage.get("month") or "") == month:
-                _search_api_month_calls = max(0, int(usage.get("calls") or 0))
-        except Exception:
-            pass
-
-
-def _sync_search_month_usage_from_quota() -> None:
-    """Re-read the merged monthly counter after quota recovery.
-
-    During a load outage the in-memory counter starts from zero while the remote
-    snapshot still has the month's earlier usage; the recovery merge sums both
-    parts in GLOBAL_QUOTA, so the cache must follow it or the next keyed call both
-    bypasses the monthly cap and overwrites the recovered count."""
-    from lumen import quotas as lumen_quotas
-    from lumen import state_storage as lumen_state_storage
-    global _search_api_month, _search_api_month_calls
-    today = lumen_state_storage._current_quota_day() or ""
-    month = today[:7]
-    _search_api_month = month
-    usage = lumen_quotas.GLOBAL_QUOTA.get(lumen_quotas.SEARCH_USAGE_KEY)
-    if isinstance(usage, dict) and str(usage.get("month") or "") == month:
-        try:
-            _search_api_month_calls = max(0, int(usage.get("calls") or 0))
-        except (TypeError, ValueError, OverflowError):
-            _search_api_month_calls = 0
-    else:
-        _search_api_month_calls = 0
-
-
-def _persist_search_month() -> None:
-    try:
-        from lumen import chat_state as lumen_chat_state
-        from lumen import quotas as lumen_quotas
-        usage = lumen_chat_state.GLOBAL_QUOTA.setdefault(
-            lumen_quotas.SEARCH_USAGE_KEY, {"month": "", "calls": 0})
-        usage["month"] = _search_api_month
-        usage["calls"] = int(_search_api_month_calls)
-        lumen_chat_state.mark_quota_dirty()
-    except Exception:
-        pass
-
-
 # Who is currently searching: set on message entry (_run_under_chat_lock), lives
-# in the task context. Without an actor, the per-person limit is not applied (tests, CLI).
+# in the task context. Without an actor, per-person limits are not applied (tests, CLI).
 _SEARCH_ACTOR: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "search_actor", default=None)
 
@@ -282,150 +177,6 @@ def reset_search_actor(token) -> None:
 def _actor_is_owner() -> bool:
     user_id = _SEARCH_ACTOR.get()
     return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
-
-
-def _roll_youtube_day() -> None:
-    from lumen import state_storage as lumen_state_storage
-    global _youtube_day, _youtube_calls, _youtube_user_day, _youtube_user_calls
-    today = lumen_state_storage._current_quota_day()
-    if today != _youtube_day:
-        _youtube_day, _youtube_calls = today, 0
-    if today != _youtube_user_day:
-        _youtube_user_day, _youtube_user_calls = today, {}
-
-
-def _youtube_user_limit() -> int:
-    try:
-        return max(1, int((os.getenv("YOUTUBE_USER_DAILY_LIMIT", "") or "5").strip()))
-    except (TypeError, ValueError):
-        return 5
-
-
-def youtube_daily_limit() -> int:
-    try:
-        return max(0, int((os.getenv("YOUTUBE_DAILY_LIMIT", "") or str(YOUTUBE_DAILY_LIMIT)).strip()))
-    except (TypeError, ValueError):
-        return YOUTUBE_DAILY_LIMIT
-
-
-def youtube_budget_left() -> bool:
-    _roll_youtube_day()
-    if _youtube_calls >= youtube_daily_limit():
-        return False
-    if _actor_is_owner():
-        return True
-    user_id = _SEARCH_ACTOR.get()
-    if user_id is None:
-        return True
-    return _youtube_user_calls.get(user_id, 0) < _youtube_user_limit()
-
-
-def _note_youtube_call() -> None:
-    _roll_youtube_day()
-    global _youtube_calls
-    _youtube_calls += 1
-    user_id = _SEARCH_ACTOR.get()
-    if user_id is not None and not _actor_is_owner():
-        _youtube_user_calls[user_id] = _youtube_user_calls.get(user_id, 0) + 1
-
-
-def _search_api_user_limit() -> int:
-    """Daily keyed queries per person. Default 10: a product comparison uses two
-    general queries and up to two official-site queries, so a 5-query cap was
-    exhausted by a single careful comparison."""
-    raw = (os.getenv("SEARCH_API_USER_DAILY_LIMIT", "") or "").strip()
-    if raw:
-        try:
-            return max(1, int(raw))
-        except (TypeError, ValueError):
-            pass
-    return 10
-
-
-_search_api_user_day = ""
-_search_api_user_calls: dict[int, int] = {}
-
-
-def _roll_search_api_user_day() -> None:
-    from lumen import state_storage as lumen_state_storage
-    global _search_api_user_day, _search_api_user_calls
-    today = lumen_state_storage._current_quota_day()
-    if today != _search_api_user_day:
-        _search_api_user_day, _search_api_user_calls = today, {}
-
-
-def search_api_user_budget_left() -> bool:
-    if _actor_is_owner():
-        return True
-    user_id = _SEARCH_ACTOR.get()
-    if user_id is None:
-        return True
-    _roll_search_api_user_day()
-    return _search_api_user_calls.get(user_id, 0) < _search_api_user_limit()
-
-
-def search_api_budget_left() -> bool:
-    _roll_search_api_day()
-    # The month and the day are shared ceilings for everyone, the owner included:
-    # the free tariff is not per-person, and the owner's unlimited per-user share
-    # must not drain the month in one evening.
-    return (_search_api_calls < _search_api_limit()
-            and _search_api_month_calls < _search_api_month_limit())
-
-
-def search_api_calls_today() -> int:
-    _roll_search_api_day()
-    return _search_api_calls
-
-
-def search_api_calls_this_month() -> int:
-    _roll_search_api_day()
-    return _search_api_month_calls
-
-
-def note_search_api_call() -> None:
-    _roll_search_api_day()
-    global _search_api_calls, _search_api_month_calls
-    _search_api_calls += 1
-    _search_api_month_calls += 1
-    _persist_search_month()
-    # The owner's counter also grows, so /stats is honest, but the per-person gate does not look at it.
-    user_id = _SEARCH_ACTOR.get()
-    if user_id is not None and not _actor_is_owner():
-        _roll_search_api_user_day()
-        _search_api_user_calls[user_id] = _search_api_user_calls.get(user_id, 0) + 1
-
-
-def _take_search_api_credit() -> tuple[str, str, int | None] | None:
-    # check and debit in one synchronous step.
-    # Previously the gate checked the counter before the request, while note was checked after the response, and two
-    # concurrent searches spent the last credit together. The acquired credit
-    # is returned by a release if the request fails: "a failure costs nothing" is preserved.
-    if not search_api_budget_left():
-        return None
-    user_id = _SEARCH_ACTOR.get()
-    personal_user = user_id if user_id is not None and not _actor_is_owner() else None
-    note_search_api_call()
-    return _search_api_day, _search_api_month, personal_user
-
-
-def _release_search_api_credit(credit: tuple[str, str, int | None]) -> None:
-    # A return after midnight does not count as a new day: the token stores the date
-    # and who was charged, so an old answer does not open an extra credit.
-    # Roll first and use its day so an old refund cannot consume a new-day credit.
-    _roll_search_api_day()
-    if credit[1] != _search_api_month:
-        return
-    global _search_api_calls, _search_api_month_calls
-    same_day = credit[0] == _search_api_day
-    if same_day:
-        _search_api_calls = max(0, _search_api_calls - 1)
-    _search_api_month_calls = max(0, _search_api_month_calls - 1)
-    _persist_search_month()
-    user_id = credit[2]
-    if user_id is not None and same_day:
-        if user_id in _search_api_user_calls:
-            _search_api_user_calls[user_id] = max(0, _search_api_user_calls[user_id] - 1)
 
 
 def web_search_max_results() -> int:
@@ -888,7 +639,38 @@ _VIDEO_INTENT_RE = re.compile(
 _GAME_INTENT_RE = re.compile(
     r"\bигр[аеыу]\w*|\bигр\w*|\bgame\w*|\bsteam\b|\bdlc\b"
     r"|\bмод(?:ы|ов|ам|ами|ах|е|у|ом)?\b|\bmod\w*"
-    r"|\bгеймплей\w*|\bgameplay\b|\bрелиз\w*\s+игр",
+    r"|\bгеймплей\w*|\bgameplay\b|\bрелиз\w*\s+игр"
+    r"|майнкрафт\w*|minecraft|\bforge\b|\bfabric\b|\bneoforge\b|шейдер\w*|ресурспак\w*",
+    re.IGNORECASE,
+)
+_MINECRAFT_INTENT_RE = re.compile(
+    r"майнкрафт|minecraft|\bmc\b|крипер\w*|незерит\w*|эндер\w*|верстак\w*|зачаров\w*"
+    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид\w*|шейдер\w*|ресурспак\w*|датапак\w*",
+    re.IGNORECASE,
+)
+_MOD_INTENT_RE = re.compile(
+    r"\bмод(?:а|ы|ов|ам|ами|ах|е|у|ом)?\b|модпак\w*|\bmod(?:s|pack|ded)?\b",
+    re.IGNORECASE,
+)
+_LOADER_INTENT_RE = re.compile(
+    r"\b(?:forge|fabric|neoforge|quilt|optifine|curseforge|modrinth)\b", re.IGNORECASE
+)
+_RECIPE_INTENT_RE = re.compile(
+    r"\bрецепт\w*|\bкак\s+(?:приготовить|сварить|пожарить|запечь|сделать\s+тесто)"
+    r"|калорийн\w*|ингредиент\w*|\bблюд\w*|\bсалат\w*|\bсуп\w*|\bборщ\w*"
+    r"|\bпицц\w*|\bвыпечк\w*|\bдесерт\w*|\bторт\w*|\brecipe\w*|\bcook\w*",
+    re.IGNORECASE,
+)
+_PLACE_INTENT_RE = re.compile(
+    r"где\s+находится|как\s+добраться|\bадрес\w*|\bкоординат\w*|часы\s+работы"
+    r"|\bближайш\w*|\bвокзал\w*|\bаэропорт\w*|\bдостопримечательност\w*"
+    r"|\bмузе[йяю]\w*|\bресторан\w*|\bкафе\b|\bаптек\w*|\bбольниц\w*"
+    r"|\bторгов\w*\s+центр\w*|\bтц\b|\bпарк\b|\bмаршрут\w*",
+    re.IGNORECASE,
+)
+_PLACE_ASK_RE = re.compile(
+    r"где\s+находится|как\s+добраться|\bадрес\w*|\bкоординат\w*|часы\s+работы"
+    r"|\bоткрыт\w*|\bзакрыт\w*|\bближайш\w*|\bнайди\b|\bпокажи\b|\bподскажи\b",
     re.IGNORECASE,
 )
 _CODE_INTENT_RE = re.compile(
@@ -1028,7 +810,7 @@ def official_search_targets(text: str) -> list[tuple[str, list[str]]]:
 
     A combined "compare A and B" query with two include_domains returns the
     manufacturers' home pages, not the two product pages. Splitting per object
-    gives Tavily/Exa an unambiguous query and domain.
+    gives the site-scoped query an unambiguous object and domain.
     """
     objects = comparison_objects(text)
     sources = objects or [text]
@@ -1230,6 +1012,25 @@ def _filter_other_city(items: list[dict], text: str) -> list[dict]:
     return out
 
 
+_TV_INTENT_RE = re.compile(
+    r"\bсериал\w*|\bсезон\w*|\bэпизод\w*|\bсери[яйи]\b|\bseries\b|\bseason\b|\bepisode\w*\b"
+    r"|\btv\s+show\b|\bшоу\b",
+    re.IGNORECASE,
+)
+_MEDIA_INTENT_RE = re.compile(
+    r"\bфильм\w*|\bкино\b|\bmovie\w*|\bfilm\w*|\bприложени\w*|\bapp\b|\bмузык\w*"
+    r"|\bпесн\w*|\bальбом\w*|\bподкаст\w*|\bpodcast\w*|\bsong\b|\balbum\b",
+    re.IGNORECASE,
+)
+_BOOK_INTENT_RE = re.compile(
+    r"\bкниг\w*|\bавтор\w*|\bроман\w*|\bповест\w*|\bучебник\w*|\bisbn\b"
+    r"|\bbook\w*|\bnovel\w*|\bauthor\b",
+    re.IGNORECASE,
+)
+_GITHUB_INTENT_RE = re.compile(r"\bgithub\b|\bгитхаб\w*|\bрепозитор\w*|\brepositor\w*|\bисходник\w*", re.IGNORECASE)
+_HN_INTENT_RE = re.compile(r"\bhacker\s*news\b|\bshow\s+hn\b", re.IGNORECASE)
+
+
 def detect_intents(text: str) -> dict[str, bool]:
     """Which keyless sources are worth querying. A cheap regex layer:
     mistakes here are safe; an extra source simply finds no matches."""
@@ -1243,6 +1044,16 @@ def detect_intents(text: str) -> dict[str, bool]:
         "video": bool(_VIDEO_INTENT_RE.search(t)),
         "game": bool(_GAME_INTENT_RE.search(t)),
         "code": bool(_CODE_INTENT_RE.search(t)),
+        "tv": bool(_TV_INTENT_RE.search(t)),
+        "media": bool(_MEDIA_INTENT_RE.search(t)),
+        "books": bool(_BOOK_INTENT_RE.search(t)),
+        "github": bool(_CODE_INTENT_RE.search(t) or _GITHUB_INTENT_RE.search(t)),
+        "hn": bool(_CODE_INTENT_RE.search(t) or _HN_INTENT_RE.search(t)),
+        "minecraft": bool(_MINECRAFT_INTENT_RE.search(t)),
+        "mods": bool((_MOD_INTENT_RE.search(t) or _LOADER_INTENT_RE.search(t))
+                     and (_MINECRAFT_INTENT_RE.search(t) or _LOADER_INTENT_RE.search(t))),
+        "recipes": bool(_RECIPE_INTENT_RE.search(t)),
+        "places": bool(_PLACE_INTENT_RE.search(t) and _PLACE_ASK_RE.search(t)),
     }
 
 
@@ -2232,128 +2043,6 @@ async def _weather_snippets(session: aiohttp.ClientSession, text: str, deadline:
     return out[:_DEFAULT_MAX_RESULTS]
 
 
-# agent provider (key-based)
-def search_api_provider() -> str:
-    """Active agent provider based on key presence: SEARCH_API_PROVIDER or auto."""
-    forced = (os.getenv("SEARCH_API_PROVIDER", "") or "").strip().lower()
-    if forced:
-        return forced
-    for provider, var in (("tavily", "TAVILY_API_KEY"), ("brave", "BRAVE_API_KEY"), ("exa", "EXA_API_KEY")):
-        if (os.getenv(var, "") or "").strip():
-            return provider
-    return ""
-
-
-async def _api_provider_snippets(session: aiohttp.ClientSession, query: str, limit: int,
-                                 deadline: float, *, include_domains: list[str] | None = None) -> list[dict]:
-    """Tavily/Brave/Exa: the same (title,url,snippet), but with real URLs and short
-    quotes. Without a key, the source is silently absent; keyless layers still work."""
-    provider = search_api_provider()
-    if not provider:
-        # No provider selected: either SEARCH_API_PROVIDER is unset and there is no key in env,
-        # or the key is empty. The line is needed to distinguish this from empty output
-
-        log.info("[web-search] keyed provider off (tavily_key=%s brave_key=%s exa_key=%s)",
-                 bool(os.getenv("TAVILY_API_KEY")), bool(os.getenv("BRAVE_API_KEY")),
-                 bool(os.getenv("EXA_API_KEY")))
-        return []
-    if not search_api_user_budget_left():
-        # One person must not burn the shared credit: for everyone else, the layer remains
-        # The owner is not restricted.
-        log.info("[web-search] keyed provider per-user ceiling reached (%s)", provider)
-        return []
-    # the credit is taken atomically BEFORE the network — previously the gate
-    # read the counter before the request, while the charge happened after the response, and two concurrent
-    # search spent their last credit together. A failed request returns the credit
-    # in finally: preserve the semantics of "a failed attempt costs nothing".
-    credit = _take_search_api_credit()
-    if credit is None:
-        log.info("[web-search] keyed provider daily ceiling reached (%s)", provider)
-        return []
-    spent = False
-    budget = aiohttp.ClientTimeout(total=max(0.2, deadline - time.monotonic()))
-    try:
-        if provider == "tavily" and os.getenv("TAVILY_API_KEY"):
-            tavily_body = {
-                "query": query, "max_results": limit, "search_depth": "basic",
-                "topic": "general", "include_answer": False,
-            }
-            if include_domains:
-                tavily_body["include_domains"] = include_domains[:3]
-            async with session.post("https://api.tavily.com/search",
-                                    headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}",
-                                             "Content-Type": "application/json"},
-                                    json=tavily_body,
-                                    allow_redirects=False, timeout=budget) as resp:
-                resp.raise_for_status()
-                _payload = json.loads(await _read_search_text(resp)) or {}
-                results = _payload.get("results") or []
-                # Diagnostics for an empty keyword layer: status and result count,
-                # without a key or query text.
-                log.info("[web-search] tavily status=%s results=%d keys=%s",
-                         resp.status, len(results),
-                         ",".join(repr(key)[:24] for key in sorted(_payload)[:6]))
-            # Credit is taken before the request; an answer that arrives keeps it.
-            spent = True
-            return [{"title": r.get("title") or "", "url": r.get("url") or "",
-                     "snippet": _clean_text(r.get("content") or "", _SNIPPET_MAX_CHARS),
-                     "publisher": urllib.parse.urlparse(r.get("url") or "").netloc.removeprefix("www."),
-                     "date": (r.get("published_date") or "")[:10], "kind": "web"}
-                    for r in results if r.get("url")]
-        if provider == "tavily":
-            # We get here when a provider is selected but its key is absent from env: without this
-            # the line layer is silent indistinguishably from empty output.
-            log.info("[web-search] tavily key missing in env")
-            return []
-        if provider == "brave" and os.getenv("BRAVE_API_KEY"):
-            # allow_redirects=False on all three key calls: on redirect, aiohttp removes only Authorization,
-            # while X-Subscription-Token and x-api-key go to someone else's domain.
-            brave_query = f"site:{include_domains[0]} {query}" if include_domains else query
-            async with session.get("https://api.search.brave.com/res/v1/web/search",
-                                   params={"q": brave_query, "count": limit},
-                                   headers={"X-Subscription-Token": os.environ["BRAVE_API_KEY"],
-                                            "Accept": "application/json"},
-                                   allow_redirects=False, timeout=budget) as resp:
-                resp.raise_for_status()
-                results = (((json.loads(await _read_search_text(resp)) or {}).get("web") or {}).get("results")) or []
-            spent = True
-            return [{"title": r.get("title") or "", "url": r.get("url") or "",
-                     "snippet": _clean_text(r.get("description") or "", _SNIPPET_MAX_CHARS),
-                     "publisher": urllib.parse.urlparse(r.get("url") or "").netloc.removeprefix("www."),
-                     "date": (r.get("page_age") or "")[:10], "kind": "web"}
-                    for r in results if r.get("url")]
-        if provider == "exa" and os.getenv("EXA_API_KEY"):
-            exa_body = {"query": query, "numResults": limit, "type": "lite",
-                        "contents": {"highlights": True}}
-            if include_domains:
-                exa_body["includeDomains"] = include_domains[:3]
-            async with session.post("https://api.exa.ai/search",
-                                    headers={"x-api-key": os.environ["EXA_API_KEY"],
-                                             "Content-Type": "application/json"},
-                                    # Lite is the cheap cached mode; without contents the API
-                                    # returned no text and every snippet was empty.
-                                    json=exa_body,
-                                    allow_redirects=False, timeout=budget) as resp:
-                resp.raise_for_status()
-                results = (json.loads(await _read_search_text(resp)) or {}).get("results") or []
-            spent = True
-            return [{"title": r.get("title") or "", "url": r.get("url") or "",
-                     "snippet": _clean_text(
-                         " ".join(r.get("highlights") or []) or r.get("text") or "",
-                         _SNIPPET_MAX_CHARS),
-                     "publisher": urllib.parse.urlparse(r.get("url") or "").netloc.removeprefix("www."),
-                     "date": (r.get("publishedDate") or "")[:10], "kind": "web"}
-                    for r in results if r.get("url")]
-    except Exception as exc:
-        log.info("[web-search] %s provider failed: %s", provider or "search-api", type(exc).__name__)
-    finally:
-        if not spent:
-            # Cancellation, a network failure, and the “key disappeared” branch all lead here:
-            # the request did not happen — no credit was spent.
-            _release_search_api_credit(credit)
-    return []
-
-
 # Network sources
 @contextlib.asynccontextmanager
 async def _search_session():
@@ -2431,51 +2120,6 @@ async def _bing_web_snippets(session: aiohttp.ClientSession, query: str, timeout
 # domain sources
 # Free, keyless-or-free-key sources for the classes the general index handles
 # badly: video, games and programming errors.
-
-def youtube_search_enabled() -> bool:
-    return bool((os.getenv("YOUTUBE_API_KEY", "") or "").strip())
-
-
-async def _youtube_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
-                            limit: int) -> list[dict]:
-    """YouTube Data API search.list: 100 calls/day on the free search bucket."""
-    key = (os.getenv("YOUTUBE_API_KEY", "") or "").strip()
-    if not key:
-        return []
-    if not youtube_budget_left():
-        log.info("[web-search] youtube daily/per-user ceiling reached")
-        return []
-    _note_youtube_call()
-    params = {
-        "part": "snippet", "type": "video", "maxResults": min(5, max(1, limit)),
-        "q": query, "key": key,
-        "relevanceLanguage": "ru" if _CYRILLIC_RE.search(query) else "en",
-    }
-    budget = aiohttp.ClientTimeout(total=max(0.3, deadline - time.monotonic()))
-    try:
-        async with session.get(_YOUTUBE_SEARCH_URL, params=params,
-                               headers=_SEARCH_HEADERS, timeout=budget) as resp:
-            resp.raise_for_status()
-            data = json.loads(await _read_search_text(resp)) or {}
-    except Exception as exc:
-        log.info("[web-search] youtube failed: %s", type(exc).__name__)
-        return []
-    out: list[dict] = []
-    for item in data.get("items") or []:
-        video_id = ((item.get("id") or {}).get("videoId") or "").strip()
-        sn = item.get("snippet") or {}
-        if not video_id:
-            continue
-        out.append({
-            "title": _clean_text(sn.get("title") or "", _SNIPPET_MAX_CHARS),
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-            "snippet": _clean_text(sn.get("description") or "", _SNIPPET_MAX_CHARS),
-            "publisher": "youtube.com",
-            "date": (sn.get("publishedAt") or "")[:10],
-            "kind": "video",
-        })
-    return out
-
 
 async def _steam_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
                           limit: int) -> list[dict]:
@@ -2589,6 +2233,369 @@ async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, de
     return fallback[:limit]
 
 
+def _vertical_query(text: str) -> str:
+    """Short keyword form for a vertical API: the person's wording minus politeness."""
+    return (keyword_form(text) or " ".join((text or "").split()))[:160].strip()
+
+
+async def _tvmaze_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                           limit: int) -> list[dict]:
+    """TVMaze show lookup: keyless show status, premiere date, genres and rating."""
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_TVMAZE_SEARCH_URL, params={"q": query},
+                               headers=_SEARCH_HEADERS, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or []
+    except Exception as exc:
+        log.info("[web-search] tvmaze failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for entry in data[:limit]:
+        show = entry.get("show") if isinstance(entry, dict) else None
+        if not isinstance(show, dict):
+            continue
+        name = (show.get("name") or "").strip()
+        url = (show.get("url") or "").strip()
+        if not name or not url:
+            continue
+        bits = [name]
+        if show.get("status"):
+            bits.append(str(show["status"]))
+        if show.get("premiered"):
+            bits.append("premiered " + str(show["premiered"])[:10])
+        genres = [str(g) for g in (show.get("genres") or []) if g][:3]
+        if genres:
+            bits.append(", ".join(genres))
+        rating = (show.get("rating") or {}).get("average") if isinstance(show.get("rating"), dict) else None
+        if isinstance(rating, (int, float)):
+            bits.append(f"rating {rating:g}")
+        out.append({
+            "title": name, "url": url, "snippet": "; ".join(bits),
+            "publisher": "tvmaze.com", "date": "", "kind": "fact",
+        })
+    return out
+
+
+async def _itunes_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                           limit: int) -> list[dict]:
+    """iTunes Search API: keyless movies, shows, music, podcasts and apps."""
+    params = {"term": query, "media": "all", "limit": min(5, max(1, limit))}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_ITUNES_SEARCH_URL, params=params,
+                               headers=_SEARCH_HEADERS, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] itunes failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for item in (data.get("results") or []):
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("trackName") or item.get("collectionName") or "").strip()
+        url = (item.get("trackViewUrl") or item.get("collectionViewUrl") or "").strip()
+        if not title or not url:
+            continue
+        bits = [title]
+        artist = (item.get("artistName") or "").strip()
+        if artist:
+            bits.append(artist)
+        if item.get("primaryGenreName"):
+            bits.append(str(item["primaryGenreName"]))
+        if item.get("releaseDate"):
+            bits.append("released " + str(item["releaseDate"])[:10])
+        out.append({
+            "title": title, "url": url, "snippet": "; ".join(bits),
+            "publisher": "itunes.apple.com",
+            "date": str(item.get("releaseDate") or "")[:10], "kind": "web",
+        })
+    return out
+
+
+async def _openlibrary_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                                limit: int) -> list[dict]:
+    """Open Library search: keyless book metadata, authors and first publication year."""
+    params = {"q": query, "limit": min(5, max(1, limit))}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_OPENLIBRARY_SEARCH_URL, params=params,
+                               headers=_SEARCH_HEADERS, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] openlibrary failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for item in (data.get("docs") or []):
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip()
+        key = (item.get("key") or "").strip()
+        if not title or not key:
+            continue
+        bits = [title]
+        authors = [str(a) for a in (item.get("author_name") or []) if a][:3]
+        if authors:
+            bits.append(", ".join(authors))
+        if item.get("first_publish_year"):
+            bits.append(str(item["first_publish_year"]))
+        out.append({
+            "title": title, "url": "https://openlibrary.org" + key,
+            "snippet": "; ".join(bits), "publisher": "openlibrary.org",
+            "date": "", "kind": "fact",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _github_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                           limit: int) -> list[dict]:
+    """GitHub issue search: keyless (rate-limited), useful for errors and libraries."""
+    headers = dict(_SEARCH_HEADERS)
+    headers["Accept"] = "application/vnd.github+json"
+    params = {"q": query, "per_page": min(5, max(1, limit))}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_GITHUB_SEARCH_URL, params=params,
+                               headers=headers, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] github failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for item in (data.get("items") or []):
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip()
+        url = (item.get("html_url") or "").strip()
+        if not title or not url:
+            continue
+        snippet = _clean_text(item.get("body") or "", _SNIPPET_MAX_CHARS)
+        if item.get("state"):
+            snippet = f"state {item['state']}" + (f"; {snippet}" if snippet else "")
+        out.append({
+            "title": title, "url": url, "snippet": snippet,
+            "publisher": "github.com", "date": str(item.get("created_at") or "")[:10],
+            "kind": "code",
+        })
+    return out
+
+
+async def _hn_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                       limit: int) -> list[dict]:
+    """Hacker News (Algolia): keyless tech discussions and community links."""
+    params = {"query": query, "hitsPerPage": min(5, max(1, limit))}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_HN_SEARCH_URL, params=params,
+                               headers=_SEARCH_HEADERS, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] hacker news failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for item in (data.get("hits") or []):
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or item.get("story_title") or "").strip()
+        object_id = str(item.get("objectID") or "").strip()
+        url = (item.get("url") or item.get("story_url") or "").strip()
+        if not url and object_id:
+            url = f"https://news.ycombinator.com/item?id={object_id}"
+        if not title or not url:
+            continue
+        bits = [title]
+        if item.get("points") is not None:
+            bits.append(f"points {item.get('points')}")
+        if item.get("num_comments") is not None:
+            bits.append(f"comments {item.get('num_comments')}")
+        out.append({
+            "title": title, "url": url, "snippet": "; ".join(bits),
+            "publisher": "news.ycombinator.com",
+            "date": str(item.get("created_at") or "")[:10], "kind": "web",
+        })
+    return out
+
+
+def _mod_search_query(text: str) -> str:
+    """Modrinth indexes English mod metadata: drop generic Russian ask words, keep loader/version tokens."""
+    base = keyword_form(text) or " ".join((text or "").split())
+    cleaned = re.sub(
+        r"\b(?:мод\w*|майнкрафт\w*|minecraft|скачать|установить|поставить|как|где|какой|какие"
+        r"|лучше|лучший|лучшие|найти|найди|что|для|на|у|в|с|и|или|обзор|гайд\w*)\b",
+        " ", base, flags=re.IGNORECASE,
+    )
+    cleaned = " ".join(cleaned.split())[:160]
+    return cleaned or "minecraft"
+
+
+async def _minecraft_wiki_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                                   limit: int) -> list[dict]:
+    """Minecraft Wiki search API: keyless recipes, mechanics and item pages."""
+    params = {"action": "query", "list": "search", "srsearch": query, "format": "json",
+              "srlimit": min(5, max(1, limit))}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_MINECRAFT_WIKI_API, params=params,
+                               headers=_WIKI_HEADERS, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] minecraft wiki failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for item in ((data.get("query") or {}).get("search") or []):
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip()
+        if not title:
+            continue
+        url = "https://minecraft.wiki/w/" + urllib.parse.quote(title.replace(" ", "_"), safe="()'!,-._~")
+        snippet = _clean_text(item.get("snippet") or "", _SNIPPET_MAX_CHARS)
+        out.append({
+            "title": title, "url": url, "snippet": snippet,
+            "publisher": "minecraft.wiki", "date": "", "kind": "game",
+        })
+    return out
+
+
+async def _modrinth_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                             limit: int) -> list[dict]:
+    """Modrinth search API: keyless Minecraft mods, modpacks, shaders and resource packs."""
+    params = {"query": query, "limit": min(5, max(1, limit))}
+    headers = dict(_SEARCH_HEADERS)
+    headers["Accept"] = "application/json"
+    headers["User-Agent"] = "LumenSearch/1.0 (Telegram bot)"
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_MODRINTH_SEARCH_URL, params=params,
+                               headers=headers, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] modrinth failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for hit in (data.get("hits") or []):
+        if not isinstance(hit, dict):
+            continue
+        title = (hit.get("title") or hit.get("slug") or "").strip()
+        slug = (hit.get("slug") or "").strip()
+        if not title or not slug:
+            continue
+        ptype = (hit.get("project_type") or "mod").strip()
+        bits = [str(hit.get("description") or "").strip()]
+        cats = [str(c) for c in (hit.get("categories") or []) if c][:5]
+        if cats:
+            bits.append(", ".join(cats))
+        versions = [str(v) for v in (hit.get("versions") or []) if v][-4:]
+        if versions:
+            bits.append("versions " + ", ".join(versions))
+        downloads = hit.get("downloads")
+        if isinstance(downloads, int):
+            bits.append(f"downloads {downloads}")
+        updated = str(hit.get("date_modified") or "")[:10]
+        if updated:
+            bits.append("updated " + updated)
+        snippet = "; ".join(b for b in bits if b)
+        out.append({
+            "title": title, "url": f"https://modrinth.com/{ptype}/{slug}",
+            "snippet": snippet[:_SNIPPET_MAX_CHARS], "publisher": "modrinth.com",
+            "date": "", "kind": "game",
+        })
+    return out
+
+
+async def _themealdb_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                                limit: int) -> list[dict]:
+    """TheMealDB keyless recipe search: category, cuisine and the ingredient list."""
+    params = {"s": query[:100]}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_THEMEALDB_SEARCH_URL, params=params,
+                               headers=_SEARCH_HEADERS, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or {}
+    except Exception as exc:
+        log.info("[web-search] themealdb failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    for meal in (data.get("meals") or []):
+        if not isinstance(meal, dict):
+            continue
+        name = (meal.get("strMeal") or "").strip()
+        meal_id = str(meal.get("idMeal") or "").strip()
+        if not name or not meal_id:
+            continue
+        bits = [name]
+        category = (meal.get("strCategory") or "").strip()
+        area = (meal.get("strArea") or "").strip()
+        if category or area:
+            bits.append(", ".join(x for x in (category, area) if x))
+        ingredients = []
+        for i in range(1, 9):
+            ing = (meal.get(f"strIngredient{i}") or "").strip()
+            if ing:
+                ingredients.append(ing)
+        if ingredients:
+            bits.append("ingredients: " + ", ".join(ingredients[:6]))
+        instructions = _clean_text(meal.get("strInstructions") or "", 220)
+        if instructions:
+            bits.append(instructions)
+        out.append({
+            "title": name,
+            "url": f"https://www.themealdb.com/meal/{meal_id}",
+            "snippet": "; ".join(bits)[:_SNIPPET_MAX_CHARS],
+            "publisher": "themealdb.com", "date": "", "kind": "fact",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _nominatim_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
+                              limit: int) -> list[dict]:
+    """OpenStreetMap Nominatim place lookup: addresses, coordinates and place type."""
+    headers = dict(_SEARCH_HEADERS)
+    headers["User-Agent"] = "LumenSearch/1.0 (Telegram bot; +https://github.com/S1lverElixir/Lumen)"
+    headers["Accept-Language"] = "ru,en;q=0.8"
+    params = {"q": query[:200], "format": "jsonv2", "limit": min(3, max(1, limit))}
+    budget = aiohttp.ClientTimeout(total=max(0.4, deadline - time.monotonic()))
+    try:
+        async with session.get(_NOMINATIM_SEARCH_URL, params=params,
+                               headers=headers, timeout=budget) as resp:
+            resp.raise_for_status()
+            data = json.loads(await _read_search_text(resp)) or []
+    except Exception as exc:
+        log.info("[web-search] nominatim failed: %s", type(exc).__name__)
+        return []
+    out: list[dict] = []
+    if not isinstance(data, list):
+        return out
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        display = (item.get("display_name") or item.get("name") or "").strip()
+        lat = str(item.get("lat") or "").strip()
+        lon = str(item.get("lon") or "").strip()
+        if not display or not lat or not lon:
+            continue
+        url = f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=15/{lat}/{lon}"
+        kind = (item.get("type") or item.get("class") or "").strip()
+        snippet = display + (f" ({kind})" if kind else "")
+        out.append({
+            "title": (item.get("name") or display.split(",")[0]).strip()[:120] or display[:120],
+            "url": url, "snippet": snippet[:_SNIPPET_MAX_CHARS],
+            "publisher": "openstreetmap.org", "date": "", "kind": "fact",
+        })
+    return out
+
+
 async def _official_snippets(session: aiohttp.ClientSession, query: str, domains: list[str],
                              deadline: float, limit: int) -> list[dict]:
     """Official manufacturer page first, then a free site-scoped search."""
@@ -2610,14 +2617,8 @@ async def _official_snippets(session: aiohttp.ClientSession, query: str, domains
             kept.append(row)
         return kept
 
-    items: list[dict] = []
-    if search_api_provider():
-        items = await _api_provider_snippets(
-            session, query, limit, deadline, include_domains=domains)
-    out = _on_domains(items)
-    if not out and domains:
-        # The keyed provider may return non-empty off-domain rows; the free site-scoped
-        # search is still needed to find the official page.
+    out: list[dict] = []
+    if domains:
         site_query = f"site:{domains[0]} {query}"
         fallback = await _ddg_source(session, site_query, deadline, limit)
         if not fallback:
@@ -2638,7 +2639,7 @@ _AUTHORITY_HOSTS = (
 # The client-side date filter suppresses stale web results, not dated feeds.
 # One guard for all words: a signal is not recognized inside a URL token (a neighboring ".", "/", or
 # a letter to the left/right is the host or path of an inserted link, not a request to search Wikipedia).
-_GAME_WIKI_HOSTS = ("fandom.com", "wiki.gg", "fextralife.com", "wikia.com")
+_GAME_WIKI_HOSTS = ("fandom.com", "wiki.gg", "fextralife.com", "wikia.com", "minecraft.wiki")
 _GAME_WIKI_HINT_RE = re.compile(r"(?<![\w./])(?:wiki|вики|фандом|fandom)(?![\w.])", re.IGNORECASE)
 
 
@@ -2669,7 +2670,7 @@ def _dedupe(items: list[dict]) -> list[dict]:
     seen_pairs: set[tuple[str, str]] = set()
     for item in items:
         url = (item.get("url") or "").strip()
-        # RSS and keyed providers did not undergo host validation: a service address from
+        # RSS and vertical API results did not undergo host validation: a service address from
         # external output reached the prompt and bubble.
         if url and not _is_public_http_url(url):
             continue
@@ -2735,7 +2736,8 @@ def _rank(items: list[dict], *, wants_fresh: bool, wants_entity: bool,
     filtered: list[dict] = []
     for item in items:
         age = _age_days(item.get("date") or "")
-        if wants_fresh and item.get("kind") not in ("fact", "live") and age is not None and age > _FRESH_MAX_AGE_DAYS:
+        if (wants_fresh and item.get("kind") not in ("fact", "live", "official")
+                and age is not None and age > _FRESH_MAX_AGE_DAYS):
             continue
         filtered.append(item)
 
@@ -2783,9 +2785,8 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     Return [] when every layer is empty; the caller then shows an honest note.
 
     Layers: exact facts (Wikipedia, prices, exchange rates, weather), news (Google News and
-    Bing News for news queries), and general web (DuckDuckGo, or the configured agent provider
-    when a key is present). Previously the entire message went to DDG, which returned an anomaly
-    page, while Bing RSS returned an empty feed: the bot claimed to search and found nothing
+    Bing News for news queries), keyless vertical APIs (TVMaze, iTunes, Open Library, GitHub,
+    Hacker News), and general web (DuckDuckGo lite/HTML and Bing RSS). Every layer is keyless.
     """
     text = (text or "").strip()[:500]
     if not text:
@@ -2851,13 +2852,33 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
             jobs.append(_task("google_news", _google_news_snippets(session, main_query, news_budget, limit)))
             jobs.append(_task("bing_news", _bing_news_snippets(session, main_query, news_budget, limit)))
 
-        if intents["video"] and youtube_search_enabled():
-            jobs.append(_task("youtube", _youtube_snippets(session, main_query, deadline, limit)))
         if intents["game"]:
             jobs.append(_task("steam", _steam_snippets(session, main_query, deadline, limit)))
         if intents["code"]:
             jobs.append(_task("stackexchange", _stackexchange_snippets(
                 session, _code_search_query(text) or main_query, deadline, limit)))
+        vertical_query = _vertical_query(text) or main_query
+        if intents["tv"]:
+            jobs.append(_task("tvmaze", _tvmaze_snippets(session, vertical_query, deadline, limit)))
+        if intents["media"]:
+            jobs.append(_task("itunes", _itunes_snippets(session, vertical_query, deadline, limit)))
+        if intents["books"]:
+            jobs.append(_task("openlibrary", _openlibrary_snippets(session, vertical_query, deadline, limit)))
+        if intents["github"]:
+            jobs.append(_task("github", _github_snippets(
+                session, _code_search_query(text) or vertical_query, deadline, limit)))
+        if intents["hn"]:
+            jobs.append(_task("hackernews", _hn_snippets(session, vertical_query, deadline, limit)))
+        if intents["minecraft"]:
+            jobs.append(_task("minecraft_wiki", _minecraft_wiki_snippets(
+                session, vertical_query, deadline, limit)))
+        if intents["mods"]:
+            jobs.append(_task("modrinth", _modrinth_snippets(
+                session, _mod_search_query(text), deadline, limit)))
+        if intents["recipes"]:
+            jobs.append(_task("themealdb", _themealdb_snippets(session, vertical_query, deadline, limit)))
+        if intents["places"]:
+            jobs.append(_task("nominatim", _nominatim_snippets(session, vertical_query, deadline, limit)))
         official_targets = official_search_targets(text)
         official_domains_all: list[str] = []
         # official_search_targets already caps the list at three objects; the slice
@@ -2872,19 +2893,6 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
             ))
 
         async def _web_tier() -> list[dict]:
-            # The keyed provider may return empty (daily ceiling, stale
-            # key, a typo in the name): without this fallback, the entire web layer would be silent
-            # until the end of the day, although the documentation promises old layers.
-            if search_api_provider():
-                # 60% of the remainder for the key layer: otherwise a hung paid search consumed
-                # the entire deadline, leaving only half a second for the promised fallback
-
-                keyed_deadline = time.monotonic() + max(0.5, (deadline - time.monotonic()) * 0.6)
-                keyed = await _api_provider_snippets(session, main_query, limit, keyed_deadline)
-                diagnostics["search_api"] = len(keyed)
-                if keyed:
-                    return keyed
-                log.info("[web-search] keyed provider empty, falling back to scraping layers")
             web_budget = max(0.5, deadline - time.monotonic())
             # A comparison names two or three objects; the keyword form covers the
             # first, and the remaining objects get their own free requests. Without
@@ -2898,6 +2906,11 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
                 _bing_web_snippets(session, alt_query, web_budget, limit),
             ]
             names = ["duckduckgo", "bing_web"]
+            if intents["video"]:
+                # YouTube Data API needs a key; a site-scoped free web query keeps
+                # video tutorials reachable without spending any key.
+                tasks.append(_ddg_source(session, f"site:youtube.com {main_query}", deadline, limit))
+                names.append("youtube_web")
             for index, object_query in enumerate(object_queries, start=1):
                 tasks.append(_ddg_source(session, object_query, deadline, limit))
                 names.append(f"duckduckgo_object_{index}")

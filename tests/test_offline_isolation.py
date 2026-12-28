@@ -23,7 +23,6 @@ def test_conftest_overrides_inherited_live_configuration():
         "USE_UPSTASH": "1",
         "MUNITO_API_KEY": "inherited-key-not-real",
         "CLOUDFLARE_API_TOKEN": "inherited-token-not-real",
-        "TAVILY_API_KEY": "inherited-key-not-real",
         "PYTHONPATH": str(ROOT),
         "PYTHONDONTWRITEBYTECODE": "1",
     })

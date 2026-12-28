@@ -16,7 +16,6 @@ _SECRET_NAMES = (
     "UPSTASH_REDIS_REST_TOKEN", "LUMEN_PROXY_SECRET", "CLOUDFLARE_API_TOKEN",
     # Read from the environment and go into headers/URLs, but they were missing here — AGENTS.md
     # requires every secret variable to be registered.
-    "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY",
     "DEV_TRACE_SALT",
     "UPSTASH_REDIS_REST_URL", "SENTRY_DSN",
 )

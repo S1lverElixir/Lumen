@@ -658,6 +658,7 @@ def test_model_search_marker_retries_with_snippets_and_shows_second_answer(rate_
     message = rate_guard_setup()
     message.text = "когда вышла Fable 5.2"
     _kill_classifier(monkeypatch)
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "0")
     _stream_turns(monkeypatch, [["[[SE", "ARCH]]"], ["Fable 5.2 вышла 3 ноября 2026"]])
     seen_queries: list = []
 
@@ -687,6 +688,7 @@ def test_model_search_marker_without_snippets_does_not_lose_the_answer(rate_guar
     message = rate_guard_setup()
     message.text = "когда вышла Fable 5.2"
     _kill_classifier(monkeypatch)
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "0")
     _stream_turns(monkeypatch, [["[[SEARCH]]"], ["Точной даты у меня нет, не проверял"]])
 
     async def fake_fetch(query, *, timeout_sec=None, max_results=None, context=""):

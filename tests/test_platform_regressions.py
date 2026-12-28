@@ -156,18 +156,12 @@ def test_cities_extract_lowercase_unknown_and_both_cities():
     assert lumen_search._cities_in("Weather in the morning in Springfield", strict=True) == ["Springfield"]
 
 
-def test_official_snippets_fall_back_when_keyed_results_off_domain(monkeypatch):
-    async def fake_api(*args, **kwargs):
-        return [{"title": "other", "url": "https://unrelated.example/x", "snippet": "s",
-                 "publisher": "unrelated.example", "kind": "web"}]
-
+def test_official_snippets_use_site_scoped_free_search(monkeypatch):
     async def fake_ddg(session, query, deadline, limit):
         assert query.startswith("site:jbl.com ")
         return [{"title": "JBL", "url": "https://jbl.com/product", "snippet": "s",
                  "publisher": "jbl.com", "kind": "web"}]
 
-    monkeypatch.setattr(lumen_search, "search_api_provider", lambda: "brave")
-    monkeypatch.setattr(lumen_search, "_api_provider_snippets", fake_api)
     monkeypatch.setattr(lumen_search, "_ddg_source", fake_ddg)
     out = asyncio.run(lumen_search._official_snippets(
         None, "JBL Wave Beam", ["jbl.com"], time.monotonic() + 5, 5))

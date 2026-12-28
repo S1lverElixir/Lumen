@@ -102,13 +102,13 @@ def test_third_comparison_object_gets_its_official_query(monkeypatch):
         return []
 
     monkeypatch.setenv("WEB_SEARCH_FACT_APIS", "0")
-    monkeypatch.delenv("SEARCH_API_PROVIDER", raising=False)
     monkeypatch.setattr(lumen_search, "_search_session", lambda: _Session())
     for name in (
         "_ddg_source", "_bing_web_snippets", "_google_news_snippets", "_bing_news_snippets",
-        "_wikipedia_snippets", "_wikidata_leader_snippets", "_youtube_snippets",
+        "_wikipedia_snippets", "_wikidata_leader_snippets",
         "_steam_snippets", "_stackexchange_snippets", "_crypto_snippets", "_fx_snippets",
-        "_weather_snippets",
+        "_weather_snippets", "_tvmaze_snippets", "_itunes_snippets", "_openlibrary_snippets",
+        "_github_snippets", "_hn_snippets",
     ):
         monkeypatch.setattr(lumen_search, name, fake_source)
     monkeypatch.setattr(lumen_search, "_official_snippets", fake_official)

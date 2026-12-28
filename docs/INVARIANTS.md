@@ -121,9 +121,9 @@ true when the surrounding code changes.
 
 ## Search, routing and model identity
 
-- Search caps are process-wide and per-user. A keyed search credit is charged
-  only after a successful request; a failed or empty result spends a retry token
-  before a real slot. The owner bypasses the personal cap but not shared caps.
+- External search is keyless: no Tavily, Brave, Exa or YouTube API key is read
+  or called. Search caps are process-wide daily ceilings, and a failed or empty
+  query spends a retry token before a real loop slot.
 - `WEB_SEARCH_ENABLED` and `WEB_SEARCH_FACT_APIS` are on-switches: `0`, `false`,
   `no` and `off` disable them.
 - External search layers run in parallel inside `WEB_SEARCH_TIMEOUT_SEC`. A single

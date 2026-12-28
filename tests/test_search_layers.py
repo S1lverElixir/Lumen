@@ -46,10 +46,7 @@ class _Session:
 
 
 @pytest.fixture(autouse=True)
-def _clean_search_state(monkeypatch):
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "")
-    for key in ("TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "YOUTUBE_API_KEY"):
-        monkeypatch.setenv(key, "")
+def _clean_search_state():
     search_mod.reset_search_counters_for_tests()
     yield
     search_mod.reset_search_counters_for_tests()
@@ -143,78 +140,10 @@ def test_weather_snippets_success_and_empty_paths():
     asyncio.run(scenario())
 
 
-def test_api_provider_snippets_disabled_missing_key_and_success(monkeypatch, caplog):
+def test_steam_stackexchange_and_official_layers(monkeypatch):
     deadline = time.monotonic() + 5
 
     async def scenario():
-        with caplog.at_level(logging.INFO, logger="bot"):
-            assert await search_mod._api_provider_snippets(_Session(lambda *a: _Resp(200, {})), "q", 3, deadline) == []
-        assert "keyed provider off" in caplog.text
-
-        monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-        caplog.clear()
-        with caplog.at_level(logging.INFO, logger="bot"):
-            assert await search_mod._api_provider_snippets(_Session(lambda *a: _Resp(200, {})), "q", 3, deadline) == []
-        assert "tavily key missing in env" in caplog.text
-
-        monkeypatch.setenv("TAVILY_API_KEY", "fake-key")
-        session = _Session(lambda *a: _Resp(200, {"results": [
-            {"title": "T", "url": "https://example.com/a", "content": "Body text", "published_date": "2026-01-01"},
-            {"title": "No URL"},
-        ]}))
-        out = await search_mod._api_provider_snippets(session, "q", 3, deadline, include_domains=["example.com"])
-        assert out == [{
-            "title": "T", "url": "https://example.com/a", "snippet": "Body text",
-            "publisher": "example.com", "date": "2026-01-01", "kind": "web",
-        }]
-        sent = session.requests[0][2]["json"]
-        assert sent["include_domains"] == ["example.com"]
-
-        failing = _Session(lambda *a: _Resp(500))
-        assert await search_mod._api_provider_snippets(failing, "q", 3, deadline) == []
-
-    asyncio.run(scenario())
-
-
-def test_brave_and_exa_provider_shapes(monkeypatch):
-    deadline = time.monotonic() + 5
-
-    async def scenario():
-        monkeypatch.setenv("SEARCH_API_PROVIDER", "brave")
-        monkeypatch.setenv("BRAVE_API_KEY", "fake-brave")
-        session = _Session(lambda *a: _Resp(200, {"web": {"results": [
-            {"title": "B", "url": "https://example.com/b", "description": "Desc", "page_age": "2026-02-03"},
-        ]}}))
-        out = await search_mod._api_provider_snippets(session, "q", 2, deadline)
-        assert out[0]["publisher"] == "example.com"
-        assert session.requests[0][2]["allow_redirects"] is False
-
-        monkeypatch.setenv("SEARCH_API_PROVIDER", "exa")
-        monkeypatch.setenv("EXA_API_KEY", "fake-exa")
-        session = _Session(lambda *a: _Resp(200, {"results": [
-            {"title": "E", "url": "https://docs.example.com/e", "highlights": ["One", "Two"], "publishedDate": "2026-03-04T10:00"},
-        ]}))
-        out = await search_mod._api_provider_snippets(session, "q", 2, deadline, include_domains=["docs.example.com"])
-        assert out[0]["snippet"] == "One Two"
-        assert session.requests[0][2]["json"]["includeDomains"] == ["docs.example.com"]
-
-    asyncio.run(scenario())
-
-
-def test_youtube_steam_stackexchange_and_official_layers(monkeypatch):
-    deadline = time.monotonic() + 5
-
-    async def scenario():
-        monkeypatch.setenv("YOUTUBE_API_KEY", "fake-key")
-        yt = _Session(lambda *a: _Resp(200, {"items": [
-            {"id": {"videoId": "vid1"}, "snippet": {"title": "V", "description": "D", "publishedAt": "2026-01-02T00:00:00Z"}},
-            {"id": {}},
-        ]}))
-        out = await search_mod._youtube_snippets(yt, "обзор", deadline, 3)
-        assert out[0]["url"] == "https://www.youtube.com/watch?v=vid1"
-        assert out[0]["kind"] == "video"
-        assert await search_mod._youtube_snippets(_Session(lambda *a: _Resp(500)), "q", deadline, 3) == []
-
         steam = _Session(lambda *a: _Resp(200, {"items": [
             {"name": "Game", "id": 10, "price": {"final": 1999, "currency": "RUB"}, "platforms": {"windows": True, "linux": True}},
             {"name": "", "id": 11},
@@ -252,16 +181,12 @@ def test_youtube_steam_stackexchange_and_official_layers(monkeypatch):
         assert fallback[0]["kind"] == "code"
         assert [name for name, _ in fallback_calls] == ["ddg", "bing"]
 
-        official_items = [
-            {"title": "Official", "url": "https://www.vendor.com/a", "publisher": "vendor.com", "snippet": "x"},
-            {"title": "Shop", "url": "https://shop.example/a", "publisher": "shop.example", "snippet": "y"},
-        ]
+        async def fake_official_ddg(session, query, deadline_, limit):
+            assert query.startswith("site:vendor.com ")
+            return [{"title": "Official", "url": "https://www.vendor.com/a", "publisher": "vendor.com", "snippet": "x"},
+                    {"title": "Shop", "url": "https://shop.example/a", "publisher": "shop.example", "snippet": "y"}]
 
-        async def fake_api(session, query, limit, deadline_, include_domains=None):
-            return official_items
-
-        monkeypatch.setattr(search_mod, "search_api_provider", lambda: "tavily")
-        monkeypatch.setattr(search_mod, "_api_provider_snippets", fake_api)
+        monkeypatch.setattr(search_mod, "_ddg_source", fake_official_ddg)
         out = await search_mod._official_snippets(_Session(lambda *a: _Resp(200, {})), "q", ["vendor.com"], deadline, 2)
         assert [item["title"] for item in out] == ["Official"]
         assert out[0]["kind"] == "official"

@@ -494,10 +494,9 @@ _EFFORT_LONGHORIZON_RE = re.compile(
 _AGENT_SEARCHES_BY_EFFORT: dict[str, int] = {
     # Claude benchmark: a simple factual
     # question — 1-3 searches, comparative — 10+. One counted Lumen call is already a fan-out
-    # of 9-18 HTTP across 5-6 hosts, so 2 at medium give what 1 did not:
-    # a second, differently worded query based on the results seen. A 2-search phase is
-    # 44 s, the cap in lumen_agent is 45 s; high/xhigh with three searches hit it too.
-    "minimal": 0, "low": 0, "medium": 2, "high": 3, "xhigh": 3,
+    # of 9-18 HTTP across 5-6 hosts, and the phase budget is capped at 45 s; the extra
+    # slot at medium/high lets the model refine a query inside the same budget.
+    "minimal": 0, "low": 0, "medium": 3, "high": 4, "xhigh": 4,
 }
 
 
@@ -910,6 +909,12 @@ _FRESHNESS_QUERY_RE = re.compile(
     # "did the finale air / what is new this season" is a question about the current state of affairs: search
     # was not triggered at all, although it is needed for such a question.
     r"|что\s+нов\w*|выш\w*\s+ли|когда\s+выйдет|когда\s+вышли|премьер\w*|последн\w*\s+(эпизод|серии|серий|выпуск|обновление|тур)"
+    r"|акци[яий]\w*|котиров\w*|тикер\w*|штраф\w*|пошлин\w*|тариф\w*|виз[аыуеой]|лиценз\w*"
+    r"|расписани\w*|график\w*\s+работы|часы\s+работы|характеристик\w*|отзыв\w*"
+    r"|гайд\w*|прохождени\w*|билд\w*|патч\w*|подписк\w*|закон\w*\s+(?:принят|вступил|запрет)"
+    r"|\bstocks?\b|\bshares?\b|\bticker\b|\bfines?\b|\btariffs?\b|\bvisa\b|\bdeadline\b"
+    r"|\bopening\s+hours\b|\bopen\s+now\b|\bspecs?\b|\breviews?\b|\bwalkthrough\b"
+    r"|\bpatch\w*|\bsubscription\w*"
     r"|new\s+episode|premiere[ds]?\b|\b(?:come\s+out|out\s+now|aired|is\s+out)\b|\brelease\s+date\b"
     r"|в\s+эт(ом|ой)\s+(году|месяце|неделе)"
     rf"|\b(?:{_FRESHNESS_YEAR_ALTS})\b"
@@ -1176,6 +1181,110 @@ _CODE_ERROR_RE = re.compile(
 )
 
 
+# Games and Minecraft mods are a frequent group topic and live outside the
+# model's stable knowledge: mods, loaders, recipes, versions and guides change
+# and niche items are unknown. A search-triggering game question asks for or
+# names one of those classes; casual mentions of a game stay knowledge replies.
+_GAME_ASK_RE = re.compile(
+    r"[?？]|\b(?:как|где|что|почему|зачем|какой|какая|какое|какие|сколько|когда|можно"
+    r"|подскажи|помоги|найди|скачай|установи|объясни|расскажи|лучше|лучший|сделать"
+    r"|получить|найти|пройти|собрать|зачаровать|выбрать|работает|не\s+работает|стоит|купить)\b"
+    r"|\b(?:how|where|what|which|why|when|can|best|install|download|fix|guide|build|seed|make|get|find|play)\b",
+    re.IGNORECASE,
+)
+_MINECRAFT_TOPIC_RE = re.compile(
+    r"майнкрафт|minecraft|\bmc\b|крипер\w*|незерит\w*|эндер\w*|верстак\w*|зачаров\w*"
+    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид\w*",
+    re.IGNORECASE,
+)
+_MOD_WORD_RE = re.compile(
+    r"\bмод(?:а|ы|ов|ам|ами|ах|е|у|ом)?\b|модпак\w*|\bmod(?:s|pack|ded)?\b",
+    re.IGNORECASE,
+)
+_LOADER_WORD_RE = re.compile(
+    r"\b(?:forge|fabric|neoforge|quilt|optifine|curseforge|modrinth)\b|шейдер\w*"
+    r"|ресурспак\w*|датапак\w*|текстурпак\w*|\bсборк\w*\s+мод\w*",
+    re.IGNORECASE,
+)
+_GAME_TITLE_RE = re.compile(
+    r"\b(?:gta|dota|cs2|csgo|valorant|fortnite|roblox|brawl\s*stars|standoff\s*2|pubg"
+    r"|free\s*fire|genshin|wuthering|elden\s*ring|baldur|witcher|cyberpunk|terraria"
+    r"|stardew|among\s*us|apex|overwatch|league\s+of\s+legends|wow|world\s+of\s+warcraft"
+    r"|skyrim|fallout)\b|роблокс|вартандер|вар\s*тандер|скайрим|фоллаут|танки\b"
+    r"|\bигр(?:а|ы|у|е|ой)\b",
+    re.IGNORECASE,
+)
+
+
+# Broader domain classes: product/tech, shopping, AI models, entertainment,
+# travel/places, law/finance, sports, health and recipes. A question or request
+# in one of these classes often needs the web even when no freshness word appears.
+_DOMAIN_TOPIC_RE = re.compile(
+    r"\b(?:телефон\w*|смартфон\w*|ноутбук\w*|компьютер\w*|планшет\w*|наушник\w*|гарнитур\w*"
+    r"|монитор\w*|клавиатур\w*|мыш\w*|телевизор\w*|приставк\w*|роутер\w*|приложени\w*"
+    r"|iphone|айфон\w*|samsung|xiaomi|huawei|oneplus|pixel|macbook|ipad|windows|android"
+    r"|процессор\w*|видеокарт\w*|оперативк\w*|аккумулятор\w*|зарядк\w*|гаджет\w*"
+    r"|нейросет\w*|нейронн\w*|chatgpt|gpt|gemini|claude|deepseek|qwen|llama|midjourney"
+    r"|openrouter|ollama|промпт\w*|искусственн\w*\s+интеллект"
+    r"|фильм\w*|кино\b|сериал\w*|сезон\w*|эпизод\w*|аниме\b|мультфильм\w*|актер\w*"
+    r"|режиссер\w*|премьер\w*|трейлер\w*|песн\w*|музык\w*|альбом\w*|исполнител\w*"
+    r"|концерт\w*|спектакл\w*|театр\w*"
+    r"|билет\w*|рейс\w*|самолет\w*|поезд\w*|автобус\w*|расписани\w*|маршрут\w*"
+    r"|как\s+добраться|адрес\w*|часы\s+работы|виз[аыуеой]|паспорт\w*|таможн\w*"
+    r"|отель\w*|гостиниц\w*|достопримечательност\w*|музе[йяю]\w*|метро\b|такси\b"
+    r"|штраф\w*|пошлин\w*|налог\w*|вычет\w*|пособи\w*|льгот\w*|закон\w*|договор\w*"
+    r"|лиценз\w*|госуслуг\w*|дедлайн\w*|кредит\w*|ипотек\w*|вклад\w*|инфляц\w*"
+    r"|ставк\w*|тариф\w*|подписк\w*|курс\w*|биткоин\w*|bitcoin|акци[яий]\w*"
+    r"|матч\w*|турнир\w*|чемпионат\w*|лига\b|кубок\w*|олимпиад\w*|тренер\w*|состав\w*"
+    r"|симптом\w*|лекарств\w*|таблетк\w*|дозиров\w*|анализ\w*|врач\w*|болезн\w*"
+    r"|заболеван\w*|давлени\w*|прививк\w*|беременн\w*|аллерг\w*"
+    r"|затмени\w*|метеор\w*|ракет\w*|космическ\w*"
+    r"|телескоп\w*|планет\w*|экзопланет\w*|галактик\w*|орбит\w*|ваканси\w*|резюме\b"
+    r"|собеседован\w*|зарплат\w*|увольн\w*|карьер\w*|бизнес-план\w*|маркетинг\w*)\b",
+    re.IGNORECASE,
+)
+_DOMAIN_ASK_RE = re.compile(
+    r"[?？]|\b(?:где|что|почему|зачем|какой|какая|какое|какие|сколько|когда|кто|можно"
+    r"|подскажи|помоги|найди|скачай|установи|объясни|расскажи|лучше|лучший|сравни|выбери"
+    r"|посоветуй|порекомендуй|стоит|купить|заказать|открыт|закрыт|работает|выйдет|вышел"
+    r"|выходит|дата|график|стоимость|цена|наличие)\b"
+    r"|как\s+(?:выбрать|купить|заказать|добраться|приготовить|сварить|пожарить|запечь"
+    r"|оформить|получить|найти|скачать|установить|подключить|починить|исправить|лечить"
+    r"|принимать|хранить|сравнить|проверить)"
+    r"|о\s+ч[её]м|про\s+что|что\s+такое|что\s+значит|в\s+главных\s+ролях|дата\s+выхода"
+    r"|\b(?:how|where|what|which|why|when|who|can|best|price|buy|install|download|open|address"
+    r"|recipe|compare|recommend)\b",
+    re.IGNORECASE,
+)
+
+
+_DOMAIN_DEFINITION_RE = re.compile(
+    r"\bчто\s+такое\b|\bчто\s+значит\b|\bопределени\w*\b|\bпростыми\s+словами\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_domain_query(text: str) -> bool:
+    if not text or _SELF_MODEL_RE.search(text):
+        return False
+    if _DOMAIN_DEFINITION_RE.search(text):
+        return False
+    return bool(_DOMAIN_TOPIC_RE.search(text) and _DOMAIN_ASK_RE.search(text))
+
+
+def _looks_like_game_query(text: str) -> bool:
+    if not text or _SELF_MODEL_RE.search(text):
+        return False
+    if _MINECRAFT_TOPIC_RE.search(text):
+        return bool(_MOD_WORD_RE.search(text) or _LOADER_WORD_RE.search(text)
+                    or _GAME_ASK_RE.search(text))
+    if _MOD_WORD_RE.search(text) and _GAME_ASK_RE.search(text):
+        return True
+    if _LOADER_WORD_RE.search(text) and (_MOD_WORD_RE.search(text) or _GAME_ASK_RE.search(text)):
+        return True
+    return bool(_GAME_TITLE_RE.search(text) and _GAME_ASK_RE.search(text))
+
+
 def _looks_like_comparison_query(text: str) -> bool:
     return (bool(text) and bool(_COMPARISON_TRIGGER_RE.search(text))
             and (bool(_COMPARE_DATA_RE.search(text)) or bool(re.search(r"\d", text))))
@@ -1203,7 +1312,8 @@ def _looks_like_freshness_query(text: str) -> bool:
     return keyword or _looks_like_release_question(text) \
         or _looks_like_named_version_query(text) or _looks_like_en_freshness_query(text) \
         or _looks_like_office_or_state_query(text) or _looks_like_comparison_query(text) \
-        or _looks_like_search_request(text) or bool(_CODE_ERROR_RE.search(text))
+        or _looks_like_search_request(text) or bool(_CODE_ERROR_RE.search(text)) \
+        or _looks_like_game_query(text) or _looks_like_domain_query(text)
 
 
 # Zone 2 of the agent loop: the freshness regex is silent, but a substantive message
@@ -1221,18 +1331,32 @@ _SEARCH_PLANNER_SKIP_RE = re.compile(
 )
 
 
+_SHORT_QUESTION_RE = re.compile(
+    r"[?？]|\b(?:кто|что|где|когда|почему|зачем|какой|какая|какое|какие|сколько|чей|чья|чье|чьи"
+    r"|who|what|where|when|why|which|how|is|are|does|do|did|can|could)\b",
+    re.IGNORECASE,
+)
+
+
 def search_planner_skipped(text: str) -> bool:
     """Chatter without substance: the zone 2 agent loop is not called at all."""
     if not text:
         return True
-    if len(text) < 12:
+    if len(text) < 4:
         return True
     if text.lstrip().startswith("/"):
         return True
     # Only emojis and punctuation — not a question.
     if not re.search(r"[А-Яа-яЁёA-Za-z0-9]", text):
         return True
-    return bool(_SEARCH_PLANNER_SKIP_RE.match(text.strip()))
+    if _SEARCH_PLANNER_SKIP_RE.match(text.strip()):
+        return True
+    # Short questions ("price btc?", "who won?") need the model's decision; short
+    # statements still stay out to avoid a planning call on every "ok, thanks".
+    if (len(text) < 12 and not _SHORT_QUESTION_RE.search(text)
+            and not _looks_like_game_query(text) and not _looks_like_domain_query(text)):
+        return True
+    return False
 
 
 def _gemini_text_chain(*, needs_freshness: bool) -> list[str]:

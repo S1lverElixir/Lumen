@@ -192,16 +192,25 @@ previous is the preceding question: \"who was before her\" has no topic of its o
     if not text:
         return False
     if _PAST_CHAT_RE.search(text):
-        return False
+        # A reference to chat memory suppresses search unless the rest still asks
+        # something fresh; a bare "yesterday" in the memory phrase is not a fresh signal.
+        rest = " ".join(_PAST_CHAT_RE.sub(" ", text).split())
+        rest_without_time = re.sub(
+            r"\b(?:вчера|сегодня|завтра|сейчас|yesterday|today|tomorrow|now)\b",
+            " ", rest, flags=re.IGNORECASE,
+        ).strip()
+        if not rest_without_time or not _looks_like_freshness_query(rest_without_time):
+            return False
+        text = rest_without_time
     # A greeting/thanks is no reason to search: "lumen hi" after a short
-    # from the previous reply went to Tavily.
+    # from the previous reply went to web search.
     _first = text.strip().split()[0].strip(",.!?—–-").lower() if text.strip() else ""
     # Skip only a message that is genuinely small talk. A greeting glued to a
     # real fresh question ("hello, what is the weather today") must still search.
     if _first in _SOCIAL_WORDS and is_anaphoric_followup(text):
         return False
     # A question about the bot itself needs no search: "Who are you?" after any reply
-    # was treated as a topic continuation and burned Tavily.
+    # was treated as a topic continuation and spent a search.
     if _SELF_QUESTION_RE.search(text):
         return False
     # A bare time word — a reactive remark ("yesterday," "today" in response to "when?"),
@@ -2066,11 +2075,9 @@ async def _handle_message_core(
     # not only the reserve, when no grounding models remain (the search design calls for searching
     # can do more than Gemini). Only Gemini reads links/YouTube; snippets are no substitute for it.
     # Disabled by a switch or empty — answer with a note.
-    need_external_search = (
-        needs_freshness
-        and not needs_youtube
-        and not needs_website
-    )
+    # Link and YouTube messages still get external evidence when the text asks
+    # something fresh; the link route itself uses Gemini grounding as before.
+    need_external_search = needs_freshness
     search_will_run = need_external_search and web_search_is_enabled()
     # Zone 2: the freshness regex was silent, but the message was substantive; the model decides
     # agent loop.

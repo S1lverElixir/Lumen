@@ -22,7 +22,6 @@ from lumen import status as lumen_status
 import pytest
 from tests.bot_test_helpers import _FakeIncomingMessage
 from lumen import limits as lumen_limits
-from lumen import config as lumen_config
 from lumen import transport_calls as lumen_transport
 from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
@@ -974,31 +973,6 @@ def test_guest_truncation_of_adversarial_text_is_bounded():
 # F-114 (part): a failed keyed request does not spend a credit
 
 
-def test_failed_keyed_request_does_not_spend_api_call(monkeypatch):
-    from lumen import search as lumen_search
-    monkeypatch.setenv("TAVILY_API_KEY", "test-key-not-real")
-    monkeypatch.setenv("SEARCH_API_PROVIDER", "tavily")
-    before = lumen_search._search_api_calls
-
-    seen = []
-
-    class _BrokenSession:
-        def post(self, *args, **kwargs):
-            # Review I22: the credit is already taken during the request — otherwise
-            # the gate is not atomic, and rolling back the take wiring is invisible in the test.
-            seen.append(lumen_search._search_api_calls)
-            raise RuntimeError("network down")
-
-    out = asyncio.run(lumen_search._api_provider_snippets(
-        _BrokenSession(), "q", 3, deadline=time.monotonic() + 5))
-    assert out == []
-    assert seen == [before + 1]
-    # the credit is taken synchronously before the request and returned
-    # on failure — "a failed request does not spend quota" is verified by a pure change
-    # of the counter, not a spy on note_search_api_call (it is now called inside take).
-    assert lumen_search._search_api_calls == before
-
-
 # F-074: moderation is recognized on 403/500 and beyond the detail cap
 
 
@@ -1019,39 +993,6 @@ def test_generic_500_without_marker_is_provider_error():
 
 
 # F-114: per-user cap for keyed search; the owner has no limit
-
-
-def test_keyed_per_user_cap_and_owner_bypass(monkeypatch):
-    import lumen.search as ls
-    monkeypatch.setattr(lumen_config, "OWNER_ID", 999)
-    ls.reset_search_counters_for_tests()
-    token = ls.set_search_actor(501)
-    try:
-        for _ in range(ls._search_api_user_limit()):
-            ls.note_search_api_call()
-        assert ls.search_api_user_budget_left() is False, "свой лимит исчерпан"
-        token2 = ls.set_search_actor(502)
-        try:
-            assert ls.search_api_user_budget_left() is True, "чужой расход не должен мешать"
-        finally:
-            ls.reset_search_actor(token2)
-        ls._search_api_calls = 999
-        assert ls.search_api_budget_left() is False, "общий потолок действует"
-        token3 = ls.set_search_actor(999)
-        try:
-            assert ls.search_api_budget_left() is False, "общий потолок действует и для владельца"
-            assert ls.search_api_user_budget_left() is True
-            ls._search_api_calls = 0
-            ls._search_api_month_calls = 0
-            for _ in range(20):
-                ls.note_search_api_call()
-            assert ls.search_api_user_budget_left() is True
-        finally:
-            ls.reset_search_actor(token3)
-    finally:
-        ls.reset_search_actor(token)
-        ls.reset_search_counters_for_tests()
-
 
 
 # F-044: the memory summary does not silently lose old facts

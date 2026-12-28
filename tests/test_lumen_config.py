@@ -167,5 +167,5 @@ def test_every_secret_variable_is_registered_for_redaction():
     # _SECRET_NAMES feeds log masking and the Sentry scrub; an unregistered key is printed as is.
     for name in ("BOT_TOKEN", "GEMINI_API_KEY", "MUNITO_API_KEY", "ADMIN_SECRET_SEED", "WEBHOOK_SECRET",
                  "ADMIN_PANEL_KEY", "LUMEN_PROXY_SECRET", "UPSTASH_REDIS_REST_TOKEN", "SENTRY_DSN",
-                 "TAVILY_API_KEY", "CLOUDFLARE_API_TOKEN", "DEV_TRACE_SALT"):
+                 "CLOUDFLARE_API_TOKEN", "DEV_TRACE_SALT"):
         assert name in lumen_config._SECRET_NAMES, name

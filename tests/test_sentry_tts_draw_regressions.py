@@ -3028,7 +3028,6 @@ def _r14_guard_probe_containers():
         (lcs._replacement_ambiguous_clears, 424242),
         (lcs._replacement_publication_dirty, 424242),
         (ll._pending_picks, "probe-pick"),
-        (ls._search_api_user_calls, 424242),
         (ls._reference_cache, "probe-ref"),
         (lt._DSP_TRACK_CACHE, "probe-track"),
         (lcmd._reserve_translate_memo, "probe-src"),

@@ -973,7 +973,7 @@ def test_munito_payload_extras_drops_field_for_unsupported_model(monkeypatch):
 
 
 @pytest.mark.parametrize(("effort", "expected"), [
-    ("low", 0), ("medium", 2), ("high", 3), ("xhigh", 3), (None, 0),
+    ("low", 0), ("medium", 3), ("high", 4), ("xhigh", 4), (None, 0),
 ])
 def test_agent_max_searches_follows_effort(monkeypatch, effort, expected):
     monkeypatch.delenv("AGENT_MAX_SEARCHES", raising=False)
@@ -983,9 +983,9 @@ def test_agent_max_searches_follows_effort(monkeypatch, effort, expected):
 def test_agent_searches_table_names_searches_not_steps():
     # Review revolver: the limit must be counted in searches. If the table again
     # turn out to be steps, one line with three tool_calls consumes "one search".
-    assert lumen_router_config._AGENT_SEARCHES_BY_EFFORT["medium"] == 2
+    assert lumen_router_config._AGENT_SEARCHES_BY_EFFORT["medium"] == 3
     # Assert behavior, not a grep over the docstring.
-    assert lumen_router_config.agent_max_searches("xhigh") == 3
+    assert lumen_router_config.agent_max_searches("xhigh") == 4
 
 
 def test_unknown_effort_pin_is_warned_but_sent(monkeypatch, caplog):
@@ -1001,10 +1001,10 @@ def test_agent_max_searches_env_override(monkeypatch):
     # The owner must be able to disable the search loop with a digit, without editing code.
     monkeypatch.setenv("AGENT_MAX_SEARCHES", "0")
     assert lumen_router_config.agent_max_searches("xhigh") == 0
-    monkeypatch.setenv("AGENT_MAX_SEARCHES", "3")
-    assert lumen_router_config.agent_max_searches("medium") == 3
-    monkeypatch.setenv("AGENT_MAX_SEARCHES", "не число")
+    monkeypatch.setenv("AGENT_MAX_SEARCHES", "2")
     assert lumen_router_config.agent_max_searches("medium") == 2
+    monkeypatch.setenv("AGENT_MAX_SEARCHES", "не число")
+    assert lumen_router_config.agent_max_searches("medium") == 3
 
 
 @pytest.mark.parametrize(("model_id", "effort", "expected"), [
