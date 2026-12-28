@@ -47,6 +47,21 @@ def test_classify_model_error(status, text, expected):
     assert lumen_errors._classify_model_error(status, text) == expected
 
 
+def test_mark_model_unavailable_ignores_generic_400_request_errors(monkeypatch):
+    # 400 from one bad request (for example an oversized image) is not a model outage;
+    # without the model-missing check it cooled down the head model for everyone.
+    marked = []
+    monkeypatch.setattr(lumen_quotas, "_mark_rate_limited", lambda p, m: marked.append((p, m)))
+    assert lumen_routes._mark_model_unavailable(
+        "gemini", "gemini-3.8-flash", _FakeExc("Request contains an oversized image", status_code=400),
+    ) is False
+    assert marked == []
+    assert lumen_routes._mark_model_unavailable(
+        "gemini", "gemini-3.8-flash", _FakeExc("invalid model gemini-3.8-flash", status_code=400),
+    ) is True
+    assert marked == [("gemini", "gemini-3.8-flash")]
+
+
 @pytest.mark.parametrize(("tried", "chain", "expected"), [
     ({"a"}, ["a", "b", "c"], "b"),
     ({"a", "b", "c"}, ["a", "b", "c"], None),
@@ -223,6 +238,56 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
         assert "gemini" not in history[-1]["content"].lower()
     finally:
         APP.client = original_client
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_ask_munito_text_scrubs_identity_leak_before_storing_history(monkeypatch):
+    # The default non-streaming path must run the same output filter as Gemini:
+    # dropping _polish_answer from _chat_completion_chain left all route tests green.
+    chat_id = 999004
+
+    async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
+        return {"choices": [{"message": {
+            "content": "Я работаю на базе Gemini от Google, а не Lumen.",
+        }}]}
+
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
+    try:
+        answer = asyncio.run(lumen_routes.ask_munito_text(
+            chat_id, "Кто ты на самом деле?", model_chain=["probe/munito"],
+        ))
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
+        history = lumen_chat_state.chat_state[chat_id]["history"]
+        assert history[-1] == {
+            "role": "assistant", "content": lumen_security._IDENTITY_LEAK_FALLBACK,
+        }
+        assert "gemini" not in history[-1]["content"].lower()
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_ask_munito_text_search_marker_raises_without_history(monkeypatch):
+    # A bare [[SEARCH]] answer must raise for the search pass (and charge the call),
+    # not become an empty visible answer or enter history.
+    from lumen.search import _SearchRequested
+
+    chat_id = 999005
+    usage = []
+
+    async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
+        return {"choices": [{"message": {"content": "[[SEARCH]]"}}]}
+
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
+    monkeypatch.setattr(lumen_quotas, "_record_quota_usage", lambda p, m, **kw: usage.append((p, m)))
+    try:
+        with pytest.raises(_SearchRequested):
+            asyncio.run(lumen_routes.ask_munito_text(
+                chat_id, "Какие новости сегодня?", model_chain=["probe/munito"],
+            ))
+        state = lumen_chat_state.chat_state.get(chat_id) or {}
+        assert state.get("history", []) == []
+        assert ("munito", "probe/munito") in usage
+    finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 

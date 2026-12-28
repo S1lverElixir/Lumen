@@ -53,8 +53,8 @@ def test_auxiliary_tasks_do_not_push_the_webhook_over_the_update_cap(monkeypatch
 
         result = asyncio.run(_run())
         # The success path answers with a plain dict; a refusal with a JSONResponse.
-        assert not isinstance(result, dict) or result.get("ok") is True, (
-            "the update was refused although only auxiliary tasks were in flight"
+        assert result == {"ok": True}, (
+            f"the update was refused although only auxiliary tasks were in flight: {result!r}"
         )
         assert calls, "the update was not processed"
     finally:

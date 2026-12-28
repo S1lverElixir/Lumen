@@ -220,6 +220,10 @@ def test_answer_script_check_follows_the_question_language(monkeypatch):
     assert persona_models.answer_script_ok("pl", "Stolicą Australii jest Canberra.") is True
     assert persona_models.answer_script_ok("kk", "Австралияның астанасы — Канберра.") is True
     assert persona_models.answer_script_ok("en", "The capital of Australia is Canberra.") is True
+    assert persona_models.answer_script_ok("en", "Привет, я Lumen.") is False
+    # Pin the Latin-script threshold: 60/100 passes, 59/100 fails.
+    assert persona_models.answer_script_ok("en", "a" * 60 + "б" * 40) is True
+    assert persona_models.answer_script_ok("en", "a" * 59 + "б" * 41) is False
     assert persona_models.answer_script_ok("ru", "") is False
 def test_sanitize_no_proxy_drops_bracketed_ipv6_only(monkeypatch):
     # The owner's global NO_PROXY containing "[::1]" breaks any httpx call used for measurement

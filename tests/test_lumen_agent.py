@@ -802,6 +802,23 @@ def test_an_empty_search_does_not_spend_the_only_slot(monkeypatch):
     assert len(calls) == 2
 
 
+def test_empty_search_retries_are_bounded_and_consume_the_slot(monkeypatch):
+    # Empty retries are covered by a small retry allowance, not infinite budget:
+    # with max_searches=1 and three empty queries, the final searches_left must be 0.
+    replies = [_tool_calls_message(f"пустой {i}") for i in range(3)] + [_text_message("")]
+    _calls, queries = _install(
+        monkeypatch, replies,
+        snippets_by_query={f"пустой {i}": [] for i in range(3)},
+    )
+    result = asyncio.run(lumen_agent.run_search_turn(
+        chat_id=1, user_prompt="сравни два микрофона", clean_prompt="сравни два микрофона",
+        model_id="m-1", effort="medium", max_searches=1,
+    ))
+    assert queries == ["пустой 0", "пустой 1", "пустой 2"]
+    assert result.searches == 3
+    assert result.searches_left == 0
+
+
 def test_auto_read_takes_one_top_page_when_snippets_are_thin(monkeypatch):
     _calls, _queries = _install(
         monkeypatch,

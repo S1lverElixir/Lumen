@@ -444,6 +444,117 @@ def test_gemini_loop_stops_at_the_step_cap(monkeypatch):
     assert result.failed is False
 
 
+def test_gemini_marker_only_reply_makes_one_direct_fetch(monkeypatch):
+    # A bare [[SEARCH]] answer must get one counted fetch of the user's question,
+    # without another planning call and without a search loop (same contract as Munito).
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    replies = [SimpleNamespace(function_calls=[], text="[[SEARCH]]")]
+    client, state = _fake_client(replies)
+    build, builds, seed = _contents_builder()
+    monkeypatch.setattr(APP, "client", client)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
+    calls = []
+
+    async def fetch(text, *, timeout_sec=None, max_results=None, context=""):
+        calls.append((text, context))
+        return [{"title": "Ответ", "url": "https://e.com/x", "snippet": "факт",
+                 "publisher": "e.com", "date": "2026-11-16"}]
+
+    monkeypatch.setattr(lumen_agent_gemini, "fetch_web_snippets", fetch)
+    result = asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="кто чемпион?", clean_prompt="кто чемпион?",
+        model_id="gemini-3.8-flash", effort="medium", max_searches=2,
+    ))
+    assert state["n"] == 1
+    assert calls == [("кто чемпион?", "кто чемпион?")]
+    assert result.marker_fetch_done is True
+    assert result.searches == 1
+    assert result.searched is True
+    assert [item["url"] for item in result.snippets] == ["https://e.com/x"]
+
+
+def test_gemini_only_unknown_tool_marks_the_turn_failed(monkeypatch):
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    replies = [SimpleNamespace(function_calls=[
+        SimpleNamespace(name="delete_everything", args={"query": "bad"}),
+    ], text="")]
+    client, state = _fake_client(replies)
+    build, _builds, _seed = _contents_builder()
+    monkeypatch.setattr(APP, "client", client)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
+
+    async def fetch(text, **kwargs):
+        raise AssertionError("unknown tool must not execute as search")
+
+    monkeypatch.setattr(lumen_agent_gemini, "fetch_web_snippets", fetch)
+    result = asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
+        effort="medium", max_searches=2,
+    ))
+    assert state["n"] == 1
+    assert result.failed is True
+    assert result.searches == 0
+    assert result.snippets == []
+
+
+def test_gemini_marker_fetch_failure_degrades_to_empty_evidence(monkeypatch):
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    replies = [SimpleNamespace(function_calls=[], text="[[SEARCH]]")]
+    client, state = _fake_client(replies)
+    build, _builds, _seed = _contents_builder()
+    monkeypatch.setattr(APP, "client", client)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
+
+    async def fetch(text, **kwargs):
+        raise RuntimeError("search backend down")
+
+    monkeypatch.setattr(lumen_agent_gemini, "fetch_web_snippets", fetch)
+    result = asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="новости", clean_prompt="новости",
+        model_id="gemini-3.8-flash", effort="medium", max_searches=2,
+    ))
+    assert state["n"] == 1
+    assert result.marker_fetch_done is True
+    assert result.searches == 1
+    assert result.snippets == []
+
+
+def test_gemini_stop_during_phase_update_skips_the_search(monkeypatch):
+    monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
+    replies = [SimpleNamespace(function_calls=[SimpleNamespace(args={"query": "курс доллара"})], text="")]
+    client, state = _fake_client(replies)
+    build, _builds, _seed = _contents_builder()
+    monkeypatch.setattr(APP, "client", client)
+    monkeypatch.setattr(lumen_routes, "_build_gemini_turn_contents", build)
+    stopped = {"now": False}
+    monkeypatch.setattr(lumen_streaming, "_stream_stop_requested", lambda chat_id: stopped["now"])
+
+    class _Status:
+        actions = []
+        phases = []
+
+        async def set_action(self, text, *, timed=False):
+            self.actions.append((text, timed))
+
+        async def set_phase(self, key, **kw):
+            self.phases.append((key, kw))
+            stopped["now"] = True  # user pressed Stop while the search phase was painted
+
+    status = _Status()
+
+    async def fetch(text, **kwargs):
+        raise AssertionError("search must not start after Stop")
+
+    monkeypatch.setattr(lumen_agent_gemini, "fetch_web_snippets", fetch)
+    result = asyncio.run(lumen_agent_gemini.run_search_turn(
+        chat_id=1, user_prompt="x", clean_prompt="x", model_id="gemini-3.8-flash",
+        effort="medium", max_searches=2, status=status,
+    ))
+    assert state["n"] == 1
+    assert result.searches == 0
+    assert result.failed is True
+
+
 def test_gemini_loop_degrades_on_a_failed_call(monkeypatch):
     monkeypatch.setenv("GEMINI_AGENT_TURN_ENABLED", "1")
     client, state = _fake_client([RuntimeError("boom")])

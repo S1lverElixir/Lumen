@@ -560,9 +560,14 @@ Deno.test("read: route serves text only; cap and redirect guards hold", async ()
   const req = (url: string, method = "GET") =>
     new Request("https://proxy.test/read?url=" + encodeURIComponent(url), { method, headers: AUTH_HEADERS });
 
-  const html = () => Promise.resolve(new Response("<html>hi</html>", { headers: { "content-type": "text/html; charset=utf-8" } }));
+  let readRedirect: string | undefined;
+  const html = (_url: string | URL | Request, init?: RequestInit) => {
+    readRedirect = init?.redirect;
+    return Promise.resolve(new Response("<html>hi</html>", { headers: { "content-type": "text/html; charset=utf-8" } }));
+  };
   const ok = await handleRequest(req("https://example.com/"), html as typeof fetch, TEST_SECRET, MAX_REQUEST_BODY_BYTES, PUBLIC_DNS);
   assertEquals(ok.status, 200);
+  assertEquals(readRedirect, "error", "/read must never follow redirects");
   assert((ok.headers.get("content-type") ?? "").startsWith("text/html"), "content-type with charset");
 
   const png = () => Promise.resolve(new Response("x", { headers: { "content-type": "image/png" } }));

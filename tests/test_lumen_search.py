@@ -123,11 +123,13 @@ def test_format_snippets_for_prompt_cuts_on_whole_lines():
     block = lumen_search.format_snippets_for_prompt(long_snippets)
     result_lines = [line for line in block.splitlines() if line.startswith("• ")]
     assert len(block) <= lumen_search._BLOCK_MAX_CHARS
-    assert 1 <= len(result_lines) < 11
+    assert len(result_lines) == 7
     assert all(line.endswith(")") for line in result_lines)
     assert result_lines[0].startswith("• Title 0 ")
     assert "x" * 50 in result_lines[0]
     assert result_lines[0].endswith("(example.com — https://example.com/0)")
+    assert result_lines[-1].startswith("• Title 6 ")
+    assert "https://example.com/6" in result_lines[-1]
     assert "https://example.com/9" not in block
 
 
@@ -1066,9 +1068,12 @@ def test_expanded_block_keeps_more_rows_than_the_default():
          "publisher": "example.com", "date": "2026-12-06", "kind": "web"}
         for i in range(12)
     ]
-    default_count = lumen_search.format_snippets_for_prompt(rows).count("\n• ")
-    expanded_count = lumen_search.format_snippets_for_prompt(rows, expanded=True).count("\n• ")
-    assert default_count < expanded_count == 12
+    default_block = lumen_search.format_snippets_for_prompt(rows)
+    expanded_block = lumen_search.format_snippets_for_prompt(rows, expanded=True)
+    assert len(default_block) <= lumen_search._BLOCK_MAX_CHARS == 3600
+    assert len(expanded_block) <= lumen_search._AGENT_BLOCK_MAX_CHARS == 7000
+    assert default_block.count("\n• ") == 7
+    assert expanded_block.count("\n• ") == 12
 
 
 def test_steam_source_returns_price_and_app_url():

@@ -315,6 +315,13 @@ def test_escape_prompt_brackets_used_for_legacy_provider_content():
     assert src.count("lumen_memory.escape_prompt_brackets(_or_extract_text(cont))") == 2
 
 
+def test_append_user_ignores_bool_sender_id():
+    # bool is an int subclass: True would be stored as sender_id 1 and match user 1 in sender checks.
+    state: dict = {}
+    entry = lumen_memory.append_user(state, "привет", sender_id=True)
+    assert "sender_id" not in entry
+
+
 def test_summary_batch_consumed_counts_only_fully_included_entries():
     # `consumed` decides what is cleared from memory_pending: over-counting
     # silently drops facts that never reached the summary.

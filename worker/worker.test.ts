@@ -32,7 +32,7 @@ test("target resolution keeps the allowlist and path rules", () => {
 
 test("private addresses cover the usual ranges", () => {
   // Special-purpose inside 2000::/3 from IANA registry.
-  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1", "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1", "2001:1::3", "2001:1::4", "::ffff:0:7f00:1"]) {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "172.16.0.1", "172.31.255.255", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "192.0.0.8", "198.51.100.4", "203.0.113.9", "::1", "fc00::1", "fe80::1", "100::1", "100::ffff:ffff:ffff:ffff", "2002::1", "64:ff9b::1", "2001:db8::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1::1", "3000::1", "2620:4f80::1", "5f00::1", "2001:1::2", "2001:3::1", "2001:4:112::1", "2001:30::1", "2001:1::3", "2001:1::4", "::ffff:0:7f00:1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
   assert.equal(isPrivateAddress("93.184.216.34"), false);
@@ -156,6 +156,24 @@ test("declared oversized body is 413 before any fetch", async () => {
   assert.equal(called, 0);
 });
 
+test("declared request body exactly at the cap is allowed", async () => {
+  let called = 0;
+  const fakeFetch = (async () => {
+    called += 1;
+    return new Response("ok");
+  }) as typeof fetch;
+  const resp = await handleRequest(
+    new Request("https://proxy/fetch/api.telegram.org/bot1/sendMessage", {
+      method: "POST",
+      headers: { [PROXY_AUTH_HEADER]: SECRET, "content-length": "10" },
+      body: "1234567890",
+    }),
+    fakeFetch, SECRET, 10,
+  );
+  assert.equal(resp.status, 200);
+  assert.equal(called, 1);
+});
+
 test("chunked oversized request body is 413", async () => {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -268,7 +286,11 @@ test("read route: method, content type, status and redirect are enforced", async
   const makeReq = (method = "GET") => new Request("https://proxy/read?url=https://example.com/", {
     method, headers: { [PROXY_AUTH_HEADER]: SECRET },
   });
-  const html = (async () => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } })) as typeof fetch;
+  let readRedirect: string | undefined;
+  const html = (async (_url: string | URL | Request, init?: RequestInit) => {
+    readRedirect = init?.redirect;
+    return new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
   assert.equal((await handleRequest(makeReq("POST"), html, SECRET, undefined, publicDns)).status, 405);
 
   const pdf = (async () => new Response("%PDF", { status: 200, headers: { "content-type": "application/pdf" } })) as typeof fetch;
@@ -282,6 +304,7 @@ test("read route: method, content type, status and redirect are enforced", async
 
   const ok = await handleRequest(makeReq(), html, SECRET, undefined, publicDns);
   assert.equal(ok.status, 200);
+  assert.equal(readRedirect, "manual", "/read must use manual redirects in Workers");
   assert.equal(await ok.text(), "<html>ok</html>");
 });
 
