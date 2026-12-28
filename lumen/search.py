@@ -383,16 +383,43 @@ _STOPWORDS_RE = re.compile(
 )
 
 
+# Chat slang: the freshness regex knows "сейчас", not the colloquial "щас".
+_COLLOQUIAL_TIME_RE = re.compile(r"(?<!\w)(?:щас|счас|ща)(?!\w)", re.IGNORECASE)
+# Rudeness addressed to the bot is noise for a search engine: "суука что в кубе" searched
+# for the typo and returned unrelated pages instead of Cuba.
+_PROFANITY_RE = re.compile(
+    r"(?<!\w)(?:бля(?:ть|дь)?|су+ка|ху[йяеё]\w*|нахуй|пизд\w*|еблан\w*|ебан\w*"
+    r"|у[её]бок|у[её]б\w*|мудак\w*|мразь|тварь|дебил\w*)(?!\w)",
+    re.IGNORECASE,
+)
+# A bare "what's happening today" after a concrete question is about that question,
+# not a request for a world news digest.
+_GENERIC_EVENT_RE = re.compile(
+    r"^\s*(?:что|чего)\s+(?:(?:сейчас|там|вообще|у\s+нас)\s+)*"
+    r"(?:происходит|случается|творится|нового|новенького|слышно)"
+    r"(?:\s+(?:сейчас|сегодня|там|вообще))*\s*[?!.]*\s*$"
+    r"|^\s*what(?:'s|\s+is)\s+(?:going\s+on|happening)"
+    r"(?:\s+(?:now|today|here))*\s*[?!.]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def normalize_colloquial(text: str) -> str:
+    """Expand chat slang that freshness and search dictionaries do not know ("щас" -> "сейчас")."""
+    return _COLLOQUIAL_TIME_RE.sub("сейчас", text or "")
+
+
 def clean_search_text(text: str) -> str:
-    """Message -> core of the question: without address forms, politeness, or meta insertions."""
-    core = (text or "").strip()
+    """Message -> core of the question: without address forms, politeness, profanity, or meta insertions."""
+    core = normalize_colloquial((text or "").strip())
     if not core:
         return ""
     core = _GREETING_RE.sub("", core)
     core = _POLITENESS_RE.sub(" ", core)
     core = _META_NOISE_RE.sub(" ", core)
-    # "hint" could come after a greeting: repeat after cleanup.
-    for _ in range(2):
+    core = _PROFANITY_RE.sub(" ", core)
+    # Commands and curses can precede each other ("ищи, блять, ..."): repeat after cleanup.
+    for _ in range(4):
         stripped = _FILLER_PREFIX_RE.sub("", core)
         if stripped == core:
             break
@@ -536,12 +563,15 @@ def plan_search_queries(text: str, *, context: str = "") -> list[str]:
     pronoun (\"and who was before her\"), the topic comes from it; otherwise the engine searches for
     the word \"her\"."""
     core = clean_search_text(text)
+    topic = clean_search_text(context) if context else ""
     if not core:
-        return []
-    if context and _is_thin_or_anaphoric(core):
-        topic = clean_search_text(context)
-        if topic:
-            core = f"{topic} {core}".strip()[:400]
+        if not topic:
+            return []
+        core = topic
+    elif topic and _GENERIC_EVENT_RE.match(core):
+        core = topic
+    elif topic and _is_thin_or_anaphoric(core):
+        core = f"{topic} {core}".strip()[:400]
     forms = [core]
     keys = keyword_form(core)
     if keys and keys.lower() != core.lower():
@@ -2788,7 +2818,7 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     Bing News for news queries), keyless vertical APIs (TVMaze, iTunes, Open Library, GitHub,
     Hacker News), and general web (DuckDuckGo lite/HTML and Bing RSS). Every layer is keyless.
     """
-    text = (text or "").strip()[:500]
+    text = normalize_colloquial((text or "").strip())[:500]
     if not text:
         return SearchResults()
     if not search_daily_budget_left():
@@ -2803,8 +2833,11 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
             log.debug("[web-search] Daily search budget still exhausted")
         return SearchResults()
     _budget_warning_logged = False
+    queries = plan_search_queries(text, context=context)
+    if not queries:
+        log.info("[web-search] Empty query after cleanup (context=%s)", "yes" if context else "no")
+        return SearchResults((), {"empty_query": 1})
     note_search_call()
-    queries = plan_search_queries(text, context=context) or [text]
     timeout = timeout_sec if timeout_sec else web_search_timeout_sec()
     limit = max_results if max_results else web_search_max_results()
     deadline = time.monotonic() + max(1.0, timeout)

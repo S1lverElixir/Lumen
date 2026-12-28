@@ -43,6 +43,7 @@ from lumen.message_parse import (
     _wants_style_reference,
     _NO_MEDIA_NOTE,
     _CONTINUE_INSTRUCTION,
+    _history_user_text,
     _find_recent_media_by_category,
     _media_reference_category,
     _strip_reply_marker,
@@ -76,8 +77,10 @@ from lumen.search import (
     search_daily_budget_left,
     answered_with_live_search,
     clean_publisher,
+    clean_search_text,
     fetch_web_snippets,
     format_snippets_for_prompt,
+    normalize_colloquial,
     route_has_live_search,
 
     is_anaphoric_followup,
@@ -88,7 +91,7 @@ from lumen.search import (
 from lumen.security import _looks_like_injection_probe
 from lumen.system_prompt import PROMPT_VERSION, STATIC_PROMPT_FINGERPRINT
 from lumen.status import StatusMessage, discard_status_start
-from lumen.formatting import _strip_markdown, _tg_len
+from lumen.formatting import _strip_markdown, _tg_len, extract_urls
 from lumen.sending import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
@@ -159,9 +162,48 @@ def _previous_user_text(state: dict) -> str:
             # Legacy v0/v1 kept the provider dict here: .strip() crashed and
             # silenced the chat until restart.
             text = lumen_memory.entry_plain_text(entry)
-            if len(text) >= 12:
+            # Commands and insults have no topic of their own ("люмен ищи" must not become
+            # the previous question); any real question is worth carrying over.
+            if len(text) >= 4 and clean_search_text(text):
                 return text[:300]
     return ""
+
+
+def _allowed_evidence_urls(items: list[dict], user_text: str = "") -> list[str]:
+    """URLs the answer may link to: article addresses from this turn's evidence and the user's own links."""
+    urls: list[str] = []
+    for item in items or []:
+        if isinstance(item, dict):
+            url = (item.get("url") or "").strip()
+            if url and url not in urls:
+                urls.append(url)
+    for url in extract_urls(user_text or ""):
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+async def _remember_unanswered_user_turn(
+    state: dict, *, chat_id: int, history_text: str | None, fallback_prompt: str,
+    history_meta: dict | None, baseline_len: int | None, is_continuation: bool,
+) -> None:
+    """Keep the user's question in history when every model failed: the next turn refers to it."""
+    if is_continuation or not isinstance(state, dict):
+        return
+    history = state.get("history")
+    if not isinstance(history, list):
+        history = []
+        state["history"] = history
+    if baseline_len is not None and len(history) != baseline_len:
+        return
+    raw = history_text if history_text is not None else fallback_prompt
+    text = _history_user_text(raw or "")
+    if not text.strip():
+        return
+    lumen_memory.append_user_from_meta(state, text, history_meta if isinstance(history_meta, dict) else None)
+    lumen_chat_state.mark_state_dirty(chat_id)
+    with contextlib.suppress(Exception):
+        await lumen_chat_state._trim_history(history, state)
 
 
 # Bare time words: this is a reaction reply, not a question about fresh data.
@@ -191,6 +233,7 @@ def _wants_web_search(text: str, *, previous: str = "") -> bool:
 previous is the preceding question: \"who was before her\" has no topic of its own, but it continues a fresh question, and Claude searches for that one."""
     if not text:
         return False
+    text = normalize_colloquial(text)
     if _PAST_CHAT_RE.search(text):
         # A reference to chat memory suppresses search unless the rest still asks
         # something fresh; a bare "yesterday" in the memory phrase is not a fresh signal.
@@ -287,6 +330,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
         # "without live search".
         max_searches = 0
     head = _munito_head(route) if max_searches > 0 else None
+    munito_planner_failed = False
     # the route deadline is not set here yet (it is calculated before routing),
     # the phase gets its own budget within the message budget; otherwise
     # planning calls had no bound at all. Compute it once for both cycles.
@@ -355,6 +399,8 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
         except Exception as exc:
             log.warning("[agent] search turn crashed, falling back to a plain fetch: %s", exc.__class__.__name__)
         stats: dict = {}
+        if turn is None:
+            munito_planner_failed = True
         if turn is not None:
             queries = list(turn.queries)
             stats = {"steps": turn.steps, "planning_ms": turn.planning_ms,
@@ -365,6 +411,8 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                      "search_mode": "planner_munito",
                      "marker_fetch_done": bool(getattr(turn, "marker_fetch_done", False))}
             turn_stats = stats
+            if turn.failed:
+                munito_planner_failed = True
             if turn.has_evidence:
                 left = getattr(turn, "searches_left", None)
                 if left is None:
@@ -374,10 +422,12 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                 return snippets, queries, True, stats
 
     # Gemini fallback: the same loop if the Munito head is unavailable (absent from the route,
-    # disabled or selected a cap) and the loop is allowed by a Space variable.
+    # disabled or selected a cap) OR its planning call failed (a 429/503 on Munito), and the
+    # loop is allowed by a Space variable. A normal "no search needed" decision is not a failure.
     from lumen.agent_gemini import gemini_agent_enabled, run_search_turn as _gemini_search_turn
     _gemini_head = next((m for p, m in route if p == "gemini"), None)
-    if gemini_agent_enabled() and _gemini_head is not None and head is None and max_searches > 0:
+    if (gemini_agent_enabled() and _gemini_head is not None and max_searches > 0
+            and (head is None or munito_planner_failed)):
         try:
             _gturn = await _gemini_search_turn(
                 chat_id=chat_id, user_prompt=user_prompt, clean_prompt=clean_prompt,
@@ -2098,6 +2148,7 @@ async def _handle_message_core(
     # the loop was built for. Guests stay silent: their answer goes through answerGuestQuery, where
     # edits. The early stage is mandatory: do not slow down ordinary text with a bubble.
     status_failed = False
+    _history_len_before_turn = len(state.get("history") or [])
     try:
         status: StatusMessage | None = None
         status_task: asyncio.Task | None = None
@@ -2131,6 +2182,7 @@ async def _handle_message_core(
             date_included = True
         web_search_failed = False
         snippets_injected = False
+        _evidence_items: list[dict] = []
         # Close the search stage: one check mark per message, even if the search was
         # attempt 2 after [[SEARCH]].
         search_step_reported = False
@@ -2176,6 +2228,8 @@ async def _handle_message_core(
             agent_planning_ms = int(agent_stats.get("planning_ms") or 0)
             search_mode_flag = agent_stats.get("search_mode") or search_mode_flag
             agent_pages = list(agent_stats.get("pages") or [])
+            _evidence_items.extend(dict(item) for item in snippets if isinstance(item, dict))
+            _evidence_items.extend(dict(page) for page in agent_pages if isinstance(page, dict))
             if snippets or agent_pages:
                 if snippets:
                     turn_reference += format_snippets_for_prompt(snippets, expanded=agent_used)
@@ -2334,6 +2388,8 @@ async def _handle_message_core(
         # The previous-message truncation marker must not affect this.
         state.pop("stream_interrupted", None)
         provenance: dict = {}
+        if _evidence_items:
+            provenance["allowed_urls"] = _allowed_evidence_urls(_evidence_items, clean_prompt)
         ans = ""
         reply_already_sent = False
         answered_grounded = False
@@ -2440,6 +2496,9 @@ async def _handle_message_core(
                     from lumen.read_page import format_pages_for_prompt
                     turn_reference += format_pages_for_prompt(mark_pages)
                 turn_reference += evidence_trace(mark_queries)
+                _evidence_items.extend(dict(item) for item in mark_snippets if isinstance(item, dict))
+                _evidence_items.extend(dict(page) for page in mark_pages if isinstance(page, dict))
+                provenance["allowed_urls"] = _allowed_evidence_urls(_evidence_items, clean_prompt)
                 snippets_injected = True
                 # Snippets exist: the "without search" marker would be a lie.
                 web_search_failed = False
@@ -2450,18 +2509,28 @@ async def _handle_message_core(
                 web_search_failed = True
             if status is not None:
                 with contextlib.suppress(Exception):
-                    if (mark_snippets or mark_pages) and not search_step_reported:
+                    if mark_snippets or mark_pages:
                         # same formula as in the first pass (see above).
                         if mark_snippets or mark_queries:
-                            status.add_done("progress_search_done",
-                                            count=len(mark_snippets) + len(mark_pages))
+                            _done_key = "progress_search_done"
+                            _done_kwargs = {"count": len(mark_snippets) + len(mark_pages)}
                         else:
-                            status.add_done("progress_link_done")
-                        _src_items = list(mark_snippets) + [
-                            {"url": page.get("url") or "", "publisher": ""} for page in mark_pages]
-                        status.set_sources([clean_publisher(item) for item in _src_items
-                                            if clean_publisher(item)])
-                        search_step_reported = True
+                            _done_key = "progress_link_done"
+                            _done_kwargs = {}
+                        _updated = False
+                        if not search_step_reported:
+                            status.add_done(_done_key, **_done_kwargs)
+                            search_step_reported = True
+                            _updated = True
+                        elif status.replace_done("progress_search_empty", _done_key, **_done_kwargs):
+                            # The first pass already showed "found nothing": replace it with
+                            # the retry's actual result instead of leaving a contradiction.
+                            _updated = True
+                        if _updated:
+                            _src_items = list(mark_snippets) + [
+                                {"url": page.get("url") or "", "publisher": ""} for page in mark_pages]
+                            status.set_sources([clean_publisher(item) for item in _src_items
+                                                if clean_publisher(item)])
                     elif not mark_snippets and not search_step_reported and not snippets_injected:
                         # The first pass already set the checkmark, or it already brought sources
                         # without a bubble (zone 2): "found nothing" would contradict the answer
@@ -2555,6 +2624,8 @@ async def _handle_message_core(
                 # question, and sometimes it is the one that finds the source. The model also
                 # must know, otherwise "I searched for" will refer to the wrong thing.
                 turn_reference += format_snippets_for_prompt(retry_snippets) + evidence_trace([clean_prompt])
+                _evidence_items.extend(dict(item) for item in retry_snippets if isinstance(item, dict))
+                provenance["allowed_urls"] = _allowed_evidence_urls(_evidence_items, clean_prompt)
                 snippets_injected = True
                 if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
                     status_failed = True
@@ -2792,6 +2863,17 @@ async def _handle_message_core(
             # a person was left without a reply (same class as closed above for the sanitizer).
             notice = lumen_chat_state._t(message.chat.id, "model_err_fallback")
         if not any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            # The question must survive a provider outage: the next message ("ищи") needs
+            # the topic from this failed turn, otherwise the search goes to a dead end.
+            with contextlib.suppress(Exception):
+                await _remember_unanswered_user_turn(
+                    state, chat_id=message.chat.id,
+                    history_text=locals().get("history_text") if "history_text" in locals() else None,
+                    fallback_prompt=clean_prompt,
+                    history_meta=locals().get("history_meta"),
+                    baseline_len=locals().get("_history_len_before_turn"),
+                    is_continuation=is_continuation,
+                )
             await lumen_rich._safe_reply(message, notice)
     finally:
         # The stop flag is cleared only on the success path, and on a failing branch

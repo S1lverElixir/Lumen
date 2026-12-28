@@ -18,7 +18,12 @@ from aiogram.types import InlineKeyboardMarkup, Message, ReplyKeyboardMarkup
 from google.genai import types
 
 from lumen.errors import _is_empty_like
-from lumen.formatting import _split_text_chunks, _strip_markdown, _strip_provider_artifacts
+from lumen.formatting import (
+    _split_text_chunks,
+    _strip_markdown,
+    _strip_provider_artifacts,
+    filter_links_to_evidence,
+)
 from lumen.lang import DEFAULT_LANG
 from lumen.media import _is_gemini_supported_mime
 from lumen.message_parse import _clean_history_entry, _history_user_text
@@ -295,6 +300,17 @@ the cooldown expires on its own, and a successful response clears the mark anywa
         return False
 
 
+def _filter_evidence_links(
+    answer: str, provenance: dict | None, *, provider: str, model_id: str | None,
+) -> str:
+    """Drop links that are not articles from this turn's evidence; grounded Gemini search keeps its own citations."""
+    if not answer or not provenance or "allowed_urls" not in provenance:
+        return answer
+    if provider == "gemini" and GEMINI_MODELS.get(model_id or "", {}).get("search_grounding"):
+        return answer
+    return filter_links_to_evidence(answer, provenance.get("allowed_urls") or [])
+
+
 def _raise_if_search_requested(answer: str, provider: str, model_id: str) -> str:
     """The response is exactly the [[SEARCH]] marker: data was insufficient and the model requests a search. Stops the route BEFORE writing to chat memory (the marker in history would prime subsequent turns); the call quota is still recorded because the call really happened."""
     if not search_marker_requested(answer):
@@ -426,6 +442,7 @@ async def ask_munito_text(chat_id: int, user_text: str, model_chain: list[str], 
     )
     _note_provenance(provenance, "munito", _out)
     answer = _raise_if_search_requested(answer, "munito", model_trial)
+    answer = _filter_evidence_links(answer, provenance, provider="munito", model_id=model_trial)
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
@@ -478,6 +495,7 @@ async def ask_munito_multimodal(
     )
     _note_provenance(provenance, "munito", _out)
     answer = _raise_if_search_requested(answer, "munito", model_trial)
+    answer = _filter_evidence_links(answer, provenance, provider="munito", model_id=model_trial)
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)
@@ -939,6 +957,7 @@ async def ask_gemini(
     lumen_router_config._record_model_outcome("gemini", curr_model_id,
                               bad=_detect_garbled_mix(ans) and not _is_garbled_echo(ans, user_text))
     ans = _raise_if_search_requested(ans, "gemini", curr_model_id)
+    ans = _filter_evidence_links(ans, provenance, provider="gemini", model_id=curr_model_id)
 
     hist_text = _history_user_text(history_text if history_text is not None else user_text)
     lumen_memory.append_user_from_meta(state, hist_text, history_meta)

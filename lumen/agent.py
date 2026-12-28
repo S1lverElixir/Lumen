@@ -16,6 +16,7 @@ from lumen.search import (
     web_search_timeout_sec,
 )
 from lumen.read_page import read_page_tool_result
+from lumen import errors as lumen_errors
 from lumen import quotas as lumen_quotas
 
 log = logging.getLogger("bot")
@@ -378,9 +379,19 @@ async def _plan_call(
     except Exception as exc:
         # Do not punish planning with quarantine (the model did not answer anything bad),
         # but the attempt and outcome are visible in /stats; otherwise, "Model attempts" would be fewer than
-        # requests were actually spent.
+        # requests were actually spent. A 429/503 also puts the model in cooldown: without this
+        # every message kept re-trying the dead planner before falling back.
         log.warning("[agent] planning call failed (%s): %s", model_id, exc.__class__.__name__)
         lumen_quotas._record_stats_event("model_failures")
+        try:
+            txt = lumen_errors._error_text(exc).strip() or exc.__class__.__name__
+            status = lumen_errors._error_status(exc, txt)
+            if lumen_errors._classify_model_error(status, txt) == "rate_limit":
+                lumen_quotas._mark_rate_limited("munito", model_id)
+            else:
+                lumen_routes._mark_model_unavailable("munito", model_id, exc)
+        except Exception:
+            pass
         return None
     choices = resp.get("choices") or []
     if not choices:

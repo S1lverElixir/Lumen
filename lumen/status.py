@@ -162,6 +162,15 @@ class StatusMessage:
         """A completed stage on its own line with a checkmark, as in the Claude trace."""
         self._done.append("✓ " + _lang_t(self.lang, key, **kwargs))
 
+    def replace_done(self, old_key: str, new_key: str, **kwargs: object) -> bool:
+        """Replace an earlier completed stage: a retry found sources after "found nothing"."""
+        old_line = "✓ " + _lang_t(self.lang, old_key)
+        for index, line in enumerate(self._done):
+            if line == old_line:
+                self._done[index] = "✓ " + _lang_t(self.lang, new_key, **kwargs)
+                return True
+        return False
+
     def set_sources(self, hosts: list[str]) -> None:
         """Domains of found sources for the expanded activity block.
         Remove duplicates: Google News returns several links from the same domain."""

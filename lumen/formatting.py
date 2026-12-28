@@ -684,6 +684,92 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     return clean, url[len(clean):]
 
 
+def _evidence_url_key(url: str) -> str:
+    """Canonical target for citation provenance: same host/path/query regardless of scheme, slash or fragment."""
+    raw = (url or "").strip().strip("<>").rstrip(".,;:!?…")
+    if not raw:
+        return ""
+    try:
+        parts = urlparse(raw if "://" in raw else "https://" + raw)
+        host = (parts.hostname or "").lower()
+        if not host:
+            return ""
+        port = f":{parts.port}" if parts.port else ""
+        path = parts.path.rstrip("/")
+        query = f"?{parts.query}" if parts.query else ""
+        return f"{host}{port}{path}{query}"
+    except Exception:
+        return ""
+
+
+def _root_url_key(url: str) -> bool:
+    try:
+        parts = urlparse(url)
+        return not parts.query and not (parts.path or "").strip("/")
+    except Exception:
+        return True
+
+
+_CITATION_LINK_RE = re.compile(
+    r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
+)
+_CITATION_BARE_URL_RE = re.compile(r"""https?://[^\s<>"'\x60*~|\x00]+""")
+
+
+def extract_urls(text: str) -> list[str]:
+    """HTTP(S) links present in a message: allowed as citation targets for this turn."""
+    out: list[str] = []
+    for match in _CITATION_BARE_URL_RE.finditer(text or ""):
+        clean, _tail = _split_bare_url(match.group(0))
+        if clean and clean not in out:
+            out.append(clean)
+    return out
+
+
+def filter_links_to_evidence(text: str, allowed_urls) -> str:
+    """Strip clickable links that are not article URLs from this turn's evidence.
+
+    The model reused domains from earlier history or turned a source label into a
+    home-page link ("[interfax.ru](https://interfax.ru/)"). Unknown links become plain
+    labels; root pages are never clickable.
+    """
+    if not text:
+        return text
+    allowed: set[str] = set()
+    for raw_url in allowed_urls or ():
+        raw_url = (raw_url or "").strip()
+        if not raw_url or _root_url_key(raw_url):
+            continue
+        key = _evidence_url_key(raw_url)
+        if key:
+            allowed.add(key)
+    codes: dict[str, str] = {}
+
+    def _save_code(match: re.Match) -> str:
+        key = f"\x00E{len(codes)}\x00"
+        codes[key] = match.group(0)
+        return key
+
+    work = _FENCE_BLOCK_RE.sub(_save_code, text)
+    work = re.sub(r"\x60[^\x60\n]+\x60", _save_code, work)
+
+    def _link(match: re.Match) -> str:
+        label, url = match.group(1), match.group(2)
+        return match.group(0) if _evidence_url_key(url) in allowed else label
+
+    work = _CITATION_LINK_RE.sub(_link, work)
+
+    def _bare(match: re.Match) -> str:
+        raw = match.group(0)
+        clean, tail = _split_bare_url(raw)
+        return raw if _evidence_url_key(clean) in allowed else tail
+
+    work = _CITATION_BARE_URL_RE.sub(_bare, work)
+    for key, original in reversed(list(codes.items())):
+        work = work.replace(key, original)
+    return work
+
+
 _HTML_TAG_RE = re.compile(r"</?([a-zA-Z][\w-]*)(?:\s[^<>]*)?/?>")
 _VOID_HTML_TAGS = frozenset({"br", "hr", "img"})
 

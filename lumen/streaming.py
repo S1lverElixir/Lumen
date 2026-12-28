@@ -23,7 +23,16 @@ from aiogram.types import (
 )
 
 from lumen.errors import _error_status, _is_empty_like
-from lumen.formatting import _hold_back_open_tool_span, _md_to_html, _sanitize_text, _split_text_chunks, _strip_provider_artifacts, _tg_len, _truncate_html_to_fit
+from lumen.formatting import (
+    _hold_back_open_tool_span,
+    _md_to_html,
+    _sanitize_text,
+    _split_text_chunks,
+    _strip_provider_artifacts,
+    _tg_len,
+    _truncate_html_to_fit,
+    filter_links_to_evidence,
+)
 from lumen.lang import t as _lang_t
 from lumen.message_parse import _history_user_text
 from lumen import memory as lumen_memory
@@ -73,6 +82,17 @@ from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
 
 log = logging.getLogger("bot")
+
+
+def _filter_stream_evidence(
+    text: str, provider: str, model_id: str, provenance: dict | None,
+) -> str:
+    """Drop non-evidence links from the streamed answer; a grounded Gemini search keeps its own citations."""
+    if not text or not provenance or "allowed_urls" not in provenance:
+        return text
+    if provider == "gemini" and GEMINI_MODELS.get(model_id or "", {}).get("search_grounding"):
+        return text
+    return filter_links_to_evidence(text, provenance.get("allowed_urls") or [])
 
 
 def _append_note_fit(md_text: str, note: str, limit: int) -> str:
@@ -1165,7 +1185,8 @@ async def _run_streaming_reply(
         # which had already entered history cleaned.
         raw_full = full_text.strip()
         _polish_src = f"{provider}_stream_final:{model_id}"
-        full_text = _polish_answer(raw_full, source=_polish_src)
+        _polished_full = _polish_answer(raw_full, source=_polish_src)
+        full_text = _filter_stream_evidence(_polished_full, provider, model_id, provenance)
         # "Tail display" of the remainder: backends showing it all at once at the end would display "…" until the very end. Capped by the catch-up limit.
         # Split only the tail from the frozen boundary: recalculating the entire text
         # would shift already displayed boundaries (point 5; _resync_finalized was removed).
@@ -1174,7 +1195,17 @@ async def _run_streaming_reply(
 
         shown_len = covered_len
         if len(full_text) != len(raw_full):
-            shown_len = _polished_prefix_len(raw_full, min(covered_len, len(raw_full)), source=_polish_src)
+            if full_text == _polished_full:
+                shown_len = _polished_prefix_len(raw_full, min(covered_len, len(raw_full)), source=_polish_src)
+            else:
+                _raw_prefix = raw_full[:min(covered_len, len(raw_full))]
+                _shown_prefix = _filter_stream_evidence(
+                    _polish_answer(_raw_prefix, source=_polish_src), provider, model_id, provenance,
+                )
+                _common = min(len(_shown_prefix), len(full_text))
+                shown_len = 0
+                while shown_len < _common and _shown_prefix[shown_len] == full_text[shown_len]:
+                    shown_len += 1
         final_tail = _split_text_chunks(full_text[shown_len:], lumen_limits.TG_MAX_LEN)
         final_chunks = frozen + final_tail
         # The painter and the remainder must see the FINAL tail (after scrubbing), not
