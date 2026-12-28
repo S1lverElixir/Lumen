@@ -35,6 +35,9 @@ Implications for Lumen:
 - URL provenance is strict in both systems: the model may read only URLs already
   present in approved context, not URLs it invented.
 - A failing search source must not discard the rest of the search block.
+- A follow-up about a concrete topic ("what is happening today?") stays on that topic;
+  empty or unrelated results are reported as unverified instead of answered from memory
+  or replaced by an unrelated world-news roundup.
 
 ### Page reading
 

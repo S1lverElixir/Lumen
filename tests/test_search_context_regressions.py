@@ -11,6 +11,16 @@ from lumen import search as lumen_search
 from lumen import status as lumen_status
 
 
+def test_prompt_scopes_what_is_happening_and_empty_results():
+    from lumen import system_prompt
+
+    prompt = system_prompt.SYSTEM_PROMPT
+    assert "what is happening today" in prompt
+    assert "general world-news roundup" in prompt
+    assert "current situation could not be confirmed" in prompt
+    assert "do not switch to an unrelated round-up" in prompt
+
+
 def test_colloquial_shchas_is_a_freshness_signal():
     assert lumen_message_core._wants_web_search("что щас в кубе") is True
     assert lumen_search.normalize_colloquial("что щас в кубе") == "что сейчас в кубе"
