@@ -683,7 +683,9 @@ _MOD_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _LOADER_INTENT_RE = re.compile(
-    r"\b(?:forge|fabric|neoforge|quilt|optifine|curseforge|modrinth)\b", re.IGNORECASE
+    r"\b(?:forge|fabric|neoforge|quilt|optifine|curseforge|modrinth)\b"
+    r"|шейдер\w*|ресурспак\w*|текстурпак\w*|датапак\w*",
+    re.IGNORECASE,
 )
 _RECIPE_INTENT_RE = re.compile(
     r"\bрецепт\w*|\bкак\s+(?:приготовить|сварить|пожарить|запечь|сделать\s+тесто)"
@@ -2453,8 +2455,15 @@ async def _hn_snippets(session: aiohttp.ClientSession, query: str, deadline: flo
 
 
 def _mod_search_query(text: str) -> str:
-    """Modrinth indexes English mod metadata: drop generic Russian ask words, keep loader/version tokens."""
+    """Modrinth indexes English mod metadata: drop generic Russian ask words, translate asset classes, keep loader/version tokens."""
     base = keyword_form(text) or " ".join((text or "").split())
+    for pattern, replacement in (
+        (r"\bшейдер\w*\b", "shaders"),
+        (r"\b(?:ресурспак|текстурпак)\w*\b", "resource pack"),
+        (r"\bдатапак\w*\b", "data pack"),
+        (r"\bмодпак\w*\b", "modpack"),
+    ):
+        base = re.sub(pattern, replacement, base, flags=re.IGNORECASE)
     cleaned = re.sub(
         r"\b(?:мод\w*|майнкрафт\w*|minecraft|скачать|установить|поставить|как|где|какой|какие"
         r"|лучше|лучший|лучшие|найти|найди|что|для|на|у|в|с|и|или|обзор|гайд\w*)\b",

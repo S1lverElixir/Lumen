@@ -140,3 +140,13 @@ def test_citation_filter_leaves_urls_in_code_regions_untouched():
     raw_pre = "Code: <pre>https://cdn.example.com/a</pre> done"
     assert formatting.filter_links_to_evidence(raw_pre, allowed) == raw_pre
     assert formatting.filter_links_to_evidence("Use https://cdn.example.com/x", allowed) == "Use "
+
+
+def test_shaders_and_resource_packs_query_modrinth_without_mod_word():
+    from lumen import search as lumen_search
+
+    for text in ("как установить шейдеры", "как установить ресурспак"):
+        intents = lumen_search.detect_intents(text)
+        assert intents["minecraft"] is True and intents["mods"] is True, text
+    assert lumen_search._mod_search_query("как установить шейдеры") == "shaders"
+    assert lumen_search._mod_search_query("какой ресурспак для майнкрафта") == "resource pack"
