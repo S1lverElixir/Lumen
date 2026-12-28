@@ -99,3 +99,11 @@ def test_stable_definitions_stay_on_the_normal_route():
     for text in ("what is iphone", "what is minecraft", "что такое игра", "что такое майнкрафт"):
         assert router_config._looks_like_freshness_query(text) is False, text
     assert router_config._looks_like_freshness_query("what is the best iphone") is True
+
+
+def test_bare_now_reply_does_not_trigger_search():
+    from lumen import message_core
+
+    for text in ("щас", "сейчас", "сейчас!", "щас 😢"):
+        assert message_core._wants_web_search(text) is False, text
+    assert message_core._wants_web_search("что щас в кубе") is True

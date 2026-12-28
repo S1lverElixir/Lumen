@@ -207,7 +207,7 @@ async def _remember_unanswered_user_turn(
 
 
 # Bare time words: this is a reaction reply, not a question about fresh data.
-_BARE_TIME_WORDS = {"вчера", "сегодня", "завтра", "now", "today", "tomorrow", "yesterday"}
+_BARE_TIME_WORDS = {"вчера", "сегодня", "завтра", "сейчас", "now", "today", "tomorrow", "yesterday"}
 
 
 _SELF_QUESTION_RE = re.compile(
