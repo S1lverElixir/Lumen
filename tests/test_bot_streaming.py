@@ -2030,6 +2030,41 @@ def test_stop_ends_the_stream_and_keeps_the_partial_answer(caplog):
         lumen_streaming._STREAM_STOPS.pop(chat_id, None)
 
 
+def test_stop_interrupts_a_stream_waiting_for_the_next_chunk():
+    # /stop must wake a stream blocked on the provider's next chunk, not wait for
+    # the chunk or the route deadline: removing both stop checks in the wait loop
+    # leaves all ordinary stop tests green while a hung model ignores Stop.
+    chat_id = 999434
+    incoming = _FakeIncomingMessage(chat_id)
+    first_piece_ready = asyncio.Event()
+
+    async def pieces():
+        yield "Первый кусок текста."
+        first_piece_ready.set()
+        await asyncio.Event().wait()
+
+    async def scenario():
+        task = asyncio.create_task(lumen_streaming._run_streaming_reply(
+            chat_id, "Привет!", incoming, provider="munito", model_id="probe-stop-hung",
+            piece_agen=pieces(), deadline=time.monotonic() + 10,
+        ))
+        await asyncio.wait_for(first_piece_ready.wait(), 2.0)
+        started = time.monotonic()
+        lumen_streaming._request_stream_stop(chat_id)
+        answer, placeholder = await asyncio.wait_for(task, timeout=1.5)
+        return answer, placeholder, time.monotonic() - started
+
+    try:
+        answer, placeholder, elapsed = asyncio.run(scenario())
+        assert "Первый кусок текста." in (answer or "")
+        assert placeholder is None
+        assert elapsed < 1.2
+        assert lumen_chat_state.chat_state[chat_id].get("stopped_by_user") is True
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+
+
 def test_stop_scrubs_an_unfinished_identity_leak_before_painting(caplog):
     chat_id = 999314
     incoming = _FakeIncomingMessage(chat_id)

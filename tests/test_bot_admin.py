@@ -181,6 +181,17 @@ def test_check_bot_token_auth_rejects_wrong_or_missing_header():
         lumen_config.BOT_TOKEN = original
 
 
+def test_check_bearer_token_accepts_case_insensitive_scheme():
+    # HTTP auth schemes are case-insensitive; a client sending "bearer" must work.
+    original = lumen_config.BOT_TOKEN
+    lumen_config.BOT_TOKEN = "real-secret-token"
+    try:
+        req = _FakeAdminRequest(headers={"Authorization": "bearer real-secret-token"})
+        assert lumen_admin._check_bot_token_auth(req) is True
+    finally:
+        lumen_config.BOT_TOKEN = original
+
+
 def test_check_admin_key_accepts_correct_bearer_header():
     original = lumen_config.ADMIN_PANEL_KEY
     lumen_config.ADMIN_PANEL_KEY = "real-admin-key"
@@ -895,6 +906,39 @@ def test_webhook_handler_rejects_oversized_body_before_reading():
         assert req3.chunks_read <= 9, req3.chunks_read
     finally:
         lumen_config.WEBHOOK_SECRET = original_secret
+
+
+def test_webhook_handler_accepts_body_at_the_cap():
+    # The cap is inclusive: Content-Length exactly WEBHOOK_MAX_BODY_BYTES is accepted.
+    from lumen import admin as lumen_admin
+
+    original_secret = lumen_config.WEBHOOK_SECRET
+    original_bot = APP.bot
+    original_process = lumen_message_core._process_raw_update
+    calls = []
+
+    async def fake_process(raw_update):
+        calls.append(raw_update)
+
+    lumen_config.WEBHOOK_SECRET = _fake_webhook_secret()
+    APP.bot = object()
+    lumen_message_core._process_raw_update = fake_process
+    try:
+        req = _FakeWebhookRequest(
+            headers={
+                "X-Telegram-Bot-Api-Secret-Token": lumen_config.WEBHOOK_SECRET,
+                "Content-Length": str(lumen_admin.WEBHOOK_MAX_BODY_BYTES),
+            },
+            body={"update_id": 424244},
+        )
+        assert asyncio.run(_run_webhook_handler(req)) == {"ok": True}
+        assert calls == [{"update_id": 424244}]
+    finally:
+        lumen_config.WEBHOOK_SECRET = original_secret
+        APP.bot = original_bot
+        lumen_message_core._process_raw_update = original_process
+        bot._inflight_tasks.clear()
+        lumen_admin._inflight_update_tasks.clear()
 
 
 def test_webhook_denied_log_is_throttled(caplog):

@@ -61,6 +61,13 @@ def test_md_to_html_escapes_raw_html():
     assert lumen_formatting._md_to_html("<script>alert(1)</script>") == "&lt;script&gt;alert(1)&lt;/script&gt;"
 
 
+def test_markdown_escapes_ampersand_entities_in_prose():
+    # A bare & or a literal "&amp;" in the model's text must stay text in Telegram HTML,
+    # not be decoded by the HTML parser.
+    assert lumen_formatting._md_to_html("A & B &amp; C") == "A &amp; B &amp;amp; C"
+    assert lumen_formatting._md_to_rich_html("A & B &amp; C") == "A &amp; B &amp;amp; C"
+
+
 def test_md_to_html_code_block():
     # The fence language is preserved as class="language-x" for Telegram highlighting.
     assert lumen_formatting._md_to_html("```python\nprint(1)\n```") == '<pre><code class="language-python">print(1)</code></pre>'
@@ -993,8 +1000,8 @@ def test_rich_wide_table_keeps_one_block_when_split_would_break_limits():
 
 
 def test_rich_table_cells_support_inline_markup_and_escape():
-    result = lumen_formatting._md_to_rich_html("| H | K |\n|---|---|\n| **b** <x> | 2 |")
-    assert result == "<table bordered><tr><th>H</th><th>K</th></tr><tr><td><b>b</b> &lt;x&gt;</td><td>2</td></tr></table>"
+    result = lumen_formatting._md_to_rich_html("| H | K |\n|---|---|\n| **b** <x> & y | 2 |")
+    assert result == "<table bordered><tr><th>H</th><th>K</th></tr><tr><td><b>b</b> &lt;x&gt; &amp; y</td><td>2</td></tr></table>"
 
 
 def test_rich_non_table_pipes_left_alone():

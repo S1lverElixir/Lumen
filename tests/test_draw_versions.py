@@ -432,6 +432,23 @@ def test_restore_drops_broken_version_entries():
     lumen_chat_state.chat_state.pop(cid, None)
 
 
+def test_restore_draw_versions_keeps_latest_five_and_truncates_prompt():
+    # The strict snapshot validator allows more than five entries and prompt strings of any
+    # length; the restore boundary must keep the newest five and cap prompts like last_draw_prompt.
+    raw = [{"file_id": f"fid{i}", "prompt": "p" * 700} for i in range(7)]
+    restored = lumen_chat_state._restore_draw_versions(raw)
+    assert [v["file_id"] for v in restored] == ["fid2", "fid3", "fid4", "fid5", "fid6"]
+    assert all(len(v["prompt"]) == 600 for v in restored)
+
+
+def test_restore_helpers_reject_bool_as_number_or_time():
+    # bool is a subclass of int: without an explicit guard a legacy snapshot's true
+    # becomes timestamp 1.0 or user/message id 1.
+    assert lumen_chat_state._restore_last_drawn_at({"last_drawn_at": True}) == 0.0
+    assert lumen_chat_state._restore_last_activity({"last_activity": True}) == 0.0
+    assert lumen_chat_state._restore_int_field({"last_drawn_user": True}, "last_drawn_user") is None
+
+
 def test_revert_keeps_author_of_the_restored_version(revert_env, monkeypatch):
     # The frame author owns the context: otherwise the owner returning someone else's version
     # passed weak edit verbs to the wrong person.
