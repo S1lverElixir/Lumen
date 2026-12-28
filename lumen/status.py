@@ -42,7 +42,7 @@ _DONE_KEY_BY_PHASE = {
 
 
 def thought_line_html(lang: str, sec: int) -> str:
-    """Return one italic line, '✻ Thought for Ns', as in Claude.
+    """Return one italic line, 'Thought for Ns', as in Claude.
 
     An empty line is returned when sec < 1: a quick answer without reasoning
     gets no activity line. Shared by the final answer and
@@ -50,7 +50,7 @@ def thought_line_html(lang: str, sec: int) -> str:
     """
     if sec < 1:
         return ""
-    return "<i>✻ " + html.escape(_lang_t(lang, "progress_thought_for", sec=sec)) + "</i>"
+    return "<i>" + html.escape(_lang_t(lang, "progress_thought_for", sec=sec)) + "</i>"
 
 
 async def _send_status_message(
@@ -280,9 +280,9 @@ class StatusMessage:
             if not line_html:
                 # <1 s: there is no activity line at all, as in Claude.
                 return "", ""
-            line = "✻ " + _lang_t(self.lang, "progress_thought_for", sec=thought)
+            line = _lang_t(self.lang, "progress_thought_for", sec=thought)
             return line_html, line
-        lines = [] if thought < 1 else ["✻ " + _lang_t(self.lang, "progress_thought_for", sec=thought)]
+        lines = [] if thought < 1 else [_lang_t(self.lang, "progress_thought_for", sec=thought)]
         lines.extend(self._done)
         if (self._phrase_key and not self._timed
                 and self._phrase_key not in ("progress_thinking", "progress_retry")):
@@ -322,7 +322,7 @@ class StatusMessage:
         thought = self._thought_seconds if self._thought_seconds is not None else self._elapsed_seconds()
         if thought < 1:
             return ""
-        return "*✻ " + _lang_t(self.lang, "progress_thought_for", sec=thought) + "*"
+        return "*" + _lang_t(self.lang, "progress_thought_for", sec=thought) + "*"
 
     def _set_phrase(self, key: str, *, timed: bool, **kwargs: object) -> None:
         if key == "progress_thinking" and self._thinking_started is None:

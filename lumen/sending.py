@@ -203,7 +203,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             )
             if res is None and parse_html:
                 res = await lumen_transport._tg_call(
-                    sender, _strip_markdown(chunk),
+                    sender, _strip_markdown(chunk, keep_link_urls=True),
                     call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,
                     **chunk_kwargs,
@@ -219,7 +219,7 @@ async def _send_text(message: Message, text: str, parse_html: bool = True, **kwa
             if res is None and parse_html:
                 await lumen_transport._tg_call(
                     APP.bot.send_message,
-                    chat_id=message.chat.id, text=_strip_markdown(chunk),
+                    chat_id=message.chat.id, text=_strip_markdown(chunk, keep_link_urls=True),
                     call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
                     parse_mode=None,
                     **lumen_transport._reply_context(message), **chunk_kwargs,
@@ -259,7 +259,8 @@ async def _edit_message_quietly(msg: Message | None, text: str, **kwargs: Any) -
         kwargs["parse_mode"] = None
         # The last line of defense — plain text WITHOUT markdown syntax (see
         # _strip_markdown): raw `**` in chat is worse than losing bold.
-        res = await lumen_transport._tg_call(msg.edit_text, _strip_markdown(text), **kwargs)
+        res = await lumen_transport._tg_call(
+            msg.edit_text, _strip_markdown(text, keep_link_urls=True), **kwargs)
         return res is not None
     except Exception:
         return False

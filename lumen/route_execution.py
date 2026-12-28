@@ -1288,19 +1288,19 @@ async def _run_route(
                 reused = False
                 if fits_one_message:
                     if status is not None:
-                        html_text, plain_text = status.compose_answer(ans)
+                        html_text, _plain_text = status.compose_answer(ans)
                     else:
-                        html_text, plain_text = None, ans
+                        html_text, _plain_text = None, ans
                     if html_text is not None:
                         edited = await lumen_transport._tg_call(
                             reusable_placeholder.edit_text, html_text,
-                            parse_mode=ParseMode.HTML, call_timeout=15.0,
+                            parse_mode=ParseMode.HTML, call_timeout=15.0, retries=2,
                             link_preview_options=NO_LINK_PREVIEW,
                         )
                         reused = edited is not None
                         if not reused:
                             edited = await lumen_transport._tg_call(
-                                reusable_placeholder.edit_text, _strip_markdown(plain_text),
+                                reusable_placeholder.edit_text, _strip_markdown(ans, keep_link_urls=True),
                                 parse_mode=None, call_timeout=15.0,
                                 link_preview_options=NO_LINK_PREVIEW,
                             )

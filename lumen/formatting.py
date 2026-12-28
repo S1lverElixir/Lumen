@@ -38,7 +38,10 @@ def _hold_back_open_tool_span(text: str) -> str:
 # person reads a marker instead of an answer. A line must begin with one of
 # our exact label shapes to be trimmed, so "[Meeting, 15:00] at the park" keeps its brackets.
 _INTERNAL_LABEL_LINE_RE = re.compile(
-    r"^[ \t]*\[(?:@|Lumen\b|background\s+@)[^\]\n]{0,90}, \d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}\][ \t]*\n?",
+    r"^[ \t]*\[(?:"
+    r"Lumen\s+to\s+\S[^\]\n]{0,90}(?:,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})?"
+    r"|(?:@|background\s+@)[^\]\n]{0,90},\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}"
+    r")\][ \t]*\n?",
     re.MULTILINE,
 )
 # Same for the one-turn scaffolding the model may echo verbatim.
@@ -1193,10 +1196,11 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     return _repair_html_nesting(text)
 
 
-def _strip_markdown(text: str) -> str:
+def _strip_markdown(text: str, *, keep_link_urls: bool = False) -> str:
     """Strip markdown formatting into plain text for the last line of defense when sending
     (plain text without parse_mode): otherwise, if HTML/rich formatting fails, raw
-    `**`, backticks and `[label](url)` reach the chat. It removes syntax only, not words."""
+    `**`, backticks and `[label](url)` reach the chat. It removes syntax only, not words;
+    keep_link_urls preserves each link target as `label (url)` in a plain fallback."""
     if not text:
         return ""
     text = _sanitize_text(text)
@@ -1214,7 +1218,11 @@ def _strip_markdown(text: str) -> str:
         return key
     text = _FENCE_CONTENT_RE.sub(_save_code, text)
     text = re.sub(r"`([^`\n]+)`", _save_code, text)
-    text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", r"\1", text)
+    link_re = r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
+    if keep_link_urls:
+        text = re.sub(link_re, r"\1 (\2)", text)
+    else:
+        text = re.sub(link_re, r"\1", text)
     text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+", _save_url, text)
     text, _escaped_emphasis = _protect_escaped_emphasis(text)
     text = _scrub_latex(text)

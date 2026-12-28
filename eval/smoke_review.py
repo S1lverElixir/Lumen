@@ -17,6 +17,7 @@ PROVIDER_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+SERVICE_GLYPHS_RE = re.compile("[✓✻∴∵⋯⋰⋱]")
 URL_RE = re.compile(r"https?://[^\s)\]]+")
 SEARCH_CLAIM_RE = re.compile(r"\b(?:я наш[её]л|поиск|в выдаче|источник|согласно)\b", re.IGNORECASE)
 
@@ -52,8 +53,11 @@ def review(item: dict) -> dict:
         "empty": not bool(a.strip()),
         "urls": len(urls),
         "sources": bool(urls),
-        "emoji": len(EMOJI_RE.findall(a)),
-        "provider_leak": bool(PROVIDER_LEAK_RE.search(a)),
+        "emoji": len(EMOJI_RE.findall(SERVICE_GLYPHS_RE.sub("", a))),
+        "provider_leak": any(
+            match.group(0).lower() not in q.lower()
+            for match in PROVIDER_LEAK_RE.finditer(a)
+        ),
         "stop_leak": "Остановить" in a,
         "table": "|---" in a or "| ---" in a,
         "headings": a.count("\n## "),

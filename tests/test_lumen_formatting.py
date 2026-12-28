@@ -1330,6 +1330,12 @@ def test_strip_provider_artifacts_removes_echoed_history_label():
     assert "[Lumen to" not in out
 
 
+def test_strip_provider_artifacts_removes_no_time_history_label():
+    # A group answer can open with the stored label even without a timestamp.
+    leaked = "[Lumen to @lumen_smoke_bot (Lumen Smoke Test)]\n\nОтвет"
+    assert lumen_formatting._strip_provider_artifacts(leaked) == "Ответ"
+
+
 def test_strip_provider_artifacts_removes_echoed_prompt_scaffolding():
     # The same mimicry risk for the one-turn scaffolding lines.
     leaked = "[REQUEST: answer the line below]\n[In this chat: @a, @b]\n[@m1st, 12:00] ответ"
@@ -1385,3 +1391,15 @@ def test_provider_artifacts_keep_ordinary_special_tokens():
     # Chat-template scaffolding is not an answer either.
     scaffold = "x <|im_start|>assistant\nhello\n<|im_end|> y"
     assert lumen_formatting._strip_provider_artifacts(scaffold) == "x  y"
+
+
+def test_strip_markdown_keeps_link_urls_when_plain_fallback_needs_them():
+    assert lumen_formatting._strip_markdown("[Reuters](https://example.com/a) — факт") == "Reuters — факт"
+    assert (lumen_formatting._strip_markdown(
+        "[Reuters](https://example.com/a) — факт", keep_link_urls=True)
+        == "Reuters (https://example.com/a) — факт")
+
+
+def test_strip_provider_artifacts_keeps_bracket_handle_prose():
+    prose = "[@alice] и [@alice](https://t.me/alice) — обычные ссылки"
+    assert lumen_formatting._strip_provider_artifacts(prose) == prose

@@ -88,7 +88,7 @@ from lumen.search import (
 from lumen.security import _looks_like_injection_probe
 from lumen.system_prompt import PROMPT_VERSION, STATIC_PROMPT_FINGERPRINT
 from lumen.status import StatusMessage, discard_status_start
-from lumen.formatting import _tg_len
+from lumen.formatting import _strip_markdown, _tg_len
 from lumen.sending import NO_LINK_PREVIEW
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
@@ -2672,11 +2672,14 @@ async def _handle_message_core(
                 elif html_text is not None:
                     edited = await lumen_transport._tg_call(
                         status.message.edit_text, html_text,
-                        parse_mode=ParseMode.HTML, call_timeout=15.0,
+                        parse_mode=ParseMode.HTML, call_timeout=15.0, retries=2,
                         link_preview_options=NO_LINK_PREVIEW,
                     )
                     if edited is None:
-                        await lumen_transport._tg_call(status.message.edit_text, plain_text, parse_mode=None, call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW)
+                        await lumen_transport._tg_call(
+                            status.message.edit_text, _strip_markdown(ans, keep_link_urls=True), parse_mode=None,
+                            call_timeout=15.0, link_preview_options=NO_LINK_PREVIEW,
+                        )
                 else:
                     await lumen_rich._edit_message_quietly(status.message, ans)
         # The answer hit the provider's output cap: without a truncation marker, the cutoff came

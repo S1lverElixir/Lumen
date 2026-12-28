@@ -28,8 +28,10 @@ Implications for Lumen:
 
 - Search caps should leave room for one to three searches on fresh questions and
   must be enforced in code as well as prompted.
-- Citations are claim-tied in Claude; Lumen uses a compact Sources block at the
-  end because of Telegram layout limits.
+- Citations are claim-tied in Claude (inline citations at the sentence or clause
+  plus source links); Lumen links the source name at the end of a sentence or clause
+  and keeps a compact Sources block at the end with exact article URLs, adapted to
+  Telegram layout limits.
 - URL provenance is strict in both systems: the model may read only URLs already
   present in approved context, not URLs it invented.
 - A failing search source must not discard the rest of the search block.
@@ -79,8 +81,11 @@ provider's multimodal limits determine the effective caps.
 Claude shows a thinking indicator with elapsed time, a collapsed summary block,
 and lets the person interrupt a running response. Lumen mirrors the useful parts:
 a live status bubble with phases, a timer, a collapsed "Thought for N seconds"
-line on completion, and a Stop control in private chats and groups. A partial
-answer stays visible and can be continued.
+line on completion when a real early stage (search/media/link/video) created the
+bubble, and a Stop control in private chats and groups. Plain answers without an
+early stage keep the live indicator but no final activity line; waits under one
+second never print "Thought for 0 seconds", matching Claude's current behavior.
+A partial answer stays visible and can be continued.
 
 ## Parity matrix
 
@@ -89,7 +94,7 @@ answer stays visible and can be continued.
 | Identity | Names itself and declines provider disclosure | Same, with deterministic input/output leak filters | Covered |
 | Tone | Direct, warm, concise, low hedging | Prompt and deterministic polish enforce the same target | Covered, judged by persona corpus |
 | Search decision | Model decides from question class; prompt-controlled | Freshness regex + model agent loop + `[[SEARCH]]` marker | Covered; architecture differs |
-| Search citations | Inline citations tied to claims | End-of-answer Sources block with 1-3 links | Intentional UI difference |
+| Search citations | Inline citations tied to claims | Source name linked at the claim plus an end-of-answer Sources block with 1-3 exact links | Adapted to Telegram |
 | Page reading | Built-in tool with provenance | Guarded relay with provenance and bounded output | Covered |
 | Tool-use progress | Thinking/status indicator | Status bubble, timer, search phases, Stop control | Covered |
 | Effort control | Explicit levels, model-dependent | Heuristic and per-message effort mapping | Covered |

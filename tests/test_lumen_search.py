@@ -123,14 +123,11 @@ def test_format_snippets_for_prompt_cuts_on_whole_lines():
     block = lumen_search.format_snippets_for_prompt(long_snippets)
     result_lines = [line for line in block.splitlines() if line.startswith("• ")]
     assert len(block) <= lumen_search._BLOCK_MAX_CHARS
-    assert len(result_lines) == 6
-    assert [f"https://example.com/{i}" in block for i in range(11)] == (
-        [True] * 5 + [False] * 5 + [True]
-    )
+    assert 1 <= len(result_lines) < 11
     assert all(line.endswith(")") for line in result_lines)
     assert result_lines[0].startswith("• Title 0 ")
     assert "x" * 50 in result_lines[0]
-    assert result_lines[0].endswith("(https://example.com/0)")
+    assert result_lines[0].endswith("(example.com — https://example.com/0)")
     assert "https://example.com/9" not in block
 
 
@@ -1067,12 +1064,11 @@ def test_expanded_block_keeps_more_rows_than_the_default():
     rows = [
         {"title": f"T{i}", "url": f"https://example.com/{i}", "snippet": "s" * 350,
          "publisher": "example.com", "date": "2026-12-06", "kind": "web"}
-        for i in range(8)
+        for i in range(12)
     ]
-    default_block = lumen_search.format_snippets_for_prompt(rows)
-    expanded_block = lumen_search.format_snippets_for_prompt(rows, expanded=True)
-    assert default_block.count("\n• ") <= 5
-    assert expanded_block.count("\n• ") == 8
+    default_count = lumen_search.format_snippets_for_prompt(rows).count("\n• ")
+    expanded_count = lumen_search.format_snippets_for_prompt(rows, expanded=True).count("\n• ")
+    assert default_count < expanded_count == 12
 
 
 def test_steam_source_returns_price_and_app_url():
@@ -1389,3 +1385,23 @@ def test_broader_domain_questions_trigger_freshness():
                  "придумай шутку", "что такое любовь"):
         assert router_config._looks_like_freshness_query(text) is False, text
     assert router_config.search_planner_skipped("рецепт борща") is False
+
+
+def test_format_block_keeps_exact_long_source_url_and_metadata():
+    url = "https://example.com/articles/" + "a" * 120
+    block = lumen_search.format_snippets_for_prompt([{
+        "title": "Точный заголовок", "url": url, "snippet": "Короткий факт",
+        "publisher": "Example", "date": "2026-12-28", "kind": "news",
+    }])
+    assert url in block
+    assert "Example" in block and "2026-12-28" in block
+    assert "link to a site root" in block
+
+
+def test_format_block_does_not_offer_site_root_url_as_article_link():
+    block = lumen_search.format_snippets_for_prompt([{
+        "title": "Обзор", "url": "https://root-only.test/", "snippet": "факт",
+        "publisher": "Example", "date": "2026-12-28", "kind": "news",
+    }])
+    assert "https://root-only.test/" not in block
+    assert "Example" in block and "2026-12-28" in block

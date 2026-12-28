@@ -1112,8 +1112,8 @@ def test_streaming_reuses_status_bubble_instead_of_sending_new_placeholder():
             return ""
 
         def compose_answer(self, answer_md):
-            return ("<blockquote expandable>✻ Thought for 1s</blockquote>\n\n" + answer_md,
-                    "✻ Thought for 1s\n\n" + answer_md)
+            return ("<blockquote expandable>Thought for 1s</blockquote>\n\n" + answer_md,
+                    "Thought for 1s\n\n" + answer_md)
 
     async def pieces():
         yield "Привет"
@@ -1183,7 +1183,7 @@ def test_streaming_table_header_is_dropped_when_only_rich_html_overflows(monkeyp
 
     chat_id = 777
     answer = "| x | y |\n| --- | --- |\n" + "\n".join("| x | y |" for _ in range(139))
-    header = "*✻ Thought for 2 seconds*"
+    header = "*Thought for 2 seconds*"
     candidate = header + "\n\n" + answer
     assert _tg_len(answer) <= lumen_limits.TG_MAX_LEN
     assert _tg_len(_rich_html_with_limit(answer)) <= lumen_limits.TG_MAX_LEN
@@ -3245,5 +3245,52 @@ def test_try_munito_streaming_hands_the_generator_a_deadline_box(monkeypatch):
         ))
         assert isinstance(seen["deadline"], list)
         assert isinstance(seen["deadline"][0], float)
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_streaming_final_plain_fallback_omits_activity_block(monkeypatch):
+    chat_id = 999318
+
+    class _FakeStatus:
+        def __init__(self):
+            self.message = _FakeSentMessage()
+
+        async def finish(self):
+            return None
+
+        def paint_header_md(self):
+            return ""
+
+        def compose_answer_with_reason(self, answer_md):
+            return (
+                "<blockquote expandable>Думал 2 с</blockquote>\n\n" + lumen_formatting._md_to_html(answer_md),
+                "Думал 2 с\n\n" + answer_md,
+                "composed",
+            )
+
+    async def pieces():
+        yield "Ответ [источник](https://example.com/a)"
+
+    real_tg_call = lumen_transport._tg_call
+
+    async def fail_expandable(method, *args, **kwargs):
+        if any(isinstance(arg, str) and "blockquote expandable" in arg for arg in args):
+            return None
+        return await real_tg_call(method, *args, **kwargs)
+
+    monkeypatch.setattr(lumen_transport, "_tg_call", fail_expandable)
+    incoming = _FakeIncomingMessage(chat_id)
+    status = _FakeStatus()
+    try:
+        answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "вопрос", incoming, provider="munito", model_id="probe-fallback",
+            piece_agen=pieces(), status=status,
+        ))
+        assert answer == "Ответ [источник](https://example.com/a)"
+        final_text, final_mode = status.message.edits[-1]
+        assert final_mode is None
+        assert final_text == "Ответ источник (https://example.com/a)"
+        assert "Думал" not in final_text and "blockquote" not in final_text
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)

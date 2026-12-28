@@ -327,7 +327,7 @@ class _HeaderStatus:
         self.has_stop_keyboard = False
 
     def paint_header_md(self):
-        return "*✻ Thought for 5 s*"
+        return "*Thought for 5 s*"
 
     def note_extra_thought(self, sec):
         pass

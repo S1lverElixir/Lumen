@@ -91,6 +91,32 @@ def _resolve_target(token: str, target: str) -> tuple[int | str, str]:
     return chat_id, str(value)
 
 
+def _rich_text(value) -> str:
+    """Join rich-message blocks, inline fragments, table cells and their URLs."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return " ".join(part for part in (_rich_text(item) for item in value) if part)
+    if isinstance(value, dict):
+        if "blocks" in value:
+            return "\n".join(part for part in (_rich_text(block) for block in value.get("blocks") or []) if part)
+        if "cells" in value:
+            rows = []
+            for row in value.get("cells") or []:
+                rows.append(" | ".join(_rich_text(cell) for cell in row)
+                            if isinstance(row, list) else _rich_text(row))
+            return "\n".join(rows)
+        parts = []
+        text_part = _rich_text(value.get("text")) if "text" in value else ""
+        if text_part:
+            parts.append(text_part)
+        url = str(value.get("url") or "")
+        if url and url != text_part.strip() and url not in text_part:
+            parts.append(url)
+        return " ".join(part for part in parts if part)
+    return ""
+
+
 def _drain(token: str, offset: int | None) -> tuple[int, list[dict]]:
     events: list[dict] = []
     while True:
@@ -108,8 +134,7 @@ def _drain(token: str, offset: int | None) -> tuple[int, list[dict]]:
                 sender = message.get("from") or {}
                 text = message.get("text") or ""
                 if not text and message.get("rich_message"):
-                    text = " ".join(str(block.get("text") or "")
-                                    for block in message["rich_message"].get("blocks", []))
+                    text = _rich_text(message["rich_message"])
                 events.append({
                     "kind": key,
                     "message_id": message.get("message_id"),
@@ -128,6 +153,21 @@ def _drain(token: str, offset: int | None) -> tuple[int, list[dict]]:
 
 def _with_wake(question: str) -> str:
     return question if WAKE_RE.search(question) else "Люмен, " + question.strip()
+
+
+_INCOMPLETE_RE = re.compile(
+    r"(?m)^[^\w\s]{1,4}\s*(?:Думаю|Ищу|Читаю|Проверяю|Смотрю|Слушаю|Searching|Reading|Thinking|Checking)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_incomplete(text: str) -> bool:
+    stripped = (text or "").strip()
+    if not stripped:
+        return True
+    if len(stripped) < 200 and stripped.endswith(("…", "...")):
+        return True
+    return bool(_INCOMPLETE_RE.search(stripped))
 
 
 def _wait_answer(token: str, offset: int, target_chat_id, bot_username: str,
@@ -152,7 +192,10 @@ def _wait_answer(token: str, offset: int, target_chat_id, bot_username: str,
                 answer = text.strip()
                 events.append(event)
                 last_event_at = time.time()
-        if got_reply and time.time() - last_event_at >= pause:
+        # A status bubble is edited while search/planning runs and often ends
+        # with an active ellipsis; only a complete answer may close the wait.
+        if (got_reply and time.time() - last_event_at >= pause
+                and not _looks_incomplete(answer)):
             break
         time.sleep(0.7)
     return offset, events, answer
@@ -211,8 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", default=None,
                         help="test group chat id, @username or invite link (default: TEST_BOT_TARGET)")
     parser.add_argument("--bot-username", default="LumenAI_bot")
-    parser.add_argument("--wait", type=float, default=120.0)
-    parser.add_argument("--pause", type=float, default=2.5)
+    parser.add_argument("--wait", type=float, default=150.0)
+    parser.add_argument("--pause", type=float, default=6.0)
     parser.add_argument("--dry-run", action="store_true",
                         help="validate token, target and questions without sending messages")
     args = parser.parse_args(argv)

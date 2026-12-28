@@ -711,7 +711,7 @@ async def _run_streaming_reply(
     first_piece_ts: float | None = None
     # The first frame where text appears on screen: the human wait ends here, not at the first chunk.
     first_paint_ts: float | None = None
-    # header_md — a short activity line "✻ Thought for N s" above the first bubble with
+    # header_md — a short activity line "Thought for N s" above the first bubble with
     # the first edit, while at Claude it does not disappear;
     # empty when sec < 1 (item 11). Calculated once on the first chunk.
     header_md = ""
@@ -1312,7 +1312,7 @@ async def _run_streaming_reply(
             else:
                 edited = await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])), html_text,
-                    parse_mode=ParseMode.HTML, call_timeout=15.0,
+                    parse_mode=ParseMode.HTML, call_timeout=15.0, retries=2,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
                 if edited is None and not edits_dead:
@@ -1321,15 +1321,17 @@ async def _run_streaming_reply(
                     await asyncio.sleep(0.7)
                     edited = await lumen_transport._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])), html_text,
-                        parse_mode=ParseMode.HTML, call_timeout=15.0,
+                        parse_mode=ParseMode.HTML, call_timeout=15.0, retries=2,
                         link_preview_options=NO_LINK_PREVIEW,
                     )
                 if edited is None:
                     # The last line of defense is plain text without markdown syntax.
                     from lumen.sending import _strip_markdown
+                    # Emergency plain fallback carries only the answer body: dumping
+                    # the activity lines as plain text looked like a broken expandable block.
                     await lumen_transport._tg_call(
                         _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
-                        _strip_markdown(plain_text), parse_mode=None, call_timeout=15.0,
+                        _strip_markdown(final_text, keep_link_urls=True), parse_mode=None, call_timeout=15.0,
                         link_preview_options=NO_LINK_PREVIEW,
                     )
         else:

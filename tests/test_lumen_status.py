@@ -73,6 +73,7 @@ def test_status_message_renders_done_lines_and_timer(monkeypatch):
     assert "Thinking…" in text and "0 seconds" not in text
     html_block, plain_block = status.activity_prefix()
     assert html_block.startswith("<blockquote expandable>") and html_block.endswith("</blockquote>")
+    assert "✻" not in html_block and "✻" not in plain_block
     assert "Thought for 3 seconds" in plain_block
     assert "✓ Searched the web · found 5" in plain_block
     assert plain_block.count("· example.com") == 1
@@ -746,3 +747,15 @@ def test_resume_restarts_a_finished_ticker(monkeypatch):
         await asyncio.gather(status._task, return_exceptions=True)
 
     asyncio.run(scenario())
+
+
+def test_thought_activity_has_no_star_prefix():
+    assert lumen_status.thought_line_html("ru", 5) == "<i>Думал 5 с</i>"
+    status = StatusMessage(message=_FakeSentMessage(), lang="ru")
+    status._phrase_key = "progress_thinking"
+    status._timed = True
+    status._thought_seconds = 5
+    html_block, plain_block = status.activity_prefix()
+    assert "✻" not in html_block and "✻" not in plain_block
+    assert plain_block == "Думал 5 с"
+    assert status.paint_header_md() == "*Думал 5 с*"
