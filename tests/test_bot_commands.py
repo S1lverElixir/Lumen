@@ -4630,6 +4630,9 @@ def test_inline_tts_sends_voice_via_tg_call(monkeypatch):
     chat_id = 999435
     incoming = _FakeIncomingMessage(chat_id)
     incoming.message_id = 1
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     calls = []
 
     async def fake_tg_call(method, *args, **kwargs):
@@ -4644,14 +4647,18 @@ def test_inline_tts_sends_voice_via_tg_call(monkeypatch):
     direct = AsyncMock()
     monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
     monkeypatch.setattr(lumen_commands, "_synthesize_tts_voice", fake_synth)
+    monkeypatch.setattr(lumen_commands, "_split_tts_chunks", lambda text, limit: ["one", "two"])
     monkeypatch.setattr(APP, "bot", SimpleNamespace(send_voice=direct))
     try:
-        asyncio.run(lumen_commands.inline_tts(incoming, "привет"))
+        asyncio.run(lumen_commands.inline_tts(incoming, "one two"))
     finally:
         lumen_chat_state.chat_state.pop(chat_id, None)
-    assert any("voice" in kw for _, kw in calls)
-    send_kwargs = next(kw for _, kw in calls if "voice" in kw)
-    assert send_kwargs.get("call_timeout") == lumen_limits.TELEGRAM_MEDIA_TIMEOUT
+    voice_calls = [kw for _, kw in calls if "voice" in kw]
+    assert len(voice_calls) == 2
+    for send_kwargs in voice_calls:
+        assert send_kwargs.get("call_timeout") == lumen_limits.TELEGRAM_MEDIA_TIMEOUT
+        assert send_kwargs["message_thread_id"] == 777
+        assert send_kwargs["business_connection_id"] == "bc-1"
     direct.assert_not_awaited()
 
 
@@ -8419,6 +8426,9 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
     real_bot.send_message = AsyncMock(return_value=None)
     monkeypatch.setattr(APP, "bot", real_bot)
     incoming = _FakeIncomingMessage(999807)
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     sender = lumen_rich._answer_sender(incoming)
     # Positional text, as in real _tg_call(sender, text,...) calls:
     # partial(chat_id=...) plus a positional argument failed with "multiple values for
@@ -8427,6 +8437,8 @@ def test_answer_sender_skips_reply_quote_in_private(monkeypatch):
     real_bot.send_message.assert_awaited_once()
     assert real_bot.send_message.await_args.kwargs["chat_id"] == 999807
     assert real_bot.send_message.await_args.kwargs["text"] == "x"
+    assert real_bot.send_message.await_args.kwargs["message_thread_id"] == 777
+    assert real_bot.send_message.await_args.kwargs["business_connection_id"] == "bc-1"
     group = _FakeIncomingMessage(999808)
     group.chat.type = bot.ChatType.GROUP
     assert lumen_rich._answer_sender(group) == group.reply

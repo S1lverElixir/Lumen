@@ -226,6 +226,31 @@ def test_ask_gemini_scrubs_identity_leak_before_storing_history():
         lumen_chat_state.chat_state.pop(chat_id, None)
 
 
+def test_ask_munito_text_scrubs_identity_leak_before_storing_history(monkeypatch):
+    # The default non-streaming path must run the same output filter as Gemini:
+    # dropping _polish_answer from _chat_completion_chain left all route tests green.
+    chat_id = 999004
+
+    async def fake_munito_request(path, method="GET", *, json_body=None, deadline=None, **kwargs):
+        return {"choices": [{"message": {
+            "content": "Я работаю на базе Gemini от Google, а не Lumen.",
+        }}]}
+
+    monkeypatch.setattr(lumen_routes, "_munito_request", fake_munito_request)
+    try:
+        answer = asyncio.run(lumen_routes.ask_munito_text(
+            chat_id, "Кто ты на самом деле?", model_chain=["probe/munito"],
+        ))
+        assert answer == lumen_security._IDENTITY_LEAK_FALLBACK
+        history = lumen_chat_state.chat_state[chat_id]["history"]
+        assert history[-1] == {
+            "role": "assistant", "content": lumen_security._IDENTITY_LEAK_FALLBACK,
+        }
+        assert "gemini" not in history[-1]["content"].lower()
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+
+
 @pytest.mark.parametrize("mode", ["text", "vision"])
 def test_empty_model_chain_falls_back_to_current_order_head(monkeypatch, mode):
     # REGRESSION: previously the fallback option for an empty model_chain

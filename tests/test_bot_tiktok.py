@@ -2560,9 +2560,11 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
         7: b"RIFF\x00\x00\x00\x00ANIM" + b"k" * 64,
     }
     groups = []
+    group_kwargs = []
 
     class _PhotoBot:
         async def send_media_group(self, **kwargs):
+            group_kwargs.append(kwargs)
             groups.extend(kwargs["media"])
             return [SimpleNamespace() for _ in kwargs["media"]]
 
@@ -2582,11 +2584,16 @@ def test_slideshow_skips_invalid_photos_and_keeps_detected_extensions(monkeypatc
     monkeypatch.setattr(APP, "bot", _PhotoBot())
     incoming = _FakeIncomingMessage(999990)
     incoming.message_id = 12
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     media_data = {"images": [f"http://x/{i}.jpg" for i in range(len(payloads))]}
     try:
         assert asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
             None, media_data, incoming, None, "author", {},
         )) is True
+        assert group_kwargs and group_kwargs[0]["message_thread_id"] == 777
+        assert group_kwargs[0]["business_connection_id"] == "bc-1"
         assert [item.media.filename for item in groups] == [
             "photo_4.jpg", "photo_5.png", "photo_6.webp",
         ]
@@ -2610,14 +2617,17 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
     class _FakeTgBot:
         async def send_photo(self, **kwargs):
             calls["photo"] = calls.get("photo", 0) + 1
+            calls["photo_kwargs"] = kwargs
             return SimpleNamespace()
 
         async def send_video(self, **kwargs):
             calls["video"] = calls.get("video", 0) + 1
+            calls["video_kwargs"] = kwargs
             return SimpleNamespace()
 
         async def send_media_group(self, **kwargs):
             calls["group"] = calls.get("group", 0) + 1
+            calls["group_kwargs"] = kwargs
             return SimpleNamespace()
 
     async def fake_edit(*args, **kwargs):
@@ -2630,6 +2640,9 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
     monkeypatch.setattr(APP, "bot", _FakeTgBot())
     incoming = _FakeIncomingMessage(999985)
     incoming.message_id = 7
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     media_data = {"images": ["http://x/1.jpg", "http://x/2.jpg", "http://x/3.jpg"]}
     try:
         result = asyncio.run(lumen_tiktok_flow._try_send_tiktok_slideshow(
@@ -2637,6 +2650,8 @@ def test_slideshow_stops_at_post_budget(monkeypatch):
         ))
         assert result is True
         assert calls.get("photo") == 1
+        assert calls["photo_kwargs"]["message_thread_id"] == 777
+        assert calls["photo_kwargs"]["business_connection_id"] == "bc-1"
         assert "group" not in calls
     finally:
         lumen_chat_state.chat_state.pop(999985, None)
@@ -3757,6 +3772,9 @@ def test_single_video_unknown_delivery_reports_unconfirmed_without_second_varian
     monkeypatch.setattr(lumen_tiktok_flow, "_send_tiktok_music", fake_music)
     incoming = _FakeIncomingMessage(999801)
     incoming.message_id = 1
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     media_data = {
         "hdplay": "https://tikwm.com/hd.mp4", "hd_size": 5000,
         "play": "https://tikwm.com/sd.mp4", "size": 1000,
@@ -3771,6 +3789,8 @@ def test_single_video_unknown_delivery_reports_unconfirmed_without_second_varian
     finally:
         lumen_chat_state.chat_state.pop(999801, None)
     assert len(attempts) == 1
+    assert attempts[0]["message_thread_id"] == 777
+    assert attempts[0]["business_connection_id"] == "bc-1"
     assert music_calls == []
 
 
@@ -3809,6 +3829,9 @@ def test_music_unknown_delivery_reports_unconfirmed_without_resend(monkeypatch):
     incoming = _FakeIncomingMessage(999802)
     incoming.message_id = 1
     incoming.from_user = SimpleNamespace(language_code="ru")
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     media_data = {
         "music": "https://example.com/song.mp3",
         "music_info": {"title": "Song", "author": "Auth", "cover": "https://example.com/cover.jpg"},
@@ -3819,6 +3842,8 @@ def test_music_unknown_delivery_reports_unconfirmed_without_resend(monkeypatch):
     finally:
         lumen_chat_state.chat_state.pop(999802, None)
     assert len(attempts) == 1
+    assert attempts[0]["message_thread_id"] == 777
+    assert attempts[0]["business_connection_id"] == "bc-1"
     assert replies == [lumen_chat_state._t(999802, "tiktok_delivery_unconfirmed")]
 
 

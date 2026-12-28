@@ -947,6 +947,9 @@ def test_streaming_final_split_sends_missing_continuation(monkeypatch):
         yield "б" * 180 + " https://example.com"
 
     incoming = _FakeIncomingMessage(chat_id)
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     try:
         answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный", incoming, provider="munito", model_id="probe-y",
@@ -954,6 +957,8 @@ def test_streaming_final_split_sends_missing_continuation(monkeypatch):
         ))
         assert answer and answer.startswith("а" * 1000) and answer.endswith("https://example.com")
         assert len(fake_bot.sent) == 1
+        assert fake_bot.sent[0][0]["message_thread_id"] == 777
+        assert fake_bot.sent[0][0]["business_connection_id"] == "bc-1"
         first_edit = incoming.sent[0].edits[-1][0]
         tail_text = fake_bot.sent[0][0]["text"]
         assert first_edit.startswith("а")
@@ -982,7 +987,8 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
             self.sent.append(kwargs)
             return lumen_transport_calls._TG_UNKNOWN
 
-    monkeypatch.setattr(APP, "bot", _UnknownSendBot())
+    bot_obj = _UnknownSendBot()
+    monkeypatch.setattr(APP, "bot", bot_obj)
     replied = []
 
     async def record_reply(message, text, *args, **kwargs):
@@ -997,12 +1003,17 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
         yield "г" * 180 + " https://example.com"
 
     incoming = _FakeIncomingMessage(chat_id)
+    incoming.is_topic_message = True
+    incoming.message_thread_id = 777
+    incoming.business_connection_id = "bc-1"
     try:
         answer, _ = asyncio.run(lumen_streaming._run_streaming_reply(
             chat_id, "длинный", incoming, provider="munito", model_id="probe-w",
             piece_agen=pieces(),
         ))
         assert answer and answer.endswith("https://example.com")
+        assert bot_obj.sent[0]["message_thread_id"] == 777
+        assert bot_obj.sent[0]["business_connection_id"] == "bc-1"
         # The complete answer is retained internally, but no duplicate fallback is sent.
         assert replied == []
         # The unknown continuation is not added to sent_messages. Its predecessor must
@@ -2241,6 +2252,39 @@ def test_stop_flag_is_consumed_and_does_not_kill_the_next_queued_question():
         lumen_streaming._end_stream_stop_scope(515151)
         lumen_streaming._end_stream_stop_scope(515151)
     assert lumen_streaming._STREAM_STOPS.get(515151) is None
+
+
+def test_clean_import_keeps_stop_button_and_request_last_defaults(tmp_path):
+    # conftest forces the shared suite onto a no-button environment and sets
+    # PROMPT_REQUEST_LAST=1 in os.environ; neither may hide a flipped production default.
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("STOP_BUTTON_ENABLED", "PROMPT_REQUEST_LAST")}
+    env.update({
+        "BOT_TOKEN": "test-token-not-real",
+        "GEMINI_API_KEY": "test-key-not-real",
+        "STATE_DIR": str(tmp_path / "state"),
+        "BOT_LOG_PATH": str(tmp_path / "bot.log"),
+    })
+    code = (
+        "import pathlib, sys\n"
+        "real_exists = pathlib.Path.exists\n"
+        "pathlib.Path.exists = lambda self, *a, **k: False if self.name == '.env' else real_exists(self, *a, **k)\n"
+        f"sys.path.insert(0, {str(repo)!r})\n"
+        "import bot\n"
+        "print(int(bot.STOP_BUTTON_ENABLED), int(bot.PROMPT_REQUEST_LAST))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], cwd=str(tmp_path), env=env,
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr[-1000:]
+    assert proc.stdout.strip().splitlines()[-1] == "1 1"
 
 
 def test_stop_button_is_off_by_default_and_wired_when_on(monkeypatch):
