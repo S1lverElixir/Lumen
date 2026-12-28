@@ -211,3 +211,10 @@ def test_edits_keep_business_connection_id(monkeypatch):
     )
     asyncio.run(lumen_commands.cmd_reset(incoming))
     assert reset_kwargs["business_connection_id"] == "biz-reset"
+
+
+def test_email_scrubber_preserves_neighboring_text():
+    from lumen import devtrace
+
+    assert devtrace._scrub_pii('a@b.com "foo@bar.com"@z.com') == "<email> <email>"
+    assert devtrace._scrub_pii('prefix a@b.com "foo@bar.com"@z.com suffix') == "prefix <email> <email> suffix"
