@@ -150,3 +150,64 @@ def test_shaders_and_resource_packs_query_modrinth_without_mod_word():
         assert intents["minecraft"] is True and intents["mods"] is True, text
     assert lumen_search._mod_search_query("как установить шейдеры") == "shaders"
     assert lumen_search._mod_search_query("какой ресурспак для майнкрафта") == "resource pack"
+
+
+def test_edits_keep_business_connection_id(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from lumen import commands as lumen_commands
+    from lumen import limits as lumen_limits
+    from lumen import message_core as lumen_message_core
+    from lumen import sending as lumen_rich
+    from lumen import transport_calls as transport
+    from lumen import chat_state as lumen_chat_state
+    from lumen.app_context import APP
+
+    rich_kwargs = {}
+
+    async def fake_tg(method, *args, **kwargs):
+        if args:
+            await method(*args, **kwargs)
+        rich_kwargs.update(kwargs)
+        return None
+
+    async def fake_edit_text(**kwargs):
+        return SimpleNamespace()
+
+    monkeypatch.setattr(lumen_limits, "RICH_MESSAGES_ENABLED", True)
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(edit_message_text=fake_edit_text))
+    monkeypatch.setattr(transport, "_tg_call", fake_tg)
+    msg = SimpleNamespace(chat=SimpleNamespace(id=42), message_id=7, business_connection_id="biz-1")
+    asyncio.run(lumen_rich._try_edit_rich(msg, "<b>x</b>"))
+    assert rich_kwargs["business_connection_id"] == "biz-1"
+
+    reset_kwargs = {}
+
+    async def capture_tg(method, *args, **kwargs):
+        reset_kwargs.update(kwargs)
+        return True
+
+    chat_id = 991399
+    state = {
+        "history": [{"role": "user", "content": "old"}],
+        "last_drawn_message_id": 55,
+        "draw_versions": [{"file_id": "f"}],
+        "draw_redo": [],
+    }
+    monkeypatch.setattr(transport, "_tg_call", capture_tg)
+    monkeypatch.setattr(lumen_chat_state, "get_state", lambda cid: state)
+    monkeypatch.setattr(lumen_chat_state, "_is_privileged_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(lumen_chat_state, "_moderation_author_ids", lambda m: [1])
+    monkeypatch.setattr(lumen_chat_state, "_is_banned", lambda uid: False)
+    monkeypatch.setattr(lumen_chat_state, "mark_state_dirty", lambda cid: None)
+    monkeypatch.setattr(lumen_chat_state, "_t", lambda cid, key, **kw: key)
+    monkeypatch.setattr(lumen_message_core, "_reject_rate_limited_message", AsyncMock(return_value=False))
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(edit_message_reply_markup=AsyncMock()))
+    incoming = SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type="private"),
+        from_user=SimpleNamespace(id=1), text="/reset", caption=None, message_id=5,
+        business_connection_id="biz-reset", reply=AsyncMock(),
+    )
+    asyncio.run(lumen_commands.cmd_reset(incoming))
+    assert reset_kwargs["business_connection_id"] == "biz-reset"

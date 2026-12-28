@@ -1388,6 +1388,7 @@ async def inline_draw(
                         chat_id=cid, message_id=_prev_drawn,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
                         call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                        **lumen_transport._business_context(message),
                     )
             log.info("[draw] Image sent (chat=%s, %d bytes, %dx%d, edit=%s).",
                      cid, len(image_bytes), width, height, reference is not None)
@@ -1673,6 +1674,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             chat_id=cid, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            **lumen_transport._business_context(message),
         )
     log.info("[draw] Version restored (chat=%s, redo=%s, left=%d).", cid, redo, len(versions))
     return True
@@ -2545,6 +2547,7 @@ async def cmd_reset(message: Message) -> None:
             chat_id=message.chat.id, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            **lumen_transport._business_context(message),
         )
     log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
     # A frozen chat (snapshot not restored) is skipped by every writer, so the wipe

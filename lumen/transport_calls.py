@@ -51,6 +51,14 @@ from lumen import proxy_url as lumen_proxy_url
 log = logging.getLogger("bot")
 
 
+def _business_context(message: Any) -> dict[str, Any]:
+    """Business-chat field for manual Bot.* edits (Message.edit_* copies it itself)."""
+    business_connection_id = getattr(message, "business_connection_id", None)
+    if isinstance(business_connection_id, str) and business_connection_id:
+        return {"business_connection_id": business_connection_id}
+    return {}
+
+
 def _reply_context(message: Any) -> dict[str, Any]:
     """Send fields that Message.answer()/reply() copy from the incoming message and a bare
     chat_id call silently drops.
@@ -63,9 +71,7 @@ def _reply_context(message: Any) -> dict[str, Any]:
         thread_id = getattr(message, "message_thread_id", None)
         if isinstance(thread_id, int) and not isinstance(thread_id, bool):
             context["message_thread_id"] = thread_id
-    business_connection_id = getattr(message, "business_connection_id", None)
-    if isinstance(business_connection_id, str) and business_connection_id:
-        context["business_connection_id"] = business_connection_id
+    context.update(_business_context(message))
     topic = getattr(message, "direct_messages_topic", None)
     topic_id = getattr(topic, "topic_id", None) if topic is not None else None
     if isinstance(topic_id, int) and not isinstance(topic_id, bool):
