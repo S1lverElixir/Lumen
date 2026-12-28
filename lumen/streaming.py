@@ -95,6 +95,29 @@ def _filter_stream_evidence(
     return filter_links_to_evidence(text, provenance.get("allowed_urls") or [])
 
 
+def _finalize_filtered_stream_text(
+    raw_text: str, *, provider: str, model_id: str, provenance: dict | None,
+    covered_len: int, source: str,
+) -> tuple[str, int]:
+    """Polish and evidence-filter final stream text, mapping the covered prefix into filtered coordinates."""
+    polished = _polish_answer(raw_text, source=source)
+    filtered = _filter_stream_evidence(polished, provider, model_id, provenance)
+    shown_len = covered_len
+    if len(filtered) != len(raw_text):
+        if filtered == polished:
+            shown_len = _polished_prefix_len(raw_text, min(covered_len, len(raw_text)), source=source)
+        else:
+            raw_prefix = raw_text[:min(covered_len, len(raw_text))]
+            shown_prefix = _filter_stream_evidence(
+                _polish_answer(raw_prefix, source=source), provider, model_id, provenance,
+            )
+            common = min(len(shown_prefix), len(filtered))
+            shown_len = 0
+            while shown_len < common and shown_prefix[shown_len] == filtered[shown_len]:
+                shown_len += 1
+    return filtered, shown_len
+
+
 def _append_note_fit(md_text: str, note: str, limit: int) -> str:
     """An HTML chunk already trimmed to Telegram's limit, plus a note: trim the BODY,
     not the concatenation — otherwise the line exceeds 4096, Telegram returns 400, and the
@@ -792,6 +815,24 @@ async def _run_streaming_reply(
             return body
         return head + "\n\n" + body
 
+    async def _refilter_frozen_bubbles() -> None:
+        if not frozen or not provenance or "allowed_urls" not in provenance:
+            return
+        for idx, chunk_text in enumerate(frozen):
+            if idx >= len(sent_messages):
+                break
+            filtered_chunk = _filter_stream_evidence(chunk_text, provider, model_id, provenance)
+            if filtered_chunk == chunk_text:
+                continue
+            _pace_take_edit_slot(chat_id, force=True)
+            with contextlib.suppress(Exception):
+                await lumen_transport._tg_call(
+                    _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
+                    _final_chunk_html(filtered_chunk, idx),
+                    parse_mode=ParseMode.HTML, call_timeout=15.0,
+                    link_preview_options=NO_LINK_PREVIEW,
+                )
+
     def _reveal_len(target: str, min_reveal: int) -> int:
         now = time.monotonic()
         typing_speed = _typing_display_speed(arrival_ewma, pace_key)
@@ -1185,27 +1226,11 @@ async def _run_streaming_reply(
         # which had already entered history cleaned.
         raw_full = full_text.strip()
         _polish_src = f"{provider}_stream_final:{model_id}"
-        _polished_full = _polish_answer(raw_full, source=_polish_src)
-        full_text = _filter_stream_evidence(_polished_full, provider, model_id, provenance)
-        # "Tail display" of the remainder: backends showing it all at once at the end would display "…" until the very end. Capped by the catch-up limit.
-        # Split only the tail from the frozen boundary: recalculating the entire text
-        # would shift already displayed boundaries (point 5; _resync_finalized was removed).
-        # The boundary is calculated in offsets BEFORE polishing: editing shortens the text,
-        # and slicing by covered_len lost exactly as many characters as were trimmed
-
-        shown_len = covered_len
-        if len(full_text) != len(raw_full):
-            if full_text == _polished_full:
-                shown_len = _polished_prefix_len(raw_full, min(covered_len, len(raw_full)), source=_polish_src)
-            else:
-                _raw_prefix = raw_full[:min(covered_len, len(raw_full))]
-                _shown_prefix = _filter_stream_evidence(
-                    _polish_answer(_raw_prefix, source=_polish_src), provider, model_id, provenance,
-                )
-                _common = min(len(_shown_prefix), len(full_text))
-                shown_len = 0
-                while shown_len < _common and _shown_prefix[shown_len] == full_text[shown_len]:
-                    shown_len += 1
+        full_text, shown_len = _finalize_filtered_stream_text(
+            raw_full, provider=provider, model_id=model_id, provenance=provenance,
+            covered_len=covered_len, source=_polish_src,
+        )
+        await _refilter_frozen_bubbles()
         final_tail = _split_text_chunks(full_text[shown_len:], lumen_limits.TG_MAX_LEN)
         final_chunks = frozen + final_tail
         # The painter and the remainder must see the FINAL tail (after scrubbing), not
@@ -1397,13 +1422,14 @@ async def _run_streaming_reply(
                 # gate has not scanned the tail yet. Never paint it unsanitized.
                 stop_source = f"{provider}_stream_stop:{model_id}"
                 raw_stopped = _strip_provider_artifacts(full_text)
-                full_text = _polish_answer(raw_stopped, source=stop_source)
-                stop_covered_len = covered_len
-                if len(full_text) != len(raw_stopped):
-                    stop_covered_len = _polished_prefix_len(raw_stopped, min(covered_len, len(raw_stopped)), source=stop_source)
+                full_text, stop_covered_len = _finalize_filtered_stream_text(
+                    raw_stopped, provider=provider, model_id=model_id, provenance=provenance,
+                    covered_len=covered_len, source=stop_source,
+                )
                 tail_text = full_text[stop_covered_len:] if frozen or covered_len else full_text
                 note = lumen_chat_state._t(message.chat.id, "stream_note_stopped")
                 await _await_paint()
+                await _refilter_frozen_bubbles()
                 _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
@@ -1478,11 +1504,17 @@ async def _run_streaming_reply(
                 # shift boundaries and move displayed text between bubbles
                 # (item 5; previously the tail of the recomputed split overwrote what was
                 # displayed).
-                tail_visible = _strip_provider_artifacts(full_text)
-                tail_text = tail_visible[covered_len:] if frozen or covered_len else tail_visible
+                raw_visible = _strip_provider_artifacts(full_text)
+                _interrupted_source = f"{provider}_stream_interrupted:{model_id}"
+                tail_visible, tail_covered_len = _finalize_filtered_stream_text(
+                    raw_visible, provider=provider, model_id=model_id, provenance=provenance,
+                    covered_len=covered_len, source=_interrupted_source,
+                )
+                tail_text = tail_visible[tail_covered_len:] if frozen or covered_len else tail_visible
                 full_text = tail_visible
                 note = lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
                 await _await_paint()
+                await _refilter_frozen_bubbles()
                 _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),

@@ -316,3 +316,54 @@ def test_video_slot_wait_is_bounded_by_deadline_and_stop(monkeypatch):
             await hold2.__aexit__(None, None, None)
 
     asyncio.run(scenario())
+
+
+def test_stream_stop_and_long_frozen_bubbles_filter_non_evidence_links():
+    import asyncio
+    import time
+
+    from lumen import chat_state as lumen_chat_state
+    from lumen import limits as lumen_limits
+    from lumen import streaming as lumen_streaming
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    provenance = {"allowed_urls": ["https://www.reuters.com/story"]}
+    chat_id = 991520
+    incoming = _FakeIncomingMessage(chat_id)
+
+    async def stop_pieces():
+        yield "hello [F](https://fake.example/page) world"
+        lumen_streaming._request_stream_stop(chat_id)
+        yield "tail must not appear"
+
+    try:
+        answer, _placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "hi", incoming, provider="munito", model_id="probe-filter-stop",
+            piece_agen=stop_pieces(), deadline=time.monotonic() + 30,
+            provenance=provenance,
+        ))
+        assert "https://fake.example" not in (answer or "")
+        shown = "\n".join(text or "" for text, _ in incoming.sent[0].edits)
+        assert "https://fake.example" not in shown
+
+        chat_id2 = 991521
+        incoming2 = _FakeIncomingMessage(chat_id2)
+        long_piece = "[F](https://fake.example/page) " + ("a" * (lumen_limits.TG_MAX_LEN + 200))
+
+        async def long_pieces():
+            yield long_piece
+            yield " tail"
+
+        answer2, _placeholder2 = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id2, "hi", incoming2, provider="munito", model_id="probe-filter-long",
+            piece_agen=long_pieces(), deadline=time.monotonic() + 30,
+            provenance=provenance,
+        ))
+        assert "https://fake.example" not in (answer2 or "")
+        for sent in incoming2.sent:
+            assert "https://fake.example" not in (sent.edits[-1][0] if sent.edits else "")
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_chat_state.chat_state.pop(991521, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(991521, None)
