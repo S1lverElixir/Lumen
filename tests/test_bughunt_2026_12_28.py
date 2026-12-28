@@ -2,6 +2,7 @@
 import json
 
 from lumen import chat_state as lumen_chat_state
+from lumen.formatting import _md_to_html, _md_to_rich_html
 
 
 def _fake_store(monkeypatch):
@@ -43,3 +44,16 @@ def test_failed_consent_migration_save_keeps_the_durable_copy(monkeypatch, tmp_p
         )
     finally:
         lumen_chat_state._consent_migration_unsaved = saved_flag
+
+
+def test_rich_path_closes_a_fence_glued_to_the_last_code_line():
+    """A truncated fence glued to its last code line must stay literal code in rich too.
+
+    The HTML stream path closes such a fence; the rich final path left the
+    backticks and markdown operators in prose (asterisks became italics).
+    """
+    text = "```python\nx = 2 * 3 ** 2\nprint(1)```"
+    rich = _md_to_rich_html(text)
+    assert rich == _md_to_html(text)
+    assert "&lt;i&gt;" not in rich and "<i>" not in rich
+    assert "<pre>" in rich
