@@ -1370,6 +1370,7 @@ async def _run_streaming_reply(
                     stop_covered_len = _polished_prefix_len(raw_stopped, min(covered_len, len(raw_stopped)), source=stop_source)
                 tail_text = full_text[stop_covered_len:] if frozen or covered_len else full_text
                 note = lumen_chat_state._t(message.chat.id, "stream_note_stopped")
+                await _await_paint()
                 _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
@@ -1416,6 +1417,8 @@ async def _run_streaming_reply(
             log.warning('[identity-leak] Leak caught by the fallback guard (provider=%s, model=%s, accumulated_len=%d)', provider, model_id, len(full_text))
             full_text = _IDENTITY_LEAK_FALLBACK
             with contextlib.suppress(Exception):
+                await _await_paint()
+                _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _IDENTITY_LEAK_FALLBACK, parse_mode=None, call_timeout=15.0,
@@ -1425,6 +1428,8 @@ async def _run_streaming_reply(
             log.warning('[injection-echo] Injected-instruction echo caught by the fallback guard (provider=%s, model=%s, accumulated_len=%d)', provider, model_id, len(full_text))
             full_text = _INJECTED_PAYLOAD_ECHO_FALLBACK
             with contextlib.suppress(Exception):
+                await _await_paint()
+                _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
                     _INJECTED_PAYLOAD_ECHO_FALLBACK, parse_mode=None, call_timeout=15.0,
@@ -1444,6 +1449,7 @@ async def _run_streaming_reply(
                 tail_text = tail_visible[covered_len:] if frozen or covered_len else tail_visible
                 full_text = tail_visible
                 note = lumen_chat_state._t(message.chat.id, "stream_note_interrupted")
+                await _await_paint()
                 _pace_take_edit_slot(chat_id, force=True)
                 await lumen_transport._tg_call(
                     _stream_editor(sent_messages[-1], reply_markup=_active_markup(sent_messages[-1])),
