@@ -99,6 +99,24 @@ Quota recovery is attempted once during startup, before the bot reports ready. I
 - `ADMIN_SECRET_SEED`: changing it rotates `WEBHOOK_SECRET` and `ADMIN_PANEL_KEY` without touching the Telegram token. Production refuses to start without it.
 - A leaked secret is reported for rotation; never paste values into logs, reports or commits. The redaction registry is `_SECRET_NAMES` in `lumen/config.py`.
 
+## Live smoke through the smoke bot
+
+The private test group contains the production bot and a separate sender account, `@lumen_smoke_bot`. A live smoke run sends synthetic questions as the smoke bot into that group, records Lumen's answers and checks them with the offline review script. It never starts the bot locally and never touches production users.
+
+- Secrets: `TEST_BOT_TOKEN` (the smoke bot token, no admin rights) and `TEST_BOT_TARGET` (the test group chat id or invite link) live only in the repository root `.env` or the process environment. Never print, paste or commit them; the scripts read them directly.
+- Group requirements: both bots are members; the smoke bot can receive Lumen's replies (privacy mode disabled or admin rights in the test group). The production bot username `@LumenAI_bot` is refused as a target.
+- The smoke proves the code that is currently deployed in the Space. After local changes, push and wait for the Space rebuild before running it; otherwise it tests the previous revision.
+- Questions must address Lumen (the script adds the `Люмен, ` wake prefix when missing). Keep test questions synthetic and non-personal.
+
+Run from the repository root so `.env` is found (or export the two variables):
+
+```powershell
+python eval/smoke_bot_suite.py --questions eval/smoke_questions.json
+python eval/smoke_review.py
+```
+
+The suite script prints only progress counters, saves answers to `%TEMP%\lumen_smoke_suite.json` (override with `--out`), and `eval/smoke_review.py` flags empty answers, provider-name leaks, missing sources on fresh questions, missing comparison objects, missing official pages and emoji. For streaming-frame timing and edit intervals, use `eval/live_smoke_probe.py` with the same `TEST_BOT_TOKEN` and `TEST_BOT_TARGET`; it writes `%TEMP%\live_smoke_probe.json`.
+
 ## Manual smoke test
 
 Streaming now has an HTTP-level twin (`tests/test_twin_streaming.py`): the real aiogram session and SSE parser run against loopback doubles of the Bot API and the providers. The real Gemini and Munito services and the Telegram app on the user's device still have no automated coverage. Before merging changes to `_run_streaming_reply`, `_gemini_stream_pieces`, `_munito_stream_pieces`, `_sse_pieces` or `lumen/typing_pace.py`, check by hand in a real chat:

@@ -25,6 +25,7 @@ Offline checks, live probes and the loopback headless harness live here. Offline
 | [provider_caps_probe.py](provider_caps_probe.py) | Provider capabilities per request parameter. |
 | [image_probe.py](image_probe.py) | Cloudflare and Pollinations responses for real bot requests. |
 | [live_smoke_probe.py](live_smoke_probe.py) | End-to-end run through the test bot: streaming smoothness and search. |
+| [smoke_bot_suite.py](smoke_bot_suite.py) | Live smoke suite through `@lumen_smoke_bot` in the private test group; saves answers for [smoke_review.py](smoke_review.py). Questions in [smoke_questions.json](smoke_questions.json). |
 
 ## Persona measurement
 

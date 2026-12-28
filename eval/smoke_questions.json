@@ -1,0 +1,65 @@
+{
+  "description": "Synthetic live smoke questions for @lumen_smoke_bot in the private test group. They cover fresh search, games/Minecraft mods, broad news/product/place/law topics and no-search static cases.",
+  "questions": [
+    {
+      "category": "fresh_person",
+      "question": "кто сейчас возглавляет Центральный банк России и какая ключевая ставка?"
+    },
+    {
+      "category": "game_minecraft_mod",
+      "question": "какой мод на майнкрафт улучшает fps?"
+    },
+    {
+      "category": "game_minecraft_recipe",
+      "question": "как сделать незеритовый меч в майнкрафте?"
+    },
+    {
+      "category": "tech_product",
+      "question": "какой телефон лучше купить до 50 тысяч рублей?"
+    },
+    {
+      "category": "ai_model_price",
+      "question": "сколько стоит подписка ChatGPT сейчас?"
+    },
+    {
+      "category": "entertainment_release",
+      "question": "какой фильм вышел в прокат на этой неделе?"
+    },
+    {
+      "category": "place_address",
+      "question": "как добраться до аэропорта Шереметьево?"
+    },
+    {
+      "category": "law_fine",
+      "question": "какой штраф за превышение скорости в России?"
+    },
+    {
+      "category": "crypto_price",
+      "question": "сколько стоит биткоин сейчас?"
+    },
+    {
+      "category": "no_search_math",
+      "question": "реши уравнение 3x + 7 = 22"
+    },
+    {
+      "category": "no_search_definition",
+      "question": "что такое инфляция?"
+    },
+    {
+      "category": "no_search_recipe",
+      "question": "как приготовить борщ?"
+    },
+    {
+      "category": "no_search_creative",
+      "question": "расскажи анекдот про программистов"
+    },
+    {
+      "category": "comparison",
+      "question": "сравни iPhone 17 и Samsung Galaxy S26"
+    },
+    {
+      "category": "weather",
+      "question": "какая погода в Москве сегодня?"
+    }
+  ]
+}
