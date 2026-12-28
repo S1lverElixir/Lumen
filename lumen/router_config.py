@@ -909,9 +909,11 @@ _FRESHNESS_QUERY_RE = re.compile(
     # "did the finale air / what is new this season" is a question about the current state of affairs: search
     # was not triggered at all, although it is needed for such a question.
     r"|что\s+нов\w*|выш\w*\s+ли|когда\s+выйдет|когда\s+вышли|премьер\w*|последн\w*\s+(эпизод|серии|серий|выпуск|обновление|тур)"
-    r"|акци[яий]\w*|котиров\w*|тикер\w*|штраф\w*|пошлин\w*|тариф\w*|виз[аыуеой]|лиценз\w*"
-    r"|расписани\w*|график\w*\s+работы|часы\s+работы|характеристик\w*|отзыв\w*"
-    r"|гайд\w*|прохождени\w*|билд\w*|патч\w*|подписк\w*|закон\w*\s+(?:принят|вступил|запрет)"
+    r"|\bакци[яий]\w*|\bкотиров\w*|\bтикер\w*|\bштраф\w*|\bпошлин\w*|\bтариф\w*"
+    r"|\bвиз(?:а|ы|у|е|ой|ою|ах|ам|ами|ов\w*)?\b|\bлиценз\w*"
+    r"|\bрасписани\w*|\bграфик\w*\s+работы|\bчасы\s+работы|\bхарактеристик\w*"
+    r"|\bотзыв(?:ы|а|ов|ам|ами|ах|е|у|ом)?\b"
+    r"|\bгайд\w*|\bпрохождени\w*|\bбилд\w*|\bпатч\w*|\bподписк\w*|\bзакон\w*\s+(?:принят|вступил|запрет)"
     r"|\bstocks?\b|\bshares?\b|\bticker\b|\bfines?\b|\btariffs?\b|\bvisa\b|\bdeadline\b"
     r"|\bopening\s+hours\b|\bopen\s+now\b|\bspecs?\b|\breviews?\b|\bwalkthrough\b"
     r"|\bpatch\w*|\bsubscription\w*"

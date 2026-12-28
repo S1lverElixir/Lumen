@@ -63,3 +63,19 @@ def test_agent_turn_kill_switch_also_disables_gemini_planner(monkeypatch):
     assert calls["gemini"] == 0
     assert calls["fetch"] == 1
     assert used is False and snippets == []
+
+
+def test_freshness_terms_do_not_match_inside_ordinary_words():
+    from lumen import router_config
+
+    for text in (
+        "какая реакция на стресс",
+        "что такое химическая реакция",
+        "как выглядит фракция сложения чисел",
+        "кто такой визажист",
+        "как устроен телевизор",
+        "насколько отзывчивый интерфейс",
+    ):
+        assert router_config._looks_like_freshness_query(text) is False, text
+    for text in ("какие акции купить", "нужна виза в Турцию", "отзывы о товаре", "тарифы связи"):
+        assert router_config._looks_like_freshness_query(text) is True, text
