@@ -1308,6 +1308,8 @@ def _strip_markdown(text: str, *, keep_link_urls: bool = False) -> str:
         return key
     text = _FENCE_CONTENT_RE.sub(_save_code, text)
     text = re.sub(r"`([^`\n]+)`", _save_code, text)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre|tg-spoiler)\b[^>]*>", "", text, flags=re.IGNORECASE)
     link_re = r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
     if keep_link_urls:
         text = re.sub(link_re, r"\1 (\2)", text)

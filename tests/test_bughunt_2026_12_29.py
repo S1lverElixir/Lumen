@@ -367,3 +367,12 @@ def test_stream_stop_and_long_frozen_bubbles_filter_non_evidence_links():
         lumen_chat_state.chat_state.pop(991521, None)
         lumen_streaming._STREAM_STOPS.pop(chat_id, None)
         lumen_streaming._STREAM_STOPS.pop(991521, None)
+
+
+def test_plain_markdown_fallback_strips_raw_html_formatting():
+    from lumen import formatting
+
+    assert formatting._strip_markdown(
+        "Hello <b>bold</b> and <i>italic</i> <code>x=1</code>"
+    ) == "Hello bold and italic x=1"
+    assert formatting._strip_markdown("```html\n<b>keep</b>\n```") == "<b>keep</b>"
