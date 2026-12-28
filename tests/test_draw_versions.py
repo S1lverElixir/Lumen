@@ -432,6 +432,12 @@ def test_restore_drops_broken_version_entries():
     lumen_chat_state.chat_state.pop(cid, None)
 
 
+def test_serialize_draw_versions_keeps_latest_five():
+    state = {"draw_versions": [{"file_id": f"fid{i}"} for i in range(7)]}
+    snapshot = lumen_state_storage._serialize_chat_state(state)
+    assert [v["file_id"] for v in snapshot["draw_versions"]] == ["fid2", "fid3", "fid4", "fid5", "fid6"]
+
+
 def test_restore_draw_versions_keeps_latest_five_and_truncates_prompt():
     # The strict snapshot validator allows more than five entries and prompt strings of any
     # length; the restore boundary must keep the newest five and cap prompts like last_draw_prompt.

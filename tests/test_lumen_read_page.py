@@ -87,6 +87,37 @@ def test_extract_text_is_linear_on_hostile_input():
     assert len(text) <= 6000
 
 
+def test_finish_read_page_slot_ignores_previous_day_token(monkeypatch):
+    # A reservation from an old quota day must not decrement the new day's pending counter
+    # or spend its personal success counter.
+    import lumen.read_page as rp
+    monkeypatch.setattr(rp, "_roll_day", lambda: None)
+    old_reads = dict(rp._USER_READS)
+    old_pending = dict(rp._USER_READ_PENDING)
+    old_day = rp._READ_DAY
+    try:
+        rp._READ_DAY = "2026-12-28"
+        rp._USER_READS.clear()
+        rp._USER_READ_PENDING.clear()
+        rp._USER_READ_PENDING["u1"] = 1
+        rp._finish_read_page_slot(("2026-12-27", "u1"), success=True)
+        assert rp._USER_READ_PENDING["u1"] == 1
+        assert rp._USER_READS.get("u1", 0) == 0
+    finally:
+        rp._READ_DAY = old_day
+        rp._USER_READS.clear()
+        rp._USER_READS.update(old_reads)
+        rp._USER_READ_PENDING.clear()
+        rp._USER_READ_PENDING.update(old_pending)
+
+
+def test_url_mentioned_rejects_url_glued_to_preceding_word():
+    from lumen.read_page import _url_mentioned
+    url = "https://example.com/a"
+    assert _url_mentioned(url, "x" + url) is False
+    assert _url_mentioned(url, "(" + url + ")") is True
+
+
 def test_url_is_readable_rejects_out_of_range_port():
     assert lumen_read_page.url_is_readable("https://example.com:99999/x") is False
     assert lumen_read_page.url_is_readable("https://example.com:abc/x") is False

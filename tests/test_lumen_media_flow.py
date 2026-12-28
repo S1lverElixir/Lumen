@@ -86,6 +86,15 @@ def test_non_numeric_content_length_does_not_block_the_body():
     assert asyncio.run(lumen_media_flow._read_capped_telegram_body(resp, "https://x/file")) == b"ok"
 
 
+def test_read_capped_telegram_body_accepts_exactly_cap_bytes(monkeypatch):
+    from lumen import limits as lumen_limits
+    monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", 4)
+    resp = _FakeResp([b"abcd"])
+    assert asyncio.run(lumen_media_flow._read_capped_telegram_body(resp, "https://x/file")) == b"abcd"
+    resp_hdr = _FakeResp([b"ab", b"cd"], {"Content-Length": "4"})
+    assert asyncio.run(lumen_media_flow._read_capped_telegram_body(resp_hdr, "https://x/file")) == b"abcd"
+
+
 def test_save_media_replaces_a_non_dict_bucket_map():
     state = {"recent_media_ids": "broken"}
     lumen_media_flow._save_media_to_history(
@@ -162,6 +171,39 @@ def test_implicit_edit_reference_without_a_sender_in_a_group_is_empty(monkeypatc
         message, {}, is_private=False, implicit=True,
     ))
     assert result == []
+
+
+def test_explicit_reference_does_not_add_implicit_generation(monkeypatch):
+    first = SimpleNamespace(file_id="p1", mime_type="image/jpeg")
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=5),
+        chat=SimpleNamespace(id=1, type="private"),
+        reply_to_message=None,
+        photo=[first],
+        document=None,
+    )
+    monkeypatch.setattr("lumen.media._msg_media_source", lambda item: first if item is message else None)
+
+    async def download(source):
+        return b"explicit", "image/jpeg", "a.jpg"
+
+    fetched = []
+
+    async def fetch(file_id, mime):
+        fetched.append(file_id)
+        return b"old", "image/jpeg"
+
+    monkeypatch.setattr(lumen_media_flow, "_download_message_attachment", download)
+    monkeypatch.setattr(lumen_media_flow, "_fetch_media", fetch)
+    state = {
+        "last_drawn_at": time.time(), "last_drawn_user": 5,
+        "last_drawn_file_id": "old", "last_drawn_file_mime": "image/jpeg",
+    }
+    result = asyncio.run(lumen_media_flow._resolve_edit_references(
+        message, state, is_private=True, implicit=False,
+    ))
+    assert result == [(b"explicit", "image/jpeg")]
+    assert fetched == []
 
 
 def test_second_reference_too_large_keeps_the_first(monkeypatch):
