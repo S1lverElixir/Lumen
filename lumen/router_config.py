@@ -1261,7 +1261,9 @@ _DOMAIN_ASK_RE = re.compile(
 
 
 _DOMAIN_DEFINITION_RE = re.compile(
-    r"\bчто\s+такое\b|\bчто\s+значит\b|\bопределени\w*\b|\bпростыми\s+словами\b",
+    r"\bчто\s+такое\b|\bчто\s+значит\b|\bопределени\w*\b|\bпростыми\s+словами\b"
+    r"|\bwhat\s+(?:is|are|was|were)\b(?!\s+(?:the\s+)?"
+    r"(?:best|cheapest|new|latest|current|price|cost|release|difference|better|worse|top|most)\b)",
     re.IGNORECASE,
 )
 
@@ -1276,6 +1278,8 @@ def _looks_like_domain_query(text: str) -> bool:
 
 def _looks_like_game_query(text: str) -> bool:
     if not text or _SELF_MODEL_RE.search(text):
+        return False
+    if _DOMAIN_DEFINITION_RE.search(text):
         return False
     if _MINECRAFT_TOPIC_RE.search(text):
         return bool(_MOD_WORD_RE.search(text) or _LOADER_WORD_RE.search(text)

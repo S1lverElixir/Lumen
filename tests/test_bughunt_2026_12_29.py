@@ -91,3 +91,11 @@ def test_minecraft_seed_regex_does_not_match_sitting_verbs():
     for text in ("какой сид выбрать в майнкрафте", "лучший сид майнкрафт"):
         assert router_config._looks_like_freshness_query(text) is True, text
         assert lumen_search.detect_intents(text)["minecraft"] is True, text
+
+
+def test_stable_definitions_stay_on_the_normal_route():
+    from lumen import router_config
+
+    for text in ("what is iphone", "what is minecraft", "что такое игра", "что такое майнкрафт"):
+        assert router_config._looks_like_freshness_query(text) is False, text
+    assert router_config._looks_like_freshness_query("what is the best iphone") is True
