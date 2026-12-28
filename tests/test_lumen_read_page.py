@@ -115,6 +115,7 @@ def test_url_mentioned_rejects_url_glued_to_preceding_word():
     from lumen.read_page import _url_mentioned
     url = "https://example.com/a"
     assert _url_mentioned(url, "x" + url) is False
+    assert _url_mentioned(url, "текст" + url) is False
     assert _url_mentioned(url, "(" + url + ")") is True
 
 

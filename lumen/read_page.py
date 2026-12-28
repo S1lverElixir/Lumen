@@ -379,7 +379,7 @@ def _url_mentioned(url: str, text: str) -> bool:
         continued_after = end < len(text) and _continues_url(text, end)
         before = text[idx - 1] if idx else ""
         # A bracket or hyphen on the left is phrase punctuation, not part of the address.
-        glued_before = bool(before) and before in _URL_GLUE_CHARS
+        glued_before = bool(before) and (before.isalnum() or before in _URL_GLUE_CHARS)
         if not continued_after and not glued_before:
             return True
         start = idx + 1
