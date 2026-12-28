@@ -218,3 +218,38 @@ def test_email_scrubber_preserves_neighboring_text():
 
     assert devtrace._scrub_pii('a@b.com "foo@bar.com"@z.com') == "<email> <email>"
     assert devtrace._scrub_pii('prefix a@b.com "foo@bar.com"@z.com suffix') == "prefix <email> <email> suffix"
+
+
+def test_recreated_chat_does_not_leave_durable_deletion_intent(monkeypatch):
+    import json
+
+    from lumen import chat_state as lcs
+
+    monkeypatch.setattr(lcs, "_state_load_failed", False)
+    monkeypatch.setattr(lcs, "_note_storage_write", lambda: None)
+
+    for chat_id, during_write in ((991501, False), (991502, True)):
+        lcs.chat_state.pop(chat_id, None)
+        lcs._journal_deletion_ids.discard(chat_id)
+        writes = []
+
+        def fake_read():
+            if not during_write:
+                lcs.chat_state[chat_id] = {}
+            return {}
+
+        def fake_write(key, path, text):
+            doc = json.loads(text)
+            writes.append(doc)
+            if during_write and len(writes) == 1:
+                lcs.chat_state[chat_id] = {}
+
+        monkeypatch.setattr(lcs, "_read_replacement_journal_unlocked", fake_read)
+        monkeypatch.setattr(lcs, "_storage_write_text", fake_write)
+        order = lcs._StateWriteOrder()
+        order.generation = 1
+        assert lcs._ensure_chat_deletion_intent(chat_id, generation=1, order=order) is False
+        assert chat_id not in lcs._journal_deletion_ids
+        final_pending = writes[-1]["pending"] if writes else {}
+        assert str(chat_id) not in final_pending
+        lcs.chat_state.pop(chat_id, None)
