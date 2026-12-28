@@ -176,11 +176,10 @@ async def _await_with_message_budget(awaitable):
 
 
 @contextlib.asynccontextmanager
-async def _media_slot_for_chat(chat_id: int):
+async def _media_slot_for_chat(chat_id: int, bot_mod: Any):
     """Wait for a shared download slot bounded by /stop and the message deadline."""
     from lumen import streaming as lumen_streaming
-    import bot
-    cm = bot._media_download_slot()
+    cm = bot_mod._media_download_slot()
     enter = asyncio.ensure_future(cm.__aenter__())
     entered = False
     try:
@@ -329,7 +328,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
     # with downloading, so as not to add 1-6s after it.
     dsp_task = asyncio.create_task(_fetch_dsp_track_metadata(session, media_data))
     try:
-         async with _media_slot_for_chat(message.chat.id):
+         async with _media_slot_for_chat(message.chat.id, bot):
               if _tiktok_abort(message.chat.id):
                    # /stop or the deadline arrived while queued for the shared slot: no download.
                    return
@@ -445,7 +444,7 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
          cover_bytes = None
          if cover_url:
               try:
-                   async with _media_slot_for_chat(message.chat.id):
+                   async with _media_slot_for_chat(message.chat.id, bot):
                         if _tiktok_abort(message.chat.id):
                              # Queued for the slot while /stop or the deadline arrived.
                              return
@@ -745,7 +744,7 @@ async def _try_send_tiktok_slideshow(
               if _tiktok_abort(message.chat.id):
                    return None
               async with bot._tiktok_slide_download_semaphore:
-                   async with _media_slot_for_chat(message.chat.id):
+                   async with _media_slot_for_chat(message.chat.id, bot):
                         if _tiktok_abort(message.chat.id):
                              # /stop or the deadline arrived while this slide waited for the shared
                              # slot: starting the download now would be new work after it (R5/N1).
@@ -1033,7 +1032,7 @@ async def _send_tiktok_single_video(
                    status_msg = lumen_chat_state._t(message.chat.id, "tiktok_dl_plain")
               await _status_set(status, status_msg)
 
-              async with _media_slot_for_chat(message.chat.id):
+              async with _media_slot_for_chat(message.chat.id, bot):
                    # Stop/deadline may have arrived while queued for the shared slot; this also
                    # distinguishes /stop (silent) from the deadline (user-facing error).
                    _check_tiktok_send(message.chat.id)
