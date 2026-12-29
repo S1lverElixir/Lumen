@@ -3099,6 +3099,29 @@ def _is_foreign_owner_command(message: Any) -> bool:
     return False
 
 
+_PUBLIC_COMMANDS = ("start", "help", "draw", "tts", "reset", "stop", "settings")
+_OWNER_COMMANDS_CASEFOLDED = frozenset(name.casefold() for name in OWNER_ONLY_COMMANDS)
+
+
+def _is_other_bot_command(message: Any, bot_username: str | None) -> bool:
+    """True for any bot command head explicitly addressed to a different bot."""
+    if not bot_username:
+        return False
+    text = getattr(message, "text", None) or getattr(message, "caption", None)
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped.startswith("/"):
+        return False
+    token = stripped.split()[0]
+    command, at, mention = token[1:].partition("@")
+    if not at or not mention:
+        return False
+    if mention.lower() == bot_username.lower():
+        return False
+    return command in _PUBLIC_COMMANDS or command.casefold() in _OWNER_COMMANDS_CASEFOLDED
+
+
 def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
     """True for an owner-command head explicitly addressed to a different bot.
 

@@ -434,3 +434,15 @@ def test_stats_truncation_counts_utf16_units(monkeypatch):
     finally:
         from lumen import chat_state as lumen_chat_state
         lumen_chat_state.chat_state.pop(chat_id, None)
+
+
+def test_public_command_addressed_to_another_bot_is_detected():
+    from lumen import commands as lumen_commands
+
+    def msg(text):
+        return SimpleNamespace(text=text, caption=None)
+
+    assert lumen_commands._is_other_bot_command(msg("/draw@otherbot cat"), "lumen_bot") is True
+    assert lumen_commands._is_other_bot_command(msg("/draw@lumen_bot cat"), "lumen_bot") is False
+    assert lumen_commands._is_other_bot_command(msg("/stats@otherbot"), "lumen_bot") is True
+    assert lumen_commands._is_other_bot_command(msg("/drawing@otherbot"), "lumen_bot") is False

@@ -1179,7 +1179,7 @@ async def _trace_inbound_message(handler, event, data):
             # handler or the catch-all gate drops the caption later, the
             # buffered siblings must not be served as a plain album.
             is_foreign = lumen_commands._is_foreign_owner_command(msg)
-            if is_foreign or lumen_commands._is_other_bot_owner_command(msg, BOT_USERNAME):
+            if is_foreign or lumen_commands._is_other_bot_command(msg, BOT_USERNAME):
                 mgid = getattr(msg, "media_group_id", None)
                 if mgid:
                     lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
@@ -1508,7 +1508,7 @@ async def _handle_message(message: Message) -> None:
     # An owner-command head addressed to a different bot cannot match our
     # handlers; as plain text it would only spend a model turn on somebody
     # else's command.
-    if lumen_commands._is_other_bot_owner_command(message, BOT_USERNAME):
+    if lumen_commands._is_other_bot_command(message, BOT_USERNAME):
         # Same album poison as the foreign drop above: a dropped caption
         # must take its buffered siblings with it, whoever sent it.
         mgid = getattr(message, "media_group_id", None)

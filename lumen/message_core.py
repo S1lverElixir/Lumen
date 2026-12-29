@@ -684,7 +684,7 @@ async def _process_media_group_buffers(mgid: str) -> None:
     from lumen import commands as _lumen_commands
     if any(
         _lumen_commands._is_foreign_owner_command(m)
-        or _lumen_commands._is_other_bot_owner_command(m, bot.BOT_USERNAME)
+        or _lumen_commands._is_other_bot_command(m, bot.BOT_USERNAME)
         for m in messages
     ):
         return
@@ -2983,7 +2983,7 @@ async def _process_raw_update(raw_update: dict) -> None:
                  from lumen import commands as lumen_commands
                  if lumen_commands._is_foreign_owner_command(msg_obj):
                      return
-                 if lumen_commands._is_other_bot_owner_command(msg_obj, bot.BOT_USERNAME):
+                 if lumen_commands._is_other_bot_command(msg_obj, bot.BOT_USERNAME):
                      return
                  # The dispatcher path drops the removed /lang before routing; guest
                  # updates bypass it and must not turn it into a paid model turn either.
