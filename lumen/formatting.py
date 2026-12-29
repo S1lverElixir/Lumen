@@ -716,6 +716,21 @@ def _root_url_key(url: str) -> bool:
         return True
 
 
+_MD_LINK_DEST_RE = re.compile(
+    r"(\[[^\[\]\n]+\]\()"
+    r"(?:<\s*(https?://[^<>\s]+)\s*>|(https?://(?:[^\s()\x00\"']|\([^()\s\x00\"']*\))+))"
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?"
+    r"(\s*\))"
+)
+
+
+def _normalize_md_link_destinations(text: str) -> str:
+    """Drop optional Markdown titles and angle brackets from HTTP(S) link destinations."""
+    return _MD_LINK_DEST_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2) or m.group(3)}{m.group(4)}", text,
+    )
+
+
 _CITATION_LINK_RE = re.compile(
     r"\[([^\[\]]+)\]\((https?://(?:[^\s()\[\]\x00]|\([^()\s\[\]\x00]*\))+)\)"
 )
@@ -761,6 +776,7 @@ def filter_links_to_evidence(text: str, allowed_urls) -> str:
     work = re.sub(r"\x60[^\x60\n]+\x60", _save_code, work)
     work = re.sub(r"<(code|pre)\b[^>]*>.*?(?:</\1\s*>|\Z)", _save_code, work,
                   flags=re.IGNORECASE | re.DOTALL)
+    work = _normalize_md_link_destinations(work)
 
     def _link(match: re.Match) -> str:
         label, url = match.group(1), match.group(2)
@@ -917,6 +933,7 @@ def _md_to_html(text: str) -> str:
     # Parentheses in a URL form one balanced pair (wiki titles such as "X_(1993)"); double
     # nesting is deliberately unsupported: there are no real titles with it, and recursive
     # the regex risks backtracking.
+    text = _normalize_md_link_destinations(text)
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", _save_block, text)
     # Hide bare URLs before inline markup: "__b__" and "*x*" in a path are part
     # addresses, not bold/italic.
@@ -1157,6 +1174,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     # Extract code created by Phase 0 (<pre>/<code>) as well; an unclosed fence was
     # already closed before the first extraction.
     text = _extract_code(text)
+    text = _normalize_md_link_destinations(text)
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", lambda m: _take(_links, "CB", m.group(0)), text)
     # Hide bare URLs in the rich path too: "__b__" in a path is an address, not bold.
     text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+",
@@ -1315,6 +1333,7 @@ def _strip_markdown(text: str, *, keep_link_urls: bool = False) -> str:
     text = re.sub(r"`([^`\n]+)`", _save_code, text)
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre|tg-spoiler)\s*/?>", "", text, flags=re.IGNORECASE)
+    text = _normalize_md_link_destinations(text)
     link_re = r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
     if keep_link_urls:
         text = re.sub(link_re, r"\1 (\2)", text)

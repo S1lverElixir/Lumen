@@ -487,3 +487,28 @@ def test_smoke_suite_prepends_wake_word_when_name_is_not_leading():
     assert module._with_wake("расскажи про люмен") == "Люмен, расскажи про люмен"
     assert module._with_wake("Люмен, привет") == "Люмен, привет"
     assert module._with_wake("@lumen Привет") == "@lumen Привет"
+
+
+def test_markdown_links_with_titles_and_angle_destinations():
+    from lumen import formatting
+
+    text = '[Reuters](<https://reuters.com/story>) and [AP](https://apnews.com/article "AP title")'
+    html = formatting._md_to_html(text)
+    assert '<a href="https://reuters.com/story">Reuters</a>' in html
+    assert '<a href="https://apnews.com/article">AP</a>' in html
+    assert "&lt;https://reuters.com" not in html
+    rich = formatting._md_to_rich_html(text)
+    assert '<a href="https://reuters.com/story">Reuters</a>' in rich
+    assert '<a href="https://apnews.com/article">AP</a>' in rich
+
+    plain = formatting._strip_markdown(text, keep_link_urls=True)
+    assert "Reuters (https://reuters.com/story)" in plain
+    assert "AP (https://apnews.com/article)" in plain
+    assert "AP title" not in plain
+
+    filtered = formatting.filter_links_to_evidence(
+        text, ["https://reuters.com/story", "https://apnews.com/article"],
+    )
+    assert "[Reuters](https://reuters.com/story)" in filtered
+    assert "[AP](https://apnews.com/article)" in filtered
+    assert "AP title" not in filtered
