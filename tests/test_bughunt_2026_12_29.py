@@ -454,3 +454,20 @@ def test_vertical_api_query_drops_generic_ask_words():
     assert lumen_search._vertical_query("как приготовить борщ") == "борщ"
     assert lumen_search._vertical_query("где находится Эйфелева башня") == "Эйфелева башня"
     assert lumen_search._vertical_query("рецепт пасты") == "пасты"
+
+
+def test_bare_url_keeps_non_ascii_paths_and_query_values():
+    from lumen import formatting
+
+    for url in (
+        "https://ru.wikipedia.org/wiki/Кот",
+        "https://example.com/search?q=кот",
+        "https://пример.рф/путь",
+    ):
+        assert formatting._split_bare_url(url) == (url, ""), url
+    glued = "https://example.com/path" + chr(0x647) + chr(0x630)
+    assert formatting._split_bare_url(glued) == ("https://example.com/path", chr(0x647) + chr(0x630))
+    assert formatting._split_bare_url("https://example.com.Далее") == ("https://example.com", ".Далее")
+    assert formatting.extract_urls("см. https://ru.wikipedia.org/wiki/Кот дальше") == [
+        "https://ru.wikipedia.org/wiki/Кот"
+    ]

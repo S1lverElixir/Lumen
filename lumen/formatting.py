@@ -662,11 +662,11 @@ def _convert_blockquotes(text: str) -> str:
 
 def _split_bare_url(url: str) -> tuple[str, str]:
     """(address without the tail, tail). Return the tail to the text: "_" is italics,
-    ")" closes a parenthetical phrase, and Cyrillic continues the sentence."""
+    ")" closes a parenthetical phrase, and a word glued to an ASCII host/path is a sentence tail."""
     cut = len(url)
-    # A host that starts with a non-ASCII letter is an IDN and stays whole; a Cyrillic or
-    # Arabic word glued after an ASCII host is a sentence tail and is cut. After the host, any non-ASCII character is a
-    # tail: the Cyrillic-only rule left Arabic, Chinese and Greek words inside the link.
+    # A host that starts with a non-ASCII letter is an IDN and stays whole. Non-ASCII text
+    # after a URL separator (/ ? = & #) is a legitimate IDN path or query value; text glued
+    # directly to an ASCII character is a sentence tail.
     scheme_end = url.find("://")
     host_start = scheme_end + 3 if scheme_end != -1 else 0
     path_start = url.find("/", host_start)
@@ -674,9 +674,14 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     host = url[host_start:host_end]
     scan_from = host_end if host and not host[0].isascii() else host_start
     for i in range(scan_from, len(url)):
-        if not url[i].isascii():
-            cut = i
-            break
+        ch = url[i]
+        if ch.isascii():
+            continue
+        prev = url[i - 1] if i else ""
+        if prev and (prev in "/?=&#" or not prev.isascii()):
+            continue
+        cut = i
+        break
     clean = url[:cut]
     while clean and clean[-1] in ".,;:!?…»\"'_":
         clean = clean[:-1]
