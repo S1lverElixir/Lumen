@@ -376,3 +376,23 @@ def test_plain_markdown_fallback_strips_raw_html_formatting():
         "Hello <b>bold</b> and <i>italic</i> <code>x=1</code>"
     ) == "Hello bold and italic x=1"
     assert formatting._strip_markdown("```html\n<b>keep</b>\n```") == "<b>keep</b>"
+
+
+def test_expired_deadline_does_not_charge_description_budget(monkeypatch):
+    import asyncio
+    import time
+
+    from lumen import commands as lumen_commands
+    from lumen import router_config
+
+    monkeypatch.setattr(router_config, "_munito_active", lambda: True)
+    monkeypatch.setattr(router_config, "_munito_payload_extras", lambda: {})
+    monkeypatch.setattr(lumen_commands, "_desc_calls", 0)
+    monkeypatch.setattr(lumen_commands, "_desc_day", "")
+
+    assert asyncio.run(lumen_commands._translate_draw_prompt("кот", time.monotonic() - 1)) == "кот"
+    assert lumen_commands._desc_calls == 0
+    assert asyncio.run(lumen_commands._draw_llm_description(
+        "system", "user", time.monotonic() - 1, timeout_sec=1, temperature=0.4, max_tokens=10,
+    )) == ""
+    assert lumen_commands._desc_calls == 0

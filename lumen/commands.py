@@ -706,13 +706,12 @@ is unavailable, the answer is unusable, or no budget remains."""
 
         log.info("[draw] Description budget for today exhausted — using the user's words.")
         return ""
-    # Count the attempt before the request: failures, refusals, and departures also count
-    # against the overall Munito limit and cannot be accounted for after the await
-
-    _note_description_call()
     remaining = deadline - time.monotonic()
     if remaining < 1.5:
         return ""
+    # Count the attempt before the request: failures, refusals, and departures also count
+    # against the overall Munito limit and cannot be accounted for after the await
+    _note_description_call()
     model = _MUNITO_ORDER[0]
     payload = {
         "model": model,
@@ -821,10 +820,10 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
     if not _description_budget_left():
         log.info("[draw] Description budget for today exhausted — skipping the reserve translation.")
         return prompt
-    _note_description_call()
     remaining = deadline - time.monotonic()
     if remaining < 1.0:
         return prompt
+    _note_description_call()
     model = _MUNITO_ORDER[0]
     payload = {
         "model": model,
