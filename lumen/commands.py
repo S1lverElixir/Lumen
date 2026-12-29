@@ -3340,10 +3340,11 @@ async def cmd_stats(message: Message) -> None:
     )
     # Short output for one message: cut along whole lines so we do not
     # break the HTML tag and avoid a 400 from Telegram with parse_mode=HTML.
-    if len(text) > lumen_limits.TG_MAX_LEN:
-        cut = text[:lumen_limits.TG_MAX_LEN - 1]
+    from lumen.formatting import _take_prefix_by_units, _tg_len
+    if _tg_len(text) > lumen_limits.TG_MAX_LEN:
+        cut = _take_prefix_by_units(text, lumen_limits.TG_MAX_LEN - 1)
         nl = cut.rfind("\n")
-        if nl > lumen_limits.TG_MAX_LEN // 2:
+        if nl > len(cut) // 2:
             cut = cut[:nl]
         # An unclosed tag (<b ... without >): roll back to its start.
         lt, gt = cut.rfind("<"), cut.rfind(">")

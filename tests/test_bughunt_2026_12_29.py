@@ -396,3 +396,41 @@ def test_expired_deadline_does_not_charge_description_budget(monkeypatch):
         "system", "user", time.monotonic() - 1, timeout_sec=1, temperature=0.4, max_tokens=10,
     )) == ""
     assert lumen_commands._desc_calls == 0
+
+
+def test_stats_truncation_counts_utf16_units(monkeypatch):
+    import asyncio
+
+    from lumen import commands as lumen_commands
+    from lumen import config as lumen_config
+    from lumen import formatting as lumen_formatting
+    from lumen import limits as lumen_limits
+    from lumen import transport_calls as lumen_transport
+    from lumen.app_context import APP
+    from tests.bot_test_helpers import _FakeIncomingMessage
+
+    chat_id = 991550
+    incoming = _FakeIncomingMessage(chat_id)
+    incoming.from_user = SimpleNamespace(id=777001)
+    sent = {}
+
+    async def fake_tg_call(method, *args, **kwargs):
+        sent["text"] = args[0] if args else kwargs.get("text", "")
+        return SimpleNamespace()
+
+    async def fake_webhook_info():
+        return SimpleNamespace(pending_update_count=0, last_error_message="")
+
+    monkeypatch.setattr(lumen_config, "OWNER_ID", 777001)
+    monkeypatch.setattr(lumen_transport, "_tg_call", fake_tg_call)
+    monkeypatch.setattr(APP, "bot", SimpleNamespace(get_webhook_info=fake_webhook_info))
+    monkeypatch.setattr(lumen_commands, "_storage_backend_text", lambda: "😀" * 3000)
+    try:
+        asyncio.run(lumen_commands.cmd_stats(incoming))
+        text = sent["text"]
+        assert lumen_formatting._tg_len(text) <= lumen_limits.TG_MAX_LEN
+        lt, gt = text.rfind("<"), text.rfind(">")
+        assert not (lt > gt)
+    finally:
+        from lumen import chat_state as lumen_chat_state
+        lumen_chat_state.chat_state.pop(chat_id, None)
