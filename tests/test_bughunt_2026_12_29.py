@@ -471,3 +471,19 @@ def test_bare_url_keeps_non_ascii_paths_and_query_values():
     assert formatting.extract_urls("см. https://ru.wikipedia.org/wiki/Кот дальше") == [
         "https://ru.wikipedia.org/wiki/Кот"
     ]
+
+
+def test_smoke_suite_prepends_wake_word_when_name_is_not_leading():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "eval" / "smoke_bot_suite.py"
+    spec = importlib.util.spec_from_file_location("smoke_bot_suite_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    assert module._with_wake("Что такое Lumen?") == "Люмен, Что такое Lumen?"
+    assert module._with_wake("расскажи про люмен") == "Люмен, расскажи про люмен"
+    assert module._with_wake("Люмен, привет") == "Люмен, привет"
+    assert module._with_wake("@lumen Привет") == "@lumen Привет"
