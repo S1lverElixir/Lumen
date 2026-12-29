@@ -2265,9 +2265,20 @@ async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, de
     return fallback[:limit]
 
 
+_VERTICAL_ASK_NOISE_RE = re.compile(
+    r"(?<!\w)(?:находится|находятся|расположен\w*|приготовить|приготовьте|сварить|пожарить"
+    r"|запечь|испечь|сделать|посмотреть|почитать|послушать|найти|найди|скачать|установить"
+    r"|заказать|купить|адрес\w*|рецепт\w*|часы\s+работы|режим\s+работы|лучший|лучшая"
+    r"|лучшее|лучшие|посоветуй|порекомендуй|покажи|расскажи|подскажи|подскажите)(?!\w)",
+    re.IGNORECASE,
+)
+
+
 def _vertical_query(text: str) -> str:
-    """Short keyword form for a vertical API: the person's wording minus politeness."""
-    return (keyword_form(text) or " ".join((text or "").split()))[:160].strip()
+    """Short keyword form for a vertical API: the person's wording minus politeness and ask words."""
+    base = keyword_form(text) or " ".join((text or "").split())
+    cleaned = " ".join(_VERTICAL_ASK_NOISE_RE.sub(" ", base).split())[:160].strip()
+    return cleaned or base[:160].strip()
 
 
 async def _tvmaze_snippets(session: aiohttp.ClientSession, query: str, deadline: float,

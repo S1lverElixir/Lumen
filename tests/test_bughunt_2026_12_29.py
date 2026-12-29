@@ -446,3 +446,11 @@ def test_public_command_addressed_to_another_bot_is_detected():
     assert lumen_commands._is_other_bot_command(msg("/draw@lumen_bot cat"), "lumen_bot") is False
     assert lumen_commands._is_other_bot_command(msg("/stats@otherbot"), "lumen_bot") is True
     assert lumen_commands._is_other_bot_command(msg("/drawing@otherbot"), "lumen_bot") is False
+
+
+def test_vertical_api_query_drops_generic_ask_words():
+    from lumen import search as lumen_search
+
+    assert lumen_search._vertical_query("как приготовить борщ") == "борщ"
+    assert lumen_search._vertical_query("где находится Эйфелева башня") == "Эйфелева башня"
+    assert lumen_search._vertical_query("рецепт пасты") == "пасты"
