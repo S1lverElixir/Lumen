@@ -8,7 +8,7 @@ pinned: false
 ---
 
 <p align="center">
-  <img src="assets/lumen-banner.svg" alt="Lumen: Intelligence. Clarity." width="480">
+  <img src="assets/lumen-loop.gif" alt="Lumen" width="480">
 </p>
 
 <p align="center">
