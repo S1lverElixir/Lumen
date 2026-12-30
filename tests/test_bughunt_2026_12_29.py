@@ -512,3 +512,113 @@ def test_markdown_links_with_titles_and_angle_destinations():
     assert "[Reuters](https://reuters.com/story)" in filtered
     assert "[AP](https://apnews.com/article)" in filtered
     assert "AP title" not in filtered
+
+
+def test_bare_url_keeps_cyrillic_path_punctuation():
+    from lumen import formatting
+
+    urls = (
+        "https://ru.wikipedia.org/wiki/Санкт-Петербург",
+        "https://ru.wikipedia.org/wiki/Великая_Отечественная_война",
+        "https://ru.wikipedia.org/wiki/Категория:Кошки",
+        "https://ru.wikipedia.org/wiki/Кот_(значения)",
+    )
+    for url in urls:
+        assert formatting._split_bare_url(url) == (url, ""), url
+    url = urls[0]
+    assert formatting.extract_urls(f"см. {url} дальше") == [url]
+    assert formatting.filter_links_to_evidence(f"см. {url}", [url]) == f"см. {url}"
+
+
+def test_deletion_intent_rollback_restores_replacement_barrier(monkeypatch):
+    import json
+
+    from lumen import chat_state as lcs
+
+    monkeypatch.setattr(lcs, "_state_load_failed", False)
+    monkeypatch.setattr(lcs, "_note_storage_write", lambda: None)
+    chat_id = 991503
+    lcs.chat_state.pop(chat_id, None)
+    lcs._journal_deletion_ids.discard(chat_id)
+    writes = []
+    journal = {chat_id: ("replacement", "gen-old")}
+
+    def fake_read():
+        return dict(journal)
+
+    def fake_write(key, path, text):
+        doc = json.loads(text)
+        writes.append(doc)
+        journal.clear()
+        for raw_id, value in doc["pending"].items():
+            journal[int(raw_id)] = (
+                ("delete", None) if isinstance(value, dict) else ("replacement", value)
+            )
+        if len(writes) == 1:
+            lcs.chat_state[chat_id] = {}
+
+    monkeypatch.setattr(lcs, "_read_replacement_journal_unlocked", fake_read)
+    monkeypatch.setattr(lcs, "_storage_write_text", fake_write)
+    order = lcs._StateWriteOrder()
+    order.generation = 1
+    try:
+        assert lcs._ensure_chat_deletion_intent(chat_id, generation=1, order=order) is False
+        assert writes[-1]["pending"] == {str(chat_id): "gen-old"}
+        assert chat_id not in lcs._journal_deletion_ids
+    finally:
+        lcs.chat_state.pop(chat_id, None)
+
+
+def test_stream_frozen_bubble_refilter_retries_and_keeps_filtered_text(monkeypatch):
+    import asyncio
+    import time
+
+    from lumen import chat_state as lumen_chat_state
+    from lumen import limits as lumen_limits
+    from lumen import streaming as lumen_streaming
+    from tests.bot_test_helpers import _FakeIncomingMessage, _FakeSentMessage
+
+    class _FlakySentMessage(_FakeSentMessage):
+        def __init__(self):
+            super().__init__()
+            self.failed_filtered_edit = False
+
+        async def edit_text(self, text, **kwargs):
+            if (
+                not self.failed_filtered_edit
+                and "https://fake.example" not in text
+                and self.edits
+            ):
+                self.failed_filtered_edit = True
+                return None
+            return await super().edit_text(text, **kwargs)
+
+    chat_id = 991522
+    incoming = _FakeIncomingMessage(chat_id)
+    first_message = _FlakySentMessage()
+
+    async def fake_reply(text, **kwargs):
+        incoming.sent.append(first_message)
+        return first_message
+
+    monkeypatch.setattr(incoming, "reply", fake_reply)
+    provenance = {"allowed_urls": ["https://www.reuters.com/story"]}
+    long_piece = "[F](https://fake.example/page) " + ("a" * (lumen_limits.TG_MAX_LEN + 200))
+
+    async def long_pieces():
+        yield long_piece
+        yield " tail"
+
+    try:
+        answer, _placeholder = asyncio.run(lumen_streaming._run_streaming_reply(
+            chat_id, "hi", incoming, provider="munito", model_id="probe-filter-frozen-retry",
+            piece_agen=long_pieces(), deadline=time.monotonic() + 30,
+            provenance=provenance,
+        ))
+        assert "https://fake.example" not in (answer or "")
+        assert first_message.failed_filtered_edit is True
+        assert first_message.edits
+        assert "https://fake.example" not in (first_message.edits[-1][0] or "")
+    finally:
+        lumen_chat_state.chat_state.pop(chat_id, None)
+        lumen_streaming._STREAM_STOPS.pop(chat_id, None)

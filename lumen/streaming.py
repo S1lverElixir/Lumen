@@ -816,22 +816,41 @@ async def _run_streaming_reply(
         return head + "\n\n" + body
 
     async def _refilter_frozen_bubbles() -> None:
+        nonlocal edits_dead, last_finalized_idx
         if not frozen or not provenance or "allowed_urls" not in provenance:
             return
         for idx, chunk_text in enumerate(frozen):
-            if idx >= len(sent_messages):
-                break
             filtered_chunk = _filter_stream_evidence(chunk_text, provider, model_id, provenance)
             if filtered_chunk == chunk_text:
                 continue
+            # Keep the filtered text in the frozen list: the dead-edits fallback below
+            # resends final_chunks, and it must never bring a dropped link back.
+            frozen[idx] = filtered_chunk
+            if edits_dead or idx >= len(sent_messages):
+                continue
             _pace_take_edit_slot(chat_id, force=True)
-            with contextlib.suppress(Exception):
-                await lumen_transport._tg_call(
+            edit_ok = None
+            try:
+                edit_ok = await lumen_transport._tg_call(
                     _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
                     _final_chunk_html(filtered_chunk, idx),
                     parse_mode=ParseMode.HTML, call_timeout=15.0,
                     link_preview_options=NO_LINK_PREVIEW,
                 )
+                if edit_ok is None:
+                    from lumen.sending import _strip_markdown
+                    edit_ok = await lumen_transport._tg_call(
+                        _stream_editor(sent_messages[idx], reply_markup=_active_markup(sent_messages[idx])),
+                        _strip_markdown(filtered_chunk),
+                        parse_mode=None, call_timeout=15.0,
+                        link_preview_options=NO_LINK_PREVIEW,
+                    )
+            except Exception:
+                edit_ok = None
+            if edit_ok is None:
+                log.warning("[stream] Refiltering frozen bubble %d failed; resending from filtered text.", idx)
+                edits_dead = True
+                last_finalized_idx = min(last_finalized_idx, idx - 1)
 
     def _reveal_len(target: str, min_reveal: int) -> int:
         now = time.monotonic()

@@ -665,8 +665,9 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     ")" closes a parenthetical phrase, and a word glued to an ASCII host/path is a sentence tail."""
     cut = len(url)
     # A host that starts with a non-ASCII letter is an IDN and stays whole. Non-ASCII text
-    # after a URL separator (/ ? = & #) is a legitimate IDN path or query value; text glued
-    # directly to an ASCII character is a sentence tail.
+    # after URL path/query punctuation (including - _ : and parentheses) is a legitimate
+    # IDN path or query value; text glued directly to an ASCII letter/digit or a dot is a
+    # sentence tail.
     scheme_end = url.find("://")
     host_start = scheme_end + 3 if scheme_end != -1 else 0
     path_start = url.find("/", host_start)
@@ -678,7 +679,7 @@ def _split_bare_url(url: str) -> tuple[str, str]:
         if ch.isascii():
             continue
         prev = url[i - 1] if i else ""
-        if prev and (prev in "/?=&#" or not prev.isascii()):
+        if prev and (prev in "/?=&#-_:~+@()$*%" or not prev.isascii()):
             continue
         cut = i
         break
