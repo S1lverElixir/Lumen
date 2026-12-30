@@ -10,6 +10,8 @@ Two production surfaces deploy independently, both gated on a green CI run of th
 
 `sync-to-hf.yml` runs on `workflow_run` of CI for `main` only. It checks out exactly the SHA CI tested, refuses to move unless that commit descends from the Space's current `main` (a hotfix made directly on the Space fails the sync loudly instead of being overwritten), then pushes with `--force-with-lease`. A green CI run on `main` is a deploy.
 
+`reconcile-hf.yml` is the manual exception for a Space whose `main` no longer shares commits with GitHub `main` (a rewritten history or direct Space commits): after the owner types the confirmation input, it replaces the Space `main` with the current GitHub `main` under the same concurrency group, with `--force-with-lease` on the SHA read through `ls-remote`. Normal deploys never take this path.
+
 The Space builds the image from `Dockerfile` and runs `python -u bot.py`. On startup the bot registers its own webhook; if that fails, check the logs for `[webhook] setWebhook failed` and register manually:
 
 ```bash

@@ -1,0 +1,58 @@
+name: Reconcile HF Space
+
+# Manual repair path for a Space whose main branch no longer shares commits with
+# GitHub main (a rewritten history or direct Space commits). The normal
+# sync-to-hf.yml refuses to overwrite a diverged Space; this workflow replaces
+# the Space main with the current GitHub main only after an explicit owner
+# confirmation, and only from main.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type overwrite-space-main to replace the Space main history with GitHub main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Same group as sync-to-hf.yml: a reconcile and a normal sync must never race.
+concurrency:
+  group: hf-space-sync
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Replace HF Space main with GitHub main
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM" != "overwrite-space-main" ]; then
+            echo "Refusing to overwrite: confirmation input is not overwrite-space-main." >&2
+            exit 1
+          fi
+          HF_CRED='!f() { echo "username=user"; echo "password=${HF_TOKEN}"; }; f'
+          git remote add hf "https://huggingface.co/spaces/${HF_SPACE_REPO}"
+          remote_sha="$(git -c credential.helper="$HF_CRED" ls-remote hf refs/heads/main | cut -f1)"
+          if [ -z "$remote_sha" ]; then
+            echo "Cannot read HF Space main — refusing to overwrite." >&2
+            exit 1
+          fi
+          if [ "$remote_sha" = "$(git rev-parse HEAD)" ]; then
+            echo "HF Space main already matches GitHub main."
+            exit 0
+          fi
+          git -c credential.helper="$HF_CRED" push hf HEAD:main --force-with-lease=main:"$remote_sha"
+          git -c credential.helper="$HF_CRED" ls-remote hf refs/heads/main
