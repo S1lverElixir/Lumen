@@ -10,13 +10,6 @@ Project policy for AI coding agents. This file is the canonical repository-wide 
 - Preserve existing uncommitted and untracked work. Change only requested paths and behavior.
 - Ask one short question when missing information changes the result; otherwise choose the simpler reasonable option and state the assumption.
 
-## Owner communication
-
-- Reply to the owner in Russian, briefly and in plain words; explain technical terms in a phrase. No emojis or heavy Markdown.
-- Begin every conversational reply with `SilverElixir,`; never put the marker in code, file contents or commit messages.
-- For completed work that changes files or behavior, report in order: changes and reason; changed files; checks actually run (command and result); unverified or risky points; what the owner must check by hand.
-- For questions, planning or discussion, answer directly without empty sections.
-
 ## Autonomy and approvals
 
 - Proceed with local, reversible work inside the explicit task: small bug fixes, tests and documentation.
@@ -70,9 +63,6 @@ Conditional gates:
 - `requirements.txt`: `pip-audit -r requirements.txt`. Report a new CVE in an untouched pin; do not fix it by automatically raising the version.
 - Dependency pin updates require explicit approval and the owner smoke checks documented in `requirements.txt`.
 - Packaging: `docker build -t lumen:ci .`.
-
-On the owner's Windows machine (PowerShell 5.1): no bash syntax or `??`/`?:`, quote paths with spaces, and build file lists explicitly when globs do not expand.
-
 - Run targeted checks while developing, then the full Python gate after the final batch plus every conditional gate for touched components. Run the full gate before editing only when the baseline is unknown. If the baseline is red, report failures first and do not fix unrelated failures without authorization.
 - For docs-only changes check links, paths, size, line endings and diff scope; full pytest is not needed unless executable checks changed.
 - Do not say "done" or "tests pass" until the relevant check ran and its output was read; give the command and result.
