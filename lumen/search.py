@@ -675,7 +675,7 @@ _GAME_INTENT_RE = re.compile(
 )
 _MINECRAFT_INTENT_RE = re.compile(
     r"майнкрафт|minecraft|\bmc\b|крипер\w*|незерит\w*|эндер\w*|верстак\w*|зачаров\w*"
-    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид\w*|шейдер\w*|ресурспак\w*|датапак\w*",
+    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид(?:ы|а|у|е|ом|ов|ам|ами|ах)?\b|шейдер\w*|ресурспак\w*|датапак\w*",
     re.IGNORECASE,
 )
 _MOD_INTENT_RE = re.compile(
@@ -683,7 +683,9 @@ _MOD_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _LOADER_INTENT_RE = re.compile(
-    r"\b(?:forge|fabric|neoforge|quilt|optifine|curseforge|modrinth)\b", re.IGNORECASE
+    r"\b(?:forge|fabric|neoforge|quilt|optifine|curseforge|modrinth)\b"
+    r"|шейдер\w*|ресурспак\w*|текстурпак\w*|датапак\w*",
+    re.IGNORECASE,
 )
 _RECIPE_INTENT_RE = re.compile(
     r"\bрецепт\w*|\bкак\s+(?:приготовить|сварить|пожарить|запечь|сделать\s+тесто)"
@@ -2263,9 +2265,20 @@ async def _stackexchange_snippets(session: aiohttp.ClientSession, query: str, de
     return fallback[:limit]
 
 
+_VERTICAL_ASK_NOISE_RE = re.compile(
+    r"(?<!\w)(?:находится|находятся|расположен\w*|приготовить|приготовьте|сварить|пожарить"
+    r"|запечь|испечь|сделать|посмотреть|почитать|послушать|найти|найди|скачать|установить"
+    r"|заказать|купить|адрес\w*|рецепт\w*|часы\s+работы|режим\s+работы|лучший|лучшая"
+    r"|лучшее|лучшие|посоветуй|порекомендуй|покажи|расскажи|подскажи|подскажите)(?!\w)",
+    re.IGNORECASE,
+)
+
+
 def _vertical_query(text: str) -> str:
-    """Short keyword form for a vertical API: the person's wording minus politeness."""
-    return (keyword_form(text) or " ".join((text or "").split()))[:160].strip()
+    """Short keyword form for a vertical API: the person's wording minus politeness and ask words."""
+    base = keyword_form(text) or " ".join((text or "").split())
+    cleaned = " ".join(_VERTICAL_ASK_NOISE_RE.sub(" ", base).split())[:160].strip()
+    return cleaned or base[:160].strip()
 
 
 async def _tvmaze_snippets(session: aiohttp.ClientSession, query: str, deadline: float,
@@ -2453,8 +2466,15 @@ async def _hn_snippets(session: aiohttp.ClientSession, query: str, deadline: flo
 
 
 def _mod_search_query(text: str) -> str:
-    """Modrinth indexes English mod metadata: drop generic Russian ask words, keep loader/version tokens."""
+    """Modrinth indexes English mod metadata: drop generic Russian ask words, translate asset classes, keep loader/version tokens."""
     base = keyword_form(text) or " ".join((text or "").split())
+    for pattern, replacement in (
+        (r"\bшейдер\w*\b", "shaders"),
+        (r"\b(?:ресурспак|текстурпак)\w*\b", "resource pack"),
+        (r"\bдатапак\w*\b", "data pack"),
+        (r"\bмодпак\w*\b", "modpack"),
+    ):
+        base = re.sub(pattern, replacement, base, flags=re.IGNORECASE)
     cleaned = re.sub(
         r"\b(?:мод\w*|майнкрафт\w*|minecraft|скачать|установить|поставить|как|где|какой|какие"
         r"|лучше|лучший|лучшие|найти|найди|что|для|на|у|в|с|и|или|обзор|гайд\w*)\b",

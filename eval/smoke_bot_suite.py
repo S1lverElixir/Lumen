@@ -25,7 +25,7 @@ from pathlib import Path
 API = "https://api.telegram.org/bot{}/{}"
 DEFAULT_OUT = Path.home() / "AppData/Local/Temp/lumen_smoke_suite.json"
 DEFAULT_QUESTIONS = Path(__file__).with_name("smoke_questions.json")
-WAKE_RE = re.compile(r"\b(?:lumen|люмен|лумен)\b|@lumen", re.IGNORECASE)
+WAKE_RE = re.compile(r"^\s*[\"'«“\(]*@?(?:lumen|люмен|лумен)\b", re.IGNORECASE)
 PRODUCTION_BOT = "lumenai_bot"
 
 

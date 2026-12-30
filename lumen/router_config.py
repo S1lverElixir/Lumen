@@ -909,9 +909,11 @@ _FRESHNESS_QUERY_RE = re.compile(
     # "did the finale air / what is new this season" is a question about the current state of affairs: search
     # was not triggered at all, although it is needed for such a question.
     r"|что\s+нов\w*|выш\w*\s+ли|когда\s+выйдет|когда\s+вышли|премьер\w*|последн\w*\s+(эпизод|серии|серий|выпуск|обновление|тур)"
-    r"|акци[яий]\w*|котиров\w*|тикер\w*|штраф\w*|пошлин\w*|тариф\w*|виз[аыуеой]|лиценз\w*"
-    r"|расписани\w*|график\w*\s+работы|часы\s+работы|характеристик\w*|отзыв\w*"
-    r"|гайд\w*|прохождени\w*|билд\w*|патч\w*|подписк\w*|закон\w*\s+(?:принят|вступил|запрет)"
+    r"|\bакци[яий]\w*|\bкотиров\w*|\bтикер\w*|\bштраф\w*|\bпошлин\w*|\bтариф\w*"
+    r"|\bвиз(?:а|ы|у|е|ой|ою|ах|ам|ами|ов\w*)?\b|\bлиценз\w*"
+    r"|\bрасписани\w*|\bграфик\w*\s+работы|\bчасы\s+работы|\bхарактеристик\w*"
+    r"|\bотзыв(?:ы|а|ов|ам|ами|ах|е|у|ом)?\b"
+    r"|\bгайд\w*|\bпрохождени\w*|\bбилд\w*|\bпатч\w*|\bподписк\w*|\bзакон\w*\s+(?:принят|вступил|запрет)"
     r"|\bstocks?\b|\bshares?\b|\bticker\b|\bfines?\b|\btariffs?\b|\bvisa\b|\bdeadline\b"
     r"|\bopening\s+hours\b|\bopen\s+now\b|\bspecs?\b|\breviews?\b|\bwalkthrough\b"
     r"|\bpatch\w*|\bsubscription\w*"
@@ -1194,7 +1196,7 @@ _GAME_ASK_RE = re.compile(
 )
 _MINECRAFT_TOPIC_RE = re.compile(
     r"майнкрафт|minecraft|\bmc\b|крипер\w*|незерит\w*|эндер\w*|верстак\w*|зачаров\w*"
-    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид\w*",
+    r"|алмаз\w*|портал\w*\s+в\s+майн|биом\w*|\bсид(?:ы|а|у|е|ом|ов|ам|ами|ах)?\b",
     re.IGNORECASE,
 )
 _MOD_WORD_RE = re.compile(
@@ -1259,7 +1261,9 @@ _DOMAIN_ASK_RE = re.compile(
 
 
 _DOMAIN_DEFINITION_RE = re.compile(
-    r"\bчто\s+такое\b|\bчто\s+значит\b|\bопределени\w*\b|\bпростыми\s+словами\b",
+    r"\bчто\s+такое\b|\bчто\s+значит\b|\bопределени\w*\b|\bпростыми\s+словами\b"
+    r"|\bwhat\s+(?:is|are|was|were)\b(?!\s+(?:the\s+)?"
+    r"(?:best|cheapest|new|latest|current|price|cost|release|difference|better|worse|top|most)\b)",
     re.IGNORECASE,
 )
 
@@ -1274,6 +1278,8 @@ def _looks_like_domain_query(text: str) -> bool:
 
 def _looks_like_game_query(text: str) -> bool:
     if not text or _SELF_MODEL_RE.search(text):
+        return False
+    if _DOMAIN_DEFINITION_RE.search(text):
         return False
     if _MINECRAFT_TOPIC_RE.search(text):
         return bool(_MOD_WORD_RE.search(text) or _LOADER_WORD_RE.search(text)

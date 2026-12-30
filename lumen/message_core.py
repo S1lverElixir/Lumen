@@ -207,7 +207,7 @@ async def _remember_unanswered_user_turn(
 
 
 # Bare time words: this is a reaction reply, not a question about fresh data.
-_BARE_TIME_WORDS = {"вчера", "сегодня", "завтра", "now", "today", "tomorrow", "yesterday"}
+_BARE_TIME_WORDS = {"вчера", "сегодня", "завтра", "сейчас", "now", "today", "tomorrow", "yesterday"}
 
 
 _SELF_QUESTION_RE = re.compile(
@@ -427,6 +427,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
     from lumen.agent_gemini import gemini_agent_enabled, run_search_turn as _gemini_search_turn
     _gemini_head = next((m for p, m in route if p == "gemini"), None)
     if (gemini_agent_enabled() and _gemini_head is not None and max_searches > 0
+            and lumen_agent.agent_turn_enabled()
             and (head is None or munito_planner_failed)):
         try:
             _gturn = await _gemini_search_turn(
@@ -683,7 +684,7 @@ async def _process_media_group_buffers(mgid: str) -> None:
     from lumen import commands as _lumen_commands
     if any(
         _lumen_commands._is_foreign_owner_command(m)
-        or _lumen_commands._is_other_bot_owner_command(m, bot.BOT_USERNAME)
+        or _lumen_commands._is_other_bot_command(m, bot.BOT_USERNAME)
         for m in messages
     ):
         return
@@ -2132,8 +2133,10 @@ async def _handle_message_core(
     # Zone 2: the freshness regex was silent, but the message was substantive; the model decides
     # agent loop.
     # Media, links, YouTube, and TikTok use other routes; guests get silence.
+    from lumen import agent as lumen_agent
     agent_zone2 = (
         not need_external_search
+        and lumen_agent.agent_turn_enabled()
         and web_search_is_enabled()
         and not wants_tiktok
         and not needs_youtube
@@ -2980,7 +2983,7 @@ async def _process_raw_update(raw_update: dict) -> None:
                  from lumen import commands as lumen_commands
                  if lumen_commands._is_foreign_owner_command(msg_obj):
                      return
-                 if lumen_commands._is_other_bot_owner_command(msg_obj, bot.BOT_USERNAME):
+                 if lumen_commands._is_other_bot_command(msg_obj, bot.BOT_USERNAME):
                      return
                  # The dispatcher path drops the removed /lang before routing; guest
                  # updates bypass it and must not turn it into a paid model turn either.

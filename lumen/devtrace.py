@@ -166,13 +166,14 @@ def _fold_emails(text: str) -> str:
     # single left-to-right pass stays linear in the text length.
     if "@" not in text:
         return text
-    out: list[str] = []
+    out: list[tuple[int, int, str, bool]] = []
     i = 0
     n = len(text)
     while i < n:
         at = text.find("@", i)
         if at < 0:
-            out.append(text[i:])
+            if i < n:
+                out.append((i, n, text[i:], True))
             break
         lo = _quoted_email_local_start(text, at)
         if lo is None:
@@ -233,23 +234,25 @@ def _fold_emails(text: str) -> str:
         if lo < at and fold_end is not None:
             if lo < i:
                 # A quoted local part can contain an earlier "@" that was already
-                # emitted raw: drop that partial output before folding the whole address.
-                drop = i - lo
-                while drop > 0 and out:
-                    if len(out[-1]) <= drop:
-                        drop -= len(out[-1])
-                        out.pop()
+                # emitted (possibly as an earlier <email> replacement). Trim output
+                # back to source offset lo using source spans, not character counts.
+                while out and out[-1][0] >= lo:
+                    out.pop()
+                if out and out[-1][1] > lo:
+                    s_lo, _s_end, s_text, s_plain = out[-1]
+                    keep = s_text[:max(0, lo - s_lo)] if s_plain else ""
+                    if keep:
+                        out[-1] = (s_lo, lo, keep, True)
                     else:
-                        out[-1] = out[-1][:-drop]
-                        drop = 0
-            else:
-                out.append(text[i:lo])
-            out.append("<email>")
+                        out.pop()
+            elif lo > i:
+                out.append((i, lo, text[i:lo], True))
+            out.append((lo, fold_end, "<email>", False))
             i = fold_end
         else:
-            out.append(text[i:at + 1])
+            out.append((i, at + 1, text[i:at + 1], True))
             i = at + 1
-    return "".join(out)
+    return "".join(part for _start, _end, part, _plain in out)
 
 
 def _scrub_pii(text: str) -> str:

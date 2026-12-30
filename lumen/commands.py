@@ -706,13 +706,12 @@ is unavailable, the answer is unusable, or no budget remains."""
 
         log.info("[draw] Description budget for today exhausted — using the user's words.")
         return ""
-    # Count the attempt before the request: failures, refusals, and departures also count
-    # against the overall Munito limit and cannot be accounted for after the await
-
-    _note_description_call()
     remaining = deadline - time.monotonic()
     if remaining < 1.5:
         return ""
+    # Count the attempt before the request: failures, refusals, and departures also count
+    # against the overall Munito limit and cannot be accounted for after the await
+    _note_description_call()
     model = _MUNITO_ORDER[0]
     payload = {
         "model": model,
@@ -821,10 +820,10 @@ async def _translate_draw_prompt(prompt: str, deadline: float) -> str:
     if not _description_budget_left():
         log.info("[draw] Description budget for today exhausted — skipping the reserve translation.")
         return prompt
-    _note_description_call()
     remaining = deadline - time.monotonic()
     if remaining < 1.0:
         return prompt
+    _note_description_call()
     model = _MUNITO_ORDER[0]
     payload = {
         "model": model,
@@ -1388,6 +1387,7 @@ async def inline_draw(
                         chat_id=cid, message_id=_prev_drawn,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
                         call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+                        **lumen_transport._business_context(message),
                     )
             log.info("[draw] Image sent (chat=%s, %d bytes, %dx%d, edit=%s).",
                      cid, len(image_bytes), width, height, reference is not None)
@@ -1673,6 +1673,7 @@ async def revert_draw_version(message: Message, state: dict, *, redo: bool = Fal
             chat_id=cid, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            **lumen_transport._business_context(message),
         )
     log.info("[draw] Version restored (chat=%s, redo=%s, left=%d).", cid, redo, len(versions))
     return True
@@ -2545,6 +2546,7 @@ async def cmd_reset(message: Message) -> None:
             chat_id=message.chat.id, message_id=_prev_drawn,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
             call_timeout=lumen_limits.TELEGRAM_REQUEST_TIMEOUT,
+            **lumen_transport._business_context(message),
         )
     log.info("[reset] chat=%s by=%s", message.chat.id, requester_id)
     # A frozen chat (snapshot not restored) is skipped by every writer, so the wipe
@@ -3097,6 +3099,29 @@ def _is_foreign_owner_command(message: Any) -> bool:
     return False
 
 
+_PUBLIC_COMMANDS = ("start", "help", "draw", "tts", "reset", "stop", "settings")
+_OWNER_COMMANDS_CASEFOLDED = frozenset(name.casefold() for name in OWNER_ONLY_COMMANDS)
+
+
+def _is_other_bot_command(message: Any, bot_username: str | None) -> bool:
+    """True for any bot command head explicitly addressed to a different bot."""
+    if not bot_username:
+        return False
+    text = getattr(message, "text", None) or getattr(message, "caption", None)
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped.startswith("/"):
+        return False
+    token = stripped.split()[0]
+    command, at, mention = token[1:].partition("@")
+    if not at or not mention:
+        return False
+    if mention.lower() == bot_username.lower():
+        return False
+    return command in _PUBLIC_COMMANDS or command.casefold() in _OWNER_COMMANDS_CASEFOLDED
+
+
 def _is_other_bot_owner_command(message: Any, bot_username: str | None) -> bool:
     """True for an owner-command head explicitly addressed to a different bot.
 
@@ -3338,10 +3363,11 @@ async def cmd_stats(message: Message) -> None:
     )
     # Short output for one message: cut along whole lines so we do not
     # break the HTML tag and avoid a 400 from Telegram with parse_mode=HTML.
-    if len(text) > lumen_limits.TG_MAX_LEN:
-        cut = text[:lumen_limits.TG_MAX_LEN - 1]
+    from lumen.formatting import _take_prefix_by_units, _tg_len
+    if _tg_len(text) > lumen_limits.TG_MAX_LEN:
+        cut = _take_prefix_by_units(text, lumen_limits.TG_MAX_LEN - 1)
         nl = cut.rfind("\n")
-        if nl > lumen_limits.TG_MAX_LEN // 2:
+        if nl > len(cut) // 2:
             cut = cut[:nl]
         # An unclosed tag (<b ... without >): roll back to its start.
         lt, gt = cut.rfind("<"), cut.rfind(">")

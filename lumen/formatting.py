@@ -39,7 +39,8 @@ def _hold_back_open_tool_span(text: str) -> str:
 # our exact label shapes to be trimmed, so "[Meeting, 15:00] at the park" keeps its brackets.
 _INTERNAL_LABEL_LINE_RE = re.compile(
     r"^[ \t]*\[(?:"
-    r"Lumen\s+to\s+\S[^\]\n]{0,90}(?:,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})?"
+    r"Lumen(?:\s+to\s+\S[^\]\n]{0,90}(?:,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})?"
+    r"|,\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20})"
     r"|(?:@|background\s+@)[^\]\n]{0,90},\s*\d{1,2}:\d{2}(?::\d{2})?[^\]\n]{0,20}"
     r")\][ \t]*\n?",
     re.MULTILINE,
@@ -661,11 +662,12 @@ def _convert_blockquotes(text: str) -> str:
 
 def _split_bare_url(url: str) -> tuple[str, str]:
     """(address without the tail, tail). Return the tail to the text: "_" is italics,
-    ")" closes a parenthetical phrase, and Cyrillic continues the sentence."""
+    ")" closes a parenthetical phrase, and a word glued to an ASCII host/path is a sentence tail."""
     cut = len(url)
-    # A host that starts with a non-ASCII letter is an IDN and stays whole; a Cyrillic or
-    # Arabic word glued after an ASCII host is a sentence tail and is cut. After the host, any non-ASCII character is a
-    # tail: the Cyrillic-only rule left Arabic, Chinese and Greek words inside the link.
+    # A host that starts with a non-ASCII letter is an IDN and stays whole. Non-ASCII text
+    # after URL path/query punctuation (including - _ : and parentheses) is a legitimate
+    # IDN path or query value; text glued directly to an ASCII letter/digit or a dot is a
+    # sentence tail.
     scheme_end = url.find("://")
     host_start = scheme_end + 3 if scheme_end != -1 else 0
     path_start = url.find("/", host_start)
@@ -673,9 +675,14 @@ def _split_bare_url(url: str) -> tuple[str, str]:
     host = url[host_start:host_end]
     scan_from = host_end if host and not host[0].isascii() else host_start
     for i in range(scan_from, len(url)):
-        if not url[i].isascii():
-            cut = i
-            break
+        ch = url[i]
+        if ch.isascii():
+            continue
+        prev = url[i - 1] if i else ""
+        if prev and (prev in "/?=&#-_:~+@()$*%" or not prev.isascii()):
+            continue
+        cut = i
+        break
     clean = url[:cut]
     while clean and clean[-1] in ".,;:!?…»\"'_":
         clean = clean[:-1]
@@ -710,10 +717,25 @@ def _root_url_key(url: str) -> bool:
         return True
 
 
-_CITATION_LINK_RE = re.compile(
-    r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
+_MD_LINK_DEST_RE = re.compile(
+    r"(\[[^\[\]\n]+\]\()"
+    r"(?:<\s*(https?://[^<>\s]+)\s*>|(https?://(?:[^\s()\x00\"']|\([^()\s\x00\"']*\))+))"
+    r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?"
+    r"(\s*\))"
 )
-_CITATION_BARE_URL_RE = re.compile(r"""https?://[^\s<>"'\x60*~|\x00]+""")
+
+
+def _normalize_md_link_destinations(text: str) -> str:
+    """Drop optional Markdown titles and angle brackets from HTTP(S) link destinations."""
+    return _MD_LINK_DEST_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2) or m.group(3)}{m.group(4)}", text,
+    )
+
+
+_CITATION_LINK_RE = re.compile(
+    r"\[([^\[\]]+)\]\((https?://(?:[^\s()\[\]\x00]|\([^()\s\[\]\x00]*\))+)\)"
+)
+_CITATION_BARE_URL_RE = re.compile(r"""https?://[^\s<>"'\x60*~|\[\]\x00]+""")
 
 
 def extract_urls(text: str) -> list[str]:
@@ -751,7 +773,11 @@ def filter_links_to_evidence(text: str, allowed_urls) -> str:
         return key
 
     work = _FENCE_BLOCK_RE.sub(_save_code, text)
+    work = re.sub(r"[ \t]*```[ \t]*[a-zA-Z0-9_+#.-]*[ \t]*\n.*\Z", _save_code, work, flags=re.DOTALL)
     work = re.sub(r"\x60[^\x60\n]+\x60", _save_code, work)
+    work = re.sub(r"<(code|pre)\b[^>]*>.*?(?:</\1\s*>|\Z)", _save_code, work,
+                  flags=re.IGNORECASE | re.DOTALL)
+    work = _normalize_md_link_destinations(work)
 
     def _link(match: re.Match) -> str:
         label, url = match.group(1), match.group(2)
@@ -908,6 +934,7 @@ def _md_to_html(text: str) -> str:
     # Parentheses in a URL form one balanced pair (wiki titles such as "X_(1993)"); double
     # nesting is deliberately unsupported: there are no real titles with it, and recursive
     # the regex risks backtracking.
+    text = _normalize_md_link_destinations(text)
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", _save_block, text)
     # Hide bare URLs before inline markup: "__b__" and "*x*" in a path are part
     # addresses, not bold/italic.
@@ -1148,6 +1175,7 @@ def _md_to_rich_html(text: str, *, split_tables: bool = True) -> str:
     # Extract code created by Phase 0 (<pre>/<code>) as well; an unclosed fence was
     # already closed before the first extraction.
     text = _extract_code(text)
+    text = _normalize_md_link_destinations(text)
     text = re.sub(r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)", lambda m: _take(_links, "CB", m.group(0)), text)
     # Hide bare URLs in the rich path too: "__b__" in a path is an address, not bold.
     text = re.sub(r"https?://[^\s<>\"'`*~|\x00]+",
@@ -1304,6 +1332,9 @@ def _strip_markdown(text: str, *, keep_link_urls: bool = False) -> str:
         return key
     text = _FENCE_CONTENT_RE.sub(_save_code, text)
     text = re.sub(r"`([^`\n]+)`", _save_code, text)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</?(?:b|strong|i|em|u|s|code|pre|tg-spoiler)\s*/?>", "", text, flags=re.IGNORECASE)
+    text = _normalize_md_link_destinations(text)
     link_re = r"\[([^\[\]]+)\]\((https?://(?:[^\s()\x00]|\([^()\s\x00]*\))+)\)"
     if keep_link_urls:
         text = re.sub(link_re, r"\1 (\2)", text)

@@ -451,13 +451,18 @@ def _ensure_chat_deletion_intent(
     with _replacement_journal_lock:
         pending = _read_replacement_journal_unlocked()
         with _replacement_state_lock:
+            if generation != order.generation or chat_id in chat_state:
+                return False
             unresolved = _unresolved_chat_ids_locked() | set(pending)
             if len(pending) > _MAX_UNRESOLVED_CHAT_IDS or (
                 chat_id not in unresolved and len(unresolved) >= _MAX_UNRESOLVED_CHAT_IDS
             ):
                 raise RuntimeError("chat deletion journal capacity reached")
-        if pending.get(chat_id) != ("delete", None):
-            pending[chat_id] = ("delete", None)
+            previous = pending.get(chat_id)
+            added = previous != ("delete", None)
+            if added:
+                pending[chat_id] = ("delete", None)
+        if added:
             _storage_write_text(
                 CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE,
                 json.dumps(_replacement_journal_document(pending), ensure_ascii=False),
@@ -465,6 +470,16 @@ def _ensure_chat_deletion_intent(
             _note_storage_write()
         with _replacement_state_lock:
             if generation != order.generation or chat_id in chat_state:
+                if added:
+                    if previous is None:
+                        pending.pop(chat_id, None)
+                    else:
+                        pending[chat_id] = previous
+                    _storage_write_text(
+                        CHAT_REPLACEMENTS_KEY, CHAT_REPLACEMENTS_FILE,
+                        json.dumps(_replacement_journal_document(pending), ensure_ascii=False),
+                    )
+                    _note_storage_write()
                 return False
             _journal_deletion_ids.add(chat_id)
             _deleting_chat_ids.add(chat_id)

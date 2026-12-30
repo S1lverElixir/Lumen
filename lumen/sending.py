@@ -157,6 +157,8 @@ async def _try_edit_rich(msg: Message | None, rich_html: str, **kwargs: Any) -> 
         return False
     kwargs.pop("parse_mode", None)
     call_timeout = kwargs.pop("call_timeout", 15.0)
+    for key, value in lumen_transport._business_context(msg).items():
+        kwargs.setdefault(key, value)
     res = await lumen_transport._tg_call(
         _edit_with_not_modified_success(editor, msg),
         text=None, rich_message=InputRichMessage(html=rich_html),
