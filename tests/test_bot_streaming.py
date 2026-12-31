@@ -1011,7 +1011,7 @@ def test_streaming_continuation_unknown_send_does_not_resend_answer(monkeypatch)
             chat_id, "длинный", incoming, provider="munito", model_id="probe-w",
             piece_agen=pieces(),
         ))
-        assert answer and answer.endswith("https://example.com")
+        assert answer == "в" * 4000 + "г" * 180 + " https://example.com"
         assert bot_obj.sent[0]["message_thread_id"] == 777
         assert bot_obj.sent[0]["business_connection_id"] == "bc-1"
         # The complete answer is retained internally, but no duplicate fallback is sent.

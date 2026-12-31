@@ -1118,7 +1118,7 @@ def test_official_search_form_normalizes_brand_and_model():
         "сравни фифайн аш9 и хатор хайперпанк 3х")
     assert "FIFINE H9" in form
     assert "HATOR Hyperpunk 3X" in form
-    assert "hator.com" in domains and "fifine.com" in domains
+    assert set(domains) == {"hator.com", "fifine.com"}
 
 
 def test_official_rows_rank_above_ordinary_web():
