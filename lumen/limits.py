@@ -65,6 +65,16 @@ settings_rate_limits: dict[int, list[float]] = {}
 # Empty /draw and /tts replies must not consume the normal window, but an
 # unlimited stream of them still floods Telegram: a separate small bucket.
 blank_command_rate_limits: dict[int, list[float]] = {}
+# New per-day search/TikTok budgets live in the limits owner module instead of
+# growing the bot.py hub; quotas and flows read them from here.
+DAILY_USER_SEARCH_LIMIT = _env_number("DAILY_USER_SEARCH_LIMIT", 20, cast=int, min_value=1)
+DAILY_USER_TIKTOK_LIMIT = _env_number("DAILY_USER_TIKTOK_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_TIKTOK_BYTES_LIMIT = _env_number(
+    "DAILY_USER_TIKTOK_BYTES_LIMIT", 300 * 1024 * 1024, cast=int, min_value=1024,
+)
+TIKTOK_DAILY_BYTES_LIMIT = _env_number(
+    "TIKTOK_DAILY_BYTES_LIMIT", 2 * 1024 * 1024 * 1024, cast=int, min_value=1024 * 1024,
+)
 # Navigation is not a chat message: a wider separate window keeps a three-screen
 # walk (open, section, back) usable. Hardcoded on purpose; see docs/ENVIRONMENT.md.
 SETTINGS_VIEW_MAX_REQUESTS = 15

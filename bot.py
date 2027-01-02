@@ -988,14 +988,7 @@ DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 5, cas
 # Paid Groq Whisper calls before the answer path; after this many attempts the voice
 # falls back to the direct Gemini audio route instead of spending Groq quota.
 DAILY_USER_STT_LIMIT = lumen_limits._env_number("DAILY_USER_STT_LIMIT", 10, cast=int, min_value=1)
-# Per-person daily budget for planner calls and external searches (one hit per attempt).
-DAILY_USER_SEARCH_LIMIT = lumen_limits._env_number("DAILY_USER_SEARCH_LIMIT", 20, cast=int, min_value=1)
-# Free TikTok downloads are not charged to the message quota, so they keep their
-# own per-person count/byte allowance inside the same user_daily bucket.
-DAILY_USER_TIKTOK_LIMIT = lumen_limits._env_number("DAILY_USER_TIKTOK_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_TIKTOK_BYTES_LIMIT = lumen_limits._env_number(
-    "DAILY_USER_TIKTOK_BYTES_LIMIT", 300 * 1024 * 1024, cast=int, min_value=1024,
-)
+
 
 
 def _parse_gemini_daily_limits(raw: str) -> dict[str, int]:
@@ -1110,10 +1103,6 @@ _tiktok_slide_download_semaphore = asyncio.Semaphore(TIKTOK_SLIDE_DOWNLOAD_CONCU
 # Shared RAM cap per post: 35 slides at 75MB in memory (up to ~2.6GB) crashed
 # container for all chats. An ordinary post weighs up to 50MB.
 TIKTOK_SLIDESHOW_MAX_BYTES = lumen_limits._env_number("TIKTOK_SLIDESHOW_MAX_BYTES", 200 * 1024 * 1024, cast=int, min_value=1024 * 1024)
-# Process-wide daily byte budget for TikTok downloads across all chats.
-TIKTOK_DAILY_BYTES_LIMIT = lumen_limits._env_number(
-    "TIKTOK_DAILY_BYTES_LIMIT", 2 * 1024 * 1024 * 1024, cast=int, min_value=1024 * 1024,
-)
 
 # State/quotas/locks live in lumen/chat_state.py (P2): here only the re-export
 # of names (the same objects — tests mutate lumen_chat_state.chat_state/lumen_chat_state.GLOBAL_QUOTA as before).

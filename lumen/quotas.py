@@ -13,6 +13,7 @@ from typing import Any, TypedDict
 
 from lumen.state_storage import _drop_surrogates_deep, _has_finite_json_numbers, _is_json_integer
 from lumen import config as lumen_config
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -1261,9 +1262,9 @@ def _user_daily_limit(user_id: int | None, kind: str, entry: dict[str, Any] | No
         "tts": bot.DAILY_USER_TTS_LIMIT,
         "draw": bot.DAILY_USER_DRAW_LIMIT,
         "stt": bot.DAILY_USER_STT_LIMIT,
-        "search": bot.DAILY_USER_SEARCH_LIMIT,
-        "tiktok": bot.DAILY_USER_TIKTOK_LIMIT,
-        "tiktok_bytes": bot.DAILY_USER_TIKTOK_BYTES_LIMIT,
+        "search": lumen_limits.DAILY_USER_SEARCH_LIMIT,
+        "tiktok": lumen_limits.DAILY_USER_TIKTOK_LIMIT,
+        "tiktok_bytes": lumen_limits.DAILY_USER_TIKTOK_BYTES_LIMIT,
     }[kind]
     try:
         if entry is None:
@@ -1470,9 +1471,8 @@ def _tiktok_usage_day_bytes() -> int:
 def _tiktok_bytes_remaining(user_id: int | None) -> int:
     """Remaining TikTok download bytes for this person (and globally right now)."""
     from lumen import chat_state as lumen_chat_state
-    import bot
     _reset_quota_if_new_day(force=True)
-    global_limit = int(getattr(bot, "TIKTOK_DAILY_BYTES_LIMIT", 0) or 0)
+    global_limit = int(getattr(lumen_limits, "TIKTOK_DAILY_BYTES_LIMIT", 0) or 0)
     global_left = max(0, global_limit - _tiktok_usage_day_bytes() - _tiktok_pending_total)
     if user_id is None or lumen_chat_state._is_owner(user_id):
         return global_left

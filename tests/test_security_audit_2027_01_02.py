@@ -378,7 +378,7 @@ def test_invisible_blank_commands_are_rejected_before_paid_path(rate_guard_setup
 
 
 def test_user_search_limit_blocks_attempts_after_quota(monkeypatch):
-    monkeypatch.setattr(bot, "DAILY_USER_SEARCH_LIMIT", 1)
+    monkeypatch.setattr(lumen_limits, "DAILY_USER_SEARCH_LIMIT", 1)
     lumen_quotas._reset_quota_if_new_day(force=True)
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("987001", None)
     lumen_search.reset_search_counters_for_tests()
@@ -401,9 +401,9 @@ def test_user_search_limit_blocks_attempts_after_quota(monkeypatch):
 
 
 def test_tiktok_daily_limits_reserve_and_account_bytes(monkeypatch):
-    monkeypatch.setattr(bot, "DAILY_USER_TIKTOK_LIMIT", 1)
-    monkeypatch.setattr(bot, "DAILY_USER_TIKTOK_BYTES_LIMIT", 100)
-    monkeypatch.setattr(bot, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
+    monkeypatch.setattr(lumen_limits, "DAILY_USER_TIKTOK_LIMIT", 1)
+    monkeypatch.setattr(lumen_limits, "DAILY_USER_TIKTOK_BYTES_LIMIT", 100)
+    monkeypatch.setattr(lumen_limits, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
     lumen_quotas._reset_quota_if_new_day(force=True)
     lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("987002", None)
     lumen_quotas.GLOBAL_QUOTA.pop("tiktok_usage", None)
@@ -433,7 +433,7 @@ def test_tiktok_limit_blocks_download_before_network(rate_guard_setup, monkeypat
     message.text = "https://www.tiktok.com/@user/video/1234567890"
     lumen_quotas._reset_quota_if_new_day(force=True)
     entry = lumen_quotas._user_daily_entry(456)
-    entry["tiktok"] = bot.DAILY_USER_TIKTOK_LIMIT
+    entry["tiktok"] = lumen_limits.DAILY_USER_TIKTOK_LIMIT
     replies = []
 
     async def fake_reply(msg, text, **kwargs):
@@ -445,7 +445,7 @@ def test_tiktok_limit_blocks_download_before_network(rate_guard_setup, monkeypat
     monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
     monkeypatch.setattr(tiktok_flow.StatusMessage, "start_action", fail_start)
     try:
-        monkeypatch.setattr(bot, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
+        monkeypatch.setattr(lumen_limits, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
         asyncio.run(tiktok_flow.handle_tiktok(message, message.text))
     finally:
         lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
