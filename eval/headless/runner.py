@@ -30,7 +30,7 @@ _REPO_ROOT = _HERE.parents[1]
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from fake_server import FakeBackend, FakeServer, free_port  # noqa: E402
+from fake_server import HEADLESS_PROXY_SECRET, FakeBackend, FakeServer, free_port  # noqa: E402
 
 SCENARIOS_DIR = _HERE / "scenarios"
 OWNER_ID = 9001
@@ -72,7 +72,7 @@ _SCENARIO_ENV_ALLOWED = frozenset({
     "WEB_SEARCH_FACT_APIS", "WEB_SEARCH_AGENT_MAX_RESULTS",
     "READ_PAGE_ENABLED", "READ_PAGE_AUTO", "READ_PAGE_MAX_CHARS", "READ_PAGE_TIMEOUT_SEC",
     "AGENT_TURN_ENABLED", "GEMINI_AGENT_TURN_ENABLED", "AGENT_MAX_SEARCHES", "EFFORT_AUTO",
-    "RICH_MESSAGES_ENABLED", "STOP_COMMAND_ENABLED",
+    "MUNITO_ENABLED", "RICH_MESSAGES_ENABLED", "STOP_COMMAND_ENABLED",
     "RATE_LIMIT_MAX_REQUESTS", "RATE_LIMIT_WINDOW_SEC",
     "DAILY_USER_MESSAGE_LIMIT", "DAILY_USER_GEMINI_LIMIT",
     "DAILY_USER_DRAW_LIMIT", "DAILY_USER_TTS_LIMIT",
@@ -254,7 +254,7 @@ def _base_env(server: FakeServer, run_dir: Path, bot_port: int) -> dict[str, str
         "MUNITO_ENABLED": "1",
         "GEMINI_API_KEY": "headless-gemini-key",
         "GROQ_API_KEY": "headless-groq-key",
-        "LUMEN_PROXY_SECRET": "",
+        "LUMEN_PROXY_SECRET": HEADLESS_PROXY_SECRET,
         "UPSTASH_REDIS_REST_URL": "",
         "UPSTASH_REDIS_REST_TOKEN": "",
         "SENTRY_DSN": "",
@@ -468,7 +468,60 @@ def _make_update(step: dict, update_id: int, message_id: int) -> dict:
         message["caption"] = str(step.get("caption"))
     else:
         message["text"] = str(step.get("text") or "")
+    if step.get("media_group_id"):
+        message["media_group_id"] = str(step.get("media_group_id"))
+    if step.get("guest"):
+        message["guest_query_id"] = str(step.get("guest_query_id") or f"guest-{message_id}")
+        return {"update_id": update_id, "guest_message": message}
     return {"update_id": update_id, "message": message}
+
+
+def _reply_button_callback_data(markup: object) -> str | None:
+    if isinstance(markup, str):
+        try:
+            markup = json.loads(markup)
+        except Exception:
+            return None
+    if not isinstance(markup, dict):
+        return None
+    rows = markup.get("inline_keyboard")
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, list):
+            continue
+        for button in row:
+            if isinstance(button, dict) and button.get("callback_data") is not None:
+                return str(button["callback_data"])
+    return None
+
+
+def _make_callback_update(step: dict, update_id: int, backend: FakeBackend) -> dict:
+    user_id = int(step.get("user_id", USER_ID))
+    chat_id = int(step.get("chat_id", user_id))
+    username = str(step.get("username") or "tester")
+    first_name = str(step.get("first_name") or "Tester")
+    message = backend.latest_message_payload(chat_id)
+    if message is None:
+        raise RuntimeError(f"callback step needs an active outgoing message in chat {chat_id}")
+    data = step.get("data")
+    if data is None and step.get("data_from") == "reply_markup":
+        data = _reply_button_callback_data(message.get("reply_markup"))
+    if data is None:
+        raise RuntimeError("callback step needs 'data' or data_from='reply_markup'")
+    return {
+        "update_id": update_id,
+        "callback_query": {
+            "id": str(step.get("callback_id") or f"cb-{update_id}"),
+            "from": {
+                "id": user_id, "is_bot": False,
+                "first_name": first_name, "username": username,
+            },
+            "chat_instance": str(chat_id),
+            "data": str(data),
+            "message": message,
+        },
+    }
 
 
 def _send_webhook(bot_url: str, update: dict, *, timeout: float = 30.0) -> dict:
@@ -703,6 +756,26 @@ def _bound_spec(item: dict) -> tuple[object, object] | None:
     return low, high
 
 
+def _nested_get(source: object, path: str) -> tuple[object, bool]:
+    current = source
+    for part in [piece for piece in str(path).split(".") if piece]:
+        if isinstance(current, dict):
+            if part not in current:
+                return None, False
+            current = current[part]
+        elif isinstance(current, list):
+            try:
+                index = int(part)
+            except ValueError:
+                return None, False
+            if index < 0 or index >= len(current):
+                return None, False
+            current = current[index]
+        else:
+            return None, False
+    return current, True
+
+
 def _step_wait_idle_timeout(step: dict, idle_quiet: float, idle_timeout: float) -> float:
     """The ceiling of a wait_idle step.
 
@@ -891,6 +964,90 @@ def _evaluate_assertions(assertions: list[dict], snapshot: dict, devtrace: list[
             else:
                 ok = not any(needle in line for line in logs)
                 detail = f"log forbids {needle!r}"
+        elif kind == "log_count":
+            needle = str(item.get("text") or "")
+            bounds = _bound_spec(item)
+            if not needle or bounds is None:
+                detail = f"log_count: {needle or 'missing text'} needs min, max or equals"
+            else:
+                count = sum(1 for line in logs if needle in line)
+                low, high = bounds
+                ok = (low is None or count >= int(low)) and (high is None or count <= int(high))
+                detail = f"log lines containing {needle!r}={count} min={low} max={high}"
+        elif kind == "provider_call_request_contains":
+            provider = str(item.get("provider") or "")
+            needle = str(item.get("text") or "")
+            if not provider or not needle:
+                detail = "provider_call_request_contains: missing provider or text"
+            else:
+                ok = any(
+                    call.get("provider") == provider and needle in str(call.get("request_text") or "")
+                    for call in snapshot.get("provider_calls", [])
+                )
+                detail = f"{provider} request contains {needle!r}"
+        elif kind == "provider_call_request_not_contains":
+            provider = str(item.get("provider") or "")
+            needle = str(item.get("text") or "")
+            if not provider or not needle:
+                detail = "provider_call_request_not_contains: missing provider or text"
+            else:
+                ok = not any(
+                    call.get("provider") == provider and needle in str(call.get("request_text") or "")
+                    for call in snapshot.get("provider_calls", [])
+                )
+                detail = f"{provider} request forbids {needle!r}"
+        elif kind == "provider_call_image_count":
+            provider = str(item.get("provider") or "")
+            bounds = _bound_spec(item)
+            if not provider or bounds is None:
+                detail = f"provider_call_image_count: {provider or 'missing provider'} needs min, max or equals"
+            else:
+                counts = [
+                    int(call.get("image_count") or 0)
+                    for call in snapshot.get("provider_calls", [])
+                    if call.get("provider") == provider
+                ]
+                highest = max(counts) if counts else 0
+                low, high = bounds
+                ok = (low is None or highest >= int(low)) and (high is None or highest <= int(high))
+                detail = f"{provider} max images in one call={highest} min={low} max={high}"
+        elif kind == "provider_call_has_audio":
+            provider = str(item.get("provider") or "")
+            count = sum(
+                1 for call in snapshot.get("provider_calls", [])
+                if call.get("provider") == provider and call.get("has_audio")
+            )
+            bounds = _bound_spec(item)
+            if not provider or bounds is None:
+                detail = f"provider_call_has_audio: {provider or 'missing provider'} needs min, max or equals"
+            else:
+                low, high = bounds
+                ok = (low is None or count >= int(low)) and (high is None or count <= int(high))
+                detail = f"{provider} audio calls={count} min={low} max={high}"
+        elif kind == "state_field_equals":
+            path = str(item.get("path") or "")
+            if not path or "equals" not in item:
+                detail = f"state_field_equals: missing required field {'path' if not path else 'equals'}"
+            else:
+                value, found = _nested_get(state, path)
+                ok = found and value == item.get("equals")
+                detail = f"state field {path}={value!r} found={found} expected={item.get('equals')!r}"
+        elif kind == "telegram_call_param_contains":
+            method = str(item.get("method") or "")
+            param_path = str(item.get("path") or "")
+            needle = str(item.get("text") or "")
+            if not method or not param_path or not needle:
+                detail = "telegram_call_param_contains: missing method, path or text"
+            else:
+                ok = False
+                for call in snapshot.get("telegram_calls", []):
+                    if call.get("method") != method:
+                        continue
+                    value, found = _nested_get(call.get("params"), param_path)
+                    if found and needle in str(value):
+                        ok = True
+                        break
+                detail = f"{method} params[{param_path}] contains {needle!r}"
         else:
             detail = f"unknown assertion type {kind!r}"
         results.append({"type": kind, "ok": bool(ok), "detail": detail, "spec": item})
@@ -995,9 +1152,28 @@ def _safe_scenario_name(raw: str) -> str:
 def _validate_scenario(scenario: dict) -> None:
     if "description" in scenario and not isinstance(scenario["description"], str):
         raise ValueError("scenario 'description' must be a string")
-    for key in ("providers", "telegram_limits", "search"):
+    for key in ("providers", "telegram_limits", "search", "read_page"):
         if key in scenario and not isinstance(scenario[key], dict):
             raise ValueError(f"scenario {key!r} must be an object")
+    read_page_cfg = scenario.get("read_page")
+    if isinstance(read_page_cfg, dict):
+        pages = read_page_cfg.get("pages")
+        if pages is not None and not isinstance(pages, dict):
+            raise ValueError("scenario read_page.pages must be an object")
+        for url, fixture in (pages or {}).items():
+            if not isinstance(fixture, dict):
+                raise ValueError(f"scenario read_page.pages[{url!r}] must be an object")
+            if fixture.get("status") is not None:
+                try:
+                    status = int(fixture["status"])
+                except (TypeError, ValueError):
+                    raise ValueError(
+                        f"scenario read_page.pages[{url!r}].status must be an integer",
+                    ) from None
+                if not 100 <= status <= 599:
+                    raise ValueError(
+                        f"scenario read_page.pages[{url!r}].status must be a valid HTTP status",
+                    )
     for key in ("telegram_faults", "steps", "assertions"):
         if key in scenario and not isinstance(scenario[key], list):
             raise ValueError(f"scenario {key!r} must be a list")
@@ -1126,6 +1302,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
     backend.telegram_faults = list(scenario.get("telegram_faults") or [])
     backend.limits = dict(scenario.get("telegram_limits") or {})
     backend.search_fixture = dict(scenario.get("search") or {})
+    backend.read_pages = dict((scenario.get("read_page") or {}).get("pages") or {})
     run_dir: Path | None = None
     try:
         run_dir = Path(tempfile.mkdtemp(prefix=f"lumen-headless-{os.getpid()}-{name}-"))
@@ -1158,6 +1335,8 @@ def run_scenario(path: Path, out_root: Path) -> bool:
     subprocess_log = run_dir / "subprocess.log"
     sent_updates: list[dict] = []
     server_started = False
+    current_step_index = 0
+    current_action = ""
     try:
         server.start()
         server_started = True
@@ -1168,19 +1347,25 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         popen_kwargs: dict[str, object] = {}
         if os.name == "nt" and hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP"):
             popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        with open(subprocess_log, "wb") as log_handle:
-            process = subprocess.Popen(
-                [sys.executable, "-u", str(_HERE / "bot_entry.py")],
-                cwd=str(run_dir), env=env, stdout=log_handle, stderr=subprocess.STDOUT,
-                **popen_kwargs,
-            )
-        job_guard = _WindowsJobGuard(process)
+
+        def _spawn_bot() -> tuple[subprocess.Popen, _WindowsJobGuard]:
+            with open(subprocess_log, "ab") as log_handle:
+                proc = subprocess.Popen(
+                    [sys.executable, "-u", str(_HERE / "bot_entry.py")],
+                    cwd=str(run_dir), env=env, stdout=log_handle, stderr=subprocess.STDOUT,
+                    **popen_kwargs,
+                )
+            return proc, _WindowsJobGuard(proc)
+
+        process, job_guard = _spawn_bot()
         _wait_ready(bot_url, process, run_dir)
 
         update_counter = int(scenario.get("first_update_id", 1))
         incoming_message_id = 100
-        for step in scenario.get("steps", []):
+        for step_index, step in enumerate(scenario.get("steps", []), start=1):
+            current_step_index = step_index
             action = str(step.get("action") or "")
+            current_action = action
             if action == "message":
                 update_id = int(step.get("update_id", update_counter))
                 update_counter = max(update_counter, update_id + 1)
@@ -1188,13 +1373,41 @@ def run_scenario(path: Path, out_root: Path) -> bool:
                 incoming_message_id = max(incoming_message_id, message_id + 1)
                 update = _make_update(step, update_id, message_id)
                 response = _send_webhook(bot_url, update)
+                payload = update.get("message") or update.get("guest_message") or {}
                 sent_updates.append({
                     "update_id": update_id,
                     "text": step.get("text", ""),
-                    "chat_id": update["message"]["chat"]["id"],
-                    "user_id": update["message"]["from"]["id"],
+                    "chat_id": (payload.get("chat") or {}).get("id"),
+                    "user_id": (payload.get("from") or {}).get("id"),
+                    "guest": "guest_message" in update,
                     "response": response,
                 })
+            elif action == "callback":
+                update_id = int(step.get("update_id", update_counter))
+                update_counter = max(update_counter, update_id + 1)
+                update = _make_callback_update(step, update_id, backend)
+                response = _send_webhook(bot_url, update)
+                sent_updates.append({
+                    "update_id": update_id,
+                    "text": f"callback:{update['callback_query'].get('data')}",
+                    "chat_id": step.get("chat_id", step.get("user_id", USER_ID)),
+                    "user_id": step.get("user_id", USER_ID),
+                    "callback": True,
+                    "response": response,
+                })
+            elif action == "restart":
+                _ensure_bot_alive(process)
+                _stop_process(process)
+                with contextlib.suppress(Exception):
+                    if job_guard is not None:
+                        job_guard.close()
+                process = None
+                job_guard = None
+                process, job_guard = _spawn_bot()
+                _wait_ready(bot_url, process, run_dir)
+                settle = float(step.get("settle_sec", 0))
+                if settle > 0:
+                    time.sleep(settle)
             elif action == "sleep":
                 time.sleep(float(step.get("seconds", 0.5)))
             elif action == "wait_for":
@@ -1252,9 +1465,18 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         }
         if failure_text:
             result["error"] = failure_text
+            result["failed_step"] = None
         _write_result(out_dir, result, run_dir)
         if failure_text:
-            (out_dir / "error.txt").write_text(failure_text + "\n", encoding="utf-8")
+            failed_checks = "\n".join(
+                f"- {check.get('type')}: {check.get('detail')}"
+                for check in assertions if not check.get("ok")
+            )
+            (out_dir / "error.txt").write_text(
+                failure_text + "\n" + failed_checks
+                + f"\nArtifacts: {out_dir}\n",
+                encoding="utf-8",
+            )
         _print_safe(f"[{'PASS' if ok else 'FAIL'}] {name} -> {out_dir}")
         for check in assertions:
             if not check["ok"]:
@@ -1267,12 +1489,18 @@ def run_scenario(path: Path, out_root: Path) -> bool:
             snapshot = {"messages": [], "telegram_calls": [], "provider_calls": []}
         devtrace = _read_jsonl(run_dir / "devtrace.jsonl")
         trace_logs = _read_trace_log(run_dir / "bot.log", limit=300)
-        error_text = f"{type(exc).__name__}: {exc}"
+        step_prefix = (f"step {current_step_index} (action={current_action!r}): "
+                       if current_step_index else "")
+        error_text = f"{step_prefix}{type(exc).__name__}: {exc}"
         result = {
             "scenario": name,
             "description": scenario.get("description") or "",
             "ok": False,
             "error": error_text,
+            "failed_step": (
+                {"index": current_step_index, "action": current_action}
+                if current_step_index else None
+            ),
             "sent_updates": sent_updates,
             "messages": snapshot.get("messages", []),
             "telegram_calls": snapshot.get("telegram_calls", []),
@@ -1366,7 +1594,7 @@ def main(argv: list[str] | None = None) -> int:
     out_root = (Path(args.out) if args.out
                 else Path(tempfile.gettempdir()) / "lumen-headless" / str(os.getpid()))
     paths = _scenario_paths(selected)
-    results = []
+    outcomes: list[tuple[str, bool, Path]] = []
     previous_term = None
     if hasattr(signal, "SIGTERM"):
         try:
@@ -1387,16 +1615,21 @@ def main(argv: list[str] | None = None) -> int:
                 _print_safe(f"[FAIL] {error_text}")
                 if wrote:
                     _print_safe(f"  see {out_root / missing_name / 'error.txt'}")
-                results.append(False)
+                outcomes.append((missing_name, False, out_root / missing_name))
                 continue
-            results.append(run_scenario(path, out_root))
+            outcomes.append((path.stem, run_scenario(path, out_root), out_root / path.stem))
     finally:
         if previous_term is not None:
             try:
                 signal.signal(signal.SIGTERM, previous_term)
             except Exception:
                 pass
-    return 0 if results and all(results) else 1
+    passed = sum(1 for _name, ok, _out_dir in outcomes if ok)
+    _print_safe(f"Summary: {passed}/{len(outcomes)} scenarios passed")
+    for name, ok, out_dir in outcomes:
+        if not ok:
+            _print_safe(f"  FAILED {name}: see {out_dir / 'error.txt'}")
+    return 0 if outcomes and all(ok for _name, ok, _out_dir in outcomes) else 1
 
 
 if __name__ == "__main__":

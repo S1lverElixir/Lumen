@@ -1,0 +1,69 @@
+{
+  "name": "links_gemini_quota",
+  "description": "Site and YouTube links use Gemini; past the daily Gemini limit the next link gets the honest refusal without a model call.",
+  "env": {
+    "DAILY_USER_GEMINI_LIMIT": "2"
+  },
+  "providers": {
+    "gemini": {
+      "default": {
+        "mode": "stream",
+        "chunks": [
+          "Link",
+          " answer."
+        ],
+        "delay_sec": 0.02,
+        "finish_reason": "STOP"
+      }
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "https://example.com/article what does this page say?"
+    },
+    {
+      "action": "wait_idle"
+    },
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "https://www.youtube.com/watch?v=dQw4w9WgXcQ summarize this video"
+    },
+    {
+      "action": "wait_idle"
+    },
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "https://example.com/another what is this?"
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Link answer."
+    },
+    {
+      "type": "final_text_contains",
+      "text": "Daily limit for complex requests reached."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "gemini",
+      "equals": 2
+    },
+    {
+      "type": "log_contains",
+      "text": "[quota] daily heavy-model limit reached"
+    },
+    {
+      "type": "active_message_count",
+      "min": 3
+    }
+  ]
+}

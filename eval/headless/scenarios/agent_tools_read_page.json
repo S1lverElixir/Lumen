@@ -1,0 +1,130 @@
+{
+  "name": "agent_tools_read_page",
+  "description": "The agent loop calls web_search, then read_page, and the fetched page text reaches the final prompt.",
+  "env": {
+    "WEB_SEARCH_ENABLED": "1",
+    "AGENT_TURN_ENABLED": "1",
+    "GEMINI_AGENT_TURN_ENABLED": "0",
+    "EFFORT_AUTO": "1",
+    "READ_PAGE_ENABLED": "1",
+    "READ_PAGE_AUTO": "1"
+  },
+  "search": {
+    "ddg_lite_html": "<a rel=\"nofollow\" href=\"https://example.com/cats\">Cats report</a><td class='result-snippet'>Cats are popular pets in the latest report.</td>",
+    "ddg_html": "<a rel=\"nofollow\" href=\"https://example.com/cats\">Cats report</a><td class='result-snippet'>Cats are popular pets in the latest report.</td>",
+    "ddg_full_html": "<a class=\"result__a\" href=\"https://example.com/cats\">Cats report</a><a class=\"result__snippet\">Cats are popular pets in the latest report.</a>"
+  },
+  "read_page": {
+    "pages": {
+      "https://example.com/cats": {
+        "status": 200,
+        "content_type": "text/html; charset=utf-8",
+        "body": "<html><body><h1>Cats report</h1><p>PAGE_EVIDENCE marker: cats sleep sixteen hours a day.</p></body></html>"
+      }
+    }
+  },
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "text",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_search",
+              "type": "function",
+              "function": {
+                "name": "web_search",
+                "arguments": "{\"query\":\"latest cats report\"}"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "text",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_read",
+              "type": "function",
+              "function": {
+                "name": "read_page",
+                "arguments": "{\"url\":\"https://example.com/cats\"}"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "text",
+          "content": ""
+        },
+        {
+          "mode": "stream",
+          "chunks": [
+            "Cats sleep ",
+            "sixteen hours a day."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "latest news about cats"
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 35
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Cats sleep sixteen hours a day."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "search",
+      "min": 1
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "read_page",
+      "min": 1
+    },
+    {
+      "type": "provider_call_request_contains",
+      "provider": "munito",
+      "text": "Cats are popular pets in the latest report."
+    },
+    {
+      "type": "provider_call_request_contains",
+      "provider": "munito",
+      "text": "PAGE_EVIDENCE marker"
+    },
+    {
+      "type": "log_contains",
+      "text": "[agent] chat="
+    },
+    {
+      "type": "log_contains",
+      "text": "reads=1"
+    },
+    {
+      "type": "log_not_contains",
+      "text": "read_page returned no readable text"
+    },
+    {
+      "type": "log_contains",
+      "text": "[router] chat=1001"
+    },
+    {
+      "type": "log_contains",
+      "text": "effort=medium"
+    }
+  ]
+}

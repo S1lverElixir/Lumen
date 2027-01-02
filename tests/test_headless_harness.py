@@ -793,6 +793,8 @@ def test_failed_scenario_overwrites_stale_artifacts(tmp_path):
     transcript = json.loads((out_dir / "transcript.json").read_text(encoding="utf-8"))
     assert transcript["ok"] is False
     assert "unknown scenario action" in transcript["error"]
+    assert "step 1 (action='bogus')" in transcript["error"]
+    assert transcript["failed_step"] == {"index": 1, "action": "bogus"}
     assert (out_dir / "transcript.md").exists()
     assert (out_dir / "trace.json").exists()
     assert (out_dir / "error.txt").exists()
@@ -840,3 +842,261 @@ def test_headless_runner_search_scenario_has_no_blocked_html_request(tmp_path):
     transcript = json.loads((tmp_path / "search_fresh_answer" / "transcript.json").read_text(encoding="utf-8"))
     assert transcript["ok"] is True
     assert not any("DuckDuckGo html failed" in line for line in transcript["trace_logs"])
+
+
+def test_fake_munito_stream_matches_openai_chunk_schema():
+    backend = FakeBackend()
+    backend.configure({"munito": {"responses": [{
+        "mode": "stream", "chunks": ["one", "two"], "delay_sec": 0,
+        "finish_reason": "stop",
+        "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+    }]}})
+    server = FakeServer(backend)
+    server.start()
+    try:
+        status, raw = runner._http(
+            server.base_url + "/munito/v1/chat/completions", method="POST",
+            payload={
+                "model": "test-model", "stream": True,
+                "stream_options": {"include_usage": True},
+            }, timeout=5.0,
+        )
+        assert status == 200
+        data_lines = [
+            line[len("data: "):] for line in raw.decode("utf-8").splitlines()
+            if line.startswith("data: ")
+        ]
+        assert data_lines[-1] == "[DONE]"
+        frames = [json.loads(line) for line in data_lines[:-1]]
+        assert all(frame["object"] == "chat.completion.chunk" for frame in frames)
+        assert all(frame["model"] == "test-model" for frame in frames)
+        content = [
+            frame["choices"][0]["delta"]["content"]
+            for frame in frames
+            if frame.get("choices") and frame["choices"][0]["delta"].get("content")
+        ]
+        assert content == ["one", "two"]
+        finishes = [
+            frame["choices"][0]["finish_reason"]
+            for frame in frames
+            if frame.get("choices") and frame["choices"][0].get("finish_reason")
+        ]
+        assert finishes == ["stop"]
+        assert all(frame["choices"][0]["index"] == 0 for frame in frames if frame.get("choices"))
+        assert frames[-1]["choices"] == []
+        assert frames[-1]["usage"]["total_tokens"] == 7
+    finally:
+        server.stop()
+
+
+def test_fake_munito_nonstream_tool_calls_and_error_schema():
+    backend = FakeBackend()
+    backend.configure({"munito": {"responses": [
+        {
+            "mode": "text", "content": None,
+            "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "web_search", "arguments": "{\"query\": \"x\"}"},
+            }],
+        },
+        {"mode": "error", "status": 503, "message": "no free capacity"},
+    ]}})
+    server = FakeServer(backend)
+    server.start()
+    try:
+        status, raw = runner._http(
+            server.base_url + "/munito/v1/chat/completions", method="POST",
+            payload={"model": "test-model", "messages": [], "stream": False}, timeout=5.0,
+        )
+        assert status == 200
+        body = json.loads(raw.decode("utf-8"))
+        assert body["object"] == "chat.completion"
+        assert body["model"] == "test-model" and body["choices"][0]["index"] == 0
+        message = body["choices"][0]["message"]
+        assert message["content"] is None
+        assert message["tool_calls"][0]["function"]["name"] == "web_search"
+        assert body["choices"][0]["finish_reason"] == "tool_calls"
+
+        status, raw = runner._http(
+            server.base_url + "/munito/v1/chat/completions", method="POST",
+            payload={"model": "test-model", "messages": [], "stream": False}, timeout=5.0,
+        )
+        assert status == 503
+        error = json.loads(raw.decode("utf-8"))["error"]
+        assert error["message"] == "no free capacity"
+        assert error["type"] and error["code"] == 503 and "param" in error
+    finally:
+        server.stop()
+
+
+def test_fake_gemini_stream_uses_sse_only_with_alt_and_maps_statuses():
+    backend = FakeBackend()
+    backend.configure({"gemini": {"responses": [
+        {"mode": "stream", "chunks": ["a", "b"], "delay_sec": 0, "finish_reason": "STOP"},
+        {"mode": "stream", "chunks": ["a"], "delay_sec": 0, "finish_reason": "STOP"},
+        {"mode": "error", "status": 504, "message": "deadline"},
+    ]}})
+    server = FakeServer(backend)
+    server.start()
+    path = "/v1beta/models/gemini-test:streamGenerateContent"
+    try:
+        status, raw = runner._http(
+            server.base_url + path, method="POST", payload={"contents": []}, timeout=5.0,
+        )
+        assert status == 200
+        frames = json.loads(raw.decode("utf-8"))
+        assert isinstance(frames, list) and len(frames) == 3
+        assert frames[0]["modelVersion"] == "gemini-test-headless"
+
+        status, raw = runner._http(
+            server.base_url + path + "?alt=sse", method="POST",
+            payload={"contents": []}, timeout=5.0,
+        )
+        assert status == 200
+        text = raw.decode("utf-8")
+        assert "data: " in text and "\"finishReason\": \"STOP\"" in text
+
+        status, raw = runner._http(
+            server.base_url + path + "?alt=sse", method="POST",
+            payload={"contents": []}, timeout=5.0,
+        )
+        assert status == 504
+        error = json.loads(raw.decode("utf-8"))["error"]
+        assert error["status"] == "DEADLINE_EXCEEDED" and error["code"] == 504
+    finally:
+        server.stop()
+
+
+def test_fake_read_relay_enforces_secret_and_serves_fixture():
+    from urllib.parse import quote
+    from eval.headless.fake_server import HEADLESS_PROXY_SECRET
+
+    backend = FakeBackend()
+    backend.read_pages = {
+        "https://example.com/x": {
+            "status": 200, "content_type": "text/html; charset=utf-8",
+            "body": "<p>page body</p>",
+        },
+    }
+    server = FakeServer(backend)
+    server.start()
+    url = server.base_url + "/read?url=" + quote("https://example.com/x", safe="")
+    try:
+        status, _raw = runner._http(url, timeout=5.0)
+        assert status == 401
+        status, raw = runner._http(
+            url, headers={"X-Lumen-Proxy-Secret": HEADLESS_PROXY_SECRET}, timeout=5.0,
+        )
+        assert status == 200 and b"page body" in raw
+        status, _raw = runner._http(
+            server.base_url + "/read?url=" + quote("https://example.com/missing", safe=""),
+            headers={"X-Lumen-Proxy-Secret": HEADLESS_PROXY_SECRET}, timeout=5.0,
+        )
+        assert status == 404
+        calls = backend.snapshot()["provider_calls"]
+        assert [call["provider"] for call in calls] == ["read_page", "read_page"]
+        assert calls[0]["model"] == "https://example.com/x"
+    finally:
+        server.stop()
+
+
+def test_fake_answer_guest_query_returns_sent_guest_message():
+    backend = FakeBackend()
+    status, payload = backend.handle_telegram(
+        "answerGuestQuery", {"guest_query_id": "gq-9", "result": {"id": "1"}},
+    )
+    assert status == 200 and payload["ok"] is True
+    assert payload["result"] == {"inline_message_id": "guest_gq-9"}
+
+
+def test_new_assertion_types_and_missing_fields():
+    snapshot = {
+        "messages": [],
+        "provider_calls": [{
+            "provider": "munito", "request_text": "snippet PAGE_EVIDENCE",
+            "image_count": 2, "has_audio": True,
+        }],
+        "telegram_calls": [{
+            "method": "answerGuestQuery",
+            "params": {"result": {"input_message_content": {"message_text": "guest hi"}}},
+        }],
+    }
+    state = {"global_quota": {"user_daily": {"1001": {"draw": 0}}}}
+    logs = ["Bot startup: headless mode.", "Bot startup: headless mode."]
+    checks = [
+        {"type": "provider_call_request_contains", "provider": "munito", "text": "PAGE_EVIDENCE"},
+        {"type": "provider_call_request_not_contains", "provider": "munito", "text": "INVENTED"},
+        {"type": "provider_call_image_count", "provider": "munito", "min": 2},
+        {"type": "provider_call_has_audio", "provider": "munito", "min": 1},
+        {"type": "state_field_equals", "path": "global_quota.user_daily.1001.draw", "equals": 0},
+        {"type": "log_count", "text": "Bot startup", "equals": 2},
+        {"type": "telegram_call_param_contains", "method": "answerGuestQuery",
+         "path": "result.input_message_content.message_text", "text": "guest hi"},
+    ]
+    results = runner._evaluate_assertions(checks, snapshot, [], logs, state=state)
+    assert [item["ok"] for item in results] == [True] * len(checks)
+    missing = [
+        {"type": "provider_call_request_contains", "provider": "munito"},
+        {"type": "provider_call_request_not_contains", "provider": "munito"},
+        {"type": "provider_call_image_count", "provider": "munito"},
+        {"type": "provider_call_has_audio", "provider": "munito"},
+        {"type": "state_field_equals", "path": "global_quota.missing", "equals": 0},
+        {"type": "log_count", "text": "Bot startup"},
+        {"type": "telegram_call_param_contains", "method": "answerGuestQuery"},
+    ]
+    results = runner._evaluate_assertions(missing, snapshot, [], logs, state=state)
+    assert [item["ok"] for item in results] == [False] * len(missing)
+
+
+def test_make_update_guest_album_and_callback():
+    update = runner._make_update({"guest": True, "guest_query_id": "gq", "text": "hi"}, 1, 100)
+    assert "message" not in update
+    assert update["guest_message"]["guest_query_id"] == "gq"
+    album = runner._make_update({"photo": True, "media_group_id": "mg", "text": ""}, 2, 101)
+    assert album["message"]["media_group_id"] == "mg"
+
+    backend = FakeBackend()
+    backend.handle_telegram("sendMessage", {
+        "chat_id": -1001, "text": "live",
+        "reply_markup": {"inline_keyboard": [[{"text": "stop", "callback_data": "stop:-1001:tok"}]]},
+    })
+    callback = runner._make_callback_update(
+        {"user_id": 1002, "chat_id": -1001, "data_from": "reply_markup"}, 5, backend,
+    )
+    assert callback["update_id"] == 5
+    query = callback["callback_query"]
+    assert query["data"] == "stop:-1001:tok"
+    assert query["from"]["id"] == 1002
+    assert query["message"]["chat"]["id"] == -1001
+    with pytest.raises(RuntimeError, match="callback step needs"):
+        runner._make_callback_update({"user_id": 1002, "chat_id": 777}, 6, backend)
+
+
+def test_scenario_rejects_bad_read_page_fixture(tmp_path):
+    scenario = tmp_path / "bad_read.json"
+    scenario.write_text(json.dumps({
+        "name": "bad_read",
+        "read_page": {"pages": {"https://example.com": {"status": "nope"}}},
+    }), encoding="utf-8")
+    assert runner.run_scenario(scenario, tmp_path / "out") is False
+    transcript = json.loads((tmp_path / "out" / "bad_read" / "transcript.json").read_text(encoding="utf-8"))
+    assert "read_page" in transcript["error"]
+
+
+def test_headless_runner_restarts_bot_and_keeps_state(tmp_path):
+    scenario = _REPO_ROOT / "eval" / "headless" / "scenarios" / "restart_persists_state.json"
+    assert runner.run_scenario(scenario, tmp_path) is True
+    transcript = json.loads((tmp_path / "restart_persists_state" / "transcript.json").read_text(encoding="utf-8"))
+    assert transcript["ok"] is True
+    assert any("Noted: cobalt." in call.get("request_text", "")
+               for call in transcript["provider_calls"] if call["provider"] == "munito")
+
+
+def test_headless_runner_guest_answer_has_no_chat_message(tmp_path):
+    scenario = _REPO_ROOT / "eval" / "headless" / "scenarios" / "guest_inline_answer.json"
+    assert runner.run_scenario(scenario, tmp_path) is True
+    transcript = json.loads((tmp_path / "guest_inline_answer" / "transcript.json").read_text(encoding="utf-8"))
+    assert transcript["ok"] is True
+    assert [call["method"] for call in transcript["telegram_calls"] if call["method"] == "answerGuestQuery"] == [
+        "answerGuestQuery",
+    ]

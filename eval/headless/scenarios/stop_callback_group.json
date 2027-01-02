@@ -1,0 +1,108 @@
+{
+  "name": "stop_callback_group",
+  "description": "In a group another user's stop callback is ignored; the author's inline stop button cancels the stream.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Part one. ",
+            "Part two. ",
+            "Part three should not be seen. ",
+            "Part four should not be seen."
+          ],
+          "delay_sec": 0.5,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "chat_id": -1001,
+      "chat_type": "supergroup",
+      "text": "@lumen_headless_bot say hello slowly"
+    },
+    {
+      "action": "wait_for",
+      "condition": {
+        "type": "message_text_contains",
+        "text": "Part one."
+      },
+      "timeout_sec": 15
+    },
+    {
+      "action": "callback",
+      "user_id": 1002,
+      "chat_id": -1001,
+      "data_from": "reply_markup"
+    },
+    {
+      "action": "sleep",
+      "seconds": 0.8
+    },
+    {
+      "action": "wait_for",
+      "condition": {
+        "type": "message_text_contains",
+        "text": "Part two."
+      },
+      "timeout_sec": 15
+    },
+    {
+      "action": "callback",
+      "user_id": 1001,
+      "chat_id": -1001,
+      "data_from": "reply_markup"
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 25
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Part one."
+    },
+    {
+      "type": "final_text_contains",
+      "text": "Part two."
+    },
+    {
+      "type": "final_text_contains",
+      "text": "Stopped."
+    },
+    {
+      "type": "final_text_not_contains",
+      "text": "Part four"
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "min": 1,
+      "max": 1
+    },
+    {
+      "type": "telegram_call_count",
+      "method": "answerCallbackQuery",
+      "min": 2
+    },
+    {
+      "type": "telegram_call_exists",
+      "method": "editMessageReplyMarkup"
+    },
+    {
+      "type": "active_message_count",
+      "min": 1,
+      "max": 1
+    },
+    {
+      "type": "log_contains",
+      "text": "[stop]"
+    }
+  ]
+}

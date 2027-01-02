@@ -1,0 +1,52 @@
+{
+  "name": "long_message_split",
+  "description": "An answer past the Telegram length limit is split into several messages without losing its tail.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "HEAD-MARKER start of the long answer. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. The first long part must be split across Telegram messages without losing a single character. ",
+            "The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. The middle part keeps the answer well past the Telegram limit and must still stream smoothly. ",
+            "The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. The third part continues after the boundary so the split is exercised more than once. ",
+            "The final part still has to arrive complete and unbroken at the end. The final part still has to arrive complete and unbroken at the end. The final part still has to arrive complete and unbroken at the end. The final part still has to arrive complete and unbroken at the end.  TAIL-MARKER end of the long answer."
+          ],
+          "delay_sec": 0.005,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Write a long answer."
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 40
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "HEAD-MARKER"
+    },
+    {
+      "type": "final_text_contains",
+      "text": "TAIL-MARKER"
+    },
+    {
+      "type": "active_message_count",
+      "min": 2
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "min": 1,
+      "max": 1
+    }
+  ]
+}

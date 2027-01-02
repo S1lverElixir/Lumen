@@ -1,0 +1,79 @@
+{
+  "name": "restart_persists_state",
+  "description": "The bot restarts gracefully on the same state directory; history survives and reaches the model on the next message.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Noted: ",
+            "cobalt."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "stop"
+        },
+        {
+          "mode": "stream",
+          "chunks": [
+            "Cobalt",
+            " is remembered."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "stop"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Remember the word cobalt."
+    },
+    {
+      "action": "wait_idle"
+    },
+    {
+      "action": "restart"
+    },
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Which word did I ask you to remember?"
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Cobalt is remembered."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "equals": 2
+    },
+    {
+      "type": "provider_call_request_contains",
+      "provider": "munito",
+      "text": "Noted: cobalt."
+    },
+    {
+      "type": "state_history_contains",
+      "text": "Noted: cobalt."
+    },
+    {
+      "type": "log_count",
+      "text": "Bot startup: headless mode.",
+      "min": 2,
+      "max": 2
+    },
+    {
+      "type": "active_message_count",
+      "equals": 2
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "name": "photo_album",
+  "description": "A two-photo album with the caption on the second item reaches Munito vision as one two-image message.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "text",
+          "text": "Two album photos arrived."
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "photo": true,
+      "photo_file_id": "photo1",
+      "media_group_id": "album-1"
+    },
+    {
+      "action": "message",
+      "user_id": 1001,
+      "photo": true,
+      "photo_file_id": "photo2",
+      "media_group_id": "album-1",
+      "caption": "How many photos are here?"
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 25
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Two album photos arrived."
+    },
+    {
+      "type": "telegram_call_count",
+      "method": "getFile",
+      "min": 2
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "min": 1
+    },
+    {
+      "type": "provider_call_image_count",
+      "provider": "munito",
+      "min": 2
+    },
+    {
+      "type": "devtrace_latest_field",
+      "field": "provider",
+      "equals": "munito"
+    }
+  ]
+}
