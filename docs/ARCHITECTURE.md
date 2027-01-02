@@ -42,7 +42,7 @@ Deeper references: [routing and search](ROUTING_AND_SEARCH.md), [feature pipelin
 | `lumen/chat_state.py`, `lumen/state_storage.py` | Chat snapshots, index, locks, storage backends. |
 | `lumen/memory.py`, `lumen/quotas.py`, `lumen/limits.py` | History and summary, quota counters, rate windows, pick queue. |
 | `lumen/security.py`, `lumen/system_prompt.py` | Injection and leak defenses; the persona prompt. |
-| `lumen/devtrace.py` | JSONL diagnostic trace, on by default; per-chat consent, and unknown consent fails closed (see SECURITY_MODEL). |
+| `lumen/devtrace.py` | JSONL diagnostic trace; opt-out in private chats, opt-in in groups; unknown consent fails closed (see SECURITY_MODEL). |
 | `lumen/errors.py`, `lumen/model_speed.py` | Error classification; measured latency used for route ordering. |
 | `lumen/telegram_transport.py`, `lumen/transport_calls.py` | Sessions, proxy rotation and health, tri-state Telegram calls. |
 | `lumen/proxy_url.py` | Shared normalization and yarl scope validation for Telegram, TikWM and Cloudflare proxy/API origins. |

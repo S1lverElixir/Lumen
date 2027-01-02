@@ -370,6 +370,9 @@ async def _plan_call(
     }
     timeout = (_STEP_CALL_MAX_SEC if remaining is None
                else min(_STEP_CALL_MAX_SEC, remaining - network_reserve))
+    from lumen import search as lumen_search
+    if not lumen_search.reserve_search_attempt():
+        return None
     lumen_quotas._record_stats_event("model_attempts")
     if result is not None:
         result.provider_attempted = True

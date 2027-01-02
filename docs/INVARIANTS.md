@@ -113,6 +113,10 @@ true when the surrounding code changes.
   Ogg/Opus. A guessed MP3 with no decoded output fails instead of sending silence.
 - A rate limit anywhere in an exception chain keeps its verdict; a status-less
   leaf does not erase it.
+- TikTok downloads have their own per-user daily count and byte limits plus a
+  process-wide daily byte budget; bytes are reserved before download and charged
+  for bytes actually read, including partial reads before a cap abort. Group
+  TikTok links require an explicit mention by default (`TIKTOK_GROUP_REQUIRE_MENTION=1`).
 - A voice reply does not re-raise a Telegram send failure. Delivered chunks stay
   charged; definite failures return their reservation; unknown outcomes stay
   charged and silent.
@@ -131,7 +135,9 @@ true when the surrounding code changes.
 
 - External search is keyless: no Tavily, Brave, Exa or YouTube API key is read
   or called. Search caps are process-wide daily ceilings, and a failed or empty
-  query spends a retry token before a real loop slot.
+  query spends a retry token before a real loop slot. Per user, planner calls and
+  executed searches share `DAILY_USER_SEARCH_LIMIT`; the attempt is reserved before
+  the provider or network call and is not refunded by `/stop`.
 - `WEB_SEARCH_ENABLED` and `WEB_SEARCH_FACT_APIS` are on-switches: `0`, `false`,
   `no` and `off` disable them.
 - External search layers run in parallel inside `WEB_SEARCH_TIMEOUT_SEC`. A single
@@ -184,7 +190,8 @@ true when the surrounding code changes.
 - Public Space logs hash id-like fields, long numbers, links and IP literals.
   Metrics after `=` stay readable. A new secret environment variable needs a
   `_SECRET_NAMES` entry and a regression test.
-- The trace store keeps salted hashes and placeholders, not raw chat ids or
+- The trace store is opt-out in private chats and opt-in in groups; a group
+  records nothing until an explicit enable. It keeps salted hashes and placeholders, not raw chat ids or
   handles; `t.me`/`telegram.me`/`telegram.dog` user, chat and invite links and
   `tg://resolve|join` links are folded too. Banned
   senders are not recorded by the inbound middleware. `/settings` stops new trace

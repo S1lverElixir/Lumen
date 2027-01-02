@@ -131,6 +131,11 @@ async def run_search_turn(
         timeout = (_STEP_CALL_MAX_SEC if remaining is None
                    else min(_STEP_CALL_MAX_SEC, max(1.0, remaining - net_reserve)))
         started = time.monotonic()
+        from lumen import search as lumen_search
+        if not lumen_search.reserve_search_attempt():
+            log.info("[agent-gemini] per-user search limit reached")
+            result.failed = True
+            break
         from lumen import quotas as lumen_quotas
         lumen_quotas._record_stats_event("model_attempts")
         result.provider_attempted = True

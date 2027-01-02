@@ -179,6 +179,19 @@ def _actor_is_owner() -> bool:
     return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
 
 
+def reserve_search_attempt() -> bool:
+    """Charge one per-person planner/search attempt before external work starts.
+
+    Without an actor (tests, CLI) the per-person limit is not applied; the process-wide
+    cap still protects shared search infrastructure.
+    """
+    actor = _SEARCH_ACTOR.get()
+    if actor is None or _actor_is_owner():
+        return True
+    from lumen import quotas as lumen_quotas
+    return lumen_quotas._reserve_user_daily(actor, search=1) is not None
+
+
 def web_search_max_results() -> int:
     """How many snippets to paste into the prompt (WEB_SEARCH_MAX_RESULTS, default 5)."""
     try:
@@ -2859,6 +2872,9 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     if not queries:
         log.info("[web-search] Empty query after cleanup (context=%s)", "yes" if context else "no")
         return SearchResults((), {"empty_query": 1})
+    if not reserve_search_attempt():
+        log.debug("[web-search] Per-user search limit reached; answering without live search")
+        return SearchResults()
     note_search_call()
     timeout = timeout_sec if timeout_sec else web_search_timeout_sec()
     limit = max_results if max_results else web_search_max_results()

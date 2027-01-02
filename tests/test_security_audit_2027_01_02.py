@@ -377,6 +377,132 @@ def test_invisible_blank_commands_are_rejected_before_paid_path(rate_guard_setup
     assert lumen_limits.user_rate_limits == {}
 
 
+def test_user_search_limit_blocks_attempts_after_quota(monkeypatch):
+    monkeypatch.setattr(bot, "DAILY_USER_SEARCH_LIMIT", 1)
+    lumen_quotas._reset_quota_if_new_day(force=True)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("987001", None)
+    lumen_search.reset_search_counters_for_tests()
+    token = lumen_search.set_search_actor(987001)
+    try:
+        assert lumen_search.reserve_search_attempt() is True
+        assert lumen_search.reserve_search_attempt() is False
+        assert (lumen_quotas._user_daily_peek(987001) or {}).get("search") == 1
+
+        def fail_note():
+            raise AssertionError("search must not reach the network after the limit")
+
+        monkeypatch.setattr(lumen_search, "note_search_call", fail_note)
+        assert list(asyncio.run(lumen_search.fetch_web_snippets("курс доллара сегодня"))) == []
+        assert lumen_search.search_calls_today() == 0
+    finally:
+        lumen_search.reset_search_actor(token)
+        lumen_search.reset_search_counters_for_tests()
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("987001", None)
+
+
+def test_tiktok_daily_limits_reserve_and_account_bytes(monkeypatch):
+    monkeypatch.setattr(bot, "DAILY_USER_TIKTOK_LIMIT", 1)
+    monkeypatch.setattr(bot, "DAILY_USER_TIKTOK_BYTES_LIMIT", 100)
+    monkeypatch.setattr(bot, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
+    lumen_quotas._reset_quota_if_new_day(force=True)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("987002", None)
+    lumen_quotas.GLOBAL_QUOTA.pop("tiktok_usage", None)
+    try:
+        assert lumen_quotas._reserve_user_daily(987002, tiktok=1) is not None
+        assert lumen_quotas._reserve_user_daily(987002, tiktok=1) is None
+        assert lumen_quotas._tiktok_bytes_remaining(987002) == 100
+        granted = lumen_quotas._reserve_tiktok_bytes(987002, 80)
+        assert granted == 80
+        assert lumen_quotas._tiktok_bytes_remaining(987002) == 20
+        lumen_quotas._settle_tiktok_bytes(987002, granted, 60)
+        entry = lumen_quotas._user_daily_peek(987002) or {}
+        assert entry.get("tiktok") == 1 and entry.get("tiktok_bytes") == 60
+        assert lumen_quotas._tiktok_bytes_remaining(987002) == 40
+        granted_abort = lumen_quotas._reserve_tiktok_bytes(987002, 40)
+        assert granted_abort == 40
+        lumen_quotas._settle_tiktok_bytes(987002, granted_abort, 35)
+        assert lumen_quotas._tiktok_bytes_remaining(987002) == 5
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("987002", None)
+        lumen_quotas.GLOBAL_QUOTA.pop("tiktok_usage", None)
+
+
+def test_tiktok_limit_blocks_download_before_network(rate_guard_setup, monkeypatch):
+    from lumen import tiktok_flow
+    message = rate_guard_setup()
+    message.text = "https://www.tiktok.com/@user/video/1234567890"
+    lumen_quotas._reset_quota_if_new_day(force=True)
+    entry = lumen_quotas._user_daily_entry(456)
+    entry["tiktok"] = bot.DAILY_USER_TIKTOK_LIMIT
+    replies = []
+
+    async def fake_reply(msg, text, **kwargs):
+        replies.append(str(text))
+
+    async def fail_start(*args, **kwargs):
+        raise AssertionError("TikTok status/network must not start after the limit")
+
+    monkeypatch.setattr(lumen_rich, "_safe_reply", fake_reply)
+    monkeypatch.setattr(tiktok_flow.StatusMessage, "start_action", fail_start)
+    try:
+        monkeypatch.setattr(bot, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
+        asyncio.run(tiktok_flow.handle_tiktok(message, message.text))
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("456", None)
+        lumen_chat_state.chat_state.pop(123, None)
+    assert len(replies) == 1
+
+
+def test_devtrace_groups_require_explicit_optin(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEV_TRACE_PATH", str(tmp_path / "trace.jsonl"))
+    cid = -987654321
+    optout = lumen_chat_state._trace_optout_map(create=True)
+    clean = lumen_chat_state._trace_clean_after_map(create=True)
+    optout.pop(str(cid), None)
+    clean.pop(str(cid), None)
+    lumen_chat_state.chat_state.pop(cid, None)
+
+    async def fake_save():
+        return True
+
+    monkeypatch.setattr(lumen_chat_state, "_save_quota_snapshot_now", fake_save)
+    try:
+        assert lumen_chat_state._collection_enabled(cid) is False
+        assert lumen_devtrace.record_inbound(cid, 456, "hidden group msg") is False
+        assert lumen_chat_state._collection_enabled(987654322) is True
+        assert asyncio.run(lumen_chat_state._set_collection_enabled(cid, True)) is True
+        assert lumen_chat_state._collection_enabled(cid) is True
+        assert lumen_devtrace.record_inbound(cid, 456, "opted in group msg") is True
+        assert (tmp_path / "trace.jsonl").exists()
+    finally:
+        lumen_chat_state._trace_optout_map(create=True).pop(str(cid), None)
+        lumen_chat_state._trace_clean_after_map(create=True).pop(str(cid), None)
+        lumen_chat_state.chat_state.pop(cid, None)
+
+
+def test_quota_snapshot_keeps_optional_user_counters():
+    import copy
+    raw = {
+        "user_daily": {
+            "1": {
+                "total": 1, "gemini": 0, "tts": 0, "draw": 0, "bonus": 0,
+                "stt": 2, "search": 3, "tiktok": 4, "tiktok_bytes": 5,
+            }
+        },
+        "tiktok_usage": {"day": "2027-01-02", "bytes": 5},
+    }
+    assert lumen_quotas._validate_global_quota(raw) is True
+    saved = copy.deepcopy(lumen_quotas.GLOBAL_QUOTA)
+    try:
+        lumen_quotas._apply_loaded_quota(raw)
+        entry = lumen_quotas.GLOBAL_QUOTA["user_daily"]["1"]
+        assert entry == raw["user_daily"]["1"]
+        assert lumen_quotas.GLOBAL_QUOTA["tiktok_usage"] == raw["tiktok_usage"]
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.clear()
+        lumen_quotas.GLOBAL_QUOTA.update(saved)
+
+
 def test_media_cap_log_hides_file_path_and_privilege_log_hides_raw_exception(monkeypatch, caplog):
     monkeypatch.setattr(lumen_config, "BOT_TOKEN", "test-token-not-real")
     monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", 10)

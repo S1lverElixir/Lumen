@@ -28,7 +28,7 @@ Every provider except the last one leaves `ROUTE_RESERVE_FOR_NEXT_PROVIDER_SEC` 
 | Sticker | Falls under the image row: Munito vision first, Gemini heavy as the reserve. A video sticker goes to the video row; an animated Lottie (`.tgs`) sticker carries no analyzable media and is skipped instead of failing the turn |
 | Album (`media_group_id`) | Buffered and answered once under the chat lock; each photo follows the image row |
 | Edited message | No handler: an edit never starts a new answer |
-| Group message without a mention | Passive background, recorded for context; a TikTok link still downloads unless `TIKTOK_GROUP_REQUIRE_MENTION=1` |
+| Group message without a mention | Passive background, recorded for context; a TikTok link still downloads only when `TIKTOK_GROUP_REQUIRE_MENTION=0` (default `1` keeps it passive) |
 | Guest chat | Inline mode: one HTML article through `answerGuestQuery`, never a stream |
 | Reply to an earlier photo | The replied photo is the current attachment, excluded from the "past photos" block |
 | `/tts` | Gemini TTS models only |

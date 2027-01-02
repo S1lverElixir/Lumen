@@ -6406,8 +6406,8 @@ def test_rate_limit_key_for_message_never_falls_through_to_none():
     ("привет", True, False, False, False),
     ("привет", False, True, False, False),
     ("привет", False, False, True, False),
-    # A TikTok link is always processed, even without a bot mention in the group.
-    ("гляньте https://www.tiktok.com/@user/video/123", False, False, False, False),
+    # By default a group TikTok link without a mention stays passive (TIKTOK_GROUP_REQUIRE_MENTION=1).
+    ("гляньте https://www.tiktok.com/@user/video/123", False, False, False, True),
 ])
 def test_should_only_record_passively(text, is_private, is_guest, mentioned, expected):
     msg = _FakeIncomingMessage(1)
