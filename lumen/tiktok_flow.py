@@ -1138,15 +1138,26 @@ async def _download_tiktok_quota_bounded(message, session, url: str, *, headers:
     granted = lumen_quotas._reserve_tiktok_bytes(uid, cap_bytes)
     if granted <= 0:
         raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_generic_fail"))
-    data = None
+    progress = [0]
+    token = lumen_tiktok._DOWNLOAD_PROGRESS.set(progress)
     try:
-        data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
-            session, url, headers=headers, cap_bytes=granted,
-        ))
+        try:
+            data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
+                session, url, headers=headers, cap_bytes=granted,
+            ))
+        except BaseException:
+            # Timeout/cancel still spent bytes read before the abort.
+            lumen_quotas._settle_tiktok_bytes(uid, granted, progress[0])
+            raise
+        actual = max(
+            len(data) if data else 0,
+            progress[0],
+            int(getattr(data, "bytes_read", 0) or 0),
+        )
+        lumen_quotas._settle_tiktok_bytes(uid, granted, actual)
         return data
     finally:
-        actual = len(data) if data else int(getattr(data, "bytes_read", 0) or 0)
-        lumen_quotas._settle_tiktok_bytes(uid, granted, actual)
+        lumen_tiktok._DOWNLOAD_PROGRESS.reset(token)
 
 
 async def handle_tiktok(message: Message, url: str) -> None:

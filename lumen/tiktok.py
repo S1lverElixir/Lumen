@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import ipaddress
 import json
 import logging
@@ -481,6 +482,13 @@ def _checked_redirect_url(current_url: str, location: str | None) -> str | None:
     return next_url
 
 
+# Shared mutable progress for the current download so a cancelled/timed-out stream
+# can still charge the bytes already received by the quota wrapper.
+_DOWNLOAD_PROGRESS: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar(
+    "tiktok_download_progress", default=None,
+)
+
+
 class _DownloadResult(bytes):
     """Downloaded bytes plus an outcome reason: ok, too_big, transient or empty.
 
@@ -537,6 +545,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
             "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
         }
     bytes_read = 0
+    progress = _DOWNLOAD_PROGRESS.get()
     try:
         current_url = url
         for _ in range(_DOWNLOAD_MAX_REDIRECTS + 1):
@@ -575,6 +584,8 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
                 async for chunk in resp.content.iter_chunked(65536):
                     total += len(chunk)
                     bytes_read = total
+                    if progress is not None:
+                        progress[0] = total
                     if total > cap:
                         log.warning("[download] Aborting download of %s: exceeded the %d byte cap mid-stream.", _log_safe_url(current_url), cap)
                         # The declared size may be absent; the observed bytes are a lower bound.

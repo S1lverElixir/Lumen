@@ -80,6 +80,18 @@ jobs:
               rm -f "$month_file"
             fi
           done
+          # Also trim old records from surviving month files, including rows written
+          # with a lagging cursor, so the working tree keeps a real 14-day window.
+          cutoff_ts="$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%S)"
+          for month_file in backup-repo/devtrace/*.jsonl; do
+            [ -e "$month_file" ] || continue
+            jq -c --arg cutoff "$cutoff_ts" 'select((.ts // "") >= $cutoff)' "$month_file" > "${month_file}.tmp"
+            if [ -s "${month_file}.tmp" ]; then
+              mv "${month_file}.tmp" "$month_file"
+            else
+              rm -f "$month_file" "${month_file}.tmp"
+            fi
+          done
           cd backup-repo
           git config --global user.name "lumen-backup"
           git config --global user.email "lumen-backup@local"

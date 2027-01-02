@@ -31,7 +31,7 @@ The diagnostic trace (`lumen/devtrace.py`) records inbound messages and commands
 - **Restore rules.** On load the copy is merged back, so restoring chats alone keeps their choice. A later explicit "on" wins over an older opt-out, so a stale backup cannot switch collection off behind the user's back, and a stamp dated in the future is ignored, so a skewed clock cannot lift an opt-out either.
 - **Unknown consent fails closed.** If the quota snapshot is missing while chat state exists, consent is unknown and recording stays off until storage is restored. `/diag` reports `state.consent_unknown`; the restore procedure is in [OPERATIONS.md](OPERATIONS.md#backup-and-restore).
 - **Switches.** The old `DEV_TRACE` switch was removed; an explicit `DEV_TRACE=0` is ignored. The local trace is excluded from Docker and git.
-- **Archive.** The optional six-hour archive writes only v2 records to a private repository, deletes month files older than 14 days (by month name, so up to about six weeks) from the working tree, and stops instead of advancing a lossy cursor. `/settings` stops new records but does not rewrite already archived lines, and git history keeps older revisions. The export endpoint is gated by `ADMIN_PANEL_KEY`.
+- **Archive.** The optional six-hour archive writes only v2 records to a private repository, filters records older than 14 days out of the working tree (old month files are deleted and surviving files are trimmed by timestamp), and stops instead of advancing a lossy cursor. `/settings` stops new records but does not rewrite already archived lines, and git history keeps older revisions. The export endpoint is gated by `ADMIN_PANEL_KEY`.
 
 When `SENTRY_DSN` is set, only sanitized error events are sent:
 

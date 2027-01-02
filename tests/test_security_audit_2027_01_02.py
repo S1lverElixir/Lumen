@@ -503,6 +503,45 @@ def test_quota_snapshot_keeps_optional_user_counters():
         lumen_quotas.GLOBAL_QUOTA.update(saved)
 
 
+def test_tiktok_partial_and_cancelled_downloads_charge_actual_bytes(monkeypatch):
+    from lumen import tiktok as lumen_tiktok
+    from lumen import tiktok_flow
+    monkeypatch.setattr(lumen_limits, "DAILY_USER_TIKTOK_BYTES_LIMIT", 100)
+    monkeypatch.setattr(lumen_limits, "TIKTOK_DAILY_BYTES_LIMIT", 1000)
+    lumen_quotas._reset_quota_if_new_day(force=True)
+    lumen_quotas.GLOBAL_QUOTA.setdefault("user_daily", {}).pop("987003", None)
+    lumen_quotas.GLOBAL_QUOTA.pop("tiktok_usage", None)
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=123), from_user=SimpleNamespace(id=987003),
+        sender_chat=None, guest_bot_caller_user=None, guest_bot_caller_chat=None,
+    )
+
+    async def fake_download(session, url, *, headers=None, cap_bytes=None):
+        progress = lumen_tiktok._DOWNLOAD_PROGRESS.get()
+        if progress is not None:
+            progress[0] = (cap_bytes or 0) + 5
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(lumen_tiktok, "_download_url_bin", fake_download)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(tiktok_flow._download_tiktok_quota_bounded(
+                message, None, "https://example.com/v.mp4", headers={}, cap_bytes=10,
+            ))
+        entry = lumen_quotas._user_daily_peek(987003) or {}
+        assert entry.get("tiktok_bytes") == 15
+        assert lumen_quotas.GLOBAL_QUOTA["tiktok_usage"]["bytes"] == 15
+        granted = lumen_quotas._reserve_tiktok_bytes(987003, 10)
+        assert granted == 10
+        lumen_quotas._settle_tiktok_bytes(987003, granted, 15)
+        entry = lumen_quotas._user_daily_peek(987003) or {}
+        assert entry.get("tiktok_bytes") == 30
+        assert lumen_quotas.GLOBAL_QUOTA["tiktok_usage"]["bytes"] == 30
+    finally:
+        lumen_quotas.GLOBAL_QUOTA.get("user_daily", {}).pop("987003", None)
+        lumen_quotas.GLOBAL_QUOTA.pop("tiktok_usage", None)
+
+
 def test_media_cap_log_hides_file_path_and_privilege_log_hides_raw_exception(monkeypatch, caplog):
     monkeypatch.setattr(lumen_config, "BOT_TOKEN", "test-token-not-real")
     monkeypatch.setattr(lumen_limits, "TELEGRAM_DOWNLOAD_MAX_BYTES", 10)

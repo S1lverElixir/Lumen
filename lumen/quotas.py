@@ -1507,7 +1507,9 @@ def _settle_tiktok_bytes(user_id: int | None, granted: int, actual: int) -> None
     """Release a byte reservation and charge the bytes actually downloaded."""
     global _tiktok_pending_total
     granted = max(0, int(granted))
-    actual = max(0, min(int(actual), granted))
+    # Charge every byte read, even when a 64 KiB chunk crossed the granted cap; the
+    # reservation only bounds the stream, it is not an accounting ceiling.
+    actual = max(0, int(actual))
     key = str(user_id) if user_id is not None else "none"
     pending = max(0, _tiktok_pending_by_user.get(key, 0) - granted)
     if pending:
