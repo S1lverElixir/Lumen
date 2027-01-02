@@ -56,7 +56,7 @@ def _env_switch(name: str, default: bool = True) -> bool:
     return default
 
 
-RATE_LIMIT_MAX_REQUESTS = _env_number("RATE_LIMIT_MAX_REQUESTS", 5, cast=int, min_value=1)
+RATE_LIMIT_MAX_REQUESTS = _env_number("RATE_LIMIT_MAX_REQUESTS", 8, cast=int, min_value=1)
 RATE_LIMIT_WINDOW_SEC = _env_number("RATE_LIMIT_WINDOW_SEC", 30, min_value=1)
 MAX_RATE_LIMIT_KEYS = _env_number("MAX_RATE_LIMIT_KEYS", 20000, cast=int, min_value=100)
 user_rate_limits: dict[int, list[float]] = {}
@@ -67,13 +67,13 @@ settings_rate_limits: dict[int, list[float]] = {}
 blank_command_rate_limits: dict[int, list[float]] = {}
 # New per-day search/TikTok budgets live in the limits owner module instead of
 # growing the bot.py hub; quotas and flows read them from here.
-DAILY_USER_SEARCH_LIMIT = _env_number("DAILY_USER_SEARCH_LIMIT", 20, cast=int, min_value=1)
-DAILY_USER_TIKTOK_LIMIT = _env_number("DAILY_USER_TIKTOK_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_SEARCH_LIMIT = _env_number("DAILY_USER_SEARCH_LIMIT", 60, cast=int, min_value=1)
+DAILY_USER_TIKTOK_LIMIT = _env_number("DAILY_USER_TIKTOK_LIMIT", 20, cast=int, min_value=1)
 DAILY_USER_TIKTOK_BYTES_LIMIT = _env_number(
-    "DAILY_USER_TIKTOK_BYTES_LIMIT", 300 * 1024 * 1024, cast=int, min_value=1024,
+    "DAILY_USER_TIKTOK_BYTES_LIMIT", 1024 * 1024 * 1024, cast=int, min_value=1024,
 )
 TIKTOK_DAILY_BYTES_LIMIT = _env_number(
-    "TIKTOK_DAILY_BYTES_LIMIT", 2 * 1024 * 1024 * 1024, cast=int, min_value=1024 * 1024,
+    "TIKTOK_DAILY_BYTES_LIMIT", 5 * 1024 * 1024 * 1024, cast=int, min_value=1024 * 1024,
 )
 # Navigation is not a chat message: a wider separate window keeps a three-screen
 # walk (open, section, back) usable. Hardcoded on purpose; see docs/ENVIRONMENT.md.

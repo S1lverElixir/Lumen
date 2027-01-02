@@ -981,13 +981,13 @@ TTS_TOTAL_BUDGET_SEC = lumen_limits._env_number("TTS_TOTAL_BUDGET_SEC", 240, min
 # Gemini (links/YouTube/media/freshness with search), plus /tts voiceover and images
 # /draw. 5, not 3: generation is iterative ("not that, redraw it"), and the stage does not preserve the budget
 # digit, while IMAGE_DAILY_LIMIT is lower.
-DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 30, cast=int, min_value=1)
-DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 60, cast=int, min_value=1)
+DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 10, cast=int, min_value=1)
+DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 10, cast=int, min_value=1)
+DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 10, cast=int, min_value=1)
 # Paid Groq Whisper calls before the answer path; after this many attempts the voice
 # falls back to the direct Gemini audio route instead of spending Groq quota.
-DAILY_USER_STT_LIMIT = lumen_limits._env_number("DAILY_USER_STT_LIMIT", 10, cast=int, min_value=1)
+DAILY_USER_STT_LIMIT = lumen_limits._env_number("DAILY_USER_STT_LIMIT", 20, cast=int, min_value=1)
 
 
 

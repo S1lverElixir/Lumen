@@ -341,7 +341,7 @@ def test_blank_draw_is_rate_limited_in_separate_bucket(rate_guard_setup):
     original = lumen_rich._safe_reply
     lumen_rich._safe_reply = fake_reply
     try:
-        for _ in range(7):
+        for _ in range(lumen_limits.RATE_LIMIT_MAX_REQUESTS + 2):
             asyncio.run(lumen_commands.cmd_draw(message))
     finally:
         lumen_rich._safe_reply = original

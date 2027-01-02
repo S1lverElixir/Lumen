@@ -3348,6 +3348,12 @@ async def cmd_stats(message: Message) -> None:
     _search_calls = lumen_search.search_calls_today()
     _search_limit = lumen_search.WEB_SEARCH_DAILY_LIMIT
     _search_on = lumen_search.web_search_is_enabled()
+    _tiktok_bytes = lumen_quotas._tiktok_usage_day_bytes()
+    _tiktok_limit = lumen_limits.TIKTOK_DAILY_BYTES_LIMIT
+    _tiktok_links = sum(
+        int(entry.get("tiktok") or 0)
+        for entry in (_day_users or {}).values() if isinstance(entry, dict)
+    ) if isinstance(_day_users, dict) else 0
     quota_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day") or "—"
     webhook_text = await _webhook_task
 
@@ -3366,6 +3372,8 @@ async def cmd_stats(message: Message) -> None:
         f"пустых: {_day_stats.get('model_failures', 0)}\n"
         f"Внешний поиск: {_search_calls}/{_search_limit} обращений за сутки, "
         f"свитч {'включён' if _search_on else 'выключен'}\n"
+        f"TikTok: {_tiktok_links} ссылок, {_tiktok_bytes / (1024 * 1024):.1f}/"
+        f"{_tiktok_limit / (1024 * 1024):.0f} МБ за сутки\n"
         f"<b>Gemini — запросов по моделям (лимит провайдера справочно):</b>\n{gemini_text}\n\n"
         f"{munito_block}"
         f"{image_block}"

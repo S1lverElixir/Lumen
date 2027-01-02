@@ -46,16 +46,16 @@ _TAG_NAME_RE = re.compile(r"<([a-z][a-z0-9]*)")
 _READ_DAY = ""
 _READ_CALLS = 0
 # One person's share of the overall daily cap: without it, one user's requests
-# exhausted all 75 reads and left none for others.
+# exhausted all reads and left none for others.
 _USER_READS: dict[str, int] = {}
 _USER_READ_PENDING: dict[str, int] = {}
 
 
 def read_page_user_limit() -> int:
     try:
-        return max(0, int((os.getenv("READ_PAGE_USER_DAILY_LIMIT", "") or "10").strip()))
+        return max(0, int((os.getenv("READ_PAGE_USER_DAILY_LIMIT", "") or "20").strip()))
     except (TypeError, ValueError):
-        return 10
+        return 20
 
 
 def _user_key() -> str:
@@ -83,11 +83,11 @@ def read_page_max_chars() -> int:
 
 def read_page_daily_limit() -> int:
     # Derived: 250 responses per day, 15-20% fresh, 1-2 reads per fresh response —
-    # 40-100 calls; 75s of headroom and within the Deno account's total monthly traffic.
+    # 40-100 calls; 100 covers the upper bound while staying within the Deno account's traffic.
     try:
-        return max(0, int((os.getenv("READ_PAGE_DAILY_LIMIT", "") or "75").strip()))
+        return max(0, int((os.getenv("READ_PAGE_DAILY_LIMIT", "") or "100").strip()))
     except (TypeError, ValueError):
-        return 75
+        return 100
 
 
 def read_page_timeout_sec() -> float:

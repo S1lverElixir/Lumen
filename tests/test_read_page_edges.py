@@ -24,9 +24,9 @@ def test_read_page_limit_parsers_fall_back_on_invalid_environment(monkeypatch):
     monkeypatch.setenv("READ_PAGE_MAX_CHARS", "bad")
     monkeypatch.setenv("READ_PAGE_DAILY_LIMIT", "bad")
     monkeypatch.setenv("READ_PAGE_TIMEOUT_SEC", "bad")
-    assert rp.read_page_user_limit() == 10
+    assert rp.read_page_user_limit() == 20
     assert rp.read_page_max_chars() == 6000
-    assert rp.read_page_daily_limit() == 75
+    assert rp.read_page_daily_limit() == 100
     assert rp.read_page_timeout_sec() == 10.0
 
 
