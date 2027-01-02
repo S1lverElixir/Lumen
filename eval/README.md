@@ -40,29 +40,51 @@ Question corpora: [persona_questions.json](persona_questions.json),
 
 [headless/runner.py](headless/runner.py) runs the real bot code in a subprocess against loopback fakes:
 a fake Telegram Bot API, a fake Munito SSE endpoint, a fake Gemini REST endpoint used through the
-real Google GenAI SDK, plus fake Groq, Cloudflare, Pollinations and search endpoints. The headless
+real Google GenAI SDK, plus fake Groq, Cloudflare, Pollinations, search and `/read` relay endpoints. The headless
 HTTP session resolves loopback only, so a missing fixture cannot reach the live network. No tokens,
 Docker or VM are involved; the bot server binds `127.0.0.1` and refuses to start when `SPACE_ID` or
 `SPACE_HOST` is set.
 
+The full offline path is one command:
+
 ```bash
-python eval/headless/runner.py --list
-python eval/headless/runner.py --scenario plain_stream
 python eval/headless/runner.py --all
 ```
 
-A scenario JSON describes scripted provider responses, incoming updates (text, photo, voice,
-caption), optional safe `env` overrides (only non-transport tuning switches such as
-`WEB_SEARCH_ENABLED`), Telegram fault injection (`telegram_faults`), per-message edit rate limiting
-(`telegram_limits`), search fixtures (`search`, including `ddg_lite_html` and `ddg_full_html`) and
-assertions. Each run writes `transcript.json`, a readable `transcript.md` preview, `trace.json`,
+Other entry points:
+
+```bash
+python eval/headless/runner.py --list
+python eval/headless/runner.py --scenario plain_stream
+```
+
+A scenario JSON describes scripted provider responses, incoming updates (text, photo, voice, caption,
+media group), optional safe `env` overrides (only non-transport tuning switches such as
+`WEB_SEARCH_ENABLED` or `MUNITO_ENABLED`), Telegram fault injection (`telegram_faults`), per-message edit rate limiting
+(`telegram_limits`), search fixtures (`search`, including `ddg_lite_html` and `ddg_full_html`), page relay fixtures
+(`read_page.pages`), and assertions. Steps support `message`, `callback` (including `data_from: reply_markup`),
+`restart` (graceful stop and restart on the same state directory), `sleep`, `wait_for` and `wait_idle`.
+Each run writes `transcript.json`, a readable `transcript.md` preview, `trace.json`,
 `state.json` and the bot logs under the output directory (default: `%TEMP%/lumen-headless/<pid>`,
 per process so concurrent runs do not overwrite each other; override with `--out`); failed runs
-write the same artifacts with `ok: false` plus `error.txt`.
-Set `HEADLESS_KEEP_RUN_DIR=1` to keep the temporary state directory. Bundled scenarios cover a plain
-stream, Munito-to-Gemini failover, automatic continuation after a broken stream, `/stop` mid-stream,
-duplicate update deduplication, photo vision, voice transcription, search snippets, `/draw` through
-Cloudflare and a Telegram 429 retry.
+write the same artifacts with `ok: false` plus `error.txt`. A failed step reports its step number and action;
+the final summary lists every failed scenario with its `error.txt` path.
+Set `HEADLESS_KEEP_RUN_DIR=1` to keep the temporary state directory.
+
+Bundled scenarios cover plain streaming through Munito and Gemini, long-message splitting, Munito-to-Gemini
+failover, provider hangs and model timeouts, total provider failure, automatic continuation after a broken
+stream, `/stop`, the DM stop square and group stop callbacks (including another user's ignored stop),
+duplicate update deduplication, photo vision, two-photo albums, voice transcription and Gemini audio fallback,
+search snippets, site/YouTube links with the Gemini daily-limit refusal, guest inline answers, `/draw` through
+Cloudflare, draw refusal without an image call or charge, TTS failure with quota refund, restart with persisted
+state, the agent loop with `web_search` and `read_page` tools, page reading with an invented URL and a relay 401
+pause, and Telegram 429 retries. Each scenario must have assertions; an assertion-free scenario fails.
+
+The fakes follow the official wire shapes where the bot observes them (Telegram Bot API messages, callbacks,
+guest queries and flood parameters; OpenAI-compatible stream chunks, `include_usage`, tool calls and `[DONE]`;
+Gemini `alt=sse` streaming, error statuses and usage metadata; Groq transcription JSON; Cloudflare Workers AI
+image JSON; the relay `/read` contract with the proxy secret). They are still stubs: a passing run proves the
+local path and error handling, not real Telegram rendering, provider quality, quotas or network egress.
 
 ## Reference material
 
