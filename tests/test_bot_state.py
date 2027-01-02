@@ -6316,10 +6316,10 @@ def test_restore_single_chat_keeps_language_across_restart():
         lumen_chat_state.chat_state.pop(cid, None)
 
 
-def test_check_and_register_rate_limit_blocks_after_five_requests():
+def test_check_and_register_rate_limit_blocks_after_limit_requests():
     lumen_limits.user_rate_limits.pop(999950, None)
     try:
-        for _ in range(5):
+        for _ in range(lumen_limits.RATE_LIMIT_MAX_REQUESTS):
             assert lumen_limits._check_and_register_rate_limit(999950) is False
         assert lumen_limits._check_and_register_rate_limit(999950) is True
     finally:
@@ -6331,10 +6331,10 @@ def test_check_and_register_rate_limit_does_not_extend_punishment():
     # otherwise, a user who keeps writing will never get out from under the limit.
     lumen_limits.user_rate_limits.pop(999951, None)
     try:
-        for _ in range(5):
+        for _ in range(lumen_limits.RATE_LIMIT_MAX_REQUESTS):
             lumen_limits._check_and_register_rate_limit(999951)
         assert lumen_limits._check_and_register_rate_limit(999951) is True
-        assert len(lumen_limits.user_rate_limits[999951]) == 5
+        assert len(lumen_limits.user_rate_limits[999951]) == lumen_limits.RATE_LIMIT_MAX_REQUESTS
     finally:
         lumen_limits.user_rate_limits.pop(999951, None)
 
@@ -6350,7 +6350,7 @@ def test_reject_rate_limited_message_does_not_create_chat_state(monkeypatch):
     # get_state. The language of an existing chat is preserved.
     chat_id, user_id = 999952, 999953
     now = time.time()
-    lumen_limits.user_rate_limits[user_id] = [now] * 5
+    lumen_limits.user_rate_limits[user_id] = [now] * lumen_limits.RATE_LIMIT_MAX_REQUESTS
     lumen_chat_state.chat_state.pop(chat_id, None)
     replies = []
 
