@@ -1,0 +1,63 @@
+{
+  "name": "voice_fallback_gemini",
+  "description": "Whisper fails, so the voice note is sent as audio to Gemini and still gets an answer.",
+  "providers": {
+    "groq": {
+      "default": {
+        "mode": "error",
+        "status": 503,
+        "message": "whisper unavailable"
+      }
+    },
+    "gemini": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Voice",
+            " handled by Gemini."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "STOP"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "voice": true,
+      "voice_file_id": "voice1"
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Voice handled by Gemini."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "groq",
+      "min": 1
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "gemini",
+      "min": 1
+    },
+    {
+      "type": "provider_call_has_audio",
+      "provider": "gemini",
+      "min": 1
+    },
+    {
+      "type": "devtrace_latest_field",
+      "field": "provider",
+      "equals": "gemini"
+    }
+  ]
+}

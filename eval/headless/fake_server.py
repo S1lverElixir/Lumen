@@ -1,4 +1,16 @@
-"""Loopback fake Telegram Bot API and provider endpoints for headless scenarios."""
+"""Loopback fake Telegram Bot API and provider endpoints for headless scenarios.
+
+The wire shapes follow the official schemas where the bot can observe them:
+- Telegram Bot API (sendMessage/sendRichMessage/editMessageText, callback_query,
+  guest_message with answerGuestQuery, getFile, 429 parameters.retry_after).
+- OpenAI-compatible Chat Completions (chat.completion / chat.completion.chunk
+  metadata, tool_calls, include_usage chunk, [DONE]).
+- Gemini REST generateContent / streamGenerateContent (alt=sse, error statuses,
+  usageMetadata, finishReason).
+- Groq OpenAI-compatible audio transcription ({"text": ...}).
+- Cloudflare Workers AI text-to-image ({"success", "result": {"image"}, "errors"}).
+- The Deno relay /read contract used by lumen/read_page.py.
+"""
 from __future__ import annotations
 
 import base64
@@ -16,6 +28,7 @@ PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
 OGG_FAKE = b"OggS\x00\x02" + b"\x00" * 64
+HEADLESS_PROXY_SECRET = "headless-proxy-secret-not-a-secret"
 
 BOT_USER = {
     "id": 999000,
@@ -136,28 +149,100 @@ def _message_text(params: dict[str, object]) -> tuple[str, str]:
     return raw, _strip_html(raw)
 
 
-def _payload_has_image(value: object, depth: int = 0) -> bool:
-    """True when a provider payload carries an inline image part."""
+def _payload_image_count(value: object, depth: int = 0) -> int:
+    """Count image parts in a provider payload (inline data or image_url)."""
     if depth > 20:
-        return False
+        return 0
     if isinstance(value, dict):
+        count = 0
         for key, child in value.items():
             if key in ("image_url", "input_image", "image"):
-                return True
+                count += 1
+                continue
             if key in ("inlineData", "inline_data"):
                 if isinstance(child, dict):
                     mime = child.get("mime_type") or child.get("mimeType") or ""
                     if isinstance(mime, str) and mime.lower().startswith("image/"):
+                        count += 1
+                continue
+            count += _payload_image_count(child, depth + 1)
+        return count
+    if isinstance(value, list):
+        return sum(_payload_image_count(child, depth + 1) for child in value)
+    if isinstance(value, str):
+        return 1 if value.startswith("data:image/") else 0
+    return 0
+
+
+def _payload_has_image(value: object, depth: int = 0) -> bool:
+    """True when a provider payload carries an inline image part."""
+    return _payload_image_count(value, depth) > 0
+
+
+def _payload_has_audio(value: object, depth: int = 0) -> bool:
+    """True when a provider payload carries an inline audio part."""
+    if depth > 20:
+        return False
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key == "input_audio":
+                return True
+            if key in ("inlineData", "inline_data"):
+                if isinstance(child, dict):
+                    mime = child.get("mime_type") or child.get("mimeType") or ""
+                    if isinstance(mime, str) and mime.lower().startswith("audio/"):
                         return True
                 continue
-            if _payload_has_image(child, depth + 1):
+            if _payload_has_audio(child, depth + 1):
                 return True
         return False
     if isinstance(value, list):
-        return any(_payload_has_image(child, depth + 1) for child in value)
+        return any(_payload_has_audio(child, depth + 1) for child in value)
     if isinstance(value, str):
-        return value.startswith("data:image/")
+        return value.startswith("data:audio/")
     return False
+
+
+def _payload_text(value: object, depth: int = 0, budget: int = 24000) -> str:
+    """Concatenate textual prompt parts for assertions without dumping image base64 or system prompts."""
+    if budget <= 0 or depth > 20:
+        return ""
+    if isinstance(value, dict):
+        messages = value.get("messages")
+        if isinstance(messages, list):
+            filtered = [
+                item for item in messages
+                if not (isinstance(item, dict) and item.get("role") == "system")
+            ]
+            if filtered:
+                return _payload_text(filtered, depth + 1, budget)
+        contents = value.get("contents")
+        if isinstance(contents, list):
+            return _payload_text(contents, depth + 1, budget)
+        parts: list[str] = []
+        for key, child in value.items():
+            if key in ("data", "b64_json", "image", "image_url", "url"):
+                continue
+            text = _payload_text(child, depth + 1, budget - sum(len(p) for p in parts))
+            if text:
+                parts.append(text)
+            if sum(len(p) for p in parts) >= budget:
+                break
+        return "\n".join(parts)
+    if isinstance(value, list):
+        parts = []
+        used = 0
+        for child in value:
+            text = _payload_text(child, depth + 1, budget - used)
+            if text:
+                parts.append(text)
+                used += len(text) + 1
+            if used >= budget:
+                break
+        return "\n".join(parts)
+    if isinstance(value, str):
+        return value[:budget]
+    return ""
 
 
 def _outgoing_chat_type(chat_id: int, params: dict[str, object]) -> str:
@@ -181,6 +266,9 @@ class FakeBackend:
         self.telegram_faults: list[dict[str, object]] = []
         self.limits: dict[str, object] = {}
         self.search_fixture: dict[str, object] = {}
+        self.read_pages: dict[str, object] = {}
+        self.expected_proxy_secret = HEADLESS_PROXY_SECRET
+        self.base_url = ""
         self.active_provider_requests = 0
         self.seq = 0
 
@@ -206,19 +294,27 @@ class FakeBackend:
                 "index": 0,
             }
 
+    def _provider_call_entry(self, provider: str, payload: dict[str, object],
+                              response: dict[str, object]) -> dict[str, object]:
+        images = _payload_image_count(payload)
+        return {
+            "at": self.elapsed(),
+            "provider": provider,
+            "model": payload.get("model") or payload.get("model_id") or "",
+            "stream": bool(payload.get("stream")),
+            "kind": response.get("mode") or "text",
+            "status": response.get("status"),
+            "chunks": len(response.get("chunks") or []) if isinstance(response.get("chunks"), list) else 0,
+            "has_image": images > 0,
+            "image_count": images,
+            "has_audio": _payload_has_audio(payload),
+            "request_text": _payload_text(payload),
+        }
+
     def record_provider_call(self, provider: str, payload: dict[str, object],
                              response: dict[str, object]) -> None:
         with self.lock:
-            self.provider_calls.append({
-                "at": self.elapsed(),
-                "provider": provider,
-                "model": payload.get("model") or payload.get("model_id") or "",
-                "stream": bool(payload.get("stream")),
-                "kind": response.get("mode") or "text",
-                "status": response.get("status"),
-                "chunks": len(response.get("chunks") or []) if isinstance(response.get("chunks"), list) else 0,
-                "has_image": _payload_has_image(payload),
-            })
+            self.provider_calls.append(self._provider_call_entry(provider, payload, response))
 
     def next_provider_response(self, provider: str, payload: dict[str, object]) -> dict[str, object]:
         with self.lock:
@@ -240,16 +336,7 @@ class FakeBackend:
                     response = dict(responses[-1])
                 else:
                     response = {"mode": "error", "status": 500, "message": "empty provider script"}
-            self.provider_calls.append({
-                "at": self.elapsed(),
-                "provider": provider,
-                "model": payload.get("model") or payload.get("model_id") or "",
-                "stream": bool(payload.get("stream")),
-                "kind": response.get("mode") or "text",
-                "status": response.get("status"),
-                "chunks": len(response.get("chunks") or []) if isinstance(response.get("chunks"), list) else 0,
-                "has_image": _payload_has_image(payload),
-            })
+            self.provider_calls.append(self._provider_call_entry(provider, payload, response))
             return response
 
     def pop_fault(self, method: str) -> dict[str, object] | None:
@@ -426,8 +513,11 @@ class FakeBackend:
                 if record is not None:
                     record["deleted"] = True
             return 200, {"ok": True, "result": True}
+        if method == "answerGuestQuery":
+            query_id = str(params.get("guest_query_id") or "guest-query")
+            return 200, {"ok": True, "result": {"inline_message_id": f"guest_{query_id}"}}
         if method in (
-            "answerCallbackQuery", "answerGuestQuery", "sendChatAction", "deleteWebhook",
+            "answerCallbackQuery", "sendChatAction", "deleteWebhook",
             "setWebhook", "setMyCommands", "setMyName", "setMyShortDescription",
             "setMyDescription", "close",
         ):
@@ -435,6 +525,21 @@ class FakeBackend:
         if method in ("getMyName", "getMyShortDescription", "getMyDescription", "getMyCommands"):
             return 200, {"ok": True, "result": {} if method != "getMyCommands" else []}
         return 200, {"ok": True, "result": True}
+
+    def latest_message_payload(self, chat_id: int) -> dict[str, object] | None:
+        """Return a Bot API Message object for the newest active outgoing message in chat."""
+        with self.lock:
+            candidates = [
+                record for record in self.messages.values()
+                if record.get("chat_id") == chat_id and not record.get("deleted")
+            ]
+            if not candidates:
+                return None
+            record = max(candidates, key=lambda item: int(item.get("message_id") or 0))
+            payload = self._message_json(record)
+            if record.get("reply_markup") is not None:
+                payload["reply_markup"] = record["reply_markup"]
+            return payload
 
     def snapshot(self) -> dict[str, object]:
         with self.lock:
@@ -534,22 +639,48 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve_munito(self, params: dict[str, object]) -> None:
         response = self.backend.next_provider_response("munito", params)
         mode = str(response.get("mode") or "text")
+        created = int(time.time())
+        completion_id = f"chatcmpl-headless-{self.backend.seq}"
+        model = str(params.get("model") or "headless-model")
         if mode == "error":
             status = int(response.get("status") or 500)
-            payload = {"error": {"message": str(response.get("message") or "provider error"), "type": "fake_error"}}
+            payload = {"error": {
+                "message": str(response.get("message") or "provider error"),
+                "type": "fake_error",
+                "param": None,
+                "code": status,
+            }}
             self._send_json(status, payload)
             return
         if mode == "hang":
             # The request is accepted and never answered: the client must hit its own
             # timeout. A merely slow answer would not test that path.
             time.sleep(float(response.get("hang_sec") or 60.0))
-            self._send_json(504, {"error": {"message": "fake provider hung", "type": "fake_hang"}})
+            self._send_json(504, {"error": {
+                "message": "fake provider hung", "type": "fake_hang", "param": None, "code": 504,
+            }})
             return
         if mode == "text":
+            tool_calls = response.get("tool_calls")
+            if "content" in response:
+                content = response.get("content")
+            elif "text" in response:
+                content = str(response.get("text") or "")
+            else:
+                content = None if tool_calls else ""
+            message: dict[str, object] = {"role": "assistant", "content": content}
+            if tool_calls:
+                message["tool_calls"] = tool_calls
+            finish_reason = response.get("finish_reason") or ("tool_calls" if tool_calls else "stop")
             payload = {
-            "choices": [{
-                    "message": {"role": "assistant", "content": str(response.get("text") or "")},
-                    "finish_reason": str(response.get("finish_reason") or "stop"),
+                "id": completion_id,
+                "object": "chat.completion",
+                "created": created,
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": str(finish_reason),
                 }],
                 "usage": response.get("usage") or {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
             }
@@ -557,12 +688,28 @@ class _Handler(BaseHTTPRequestHandler):
             return
         chunks = response.get("chunks") or []
         delay = float(response.get("delay_sec") or 0.02)
+        usage = response.get("usage") or {
+            "prompt_tokens": 1, "completion_tokens": len(chunks), "total_tokens": 1 + len(chunks),
+        }
+        stream_options = params.get("stream_options")
+        include_usage = isinstance(stream_options, dict) and bool(stream_options.get("include_usage"))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         for piece in chunks:
-            frame = {"choices": [{"delta": {"content": str(piece)}, "finish_reason": None}]}
+            frame = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": str(piece)},
+                    "finish_reason": None,
+                }],
+                "usage": None,
+            }
             if not self._write(("data: " + json.dumps(frame, ensure_ascii=False) + "\n\n").encode("utf-8")):
                 return
             if delay > 0:
@@ -571,14 +718,40 @@ class _Handler(BaseHTTPRequestHandler):
             error = response.get("error") or {"message": "stream interrupted", "code": 500}
             if not isinstance(error, dict):
                 error = {"message": str(error), "code": 500}
-            self._write(("data: " + json.dumps({"error": error}, ensure_ascii=False) + "\n\n").encode("utf-8"))
+            frame = {"error": {
+                "message": str(error.get("message") or "stream interrupted"),
+                "type": "server_error",
+                "param": None,
+                "code": error.get("code", 500),
+            }}
+            self._write(("data: " + json.dumps(frame, ensure_ascii=False) + "\n\n").encode("utf-8"))
             return
         final = {
-            "choices": [{"delta": {}, "finish_reason": str(response.get("finish_reason") or "stop")}],
-            "usage": response.get("usage") or {"prompt_tokens": 1, "completion_tokens": len(chunks), "total_tokens": 1 + len(chunks)},
+            "id": completion_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": str(response.get("finish_reason") or "stop"),
+            }],
+            "usage": None,
         }
-        if self._write(("data: " + json.dumps(final, ensure_ascii=False) + "\n\n").encode("utf-8")):
-            self._write(b"data: [DONE]\n\n")
+        if not self._write(("data: " + json.dumps(final, ensure_ascii=False) + "\n\n").encode("utf-8")):
+            return
+        if include_usage:
+            usage_frame = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [],
+                "usage": usage,
+            }
+            if not self._write(("data: " + json.dumps(usage_frame, ensure_ascii=False) + "\n\n").encode("utf-8")):
+                return
+        self._write(b"data: [DONE]\n\n")
 
     @staticmethod
     def _gemini_finish_reason(value: object) -> str:
@@ -600,7 +773,20 @@ class _Handler(BaseHTTPRequestHandler):
             "totalTokenCount": usage.get("total_tokens", usage.get("totalTokenCount", 1 + len(chunks))),
         }
 
-    def _serve_gemini_http(self, path: str, params: dict[str, object]) -> bool:
+    @staticmethod
+    def _gemini_error_status(status: int) -> str:
+        return {
+            400: "INVALID_ARGUMENT",
+            401: "UNAUTHENTICATED",
+            403: "PERMISSION_DENIED",
+            404: "NOT_FOUND",
+            429: "RESOURCE_EXHAUSTED",
+            500: "INTERNAL",
+            503: "UNAVAILABLE",
+            504: "DEADLINE_EXCEEDED",
+        }.get(status, "UNKNOWN")
+
+    def _serve_gemini_http(self, path: str, params: dict[str, object], query: str = "") -> bool:
         match = re.search(r"/models/([^/:]+):(generateContent|streamGenerateContent)", path)
         if not match:
             return False
@@ -613,22 +799,25 @@ class _Handler(BaseHTTPRequestHandler):
         mode = str(response.get("mode") or "text")
         if mode == "error":
             status = int(response.get("status") or 500)
-            error_status = "UNAVAILABLE" if status >= 500 else "INVALID_ARGUMENT"
             self._send_json(status, {"error": {
                 "code": status,
                 "message": str(response.get("message") or "fake gemini error"),
-                "status": error_status,
+                "status": self._gemini_error_status(status),
             }})
             return True
         if mode == "hang":
             # Accepted and never answered: the caller must time out on its own.
             time.sleep(float(response.get("hang_sec") or 60.0))
-            self._send_json(504, {"error": {"code": 504, "message": "fake gemini hung", "status": "DEADLINE_EXCEEDED"}})
+            self._send_json(504, {"error": {
+                "code": 504, "message": "fake gemini hung", "status": "DEADLINE_EXCEEDED",
+            }})
             return True
         chunks = list(response.get("chunks") or [])
         text = str(response.get("text") or "".join(str(piece) for piece in chunks))
         finish_reason = self._gemini_finish_reason(response.get("finish_reason"))
         usage = self._gemini_usage(response, chunks)
+        model_version = str(response.get("model_version") or f"{model}-headless")
+        response_id = f"resp-headless-{self.backend.seq}"
         if not stream:
             self._send_json(200, {
                 "candidates": [{
@@ -636,17 +825,47 @@ class _Handler(BaseHTTPRequestHandler):
                     "finishReason": finish_reason,
                 }],
                 "usageMetadata": usage,
+                "modelVersion": model_version,
+                "responseId": response_id,
             })
             return True
         delay = float(response.get("delay_sec") or 0.02)
+        use_sse = "sse" in parse_qs(query).get("alt", [])
+        if not use_sse:
+            frames = []
+            for piece in chunks:
+                frames.append({
+                    "candidates": [{
+                        "content": {"role": "model", "parts": [{"text": str(piece)}]},
+                    }],
+                    "modelVersion": model_version,
+                    "responseId": response_id,
+                })
+            if delay > 0 and chunks:
+                time.sleep(min(delay, 0.05))
+            frames.append({
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": ""}]},
+                    "finishReason": finish_reason,
+                }],
+                "usageMetadata": usage,
+                "modelVersion": model_version,
+                "responseId": response_id,
+            })
+            self._send_json(200, frames)
+            return True
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         for piece in chunks:
-            frame = {"candidates": [{
-                "content": {"role": "model", "parts": [{"text": str(piece)}]},
-            }]}
+            frame = {
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": str(piece)}]},
+                }],
+                "modelVersion": model_version,
+                "responseId": response_id,
+            }
             if not self._write(("data: " + json.dumps(frame, ensure_ascii=False) + "\n\n").encode("utf-8")):
                 return True
             if delay > 0:
@@ -663,16 +882,50 @@ class _Handler(BaseHTTPRequestHandler):
                 "finishReason": finish_reason,
             }],
             "usageMetadata": usage,
+            "modelVersion": model_version,
+            "responseId": response_id,
         }
         self._write(("data: " + json.dumps(final, ensure_ascii=False) + "\n\n").encode("utf-8"))
         return True
+
+    def _serve_gemini_interactions(self, params: dict[str, object]) -> None:
+        payload = dict(params)
+        payload["model"] = payload.get("model") or "gemini-interactions"
+        payload["stream"] = bool(payload.get("stream"))
+        response = self.backend.next_provider_response("gemini", payload)
+        mode = str(response.get("mode") or "text")
+        if mode == "error":
+            status = int(response.get("status") or 500)
+            self._send_json(status, {"error": {
+                "code": status,
+                "message": str(response.get("message") or "fake gemini error"),
+                "status": self._gemini_error_status(status),
+            }})
+            return
+        if mode == "hang":
+            time.sleep(float(response.get("hang_sec") or 60.0))
+            self._send_json(504, {"error": {
+                "code": 504, "message": "fake gemini hung", "status": "DEADLINE_EXCEEDED",
+            }})
+            return
+        self._send_json(200, {
+            "id": "interaction-headless",
+            "object": "interaction",
+            "status": "completed",
+            "outputs": [],
+        })
 
     def _serve_groq(self, params: dict[str, object]) -> None:
         payload = {"model": params.get("model") or "whisper-large-v3-turbo", "stream": False}
         response = self.backend.next_provider_response("groq", payload)
         if str(response.get("mode") or "text") == "error":
             status = int(response.get("status") or 500)
-            self._send_json(status, {"error": {"message": str(response.get("message") or "groq error")}})
+            self._send_json(status, {"error": {
+                "message": str(response.get("message") or "groq error"),
+                "type": "server_error",
+                "param": None,
+                "code": status,
+            }})
             return
         self._send_json(200, {"text": str(response.get("text") or "")})
 
@@ -685,9 +938,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.backend.record_provider_call("cloudflare", payload, response)
         if str(response.get("mode") or "image") == "error":
             status = int(response.get("status") or 500)
-            self._send_json(status, {"success": False, "errors": [{"message": str(response.get("message") or "cloudflare error")}]})
+            self._send_json(status, {
+                "success": False,
+                "errors": [{"code": status, "message": str(response.get("message") or "cloudflare error")}],
+                "messages": [],
+                "result": None,
+            })
             return
-        self._send_json(200, {"success": True, "result": {"image": base64.b64encode(PNG_1X1).decode("ascii")}})
+        self._send_json(200, {
+            "success": True,
+            "errors": [],
+            "messages": [],
+            "result": {"image": base64.b64encode(PNG_1X1).decode("ascii")},
+        })
 
     def _serve_pollinations(self, params: dict[str, object]) -> None:
         payload = {"model": "pollinations", "stream": False}
@@ -770,6 +1033,44 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json(200, {})
 
+    def _serve_read(self, params: dict[str, object]) -> None:
+        secret = self.headers.get("X-Lumen-Proxy-Secret") or ""
+        if secret != self.backend.expected_proxy_secret:
+            self._send_json(401, {"error": "proxy secret required"})
+            return
+        url = str(params.get("url") or "").strip()
+        fixture = self.backend.read_pages.get(url)
+        if not url or fixture is None:
+            self.backend.record_provider_call(
+                "read_page", {"model": url, "stream": False},
+                {"mode": "text", "status": 404, "message": "no page fixture"},
+            )
+            self._send_json(404, {"error": "no page fixture"})
+            return
+        if isinstance(fixture, str):
+            fixture = {"status": 200, "content_type": "text/html; charset=utf-8", "body": fixture}
+        if not isinstance(fixture, dict):
+            fixture = {}
+        status = int(fixture.get("status") or 200)
+        body = str(fixture.get("body") or "")
+        if status != 200:
+            self.backend.record_provider_call(
+                "read_page", {"model": url, "stream": False},
+                {"mode": "text", "status": status, "message": "fixture status"},
+            )
+            self._send_json(status, {"error": f"fixture status {status}"})
+            return
+        self.backend.record_provider_call(
+            "read_page", {"model": url, "stream": False},
+            {"mode": "text", "status": 200},
+        )
+        data = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", str(fixture.get("content_type") or "text/html; charset=utf-8"))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def _serve_telegram(self, path: str, params: dict[str, object]) -> None:
         parts = path.strip("/").split("/")
         if len(parts) < 2 or not parts[0].startswith("bot"):
@@ -808,6 +1109,9 @@ class _Handler(BaseHTTPRequestHandler):
             finally:
                 self.backend.end_provider_request()
             return
+        if parsed.path == "/read":
+            self._serve_read(self._params())
+            return
         if parsed.path.startswith("/search/"):
             self.backend.begin_provider_request()
             try:
@@ -840,10 +1144,17 @@ class _Handler(BaseHTTPRequestHandler):
         if ":generateContent" in parsed.path or ":streamGenerateContent" in parsed.path:
             self.backend.begin_provider_request()
             try:
-                if self._serve_gemini_http(parsed.path, params):
+                if self._serve_gemini_http(parsed.path, params, parsed.query):
                     return
             finally:
                 self.backend.end_provider_request()
+        if parsed.path.endswith("/interactions"):
+            self.backend.begin_provider_request()
+            try:
+                self._serve_gemini_interactions(params)
+            finally:
+                self.backend.end_provider_request()
+            return
         if parsed.path.startswith("/groq/"):
             self.backend.begin_provider_request()
             try:
@@ -888,6 +1199,7 @@ class FakeServer:
         handler = type("HeadlessHandler", (_Handler,), {"backend": self.backend})
         self._server = _Server(("127.0.0.1", 0), handler)
         self.port = int(self._server.server_address[1])
+        self.backend.base_url = self.base_url
         self._thread = threading.Thread(target=self._server.serve_forever, name="headless-fake-server", daemon=True)
 
     @property

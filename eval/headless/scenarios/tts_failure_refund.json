@@ -1,0 +1,50 @@
+{
+  "name": "tts_failure_refund",
+  "description": "A failed /tts synthesis says so and returns the reserved daily TTS quota.",
+  "providers": {
+    "gemini": {
+      "default": {
+        "mode": "error",
+        "status": 500,
+        "message": "tts down"
+      }
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "/tts hello world"
+    },
+    {
+      "action": "wait_idle",
+      "timeout_sec": 20
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Couldn't voice the text."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "gemini",
+      "min": 1
+    },
+    {
+      "type": "telegram_call_count",
+      "method": "sendVoice",
+      "max": 0
+    },
+    {
+      "type": "state_field_equals",
+      "path": "global_quota.user_daily.1001.tts",
+      "equals": 0
+    },
+    {
+      "type": "state_field_equals",
+      "path": "global_quota.user_daily.1001.total",
+      "equals": 0
+    }
+  ]
+}

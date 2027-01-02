@@ -1,0 +1,60 @@
+{
+  "name": "guest_inline_answer",
+  "description": "A guest_message update is answered once through answerGuestQuery with no chat message or status bubble.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "text",
+          "text": "Guest inline answer."
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "chat_id": -1001,
+      "chat_type": "supergroup",
+      "guest": true,
+      "guest_query_id": "gq-1",
+      "text": "Say hello in a few words."
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "telegram_call_count",
+      "method": "answerGuestQuery",
+      "equals": 1
+    },
+    {
+      "type": "telegram_call_param_contains",
+      "method": "answerGuestQuery",
+      "path": "result.input_message_content.message_text",
+      "text": "Guest inline answer."
+    },
+    {
+      "type": "telegram_call_count",
+      "method": "sendMessage",
+      "max": 0
+    },
+    {
+      "type": "telegram_call_count",
+      "method": "sendRichMessage",
+      "max": 0
+    },
+    {
+      "type": "active_message_count",
+      "equals": 0
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "min": 1
+    }
+  ]
+}

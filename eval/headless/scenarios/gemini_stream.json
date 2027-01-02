@@ -1,0 +1,53 @@
+{
+  "name": "gemini_stream",
+  "description": "With Munito disabled, a short private message streams through Gemini directly.",
+  "env": {
+    "MUNITO_ENABLED": "0"
+  },
+  "providers": {
+    "gemini": {
+      "responses": [
+        {
+          "mode": "stream",
+          "chunks": [
+            "Gemini",
+            " direct."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "STOP"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Say hello in a few words."
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "Gemini direct."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "munito",
+      "max": 0
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "gemini",
+      "min": 1
+    },
+    {
+      "type": "devtrace_latest_field",
+      "field": "provider",
+      "equals": "gemini"
+    }
+  ]
+}

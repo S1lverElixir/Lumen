@@ -121,27 +121,48 @@ The suite script prints only progress counters, saves answers to `%TEMP%\lumen_s
 
 ## Manual smoke test
 
-Streaming now has an HTTP-level twin (`tests/test_twin_streaming.py`): the real aiogram session and SSE parser run against loopback doubles of the Bot API and the providers. The real Gemini and Munito services and the Telegram app on the user's device still have no automated coverage. Before merging changes to `_run_streaming_reply`, `_gemini_stream_pieces`, `_munito_stream_pieces`, `_sse_pieces` or `lumen/typing_pace.py`, check by hand in a real chat:
+The offline full-path run is one command:
 
-1. A short plain-text message (fits in one edit): once through Munito and once through Gemini (one restart with `MUNITO_ENABLED=0`).
-2. A long message (past `TG_MAX_LEN`): confirm it splits into multiple messages and continues correctly.
-3. A request where the first streaming model is unavailable: confirm the next model also streams, and that a totally failed stream still falls back to a normal answer without a visible glitch.
-4. A Munito `503 no free capacity` (or an emptied `MUNITO_API_KEY`): the message must be answered by the Gemini reserve.
-5. An image without a live-info need: Munito vision answers it, and a multi-photo album arrives whole.
-6. A fresh question (currency rate, weather): the snippet block reaches the Munito head and the answer carries today's date honestly.
-7. The same question in a group with the bot mentioned: the bubble shows the model's query, closes as one checked step, and typing stays smooth under the shared edit budget.
-8. The loop by hand: check `[router] … effort=` and `[agent] … steps= searches= planning_ms=` in Space logs; then `AGENT_TURN_ENABLED=0` and restart — the answer is unchanged apart from the missing step line; then `EFFORT_AUTO=0` — no `[agent]` line appears.
-9. A site link and a YouTube link: both go to Gemini, and a user over `DAILY_USER_GEMINI_LIMIT` gets the honest refusal.
-10. A voice note: Groq Whisper transcribes first and the text answers through the normal route; with Whisper unavailable the audio still reaches Gemini.
-11. Media under a flaky relay: send a photo, then cut the relay so it returns a non-HTTP answer or a truncated body. Exactly one photo arrives, the charge is not refunded for a delivered file, and the breaker counts the node. Repeat with a plain HTTP 502 page: the message still reaches the user through the backup address.
-12. A voice reply of ordinary length: the file plays in the Telegram mobile client, and the thought timer and duration match the real audio. A forced synthesis failure returns the daily reserve and says so.
-13. A draw request whose model answer is a refusal (`NONE` or `Prompt: NONE`) and one with a normal description: the first must not reach the image provider and must charge nothing.
-14. A long answer whose continuation bubble cannot be sent: the bubble keeps the "could not send the rest" note, nothing repaints it as truncated, and a continuation request is not offered.
-15. A stream cut mid-answer with auto-continuation (fresh question): the painted head bubble stays intact, the continuation follows, and any "no live search" note arrives as its own message — never by editing the head bubble.
-16. A fresh question where the model asks for search after sources were already attached: no false "no search available" note in the retry or the final answer; a failed retry keeps the honest prefix on the first answer.
-17. A guest-message answer (inline): exactly one text result, no stream or status bubble, no file promises.
-18. A TikTok link whose source lacks a clean candidate: a watermarked fallback is acceptable and expected; a music-only page gets the honest refusal. "Draw a table" must not trigger image generation.
-19. Stop: send a long prompt in a group, press the inline `■` under the status/answer bubble; in a DM press the reply-keyboard `■` (or type `/stop`). The partial answer stays on that bubble, a continuation request resumes it, the control disappears, and another user's stop is ignored.
-20. Page reading: ask a fresh question whose snippets are thin; the phase reads one top page and the text reaches the prompt. A model-invented URL is refused, and a relay `401` pauses reading for 30 minutes with a snippet-only answer.
+```powershell
+python eval/headless/runner.py --all
+```
 
-Routing changes additionally need two owner-side checks: `/selftest` (Munito probe line, plus Gemini with the `gemini` argument) and `/stats`, whose Munito section must appear only while the provider is active. `/diag`'s `munito_api` row is the quick egress check.
+It starts the real bot subprocess against a loopback fake Telegram Bot API, fake provider endpoints and a fake `/read` relay for every bundled scenario. No real token, Docker, VM or external network is used; the bot refuses non-loopback URLs in this mode. The run exits non-zero if any scenario fails and prints a final summary with every failed scenario and its `error.txt`. Per-scenario artifacts (`transcript.md`, `transcript.json`, `trace.json`, `state.json`, `bot.log`, and `error.txt` on failure) are written under `%TEMP%/lumen-headless/<pid>/` by default; `--out` chooses another root and `HEADLESS_KEEP_RUN_DIR=1` keeps the temporary state directory. A failed step reports its number and action, for example `step 2 (action='wait_for'): ...`.
+
+The fakes follow the official wire schemas where the bot observes them: Telegram Bot API messages, `callback_query`, `guest_message`/`answerGuestQuery`, `getFile` and 429 `parameters.retry_after`; OpenAI-compatible Chat Completions chunks with `stream_options.include_usage`, `tool_calls` and `[DONE]`; Gemini REST `alt=sse`, `usageMetadata` and HTTP status names; Groq transcription JSON; Cloudflare Workers AI image JSON; and the Deno relay `/read` contract. Passing this run proves the local code path and its error handling, not a live service: it cannot prove Telegram's real client rendering, provider output quality, account quotas, real relay egress or real TikTok media.
+
+Mapping of the former manual checklist to the offline run:
+
+| # | Manual check | Offline coverage | Still manual |
+|---|---|---|---|
+| 1 | Short plain text via Munito and Gemini | Replaced: `plain_stream` (Munito) and `gemini_stream` (`MUNITO_ENABLED=0`). | Real provider wording/quality only. |
+| 2 | Long message past `TG_MAX_LEN` splits | Replaced: `long_message_split` checks both ends and multiple active messages. | Real Telegram rendering only. |
+| 3 | First stream model unavailable / total failure | Partly: `failover_gemini`, `provider_hang_failover`, `stream_interrupted_continue`, `provider_total_failure`. | Visual glitch-free handoff on a real client. |
+| 4 | Munito `503 no free capacity` / empty key -> Gemini | Partly: `failover_gemini` (503) and `gemini_stream` (Munito off); empty key is also covered by provider unit tests. | Real provider outage and credentials. |
+| 5 | Image without live need / multi-photo album | Partly: `photo_vision`, `photo_album` check download, image parts and answer path. | Whether a live vision model understands the photo. |
+| 6 | Fresh question snippets and today's date | Partly: `search_fresh_answer`, `agent_tools_read_page` check snippets/page text reach the prompt. | The model honestly carrying today's date is live-model behavior. |
+| 7 | Group mention bubble, checked step, smooth typing | Partly: `stop_callback_group` routes a mentioned group message and callbacks; `agent_tools_read_page` checks the search stage log path. | Stage bubble appearance and edit smoothness on a device. |
+| 8 | Agent loop logs and toggles | Partly: `agent_tools_read_page` asserts `[router]` with `effort=medium` and `[agent]`; `plain_stream` asserts `effort=auto-off` and no `[agent]`. | Answer parity under `AGENT_TURN_ENABLED=0` / `EFFORT_AUTO=0` with a live model. |
+| 9 | Site and YouTube links, Gemini daily limit refusal | Replaced for routing/refusal: `links_gemini_quota` (two Gemini answers, then refusal without a call). | Live URL-context quality and real Google quota. |
+| 10 | Voice note Whisper / Gemini fallback | Replaced for pipeline: `voice_transcription`, `voice_fallback_gemini`. | Live transcription accuracy. |
+| 11 | Media under a flaky relay | Not replaced: headless talks to the fake Bot API directly and does not run the Deno relay, health breaker or truncated/non-HTTP relay responses. Relay and transport tests cover their pieces; this live smoke stays manual. | Yes: flaky proxy/relay behavior. |
+| 12 | TTS playback/duration and forced failure refund | Partly: `tts_failure_refund` checks the failure notice and returned TTS quota reserve. | Successful audio synthesis, duration and mobile playback (the stub has no real audio). |
+| 13 | Draw refusal (`NONE`) and normal description | Replaced for the `NONE` resolver and quota/no-image path: `draw_refusal_no_image`; normal draw: `draw_cloudflare`. | Live image prompt quality. |
+| 14 | Continuation bubble send failure keeps its note | Not replaced: needs a bubble-send failure injected on a continuation plus visual checks that it is not repainted or offered again; this manual check stays. | Yes. |
+| 15 | Stream cut mid-answer, continuation, no-search note | Partly: `stream_interrupted_continue` covers automatic continuation and the painted head message. | Placement of a separate no-live-search note and real-client appearance. |
+| 16 | Search after sources attached, retry keeps prefix | Not replaced: the hybrid path with a failed retry after evidence injection is covered by unit/search tests, not by this end-to-end run; keep the live check. | Yes. |
+| 17 | Guest message inline answer | Replaced: `guest_inline_answer` checks one `answerGuestQuery`, no chat message and no status bubble. | Real Telegram guest client only. |
+| 18 | TikTok watermark/fallback and `Draw a table` | Partly: `draw_refusal_no_image` covers `Draw a table` staying text. TikTok is not replaced: there is no TikWM/TikTok media fake in the headless server, so the live media smoke stays manual. | Yes: TikTok download and media checks. |
+| 19 | Stop controls (group inline, DM square, `/stop`) | Partly: `stop_mid_stream` (`/stop`), `stop_callback_group` (group button, other user ignored, control removed), `stop_icon_dm` (DM square). | Tapping the continuation control to resume and device-level keyboard removal appearance. |
+| 20 | Page reading: top page, invented URL, relay 401 | Replaced: `agent_tools_read_page` (page text reaches prompt), `read_page_invented_url` (invented URL never fetched), `read_page_relay_401` (30-minute pause and snippet-only answer). | Real relay network/HTML variety on live pages. |
+
+What remains manual after the offline run:
+
+- Live Telegram client: real streaming smoothness and typing pace, stage/status bubble appearance, keyboard removal after stop, tapping the continuation control after stop, and TTS audio playback/duration on mobile.
+- Real services and model behavior: answer honesty (including today's date), vision/transcription/image quality, URL-context answers, real Google/Munito quotas, and live credentials.
+- Flaky Deno relay: photo through a relay that returns a non-HTTP answer or truncated body (exactly one photo, charge not refunded, breaker counts the node), and a plain HTTP 502 page still delivered through the backup address.
+- Continuation bubble failure: a long answer whose continuation bubble cannot be sent keeps the "could not send the rest" note, is not repainted as truncated, and is not offered a continuation.
+- Search requested after sources are attached: no false "no search available" note in retry or final answer; a failed retry keeps the honest prefix on the first answer.
+- TikTok: a link without a clean candidate may fall back to a watermarked file; a music-only page gets the honest refusal.
+
+Routing changes additionally need two owner-side live checks: `/selftest` (Munito probe line, plus Gemini with the `gemini` argument) and `/stats` (Munito section only while active); `/diag`'s `munito_api` row is the quick egress check. These are not replaced by the headless run: they check real credentials and outbound reachability from the Space, which a loopback fake cannot prove.

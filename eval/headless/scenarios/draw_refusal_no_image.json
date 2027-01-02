@@ -1,0 +1,86 @@
+{
+  "name": "draw_refusal_no_image",
+  "description": "A resolver NONE refusal and a text-only \"draw a table\" request never reach an image provider or charge draw quota.",
+  "providers": {
+    "munito": {
+      "responses": [
+        {
+          "mode": "text",
+          "text": "NONE"
+        },
+        {
+          "mode": "stream",
+          "chunks": [
+            "This is just a text answer."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "stop"
+        },
+        {
+          "mode": "stream",
+          "chunks": [
+            "Tables are best shown as text."
+          ],
+          "delay_sec": 0.02,
+          "finish_reason": "stop"
+        }
+      ],
+      "default": {
+        "mode": "stream",
+        "chunks": [
+          "Extra text answer."
+        ],
+        "delay_sec": 0.02,
+        "finish_reason": "stop"
+      }
+    }
+  },
+  "steps": [
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "I want to see a red circle on the moon."
+    },
+    {
+      "action": "wait_idle"
+    },
+    {
+      "action": "message",
+      "user_id": 1001,
+      "text": "Draw a table"
+    },
+    {
+      "action": "wait_idle"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "final_text_contains",
+      "text": "This is just a text answer."
+    },
+    {
+      "type": "final_text_contains",
+      "text": "Tables are best shown as text."
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "cloudflare",
+      "max": 0
+    },
+    {
+      "type": "provider_call_count",
+      "provider": "pollinations",
+      "max": 0
+    },
+    {
+      "type": "telegram_call_count",
+      "method": "sendPhoto",
+      "max": 0
+    },
+    {
+      "type": "state_field_equals",
+      "path": "global_quota.user_daily.1001.draw",
+      "equals": 0
+    }
+  ]
+}

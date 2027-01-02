@@ -120,8 +120,8 @@ def _patch_loopback_resolver() -> None:
 
 
 def _patch_headless_endpoints(server_url: str) -> None:
-    """Point provider, search and image URLs at the loopback fake server."""
-    from lumen import config, images, search
+    """Point provider, search, image and relay URLs at the loopback fake server."""
+    from lumen import config, images, read_page, search
 
     config.GROQ_BASE_URL = server_url + "/groq/openai/v1"
     images.CLOUDFLARE_AI_BASE_URL = server_url + "/cloudflare/client/v4/accounts"
@@ -141,6 +141,29 @@ def _patch_headless_endpoints(server_url: str) -> None:
     search._STACKEXCHANGE_SEARCH_URL = server_url + "/search/stackexchange"
     search._WD_API_URL = server_url + "/search/wikidata/api"
     search._WD_ENTITY_URL = server_url + "/search/wikidata/entity/{qid}.json"
+    # The Deno relay origin is derived from TELEGRAM_API_BASE_URL in production;
+    # headless points Telegram directly at the fake server, so keep /read there.
+    read_page.proxy_origin = lambda: server_url
+    # The proxy auth middleware only stamps the secret on HTTPS relay URLs; the
+    # loopback fake relay is HTTP, so add the same header for its /read route.
+    from lumen import telegram_transport, transport_calls
+
+    original_middlewares = transport_calls.proxy_auth_middlewares
+
+    async def _loopback_read_auth(request, handler):
+        if (request.url.scheme == "http" and request.url.host in ("127.0.0.1", "localhost")
+                and request.url.path == "/read"):
+            request.headers["X-Lumen-Proxy-Secret"] = config.LUMEN_PROXY_SECRET
+        return await handler(request)
+
+    def _headless_proxy_auth_middlewares(*, proxy_secret: str = "", proxy_base_urls=()):
+        return (
+            *original_middlewares(proxy_secret=proxy_secret, proxy_base_urls=proxy_base_urls),
+            _loopback_read_auth,
+        )
+
+    transport_calls.proxy_auth_middlewares = _headless_proxy_auth_middlewares
+    telegram_transport.proxy_auth_middlewares = _headless_proxy_auth_middlewares
 
 
 def _require_headless_enabled() -> None:
