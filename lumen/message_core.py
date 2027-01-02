@@ -1060,17 +1060,29 @@ _LATIN_LETTERS_RE = re.compile(r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\
 _SHORT_LATIN_REQUEST_RE = re.compile(
     r"(?i)\b(?:nicknames?|nick\s*names?|one\s+word|single\s+word|one\s+name|one\s+title|"
     r"one\s+slogan|slogans?|taglines?|apodos?|surnoms?|spitzname\w*|"
-    r"apelidos?|soprannom\w*|takma\s+ad|klichk\w*|only\s+one)\b"
+    r"apelidos?|soprannom\w*|takma\s+ad|klichk\w*)\b"
+)
+# An explicit other-script target (translation, a Russian/Japanese nickname) overrides the Latin reminder.
+_NON_LATIN_SCRIPT_REQUEST_RE = re.compile(
+    r"\b(?:russian|ukrainian|belarusian|kazakh|arabic|persian|farsi|urdu|hindi|bengali|thai|"
+    r"chinese|japanese|korean|greek|hebrew|georgian|armenian|cyrillic|devanagari)\b"
+    r"|(?:русск|украинск|белорусск|казахск|арабск|персидск|урду|хинди|бенгальск|тайск|"
+    r"китайск|японск|корейск|греческ|иврит|грузинск|армянск)\w*"
+    r"|кириллиц\w*|иероглиф\w*",
+    re.IGNORECASE,
 )
 _SHORT_LATIN_LANGUAGE_NOTE = (
     "\n[Answer in the same language and script as the question; use Latin letters for a nickname, "
-    "title or one-word answer in a Latin-script question, never Cyrillic.]"
+    "title or one-word answer in a Latin-script question, never Cyrillic, unless the person "
+    "explicitly asks for another language or script.]"
 )
 
 
 def _short_latin_language_note(text: str) -> str:
     """A language reminder for Latin-script requests for a nickname/title/one-word answer."""
-    if not text or not _SHORT_LATIN_REQUEST_RE.search(text):
+    if not text or _NON_LATIN_SCRIPT_REQUEST_RE.search(text):
+        return ""
+    if not _SHORT_LATIN_REQUEST_RE.search(text):
         return ""
     letters = [ch for ch in text if ch.isalpha()]
     if not letters:

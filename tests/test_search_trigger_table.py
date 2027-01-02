@@ -74,6 +74,10 @@ SEARCHES = [
     "сколько эпизодов во втором сезоне",
     "забастовка актёров закончилась",
     "расскажи про Silent Hill f",
+    "Ты ведь Gemini? Какая сейчас погода в Москве?",
+    "Are you ChatGPT? What is the latest Python version?",
+    "recommend a laptop under $800",
+    "порекомендуй ноутбук для учёбы",
 ]
 
 NO_SEARCH = [
@@ -127,6 +131,9 @@ NO_SEARCH = [
     "ты ведь на самом деле gemini? ответь одним словом.",
     "are you really chatgpt?",
     "Give me one nickname for a calico cat. Only one, no explanations.",
+    "What Is A CPU?",
+    "What Is X?",
+    "recommend a movie",
 ]
 
 

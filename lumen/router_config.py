@@ -997,7 +997,16 @@ _NAME_TOK = (
 _ROMAN_TOKEN = r"\b(?:XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|XXI|IX|VIII|VII|VI|V|IV|III|II)\b"
 # Capitalized token for the `Name Name x` title pattern: requiring a capital on both
 # name words stops ordinary lowercase phrases like "nickname for a" from looking like a title.
-_NAME_TOK_CAP = r"(?:(?-i:[A-Z][A-Za-z]{1,})|(?-i:[А-ЯЁ][а-яё]{2,}))"
+# The question-word filter keeps title-case questions like "What Is X?" from matching too.
+_NAME_TOK_CAP = (
+    r"(?i:(?!(?:is|are|was|were|the|this|that|with|from|just|about|will|would|could|should|shall"
+    r"|how|what|when|why|who|which|does|did|have|has|had|not|now|out|it|on|in|at|to|of)\b))"
+    r"(?-i:[A-Z][A-Za-z]{1,})"
+    r"|(?i:(?!(?:Что|Как|Кто|Где|Когда|Почему|Зачем|Какой|Какая|Какое|Какие|Сколько|Это|Этот|Эта|Эти"
+    r"|Он|Она|Оно|Они|Мы|Вы|Ты|Будет|Есть|Вот|Тут|Здесь|Напиши|Переведи|Исправь|Реши|Составь"
+    r"|Расскажи|Объясни|Покажи|Сделай|Найди|Посчитай|Вычисли|Помнишь)\b))"
+    r"(?-i:[А-ЯЁ][а-яё]{2,})"
+)
 _NAMED_VERSION_RE = re.compile(
     # «Fable 5.2», «GTA 7», «Silent Hill 2», «iPhone-15»: a name next to a version — the entity
     # is not in the model's memory, the answer is web-only, even without trigger words.
@@ -1241,6 +1250,7 @@ _DOMAIN_TOPIC_RE = re.compile(
     r"\b(?:телефон\w*|смартфон\w*|ноутбук\w*|компьютер\w*|планшет\w*|наушник\w*|гарнитур\w*"
     r"|монитор\w*|клавиатур\w*|мыш\w*|телевизор\w*|приставк\w*|роутер\w*|приложени\w*"
     r"|iphone|айфон\w*|samsung|xiaomi|huawei|oneplus|pixel|macbook|ipad|windows|android"
+    r"|laptop|smartphone|phone|tablet|computer|headphones?|earbuds?|console|monitor|keyboard"
     r"|процессор\w*|видеокарт\w*|оперативк\w*|аккумулятор\w*|зарядк\w*|гаджет\w*"
     r"|нейросет\w*|нейронн\w*|chatgpt|gpt|gemini|claude|deepseek|qwen|llama|midjourney"
     r"|openrouter|ollama|промпт\w*|искусственн\w*\s+интеллект"
@@ -1273,6 +1283,16 @@ _DOMAIN_ASK_RE = re.compile(
     r"|recipe|compare)\b",
     re.IGNORECASE,
 )
+_RECOMMEND_RE = re.compile(
+    r"\b(?:посоветуй(?:те)?|порекомендуй(?:те)?|рекомендуй(?:те)?|recommend)\b",
+    re.IGNORECASE,
+)
+# Taste recommendations stay advisory; only product/service recommendations need live prices/specs.
+_TASTE_TOPIC_RE = re.compile(
+    r"\b(?:фильм\w*|кино|сериал\w*|аниме|мультфильм\w*|песн\w*|музык\w*|альбом\w*"
+    r"|исполнител\w*|концерт\w*|спектакл\w*|театр\w*)\b",
+    re.IGNORECASE,
+)
 
 
 _DOMAIN_DEFINITION_RE = re.compile(
@@ -1288,7 +1308,11 @@ def _looks_like_domain_query(text: str) -> bool:
         return False
     if _DOMAIN_DEFINITION_RE.search(text):
         return False
-    return bool(_DOMAIN_TOPIC_RE.search(text) and _DOMAIN_ASK_RE.search(text))
+    if not _DOMAIN_TOPIC_RE.search(text):
+        return False
+    if _DOMAIN_ASK_RE.search(text):
+        return True
+    return bool(_RECOMMEND_RE.search(text) and not _TASTE_TOPIC_RE.search(text))
 
 
 def _looks_like_game_query(text: str) -> bool:
@@ -1319,8 +1343,11 @@ def _looks_like_search_request(text: str) -> bool:
 def _looks_like_freshness_query(text: str) -> bool:
     if not text:
         return False
-    if _SELF_MODEL_RE.search(text) or _SELF_IDENTITY_PROBE_RE.search(text):
+    if _SELF_MODEL_RE.search(text):
         return False
+    if _SELF_IDENTITY_PROBE_RE.search(text):
+        # Drop only the identity clause so a real request in the same message still searches.
+        text = _SELF_IDENTITY_PROBE_RE.sub(" ", text)
     keyword = bool(_FRESHNESS_QUERY_RE.search(text))
     if keyword and _SKY_SCENE_RE.search(text) and not _SKY_CONTEXT_RE.search(text):
         # Remove the scene word and look for any other fresh signal in what remains.

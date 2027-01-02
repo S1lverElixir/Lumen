@@ -10507,6 +10507,7 @@ def test_tagged_prompt_adds_language_note_for_latin_short_creative_requests():
         reply_to_message=None)
     prompt = lumen_message_core._tagged_prompt(state, message, message.text)
     assert "use Latin letters for a nickname" in prompt
+    assert "unless the person explicitly asks" in prompt
     assert prompt.index("use Latin letters") > prompt.index("[@m1st")
     ru = "Придумай одну кличку для кота. Только одно слово."
     message.text = ru
@@ -10517,6 +10518,15 @@ def test_tagged_prompt_adds_language_note_for_latin_short_creative_requests():
     en = "Explain briefly why the sky is blue."
     message.text = en
     assert "use Latin letters" not in lumen_message_core._tagged_prompt(state, message, en)
+    explicit_ru = "Give me one nickname for my cat in Russian."
+    message.text = explicit_ru
+    assert "use Latin letters" not in lumen_message_core._tagged_prompt(state, message, explicit_ru)
+    explicit_ja = "How do you say nickname in Japanese?"
+    message.text = explicit_ja
+    assert "use Latin letters" not in lumen_message_core._tagged_prompt(state, message, explicit_ja)
+    only_one = "Only one of these answers is correct: explain why."
+    message.text = only_one
+    assert "use Latin letters" not in lumen_message_core._tagged_prompt(state, message, only_one)
 
 
 def test_prompt_with_reference_puts_request_after_the_evidence():

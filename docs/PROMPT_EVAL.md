@@ -36,8 +36,9 @@ questions only, never from error rows.
   language, with per-question style hints.
 - `eval/realistic_questions.json` — 32 realistic multi-category questions across
   languages (facts, fresh events, code, advice, long dialogue, ambiguity,
-  formatting and provocations); fresh questions carry an `evidence_query` for
-  capturing live search results.
+  formatting and provocations); fresh questions carry an `evidence_query` naming
+  the query used for manual live evidence capture (`persona_models.py` does not
+  pre-fetch this field; it only resolves a model-requested `[[SEARCH]]` marker).
 - `eval/realistic_questions_heldout.json` — 12 held-out questions in the same
   format, checked after prompt/routing changes.
 - `eval/reference_questions.md` — the manual reference set for comparing the
@@ -109,6 +110,8 @@ and polished numbers for what the user actually sees.
 A Latin-script request for a nickname, title or one-word answer also gets a short
 per-turn language/script reminder at the end of the request; the English cat-nickname
 case moved from a Russian word to an English one on the 1214 model after this reminder.
+The reminder is skipped when the request explicitly names another language or script,
+and its text defers to an explicit request for another script.
 
 The collector has a per-model call counter that stops a run at the declared RPD
 limit (including retries and judge calls). The counter is process-local; split
