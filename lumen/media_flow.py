@@ -113,7 +113,8 @@ async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     try:
         from urllib.parse import urlsplit
         parts = urlsplit(url)
-        safe_url = f"{parts.scheme}://{parts.netloc}/<file>" if parts.netloc else "<telegram-file>"
+        host = parts.hostname or ""
+        safe_url = f"{parts.scheme}://{host}/<file>" if host else "<telegram-file>"
     except Exception:
         safe_url = "<telegram-file>"
     content_length = resp.headers.get("Content-Length")

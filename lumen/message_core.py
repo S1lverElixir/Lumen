@@ -1078,8 +1078,8 @@ _REFERENCE_HEADER = (
 
 
 _REFERENCE_MARK_PHRASES = (
-    re.compile(re.escape(_REFERENCE_HEADER_START), re.IGNORECASE),
-    re.compile(r"\[\s*End of reference material[^\]]*\]", re.IGNORECASE),
+    re.compile(r"\[\s*Reference\s+material\s+for\s+this\s+turn\s*:", re.IGNORECASE),
+    re.compile(r"\[\s*End\s+of\s+reference\s+material[^\]]*\]", re.IGNORECASE),
 )
 
 
