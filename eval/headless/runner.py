@@ -1275,7 +1275,7 @@ def _write_early_failure(out_dir: Path, name: str, description: str, error: str)
         return False
 
 
-def run_scenario(path: Path, out_root: Path) -> bool:
+def _run_scenario(path: Path, out_root: Path) -> tuple[bool, Path]:
     initial_name = _output_name(path.stem)
     out_dir = out_root / initial_name
     report_name = initial_name
@@ -1295,7 +1295,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         _print_safe(f"[FAIL] {report_name}: {error_text}")
         if wrote:
             _print_safe(f"  see {out_dir / 'error.txt'}")
-        return False
+        return False, out_dir
     name = str(scenario.get("name") or _output_name(path.stem))
     backend = FakeBackend()
     backend.configure(scenario.get("providers") or {})
@@ -1316,7 +1316,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         _print_safe(f"[FAIL] {name}: {error_text}")
         if wrote:
             _print_safe(f"  see {out_dir / 'error.txt'}")
-        return False
+        return False, out_dir
     assert run_dir is not None
     try:
         bot_port = free_port()
@@ -1329,7 +1329,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         _print_safe(f"[FAIL] {name}: {error_text}")
         if wrote:
             _print_safe(f"  see {out_dir / 'error.txt'}")
-        return False
+        return False, out_dir
     process: subprocess.Popen | None = None
     job_guard: _WindowsJobGuard | None = None
     subprocess_log = run_dir / "subprocess.log"
@@ -1425,6 +1425,8 @@ def run_scenario(path: Path, out_root: Path) -> bool:
             else:
                 raise RuntimeError(f"unknown scenario action {action!r}")
 
+        current_step_index = 0
+        current_action = ""
         _wait_idle(backend, quiet_sec=idle_quiet, timeout=idle_timeout)
         _ensure_bot_alive(process)
         time.sleep(0.2)
@@ -1481,7 +1483,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
         for check in assertions:
             if not check["ok"]:
                 _print_safe(f"  FAIL: {check['detail']}")
-        return ok
+        return ok, out_dir
     except BaseException as exc:
         try:
             snapshot = _snapshot(backend)
@@ -1530,7 +1532,7 @@ def run_scenario(path: Path, out_root: Path) -> bool:
             _print_safe(f"  see {out_dir / 'error.txt'}")
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
-        return False
+        return False, out_dir
     finally:
         with contextlib.suppress(Exception):
             _stop_process(process)
@@ -1549,6 +1551,11 @@ def run_scenario(path: Path, out_root: Path) -> bool:
                             shutil.copyfile(source, out_dir / log_name)
         with contextlib.suppress(Exception):
             _finalize_run_dir(run_dir)
+
+
+def run_scenario(path: Path, out_root: Path) -> bool:
+    ok, _out_dir = _run_scenario(path, out_root)
+    return ok
 
 
 def _scenario_paths(selected: list[str]) -> list[Path]:
@@ -1617,7 +1624,8 @@ def main(argv: list[str] | None = None) -> int:
                     _print_safe(f"  see {out_root / missing_name / 'error.txt'}")
                 outcomes.append((missing_name, False, out_root / missing_name))
                 continue
-            outcomes.append((path.stem, run_scenario(path, out_root), out_root / path.stem))
+            ok, out_dir = _run_scenario(path, out_root)
+            outcomes.append((out_dir.name, ok, out_dir))
     finally:
         if previous_term is not None:
             try:

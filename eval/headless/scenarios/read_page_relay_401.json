@@ -1,6 +1,6 @@
 {
   "name": "read_page_relay_401",
-  "description": "A relay 401 pauses page reading for 30 minutes and the answer still arrives with snippets only.",
+  "description": "A relay 401 pauses page reading for 30 minutes: a second read attempt makes no relay call and the answer still arrives with snippets only.",
   "env": {
     "WEB_SEARCH_ENABLED": "1",
     "AGENT_TURN_ENABLED": "1",
@@ -56,6 +56,20 @@
         },
         {
           "mode": "text",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_read_again",
+              "type": "function",
+              "function": {
+                "name": "read_page",
+                "arguments": "{\"url\":\"https://example.com/cats\"}"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "text",
           "content": ""
         },
         {
@@ -89,7 +103,7 @@
     {
       "type": "provider_call_count",
       "provider": "read_page",
-      "min": 1
+      "equals": 1
     },
     {
       "type": "provider_call_request_contains",
@@ -101,8 +115,9 @@
       "text": "does not accept our proxy secret (HTTP 401)"
     },
     {
-      "type": "log_contains",
-      "text": "page reading is paused for 30 min"
+      "type": "log_count",
+      "text": "page reading is paused for 30 min",
+      "equals": 1
     },
     {
       "type": "provider_call_request_contains",

@@ -467,6 +467,20 @@ def test_missing_scenario_path_not_doubled_and_clears_stale(tmp_path):
     assert "missing.json.json" not in transcript["error"]
 
 
+def test_failed_summary_reports_actual_scenario_name_path(tmp_path, capsys):
+    out_root = tmp_path / "out"
+    custom = tmp_path / "custom.json"
+    custom.write_text(json.dumps({
+        "name": "actual_name",
+        "read_page": {"pages": {"https://example.com": {"status": "nope"}}},
+    }), encoding="utf-8")
+    assert runner.main(["--scenario", str(custom), "--out", str(out_root)]) == 1
+    expected = f"FAILED actual_name: see {out_root / 'actual_name' / 'error.txt'}"
+    assert expected in capsys.readouterr().out
+    assert (out_root / "actual_name" / "error.txt").exists()
+    assert not (out_root / "custom" / "error.txt").exists()
+
+
 def test_render_markdown_includes_error():
     result = {
         "scenario": "x", "ok": False, "description": "d", "error": "RuntimeError: boom",
@@ -798,6 +812,24 @@ def test_failed_scenario_overwrites_stale_artifacts(tmp_path):
     assert (out_dir / "transcript.md").exists()
     assert (out_dir / "trace.json").exists()
     assert (out_dir / "error.txt").exists()
+
+
+def test_final_drain_failure_is_not_attributed_to_last_step(tmp_path, monkeypatch):
+    def _raise_final_idle(*args, **kwargs):
+        raise RuntimeError("final drain failed")
+
+    monkeypatch.setattr(runner, "_wait_idle", _raise_final_idle)
+    scenario = tmp_path / "final_fail.json"
+    scenario.write_text(json.dumps({
+        "name": "final_fail",
+        "steps": [{"action": "sleep", "seconds": 0}],
+        "assertions": [{"type": "log_contains", "text": "unused"}],
+    }), encoding="utf-8")
+    out_root = tmp_path / "out"
+    assert runner.run_scenario(scenario, out_root) is False
+    transcript = json.loads((out_root / "final_fail" / "transcript.json").read_text(encoding="utf-8"))
+    assert transcript["error"] == "RuntimeError: final drain failed"
+    assert transcript["failed_step"] is None
 
 
 def test_loopback_url_validation():
