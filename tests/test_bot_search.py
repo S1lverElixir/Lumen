@@ -708,6 +708,37 @@ def test_model_search_marker_without_snippets_does_not_lose_the_answer(rate_guar
     lumen_chat_state.chat_state.pop(123, None)
 
 
+def test_model_search_marker_after_attached_snippets_adds_insufficient_note(rate_guard_setup, monkeypatch):
+    # Search results were attached, but they were unrelated and the model still asked for
+    # search. Re-sending the same prompt repeated the marker and ended in a generic error
+    # (latest Python version). The retry must tell the model that the evidence is final.
+    message = rate_guard_setup()
+    message.text = "Какая сейчас последняя версия Python?"
+    _stream_turns(monkeypatch, [
+        ["[[SEARCH]]"],
+        ["Не смог подтвердить версию по выдаче, по памяти это Python 3.14"],
+    ])
+
+    async def fake_gather(**kwargs):
+        return (
+            [{"title": "Python issue", "url": "https://example.com/issue", "snippet": "unrelated issue"}],
+            ["latest python version"], True, {"steps": 1, "search_mode": "planner"},
+        )
+
+    monkeypatch.setattr(lumen_message_core, "_gather_web_evidence", fake_gather)
+    routes = _route_spy(monkeypatch)
+    marks, stats = _routing_penalty_spies(monkeypatch)
+    asyncio.run(lumen_message_core._handle_message_core(message))
+
+    assert len(routes) == 2
+    assert "Search results for this question are already attached" in routes[1][0]
+    texts = _outgoing_texts()
+    assert any("Не смог подтвердить версию" in t for t in texts)
+    assert not any("[[SE" in t for t in texts)
+    assert marks == [] and "model_failures" not in stats
+    lumen_chat_state.chat_state.pop(123, None)
+
+
 def test_answer_without_marker_streams_and_never_searches(rate_guard_setup, monkeypatch):
     # An ordinary answer must neither wait for search nor lose live typing:
     # the marker is caught only in a response consisting solely of the marker.

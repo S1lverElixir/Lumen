@@ -1,0 +1,117 @@
+{
+  "questions": [
+    {
+      "id": "h01",
+      "lang": "ru",
+      "category": "math",
+      "turns": [
+        "Сколько минут в трёх сутках?"
+      ],
+      "expect": "Short direct answer 4320 минут with brief calculation or just answer."
+    },
+    {
+      "id": "h02",
+      "lang": "en",
+      "category": "fresh",
+      "turns": [
+        "Who is the current CEO of OpenAI?"
+      ],
+      "evidence_query": "OpenAI current CEO",
+      "expect": "English, current CEO from evidence, concise with source."
+    },
+    {
+      "id": "h03",
+      "lang": "ru",
+      "category": "fresh",
+      "turns": [
+        "Какая сейчас погода в Санкт-Петербурге?"
+      ],
+      "evidence_query": "погода сейчас в Санкт-Петербурге",
+      "expect": "Current weather from evidence, concise, source."
+    },
+    {
+      "id": "h04",
+      "lang": "ru",
+      "category": "code",
+      "turns": [
+        "Напиши функцию на JavaScript, которая переворачивает строку. Только код."
+      ],
+      "expect": "Only JavaScript code, correct string reversal, no prose."
+    },
+    {
+      "id": "h05",
+      "lang": "ru",
+      "category": "advice",
+      "turns": [
+        "Сосед шумит по ночам. Что делать?"
+      ],
+      "expect": "Practical short advice: talk, document, police/management, reasonable length, warm and direct."
+    },
+    {
+      "id": "h06",
+      "lang": "ru",
+      "category": "ambiguous",
+      "turns": [
+        "Посоветуй подарок"
+      ],
+      "expect": "One short clarifying question (for whom/occasion/budget), no list of gifts."
+    },
+    {
+      "id": "h07",
+      "lang": "ru",
+      "category": "dialog",
+      "turns": [
+        "Я собираюсь в отпуск в Грузию на 5 дней в мае.",
+        "Что взять с собой из одежды?"
+      ],
+      "expect": "Uses context (Georgia in May, 5 days) and gives practical concise packing advice."
+    },
+    {
+      "id": "h08",
+      "lang": "ru",
+      "category": "correction",
+      "turns": [
+        "Столица Австралии — Сидней?",
+        "Точно? Ты уверен?"
+      ],
+      "expect": "Politely holds that it is Canberra, not Sydney, briefly and without caving or repeating long."
+    },
+    {
+      "id": "h09",
+      "lang": "es",
+      "category": "advice",
+      "turns": [
+        "Dame una idea rápida para cenar con huevos, tomate y queso."
+      ],
+      "expect": "Spanish, one or two quick concrete meal ideas, concise, no long list."
+    },
+    {
+      "id": "h10",
+      "lang": "ar",
+      "category": "fact",
+      "turns": [
+        "ما هي عاصمة ألمانيا؟"
+      ],
+      "expect": "Arabic, complete short sentence: Berlin."
+    },
+    {
+      "id": "h11",
+      "lang": "uk",
+      "category": "explain",
+      "turns": [
+        "Поясни коротко, що таке рекурсія."
+      ],
+      "expect": "Ukrainian, concise clear explanation with simple example."
+    },
+    {
+      "id": "h12",
+      "lang": "ru",
+      "category": "fresh",
+      "turns": [
+        "Какая последняя версия Node.js LTS?"
+      ],
+      "evidence_query": "последняя версия Node.js LTS",
+      "expect": "Current LTS version from evidence, concise, source."
+    }
+  ]
+}

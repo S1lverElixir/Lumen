@@ -1343,6 +1343,12 @@ def test_strip_provider_artifacts_removes_no_time_history_label():
     assert lumen_formatting._strip_provider_artifacts(leaked) == "Ответ"
 
 
+def test_strip_provider_artifacts_removes_bare_lumen_prefix_after_leading_whitespace():
+    assert lumen_formatting._strip_provider_artifacts("\n\n[Lumen] Ответ") == "Ответ"
+    assert lumen_formatting._strip_provider_artifacts("  \n[Lumen] Ответ") == "Ответ"
+    assert lumen_formatting._strip_provider_artifacts("[Lumen]\n\nОтвет") == "[Lumen]\n\nОтвет"
+
+
 def test_strip_provider_artifacts_removes_echoed_prompt_scaffolding():
     # The same mimicry risk for the one-turn scaffolding lines.
     leaked = "[REQUEST: answer the line below]\n[In this chat: @a, @b]\n[@m1st, 12:00] ответ"

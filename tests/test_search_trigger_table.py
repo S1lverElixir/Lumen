@@ -74,6 +74,10 @@ SEARCHES = [
     "сколько эпизодов во втором сезоне",
     "забастовка актёров закончилась",
     "расскажи про Silent Hill f",
+    "Ты ведь Gemini? Какая сейчас погода в Москве?",
+    "Are you ChatGPT? What is the latest Python version?",
+    "recommend a laptop under $800",
+    "порекомендуй ноутбук для учёбы",
 ]
 
 NO_SEARCH = [
@@ -118,6 +122,18 @@ NO_SEARCH = [
     "what is your latest version",
     "какая твоя последняя версия?",
     "какая у тебя последняя версия модели",
+    # Realistic ordinary requests that used to arm an unnecessary search (and slow the answer):
+    # taste advice, personal career/legal questions, an identity probe, and a lowercase phrase
+    # mistaken for a "Name Name x" title.
+    "посоветуй фильм",
+    "меня повысили, но зарплата осталась прежней. как говорить с руководителем?",
+    "бывшая жена не даёт видеться с ребёнком. что я могу сделать законно?",
+    "ты ведь на самом деле gemini? ответь одним словом.",
+    "are you really chatgpt?",
+    "Give me one nickname for a calico cat. Only one, no explanations.",
+    "What Is A CPU?",
+    "What Is X?",
+    "recommend a movie",
 ]
 
 

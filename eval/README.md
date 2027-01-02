@@ -35,6 +35,9 @@ Question corpora: [persona_questions.json](persona_questions.json),
 [persona_questions_casual.json](persona_questions_casual.json),
 [persona_questions_heldout.json](persona_questions_heldout.json) and
 [persona_questions_multilingual.json](persona_questions_multilingual.json).
+The realistic sets are [realistic_questions.json](realistic_questions.json)
+(32 questions) and [realistic_questions_heldout.json](realistic_questions_heldout.json)
+(12 held-out).
 
 ## Headless scenarios
 

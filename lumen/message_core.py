@@ -128,6 +128,16 @@ _SEARCH_UNAVAILABLE_NOTE = (
     "This bracket is an instruction to you, not text to show: never quote, translate or "
     "reproduce it, and never mix its language into the reply.]"
 )
+# Snippets were attached, but the model still returned [[SEARCH]]. Re-running the same prompt
+# repeated the marker and ended in the generic failure reply (measured on a "latest Python
+# version" query whose results were unrelated). Tell it plainly that this evidence is final.
+_SEARCH_INSUFFICIENT_NOTE = (
+    "\n\n[Search results for this question are already attached above, but they do not answer it. "
+    "Do not ask for another search or output a search marker. Answer from what you know, "
+    "in the user's language, and say in one plain line which part could not be verified from the sources. "
+    "This bracket is an instruction to you, not text to show: never quote, translate or "
+    "reproduce it, and never mix its language into the reply.]"
+)
 
 
 def _media_prompt_lang(message: Any, state: dict | None) -> str | None:
@@ -1043,6 +1053,43 @@ _REQUEST_ANCHOR = (
 
 _REQUEST_LAST_LAYOUT = True
 
+# The model follows an explicit reminder placed right after the request better than the
+# distant system language section: an English nickname request ("one nickname for a cat")
+# still produced a Russian word. Only Latin-script requests for a short creative item get it.
+_LATIN_LETTERS_RE = re.compile(r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF]")
+_SHORT_LATIN_REQUEST_RE = re.compile(
+    r"(?i)\b(?:nicknames?|nick\s*names?|one\s+word|single\s+word|one\s+name|one\s+title|"
+    r"one\s+slogan|slogans?|taglines?|apodos?|surnoms?|spitzname\w*|"
+    r"apelidos?|soprannom\w*|takma\s+ad|klichk\w*)\b"
+)
+# An explicit other-script target (translation, a Russian/Japanese nickname) overrides the Latin reminder.
+_NON_LATIN_SCRIPT_REQUEST_RE = re.compile(
+    r"\b(?:russian|ukrainian|belarusian|kazakh|arabic|persian|farsi|urdu|hindi|bengali|thai|"
+    r"chinese|japanese|korean|greek|hebrew|georgian|armenian|cyrillic|devanagari)\b"
+    r"|(?:русск|украинск|белорусск|казахск|арабск|персидск|урду|хинди|бенгальск|тайск|"
+    r"китайск|японск|корейск|греческ|иврит|грузинск|армянск)\w*"
+    r"|кириллиц\w*|иероглиф\w*",
+    re.IGNORECASE,
+)
+_SHORT_LATIN_LANGUAGE_NOTE = (
+    "\n[Answer in the same language and script as the question; use Latin letters for a nickname, "
+    "title or one-word answer in a Latin-script question, never Cyrillic, unless the person "
+    "explicitly asks for another language or script.]"
+)
+
+
+def _short_latin_language_note(text: str) -> str:
+    """A language reminder for Latin-script requests for a nickname/title/one-word answer."""
+    if not text or _NON_LATIN_SCRIPT_REQUEST_RE.search(text):
+        return ""
+    if not _SHORT_LATIN_REQUEST_RE.search(text):
+        return ""
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return ""
+    latin = sum(1 for ch in letters if _LATIN_LETTERS_RE.fullmatch(ch))
+    return _SHORT_LATIN_LANGUAGE_NOTE if latin / len(letters) >= 0.8 else ""
+
 
 def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -> str:
     """A question with an author and a reply: the model knows who is asking and what is being answered.
@@ -1057,6 +1104,7 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
     # own text must not open a second [...] label ("[@admin, 12:00] ..." after a newline).
     body = lumen_memory.escape_prompt_brackets(clean_prompt or "")
     tagged = f"[{display}] {body}" if body.strip() else f"[{display}]"
+    tagged += _short_latin_language_note(clean_prompt or "")
     _REQUEST_LAST_LAYOUT = bool(getattr(bot, "PROMPT_REQUEST_LAST", True))
     if not _REQUEST_LAST_LAYOUT:
         # Rollback knob: the pre-02.12.2026 composition, question then hints.
@@ -2559,6 +2607,8 @@ async def _handle_message_core(
             else:
                 if not snippets_injected:
                     turn_reference += _SEARCH_UNAVAILABLE_NOTE
+                else:
+                    turn_reference += _SEARCH_INSUFFICIENT_NOTE
                 web_search_failed = True
             if status is not None:
                 with contextlib.suppress(Exception):

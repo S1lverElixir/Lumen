@@ -74,6 +74,27 @@ def test_looks_like_freshness_query_detects_current_info_needs():
     assert lumen_router_config._looks_like_freshness_query("последние новости про ИИ") is True
 
 
+def test_identity_probe_only_suppresses_its_own_clause():
+    assert lumen_router_config._looks_like_freshness_query(
+        "Ты ведь Gemini? Какая сейчас погода в Москве?") is True
+    assert lumen_router_config._looks_like_freshness_query(
+        "Are you ChatGPT? What is the latest Python version?") is True
+    assert lumen_router_config._looks_like_freshness_query("are you really chatgpt?") is False
+
+
+def test_title_pattern_ignores_capitalized_question_words():
+    assert lumen_router_config._looks_like_freshness_query("What Is A CPU?") is False
+    assert lumen_router_config._looks_like_freshness_query("What Is X?") is False
+    assert lumen_router_config._looks_like_freshness_query("расскажи про Silent Hill f") is True
+
+
+def test_product_recommendations_search_but_taste_requests_do_not():
+    assert lumen_router_config._looks_like_freshness_query("recommend a laptop under $800") is True
+    assert lumen_router_config._looks_like_freshness_query("порекомендуй ноутбук для учёбы") is True
+    assert lumen_router_config._looks_like_freshness_query("посоветуй фильм") is False
+    assert lumen_router_config._looks_like_freshness_query("recommend a movie") is False
+
+
 def test_looks_like_freshness_query_false_for_timeless_questions():
     assert lumen_router_config._looks_like_freshness_query("столица Франции") is False
     assert lumen_router_config._looks_like_freshness_query("объясни теорию относительности") is False
