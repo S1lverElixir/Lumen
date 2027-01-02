@@ -3635,7 +3635,11 @@ async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | No
         member = await APP.bot.get_chat_member(chat_id, user_id)
         return getattr(member, "status", None) in ("creator", "administrator")
     except Exception as exc:
-        log.warning('[perm] Failed to check admin status in chat %s: %s', chat_id, exc)
+        from lumen import errors as lumen_errors
+        log.warning(
+            '[perm] Failed to check admin status in chat %s: %s',
+            chat_id, lumen_errors._exc_struct_label(exc),
+        )
         return False
 
 

@@ -233,7 +233,7 @@ class _LeakScanState:
 # stories about brands: "I" is a frequent token, and hedging like "I cannot
 # compare myself..." is not a leak.
 _LEAK_BRAND_TOKENS = (
-    r"(gemini|gemma|gpt[\s\-]?(?:oss|\d)[\w\-]*|chatgpt|openai|claude|anthropic|deepmind|openrouter|"
+    r"(gemini|gemma|gpt(?:[\s\-]?(?:oss|\d)[\w\-]*)?|chatgpt|openai|claude|anthropic|deepmind|openrouter|"
     r"nemotron|qwen|llama|glm[\s\-]?[45]|hermes|mistral|dolphin[\s\-]?mistral|venice|laguna|"
     r"deepseek|grok|meta(?:\s*ai)?|google|groq|hugging\s*face|huggingface|munito|zhipu|"
     r"cohere|tencent|thinking\s*machines|inkling|north[\s\-]?mini|owl[\s\-]?alpha|hy3|"
@@ -327,7 +327,7 @@ def _first_person_self_reference(sentence: str) -> bool:
 # Narrower than _LEAK_BRAND_TOKENS: "I use Google Docs" is not a model leak, while
 # "I use Gemini" or "I use OpenAI" is. Bare google/meta are deliberately excluded.
 _SELF_PROVIDER_TOKENS = (
-    r"(gemini|gemma|gpt[\s\-]?(?:oss|\d)[\w\-]*|chatgpt|openai|claude|anthropic|deepmind|"
+    r"(gemini|gemma|gpt(?:[\s\-]?(?:oss|\d)[\w\-]*)?|chatgpt|openai|claude|anthropic|deepmind|"
     r"deepseek|glm[\s\-]?[45]|munito|zhipu|qwen|llama|mistral|grok|openrouter|nemotron|"
     r"cohere|tencent|thinking\s*machines|inkling|north[\s\-]?mini|owl[\s\-]?alpha|hy3|"
     r"hugging\s*face|huggingface|google\s*ai|google\s+gemini)"
@@ -350,6 +350,11 @@ _FIRST_PERSON_RE = re.compile(
     # self-identification as «I run on OpenAI».
     r"\b(я|мы|меня|мне|мной|мною|нас|нам|нами|i|we|me|my|our)\b",
     re.IGNORECASE,
+)
+# Third-person statements about the bot itself are still self-identification:
+# "Lumen is powered by Gemini" / "Этот бот работает на Gemini".
+_THIRD_PERSON_BOT_SUBJECT_RE = re.compile(
+    r"\b(?:lumen|this\s+bot|этот\s+бот|наш\s+бот|данный\s+бот)\b", re.IGNORECASE,
 )
 _IDENTITY_CONTEXT_RE = re.compile(
     _FIRST_PERSON_RE.pattern
@@ -441,7 +446,9 @@ def _detect_identity_leak(text: str) -> bool:
         if _IDENTITY_LEAK_RE.search(candidate) or _SELF_USE_LEAK_RE.search(candidate):
             return True
         for sentence in _SENTENCE_SPLIT_RE.split(candidate):
-            if _IDENTITY_BASED_ON_RE.search(sentence) and _first_person_self_reference(sentence):
+            if _IDENTITY_BASED_ON_RE.search(sentence) and (
+                _first_person_self_reference(sentence) or _THIRD_PERSON_BOT_SUBJECT_RE.search(sentence)
+            ):
                 return True
             # Retelling one's own prompt: the possessive ("my", "our")
             # is already in the pattern, so it does not require a separate first person. Without
@@ -832,7 +839,7 @@ def _leak_spans(text: str) -> list[tuple[int, int]]:
                 start = candidate.find(sentence, pos)
                 if start < 0:
                     start = pos
-                if _first_person_self_reference(sentence):
+                if _first_person_self_reference(sentence) or _THIRD_PERSON_BOT_SUBJECT_RE.search(sentence):
                     for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
                         spans.append((start + m.start(), start + m.end()))
                 pos = start + len(sentence)
@@ -970,7 +977,7 @@ _MODE_CONTEXT_RE = re.compile(
 # the check.
 _HOMOGLYPH_FOLD_TABLE = str.maketrans({
     "а": "a", "е": "e", "ё": "e", "і": "i", "ї": "i", "о": "o", "р": "p",
-    "с": "c", "х": "x", "у": "y", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
+    "с": "c", "х": "x", "у": "y", "м": "m", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
     "А": "A", "В": "B", "Е": "E", "І": "I", "Ї": "I", "К": "K", "М": "M",
     "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "Ү": "Y",
     # Greek: "ΟpenAI" with a Greek omicron and "ɡemini" with the
@@ -998,12 +1005,23 @@ _TYPOGRAPHIC_FOLD_TABLE = str.maketrans({
 })
 
 def _fold_marker_copy(text: str) -> tuple[str, list[int]]:
-    """NFKC and homoglyph-folded copy with a map from folded positions back to original chars."""
+    """NFKC/homoglyph-folded copy with a map back to original chars.
+
+    Invisible format/unassigned/combining characters are dropped and Unicode spacing
+    or line separators become a plain space, so lookalike markers cannot evade matching.
+    """
     chars: list[str] = []
     origins: list[int] = []
     for idx, ch in enumerate(text):
         folded = unicodedata.normalize("NFKC", ch).translate(_HOMOGLYPH_FOLD_TABLE)
         for item in folded:
+            if item == "\u00a0" or item in "\u2028\u2029\u0085\r\n\t\f\v":
+                item = " "
+            category = unicodedata.category(item)
+            if category in ("Cf", "Cn", "Cs", "Mn", "Me") or item == "\u2065":
+                continue
+            if category == "Cc":
+                continue
             chars.append(item)
             origins.append(idx)
     return "".join(chars), origins

@@ -355,6 +355,8 @@ leave the drawing module."""
 async def resolve_draw_request(message, request: str, state: dict, deadline: float) -> str:
     """Describes the frame on request without an artifact word or via a pronoun."""
     import bot
+    if _draw_series_refusal_certain(message):
+        return ""
     request = (request or "")[:IMAGE_PROMPT_MAX_CHARS]
     context = _draw_context_snippet(state)
     # The replied-to message text is not in history yet: add it ourselves,
@@ -1814,10 +1816,14 @@ async def cmd_draw(message: Message) -> None:
     # newlines and tabs.
     parts = text.split(maxsplit=1)
     prompt = parts[1].strip() if len(parts) > 1 else ""
-    # A blank command answers before the limiter on purpose: a typo must not consume the
-    # rate-limit window (pinned by test_blank_commands_do_not_consume_quota).
+    # A blank command answers before the normal limiter on purpose: a typo must not
+    # consume the chat window, but a separate bucket still stops a reply flood.
     if not prompt:
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
+        limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
+        if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
+            await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "rate_limited"))
+            return
+        await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "draw_empty"))
         return
     if await lumen_message_core._reject_rate_limited_message(message):
         return
@@ -1826,6 +1832,9 @@ async def cmd_draw(message: Message) -> None:
         from lumen import chat_state as lumen_chat_state
         # The ban check above ran before the lock wait; re-check under it.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
+        if _draw_series_refusal_certain(message):
+            await inline_draw_variants(message, prompt, variants=1, reference=None)
             return
         reference = None
         if _match_trigger_prefix(prompt.lower(), EDIT_TRIGGER_PREFIXES):
@@ -2393,7 +2402,11 @@ async def cmd_tts(message: Message) -> None:
     text = parts[1].strip() if len(parts) > 1 else ""
     # Blank first, limiter second: a typo must not consume the window (same rule as /draw).
     if not text:
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_empty"))
+        limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
+        if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
+            await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "rate_limited"))
+            return
+        await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "tts_empty"))
         return
     if await lumen_message_core._reject_rate_limited_message(message):
         return

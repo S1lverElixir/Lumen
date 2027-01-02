@@ -80,7 +80,7 @@ def _validate_global_quota(raw: Any) -> bool:
     for entry in daily.values():
         if not isinstance(entry, dict):
             return False
-        for field in ("total", "gemini", "tts", "draw", "bonus"):
+        for field in ("total", "gemini", "tts", "draw", "stt", "bonus"):
             if field in entry and (not _is_json_integer(entry[field]) or entry[field] < 0):
                 return False
     stats = raw.get(STATS_KEY, {})
@@ -622,7 +622,9 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
                 return False
             remote_daily[uid] = dict(entry)
             continue
-        for field in ("total", "gemini", "tts", "draw"):
+        for field in ("total", "gemini", "tts", "draw", "stt"):
+            if field == "stt" and field not in cur and field not in entry:
+                continue
             try:
                 # Sum, not max: while storage writes are disabled during a failure,
                 # and local counters — this is usage that is not in the snapshot.
@@ -1088,7 +1090,7 @@ def _user_daily_entry_is_idle(value: Any) -> bool:
     """Only entries without usage or bonus can be evicted without restoring quota."""
     if not isinstance(value, dict):
         return False
-    for field in ("total", "gemini", "tts", "draw", "bonus"):
+    for field in ("total", "gemini", "tts", "draw", "stt", "bonus"):
         try:
             if int(value.get(field) or 0) > 0:
                 return False
@@ -1107,6 +1109,7 @@ class _UserDailyReservation:
     tts: int
     draw: int
     gemini: int = 0
+    stt: int = 0
     claimed: bool = False
     gemini_counted: bool = False
     tts_counted: bool = False
@@ -1151,6 +1154,11 @@ def _user_daily_entry(user_id: int | None) -> dict[str, Any]:
             entry[field] = max(0, int(entry.get(field) or 0))
         except (TypeError, ValueError, OverflowError):
             entry[field] = 0
+    if "stt" in entry:
+        try:
+            entry["stt"] = max(0, int(entry.get("stt") or 0))
+        except (TypeError, ValueError, OverflowError):
+            entry["stt"] = 0
     return entry
 
 
@@ -1200,6 +1208,7 @@ def _user_daily_limit(user_id: int | None, kind: str, entry: dict[str, Any] | No
         "gemini": bot.DAILY_USER_GEMINI_LIMIT,
         "tts": bot.DAILY_USER_TTS_LIMIT,
         "draw": bot.DAILY_USER_DRAW_LIMIT,
+        "stt": bot.DAILY_USER_STT_LIMIT,
     }[kind]
     try:
         if entry is None:
@@ -1308,8 +1317,17 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     log.debug("[quota] charged uid=%s gemini=%s tts=%s source=legacy", user_id, gemini, tts)
 
 
+def _mark_user_daily_attempted(*, gemini: bool = False) -> None:
+    """Consume the bound daily reservation after a provider call already happened."""
+    reservation = _user_daily_reservation.get()
+    if not isinstance(reservation, _UserDailyReservation) or reservation.claimed:
+        return
+    _record_user_daily(reservation.user_id, gemini=gemini)
+
+
 def _reserve_user_daily(
-    user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0, gemini: int = 0
+    user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0, gemini: int = 0,
+    stt: int = 0,
 ) -> _UserDailyReservation | None:
     """Atomically reserve usage and return the token required to refund it.
 
@@ -1318,7 +1336,10 @@ def _reserve_user_daily(
     from lumen import chat_state as lumen_chat_state
     # A negative reserve would add the counter back and return the token; as in _refund_user_daily,
     # reserve amounts are non-positive.
-    total, tts, draw, gemini = max(0, int(total)), max(0, int(tts)), max(0, int(draw)), max(0, int(gemini))
+    total, tts, draw, gemini, stt = (
+        max(0, int(total)), max(0, int(tts)), max(0, int(draw)),
+        max(0, int(gemini)), max(0, int(stt)),
+    )
     if user_id is None or lumen_chat_state._is_owner(user_id):
         # Unlimited callers still need a truthy token so existing command flows proceed.
         return _UserDailyReservation(user_id or 0, str(GLOBAL_QUOTA.get("quota_day") or ""), 0, 0, 0)
@@ -1335,6 +1356,7 @@ def _reserve_user_daily(
     used_tts = _daily_field(snapshot, "tts")
     used_draw = _daily_field(snapshot, "draw")
     used_gemini = _daily_field(snapshot, "gemini")
+    used_stt = _daily_field(snapshot, "stt")
     if total and used_total + total > _user_daily_limit(user_id, "total", snapshot):
         return None
     if tts and used_tts + tts > _user_daily_limit(user_id, "tts", snapshot):
@@ -1342,6 +1364,8 @@ def _reserve_user_daily(
     if draw and used_draw + draw > _user_daily_limit(user_id, "draw", snapshot):
         return None
     if gemini and used_gemini + gemini > _user_daily_limit(user_id, "gemini", snapshot):
+        return None
+    if stt and used_stt + stt > _user_daily_limit(user_id, "stt", snapshot):
         return None
     try:
         entry = _user_daily_entry(user_id)
@@ -1354,8 +1378,12 @@ def _reserve_user_daily(
         entry["draw"] = _daily_field(entry, "draw") + draw
     if gemini:
         entry["gemini"] = _daily_field(entry, "gemini") + gemini
+    if stt:
+        entry["stt"] = _daily_field(entry, "stt") + stt
     lumen_chat_state.mark_quota_dirty()
-    return _UserDailyReservation(user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw, gemini)
+    return _UserDailyReservation(
+        user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw, gemini, stt,
+    )
 
 
 def _bind_user_daily_reservation(user_id: int | None, reservation: _UserDailyReservation) -> bool:

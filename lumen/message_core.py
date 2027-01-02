@@ -93,6 +93,7 @@ from lumen.system_prompt import PROMPT_VERSION, STATIC_PROMPT_FINGERPRINT
 from lumen.status import StatusMessage, discard_status_start
 from lumen.formatting import _strip_markdown, _tg_len, extract_urls
 from lumen.sending import NO_LINK_PREVIEW
+from lumen import config as lumen_config
 from lumen import devtrace as lumen_devtrace
 from lumen import memory as lumen_memory
 from lumen import limits as lumen_limits
@@ -366,6 +367,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                 if left < 1.0:
                     break
                 budget = min(budget, left)
+            stats["provider_attempted"] = True
             try:
                 extra = await fetch_web_snippets(
                     obj, timeout_sec=budget, max_results=web_search_max_results(),
@@ -409,6 +411,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                      "reads": int(getattr(turn, "reads", 0) or 0),
                      "diagnostics": dict(getattr(turn, "diagnostics", {}) or {}),
                      "search_mode": "planner_munito",
+                     "provider_attempted": bool(getattr(turn, "provider_attempted", False)),
                      "marker_fetch_done": bool(getattr(turn, "marker_fetch_done", False))}
             turn_stats = stats
             if turn.failed:
@@ -447,6 +450,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                        "pages": [], "reads": 0,
                        "diagnostics": dict(getattr(_gturn, "diagnostics", {}) or {}),
                        "search_mode": "planner_gemini",
+                       "provider_attempted": bool(getattr(_gturn, "provider_attempted", False)),
                        "marker_fetch_done": bool(getattr(_gturn, "marker_fetch_done", False))}
             turn_stats = _gstats
             if _gturn.has_evidence:
@@ -957,8 +961,8 @@ _REPLY_TARGET_MAX_CHARS = 1000
 
 def _flatten_untrusted(text: str, limit: int = _REPLY_TARGET_MAX_CHARS) -> str:
     """Untrusted text in the prompt: one line, with bracket markers that cannot be forged. Natural-language injections remain constrained by the system prompt and output filters, but structural breakout through ] and a newline is blocked."""
-    clean = re.sub(r"[\r\n\t]+", " ", str(text or ""))
-    clean = clean.replace("[", "(").replace("]", ")")
+    from lumen.prompt_text import escape_prompt_brackets
+    clean = escape_prompt_brackets(text, keep_newlines=False)
     return clean.strip()[:limit]
 
 
@@ -1083,11 +1087,13 @@ def _neutralize_reference_markers(text: str) -> str:
     """Third-party text cannot open our own reference markers.
 
     The layout teaches the model to read the request after the end mark, so that
-    position must not be forgeable from a web page. Other brackets stay: [Web
-    search results] and [Context: today is ...] are our own trusted labels.
+    position must not be forgeable from a web page. Matching happens on the folded
+    copy (NFKC, invisible/combining marks, Unicode whitespace), so lookalike spellings
+    are removed together with the exact ASCII marker.
     """
+    from lumen.security import _sub_folded_pattern
     for pattern in _REFERENCE_MARK_PHRASES:
-        text = pattern.sub(lambda m: m.group(0).replace("[", "(").replace("]", ")"), text)
+        text = _sub_folded_pattern(text, pattern, " ")
     return text
 
 
@@ -1758,6 +1764,9 @@ async def _handle_message_core(
     # Image editing: a verb + a real reference. Without an image, the text goes
     # an ordinary model (“change the world” is not drawing), so the trigger here is soft.
     if matched_edit_trigger and not is_guest and not is_continuation and not (_new_artifact and not _explicit_media):
+        if lumen_commands._draw_series_refusal_certain(message):
+            await lumen_commands.inline_draw(message, _prompt_text)
+            return
         try:
             reference = await lumen_media_flow._resolve_edit_references(
                 message, state,
@@ -1801,6 +1810,9 @@ async def _handle_message_core(
     _ctx_deadline = time.monotonic() + _draw_budget_seconds(lumen_streaming._msg_remaining_sec())
 
     if matched_draw_trigger and not is_guest:
+        if lumen_commands._draw_series_refusal_certain(message):
+            await lumen_commands.inline_draw(message, _prompt_text)
+            return
         prompt_content = _strip_trigger_content(_prompt_text, matched_draw_trigger, message)
         # "draw this" previously reached the model with the word "this" and drew garbage.
         # Resolve the instruction from chat history; if there is no basis for it, honestly
@@ -1902,6 +1914,9 @@ async def _handle_message_core(
         # must stop before the paid resolver runs here too.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             return
+        if lumen_commands._draw_series_refusal_certain(message):
+            await lumen_commands.inline_draw(message, clean_prompt)
+            return
         _resolved = await lumen_commands.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
         if _resolved:
             # Here too, the number of options is human-facing: the model could have written
@@ -1974,7 +1989,22 @@ async def _handle_message_core(
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             return
         route_deadline = lumen_streaming._deadline_within_message(bot.ROUTE_TOTAL_BUDGET_SEC)
-        transcript = await lumen_routes._transcribe_audio(media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline)
+        # Paid Whisper is reserved before the provider call; when the per-user
+        # STT budget is exhausted, the audio falls through to the normal Gemini route.
+        stt_transcript = None
+        stt_key = bool((lumen_config.GROQ_API_KEY or "").strip())
+        stt_fits = 0 < len(media_tuple[0]) <= bot.VOICE_TRANSCRIBE_MAX_BYTES
+        if not stt_key or not stt_fits:
+            stt_transcript = await lumen_routes._transcribe_audio(
+                media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline,
+            )
+        elif lumen_quotas._reserve_user_daily(
+            lumen_quotas._user_key_for_message(message), stt=1,
+        ) is not None:
+            stt_transcript = await lumen_routes._transcribe_audio(
+                media_tuple[0], media_tuple[1], message.chat.id, deadline=route_deadline,
+            )
+        transcript = stt_transcript
         if transcript:
             clean_prompt = (clean_prompt + "\n" + transcript).strip() if clean_prompt else transcript
             media_tuple = None
@@ -2118,6 +2148,12 @@ async def _handle_message_core(
         # Direct or nested core calls do not pass through handle_message's reset.
         answer_count_token = lumen_streaming._ANSWER_COUNTED.set(False)
 
+    def _charge_stopped_turn(*, gemini_used: bool = False) -> None:
+        """Keep a reserved daily slot when provider/search work already happened."""
+        if daily_reservation is None or lumen_streaming._ANSWER_COUNTED.get():
+            return
+        lumen_chat_state._record_user_daily(uid, gemini=gemini_used)
+
     # Processing was reached: background, injections, and refusals above were already filtered out.
     lumen_quotas._record_stats_event("messages_received")
 
@@ -2231,6 +2267,12 @@ async def _handle_message_core(
             agent_planning_ms = int(agent_stats.get("planning_ms") or 0)
             search_mode_flag = agent_stats.get("search_mode") or search_mode_flag
             agent_pages = list(agent_stats.get("pages") or [])
+            evidence_work_spent = bool(
+                agent_stats.get("provider_attempted")
+                or search_mode_flag == "fetch"
+            )
+            # If the gather raised before metrics arrived, no provider contract was proven.
+            # The stop branch below still refunds in that case.
             _evidence_items.extend(dict(item) for item in snippets if isinstance(item, dict))
             _evidence_items.extend(dict(page) for page in agent_pages if isinstance(page, dict))
             if snippets or agent_pages:
@@ -2254,6 +2296,10 @@ async def _handle_message_core(
             if lumen_streaming._stream_stop_requested(message.chat.id):
                 # Stopping during search: there is nothing left to answer, but the stage bubble
                 # must end with a marker rather than hang at "Searching..." until timeout.
+                # Provider/search work already spent is charged; a stop before any provider
+                # call leaves the reservation refundable.
+                if evidence_work_spent:
+                    _charge_stopped_turn(gemini_used=(search_mode_flag == "planner_gemini"))
                 log.info("[stop] stopped by the user during the evidence phase")
                 # Stopping during search is also an action: otherwise, it is absent from devtrace entirely,
                 # and diagnosing "why there was no answer" hits a dead end.
@@ -2401,6 +2447,7 @@ async def _handle_message_core(
         # The [[SEARCH]] marker from the model: it decided that the fact requires a search,
         # when the wording classifier did not recognize it.
         search_requested = False
+        search_provider = ""
         stream_bubble: Any = None
         try:
             # A ban landing during any await above (resolves, downloads,
@@ -2422,6 +2469,7 @@ async def _handle_message_core(
             kept_answer_with_evidence = bool(snippets_injected or answered_grounded)
         except _SearchRequested as req:
             search_requested = True
+            search_provider = getattr(req, "provider", "") or ""
             stream_bubble = req.placeholder
         if search_requested and not reply_already_sent:
             # A ban landing during the first pass stops before the paid
@@ -2544,6 +2592,10 @@ async def _handle_message_core(
             log.info("[web-search] The model asked for a search, retrying once (snippets=%d, agent=%s, steps=%s).",
                      len(mark_snippets), mark_agent, mark_stats.get("steps"))
             if lumen_streaming._stream_stop_requested(message.chat.id):
+                _charge_stopped_turn(
+                    gemini_used=(search_provider == "gemini"
+                                 or mark_stats.get("search_mode") == "planner_gemini")
+                )
                 log.info("[stop] stopped by the user before the marker retry")
                 lumen_devtrace.record_failure(
                     message.chat.id,

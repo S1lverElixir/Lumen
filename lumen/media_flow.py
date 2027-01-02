@@ -108,10 +108,14 @@ async def _download_telegram_file_bytes(file_id: str, *, timeout: float | None =
 async def _read_capped_telegram_body(resp: Any, url: str) -> bytes:
     """Telegram response body with a cap: Content-Length lies or is absent —
     perform the same check while streaming (see the TikWM download cap)."""
-    # Identify which file did not fit; otherwise an album of 10 files gives no
-    # way to explain the refusal. A Telegram link contains the token in its path,
-    # so replace the token as in the error texts above.
-    safe_url = url.replace(lumen_config.BOT_TOKEN, "<TOKEN>") if lumen_config.BOT_TOKEN else url
+    # Identify the node without logging its bearer path: Telegram file URLs embed
+    # both the bot token and the file_path token.
+    try:
+        from urllib.parse import urlsplit
+        parts = urlsplit(url)
+        safe_url = f"{parts.scheme}://{parts.netloc}/<file>" if parts.netloc else "<telegram-file>"
+    except Exception:
+        safe_url = "<telegram-file>"
     content_length = resp.headers.get("Content-Length")
     if content_length is not None:
         try:

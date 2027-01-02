@@ -264,9 +264,11 @@ class _SearchRequested(Exception):
     trigger cooldown, quarantine, or model_failures. placeholder is the bubble that
     streaming already displayed: it stays alive for the second pass."""
 
-    def __init__(self, placeholder=None) -> None:
+    def __init__(self, placeholder=None, *, provider: str = "", model_id: str = "") -> None:
         super().__init__(SEARCH_REQUEST_MARKER)
         self.placeholder = placeholder
+        self.provider = provider
+        self.model_id = model_id
 
 
 def _marker_head(text: str) -> str:

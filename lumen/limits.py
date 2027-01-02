@@ -62,6 +62,9 @@ MAX_RATE_LIMIT_KEYS = _env_number("MAX_RATE_LIMIT_KEYS", 20000, cast=int, min_va
 user_rate_limits: dict[int, list[float]] = {}
 # The privacy switch must not be blocked by a busy conversation: its own window is separate.
 settings_rate_limits: dict[int, list[float]] = {}
+# Empty /draw and /tts replies must not consume the normal window, but an
+# unlimited stream of them still floods Telegram: a separate small bucket.
+blank_command_rate_limits: dict[int, list[float]] = {}
 # Navigation is not a chat message: a wider separate window keeps a three-screen
 # walk (open, section, back) usable. Hardcoded on purpose; see docs/ENVIRONMENT.md.
 SETTINGS_VIEW_MAX_REQUESTS = 15
@@ -81,6 +84,7 @@ def _cleanup_rate_limit_dict() -> None:
     _cleanup_bucket(user_rate_limits, RATE_LIMIT_WINDOW_SEC)
     _cleanup_bucket(settings_rate_limits, RATE_LIMIT_WINDOW_SEC)
     _cleanup_bucket(settings_view_rate_limits, RATE_LIMIT_WINDOW_SEC)
+    _cleanup_bucket(blank_command_rate_limits, RATE_LIMIT_WINDOW_SEC)
 
 
 def _check_window(
@@ -120,6 +124,11 @@ def _check_and_register_rate_limit(user_id: int | None) -> bool:
 def _check_and_register_settings_rate_limit(user_id: int | None) -> bool:
     """A separate 5/30 s window: a long conversation must not block the privacy switch."""
     return _check_window(settings_rate_limits, user_id, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
+
+
+def _check_and_register_blank_command_rate_limit(user_id: int | None) -> bool:
+    """Separate 5/30 s window for empty /draw and /tts replies (anti-flood, not the chat window)."""
+    return _check_window(blank_command_rate_limits, user_id, RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_SEC)
 
 
 def _check_and_register_settings_view_rate_limit(user_id: int | None) -> bool:

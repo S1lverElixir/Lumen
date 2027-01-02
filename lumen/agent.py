@@ -227,6 +227,7 @@ class AgentTurnResult:
         self.searched = False
         self.failed = False
         self.marker_fetch_done = False
+        self.provider_attempted = False
 
     @property
     def has_evidence(self) -> bool:
@@ -343,7 +344,7 @@ def _tools_for_turn() -> list[dict]:
 
 async def _plan_call(
     messages: list[dict], *, model_id: str, effort: str | None, deadline: float | None,
-    chat_id: Any = None,
+    chat_id: Any = None, result: AgentTurnResult | None = None,
 ) -> dict | None:
     """Sends a new query to the search engine. None is not an empty result: the caller
     preserves the previous context and can make a different decision based on it."""
@@ -369,6 +370,8 @@ async def _plan_call(
     timeout = (_STEP_CALL_MAX_SEC if remaining is None
                else min(_STEP_CALL_MAX_SEC, remaining - network_reserve))
     lumen_quotas._record_stats_event("model_attempts")
+    if result is not None:
+        result.provider_attempted = True
     try:
         resp = await lumen_routes._munito_request(
             "chat/completions", "POST", json_body=payload,
@@ -584,7 +587,7 @@ async def run_search_turn(
             break
         _plan_started = time.monotonic()
         message = await _plan_call(messages, model_id=model_id, effort=effort,
-                                   deadline=deadline, chat_id=chat_id)
+                                   deadline=deadline, chat_id=chat_id, result=result)
         # Planning time is measured separately: it shows that the phase is becoming more expensive
         # because of the model, not the sources.
         result.planning_ms += int((time.monotonic() - _plan_started) * 1000)
@@ -614,6 +617,7 @@ async def run_search_turn(
                     await _show_search_phase(status, marker_query)
                     budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
                     step_budget = min(web_search_timeout_sec(), budget_left)
+                    result.provider_attempted = True
                     items = await _one_search(marker_query, budget_sec=step_budget, context=previous or clean_prompt)
                     searches_left = _record_marker_fetch(
                         result, by_query, marker_query, items, searches_left,
@@ -697,6 +701,7 @@ async def run_search_turn(
         empty_fresh = 0
         found_fresh = 0
         if fresh:
+            result.provider_attempted = True
             got = await _gather_search_results(
                 [query for _call, query in fresh], budget_sec=step_budget,
                 searcher=lambda query, per_query: _one_search(
@@ -726,6 +731,7 @@ async def run_search_turn(
                 # A 0.5 s floor instead of 2: two reads near the deadline added up to
                 # four seconds beyond the phase budget.
                 timeout = max(0.5, min(timeout, deadline - time.monotonic()))
+            result.provider_attempted = True
             text = await _one_read(url, timeout=timeout)
             read_results[str(call.get("id") or "")] = text
             if text:
@@ -811,6 +817,7 @@ async def run_search_turn(
                 timeout = read_page_timeout_sec()
                 if remaining is not None:
                     timeout = max(1.0, min(timeout, remaining - 5.0))
+                result.provider_attempted = True
                 text = await _one_read((top.get("url") or "").strip(), timeout=timeout)
                 if text:
                     result.pages.append({"url": (top.get("url") or "").strip(), "text": text})

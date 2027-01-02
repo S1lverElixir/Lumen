@@ -985,6 +985,9 @@ DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 
 DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 5, cast=int, min_value=1)
 DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 5, cast=int, min_value=1)
 DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 5, cast=int, min_value=1)
+# Paid Groq Whisper calls before the answer path; after this many attempts the voice
+# falls back to the direct Gemini audio route instead of spending Groq quota.
+DAILY_USER_STT_LIMIT = lumen_limits._env_number("DAILY_USER_STT_LIMIT", 10, cast=int, min_value=1)
 
 
 def _parse_gemini_daily_limits(raw: str) -> dict[str, int]:
@@ -1183,7 +1186,11 @@ async def _trace_inbound_message(handler, event, data):
                 mgid = getattr(msg, "media_group_id", None)
                 if mgid:
                     lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
-            if (text or media) and not is_foreign:
+            banned = any(
+                lumen_chat_state._is_banned(uid)
+                for uid in lumen_chat_state._moderation_author_ids(msg)
+            )
+            if (text or media) and not is_foreign and not banned:
                 author_id = lumen_chat_state._message_author_identity(msg)[0]
                 await asyncio.to_thread(
                     lumen_devtrace.record_inbound,
