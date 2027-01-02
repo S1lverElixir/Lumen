@@ -101,6 +101,12 @@ true when the surrounding code changes.
 
 - A TTS call succeeds only after non-empty audio bytes exist. A `200` with an
   empty or padding-only body is an error and must not clear a previous cooldown.
+- Paid Groq Whisper calls need a per-user STT reservation before the provider request.
+  `DAILY_USER_STT_LIMIT` bounds attempts per day; a probe-blocked transcript still
+  spends its attempt, and an exhausted STT share falls back to the Gemini audio route.
+- A paid draw-description call is skipped when the user's draw or total limit is
+  certainly exhausted; the refusal comes from the atomic reservation before any
+  prompt rewrite.
 - The audio container is sniffed from bytes: MPEG frame header, ID3 tag, ADTS or
   Ogg/Opus. A guessed MP3 with no decoded output fails instead of sending silence.
 - A rate limit anywhere in an exception chain keeps its verdict; a status-less
@@ -146,8 +152,13 @@ true when the surrounding code changes.
 - Page reads use a guarded relay route: public HTTPS hosts only, no redirects,
   text only, bounded body and timeout. URLs must already appear in the user's
   message, current results or an already-read page.
-- A page-read reservation is taken synchronously before the first await. Failure
-  or cancellation refunds the personal share; the global attempt stays counted.
+- A page-read reservation is taken synchronously before the first await. Only a
+  failure before the relay request refunds both shares; a failed request, empty
+  page or cancellation after `session.get` counts as an attempt in both counters.
+- A `/stop` during evidence collection or before a marker retry consumes the daily
+  slot only when planner, search or page-read work already reached a provider. A
+  stop before any provider call still refunds the reservation; a stream stopped after
+  the provider request started consumes its bound slot.
 - Choosing a model from a route respects measured speed and quota state, but the
   search-grounding boundary is never crossed on freshness routes. Transient
   `429`/`503` or an empty answer never removes a model permanently.
@@ -172,8 +183,9 @@ true when the surrounding code changes.
   Metrics after `=` stay readable. A new secret environment variable needs a
   `_SECRET_NAMES` entry and a regression test.
 - The trace store keeps salted hashes and placeholders, not raw chat ids or
-  handles. `/settings` stops new trace records for that chat; existing archived
-  records are not rewritten.
+  handles; `t.me`/`telegram.me` user, chat and invite links are folded too. Banned
+  senders are not recorded by the inbound middleware. `/settings` stops new trace
+  records for that chat; existing archived records are not rewritten.
 - The trace tail is read from the end of the file, not loaded whole. A read
   failure triggers an index retry even when the index was not marked dirty.
 - `/diag` reports capabilities without spending model quota or clearing
