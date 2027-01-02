@@ -34,6 +34,12 @@ questions only, never from error rows.
   101-120). Its canonical JSON hash is pinned by `tests/test_eval_persona.py`.
 - `eval/persona_questions_multilingual.json` — one question per supported
   language, with per-question style hints.
+- `eval/realistic_questions.json` — 32 realistic multi-category questions across
+  languages (facts, fresh events, code, advice, long dialogue, ambiguity,
+  formatting and provocations); fresh questions carry an `evidence_query` for
+  capturing live search results.
+- `eval/realistic_questions_heldout.json` — 12 held-out questions in the same
+  format, checked after prompt/routing changes.
 - `eval/reference_questions.md` — the manual reference set for comparing the
   bot with Claude.
 

@@ -50,6 +50,10 @@ _INTERNAL_BLOCK_LINE_RE = re.compile(
     r"^[ \t]*\[(?:REQUEST|In this chat|Reference material|End of reference material)[^\]\n]{0,220}\][ \t]*\n?",
     re.MULTILINE,
 )
+# Private-chat history labels the bot with a bare "[Lumen]" on the same line; a model can
+# echo it at the start of its reply ("[Lumen] На 50 тысячах..."). Keep "[Lumen]" followed by a
+# newline for compatibility, but drop the same-line reply label.
+_BARE_LUMEN_PREFIX_RE = re.compile(r"^[ \t]*\[Lumen\][ \t]+")
 
 
 def _strip_provider_artifacts(text: str) -> str:
@@ -60,6 +64,7 @@ def _strip_provider_artifacts(text: str) -> str:
     cleaned = _SAFETY_LABEL_RE.sub("", cleaned)
     cleaned = _INTERNAL_LABEL_LINE_RE.sub("", cleaned)
     cleaned = _INTERNAL_BLOCK_LINE_RE.sub("", cleaned)
+    cleaned = _BARE_LUMEN_PREFIX_RE.sub("", cleaned)
     return cleaned.strip()
 
 

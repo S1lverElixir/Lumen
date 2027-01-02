@@ -1583,8 +1583,8 @@ def test_static_prompt_fingerprint_pins_prompt_version():
 
     from lumen import system_prompt
 
-    assert system_prompt.PROMPT_VERSION == "2026-12-28.1"
-    assert system_prompt.STATIC_PROMPT_FINGERPRINT == "9b7943db497ec59df5b36b43e03c73926ae6293a8a5c00e65aa91b72423d4da8"
+    assert system_prompt.PROMPT_VERSION == "2027-01-02.1"
+    assert system_prompt.STATIC_PROMPT_FINGERPRINT == "051f5203cc1588792b3812b87a52efcfa454250c98f5535292c46bc2b2557347"
     recomputed = hashlib.sha256((system_prompt.SYSTEM_PROMPT + system_prompt.PRECEDENCE).encode("utf-8")).hexdigest()
     assert recomputed == system_prompt.STATIC_PROMPT_FINGERPRINT
 

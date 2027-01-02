@@ -115,6 +115,8 @@ def test_time_only_lumen_label_is_stripped():
     assert formatting._strip_provider_artifacts("[Lumen, 21:33]\n\nОтвет") == "Ответ"
     assert formatting._strip_provider_artifacts("[Lumen to @bob, 21:33]\n\nОтвет") == "Ответ"
     assert formatting._strip_provider_artifacts("[Lumen]\n\nОтвет") == "[Lumen]\n\nОтвет"
+    # Private history uses "[Lumen] text" on one line; a reply that copies it must not show the label.
+    assert formatting._strip_provider_artifacts("[Lumen] На 50 тысячах выбор сужается") == "На 50 тысячах выбор сужается"
 
 
 def test_citation_filter_preserves_url_labels_and_bracketed_links():

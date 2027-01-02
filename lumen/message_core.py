@@ -128,6 +128,16 @@ _SEARCH_UNAVAILABLE_NOTE = (
     "This bracket is an instruction to you, not text to show: never quote, translate or "
     "reproduce it, and never mix its language into the reply.]"
 )
+# Snippets were attached, but the model still returned [[SEARCH]]. Re-running the same prompt
+# repeated the marker and ended in the generic failure reply (measured on a "latest Python
+# version" query whose results were unrelated). Tell it plainly that this evidence is final.
+_SEARCH_INSUFFICIENT_NOTE = (
+    "\n\n[Search results for this question are already attached above, but they do not answer it. "
+    "Do not ask for another search or output a search marker. Answer from what you know, "
+    "in the user's language, and say in one plain line which part could not be verified from the sources. "
+    "This bracket is an instruction to you, not text to show: never quote, translate or "
+    "reproduce it, and never mix its language into the reply.]"
+)
 
 
 def _media_prompt_lang(message: Any, state: dict | None) -> str | None:
@@ -2559,6 +2569,8 @@ async def _handle_message_core(
             else:
                 if not snippets_injected:
                     turn_reference += _SEARCH_UNAVAILABLE_NOTE
+                else:
+                    turn_reference += _SEARCH_INSUFFICIENT_NOTE
                 web_search_failed = True
             if status is not None:
                 with contextlib.suppress(Exception):

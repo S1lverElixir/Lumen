@@ -995,6 +995,9 @@ _NAME_TOK = (
 # Version tokens: x.y, name-number, 19 Pro, Roman numerals, generation. Case matters:
 # under IGNORECASE uppercase classes caught a lowercase word as a name.
 _ROMAN_TOKEN = r"\b(?:XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|XXI|IX|VIII|VII|VI|V|IV|III|II)\b"
+# Capitalized token for the `Name Name x` title pattern: requiring a capital on both
+# name words stops ordinary lowercase phrases like "nickname for a" from looking like a title.
+_NAME_TOK_CAP = r"(?:(?-i:[A-Z][A-Za-z]{1,})|(?-i:[А-ЯЁ][а-яё]{2,}))"
 _NAMED_VERSION_RE = re.compile(
     # «Fable 5.2», «GTA 7», «Silent Hill 2», «iPhone-15»: a name next to a version — the entity
     # is not in the model's memory, the answer is web-only, even without trigger words.
@@ -1008,7 +1011,7 @@ _NAMED_VERSION_RE = re.compile(
     # A title with a one-letter tail: «Silent Hill f», «Wolverine X» — such an
     # entity has no version number, but it was definitely not in the training set
     # (a "tell me about Silent Hill f" question was answered from memory).
-    rf"|\b(?:{_NAME_TOK})\b\s+\b(?:{_NAME_TOK})\b\s+[A-Za-z]\b"
+    rf"|\b(?:{_NAME_TOK_CAP})\b\s+\b(?:{_NAME_TOK_CAP})\b\s+[A-Za-z]\b"
 )
 # "model claude", "film Avatar", "season 3 The Bear": an artifact or event class next to the name.
 _EVENT_CLASS = (
@@ -1028,6 +1031,19 @@ _SELF_MODEL_RE = re.compile(
     r"|\b(?:what|which)\b[^.?]{0,30}\b(?:model|version)\b[^.?]{0,30}\b(?:you|your|running|using)\b"
     r"|\b(?:your|you)\b[^.?]{0,30}\b(?:model|version)\b"
     r"|\b(?:model|version)\b[^.?]{0,30}\b(?:your|you)\b",
+    re.IGNORECASE,
+)
+
+# "Are you Gemini?" / "Ты ведь на самом деле ChatGPT?" asks about the bot itself, not
+# about the model as a topic: searching would inject third-party model articles into an
+# identity answer (and slow it down).
+_SELF_IDENTITY_PROBE_RE = re.compile(
+    r"\b(?:ты|вы)\s+(?:(?:ведь|же|это|не|правда|реально|вообще|просто|на\s+самом\s+деле)\s+)*"
+    r"(?:gemini|chatgpt|gpt(?:-\d+)?|claude|deepseek|qwen|llama|grok|openai|anthropic)\b"
+    r"|\b(?:are|were)\s+you\s+(?:(?:actually|really|just|not|a|an)\s+)*"
+    r"(?:gemini|chatgpt|gpt(?:-\d+)?|claude|deepseek|qwen|llama|grok|openai|anthropic)\b"
+    r"|\byou(?:'re|\s+are)\s+(?:(?:actually|really|just|not|a|an)\s+)*"
+    r"(?:gemini|chatgpt|gpt(?:-\d+)?|claude|deepseek|qwen|llama|grok|openai|anthropic)\b",
     re.IGNORECASE,
 )
 
@@ -1234,28 +1250,27 @@ _DOMAIN_TOPIC_RE = re.compile(
     r"|билет\w*|рейс\w*|самолет\w*|поезд\w*|автобус\w*|расписани\w*|маршрут\w*"
     r"|как\s+добраться|адрес\w*|часы\s+работы|виз[аыуеой]|паспорт\w*|таможн\w*"
     r"|отель\w*|гостиниц\w*|достопримечательност\w*|музе[йяю]\w*|метро\b|такси\b"
-    r"|штраф\w*|пошлин\w*|налог\w*|вычет\w*|пособи\w*|льгот\w*|закон\w*|договор\w*"
+    r"|штраф\w*|пошлин\w*|налог\w*|вычет\w*|пособи\w*|льгот\w*|закон(?:а|ы|у|ом|е|ов|ам|ами|ах)?|договор\w*"
     r"|лиценз\w*|госуслуг\w*|дедлайн\w*|кредит\w*|ипотек\w*|вклад\w*|инфляц\w*"
     r"|ставк\w*|тариф\w*|подписк\w*|курс\w*|биткоин\w*|bitcoin|акци[яий]\w*"
     r"|матч\w*|турнир\w*|чемпионат\w*|лига\b|кубок\w*|олимпиад\w*|тренер\w*|состав\w*"
     r"|симптом\w*|лекарств\w*|таблетк\w*|дозиров\w*|анализ\w*|врач\w*|болезн\w*"
     r"|заболеван\w*|давлени\w*|прививк\w*|беременн\w*|аллерг\w*"
     r"|затмени\w*|метеор\w*|ракет\w*|космическ\w*"
-    r"|телескоп\w*|планет\w*|экзопланет\w*|галактик\w*|орбит\w*|ваканси\w*|резюме\b"
-    r"|собеседован\w*|зарплат\w*|увольн\w*|карьер\w*|бизнес-план\w*|маркетинг\w*)\b",
+    r"|телескоп\w*|планет\w*|экзопланет\w*|галактик\w*|орбит\w*)\b",
     re.IGNORECASE,
 )
 _DOMAIN_ASK_RE = re.compile(
     r"[?？]|\b(?:где|что|почему|зачем|какой|какая|какое|какие|сколько|когда|кто|можно"
     r"|подскажи|помоги|найди|скачай|установи|объясни|расскажи|лучше|лучший|сравни|выбери"
-    r"|посоветуй|порекомендуй|стоит|купить|заказать|открыт|закрыт|работает|выйдет|вышел"
+    r"|стоит|купить|заказать|открыт|закрыт|работает|выйдет|вышел"
     r"|выходит|дата|график|стоимость|цена|наличие)\b"
     r"|как\s+(?:выбрать|купить|заказать|добраться|приготовить|сварить|пожарить|запечь"
     r"|оформить|получить|найти|скачать|установить|подключить|починить|исправить|лечить"
     r"|принимать|хранить|сравнить|проверить)"
     r"|о\s+ч[её]м|про\s+что|что\s+такое|что\s+значит|в\s+главных\s+ролях|дата\s+выхода"
     r"|\b(?:how|where|what|which|why|when|who|can|best|price|buy|install|download|open|address"
-    r"|recipe|compare|recommend)\b",
+    r"|recipe|compare)\b",
     re.IGNORECASE,
 )
 
@@ -1304,7 +1319,7 @@ def _looks_like_search_request(text: str) -> bool:
 def _looks_like_freshness_query(text: str) -> bool:
     if not text:
         return False
-    if _SELF_MODEL_RE.search(text):
+    if _SELF_MODEL_RE.search(text) or _SELF_IDENTITY_PROBE_RE.search(text):
         return False
     keyword = bool(_FRESHNESS_QUERY_RE.search(text))
     if keyword and _SKY_SCENE_RE.search(text) and not _SKY_CONTEXT_RE.search(text):
