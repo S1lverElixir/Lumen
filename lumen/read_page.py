@@ -40,7 +40,7 @@ _FRAME_MARK_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}
 # Strip format and zero-width characters BEFORE the template: otherwise "[﻿fetched page]" and
 # "fetched<ZWSP>page" passed as data and closed the frame.
 _FORMAT_CHARS_RE = re.compile(
-    "[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe0f\u3164\ufeff]")
+    "[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe0f\u2800\u3164\ufeff]")
 _TAG_NAME_RE = re.compile(r"<([a-z][a-z0-9]*)")
 
 _READ_DAY = ""

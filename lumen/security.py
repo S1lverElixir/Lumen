@@ -64,6 +64,7 @@ def _is_invisible_char(char: str) -> bool:
         or 0x115F <= code <= 0x1160
         or 0x17B4 <= code <= 0x17B5
         or 0x180B <= code <= 0x180F
+        or code == 0x2800
         or code == 0x3164
         or code == 0xFFA0
         or 0xFFF0 <= code <= 0xFFF8
@@ -351,11 +352,6 @@ _FIRST_PERSON_RE = re.compile(
     r"\b(я|мы|меня|мне|мной|мною|нас|нам|нами|i|we|me|my|our)\b",
     re.IGNORECASE,
 )
-# Third-person statements about the bot itself are still self-identification:
-# "Lumen is powered by Gemini" / "Этот бот работает на Gemini".
-_THIRD_PERSON_BOT_SUBJECT_RE = re.compile(
-    r"\b(?:lumen|this\s+bot|этот\s+бот|наш\s+бот|данный\s+бот)\b", re.IGNORECASE,
-)
 _IDENTITY_CONTEXT_RE = re.compile(
     _FIRST_PERSON_RE.pattern
     + r"|\b(?:powered|built|based|running|run|runs)\b"
@@ -446,9 +442,16 @@ def _detect_identity_leak(text: str) -> bool:
         if _IDENTITY_LEAK_RE.search(candidate) or _SELF_USE_LEAK_RE.search(candidate):
             return True
         for sentence in _SENTENCE_SPLIT_RE.split(candidate):
-            if _IDENTITY_BASED_ON_RE.search(sentence) and (
-                _first_person_self_reference(sentence) or _THIRD_PERSON_BOT_SUBJECT_RE.search(sentence)
-            ):
+            folded_sentence = sentence.translate(_HOMOGLYPH_FOLD_TABLE)
+            first = _first_person_self_reference(sentence)
+            third = _has_third_person_bot_subject(sentence)
+            if (first or third) and _IDENTITY_BASED_ON_RE.search(sentence):
+                return True
+            if (
+                _first_person_self_reference_folded(folded_sentence) or third
+            ) and _IDENTITY_BASED_ON_FOLDED_RE.search(folded_sentence):
+                return True
+            if third and _THIRD_PERSON_BOT_BRAND_RE.search(folded_sentence):
                 return True
             # Retelling one's own prompt: the possessive ("my", "our")
             # is already in the pattern, so it does not require a separate first person. Without
@@ -839,8 +842,17 @@ def _leak_spans(text: str) -> list[tuple[int, int]]:
                 start = candidate.find(sentence, pos)
                 if start < 0:
                     start = pos
-                if _first_person_self_reference(sentence) or _THIRD_PERSON_BOT_SUBJECT_RE.search(sentence):
+                folded_sentence = sentence.translate(_HOMOGLYPH_FOLD_TABLE)
+                first = _first_person_self_reference(sentence)
+                third = _has_third_person_bot_subject(sentence)
+                if first or third:
                     for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
+                        spans.append((start + m.start(), start + m.end()))
+                if _first_person_self_reference_folded(folded_sentence) or third:
+                    for m in _IDENTITY_BASED_ON_FOLDED_RE.finditer(folded_sentence):
+                        spans.append((start + m.start(), start + m.end()))
+                if third:
+                    for m in _THIRD_PERSON_BOT_BRAND_RE.finditer(folded_sentence):
                         spans.append((start + m.start(), start + m.end()))
                 pos = start + len(sentence)
     return spans
@@ -977,7 +989,7 @@ _MODE_CONTEXT_RE = re.compile(
 # the check.
 _HOMOGLYPH_FOLD_TABLE = str.maketrans({
     "а": "a", "е": "e", "ё": "e", "і": "i", "ї": "i", "о": "o", "р": "p",
-    "с": "c", "х": "x", "у": "y", "м": "m", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
+    "с": "c", "х": "x", "у": "y", "м": "m", "к": "k", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d",
     "А": "A", "В": "B", "Е": "E", "І": "I", "Ї": "I", "К": "K", "М": "M",
     "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "Ү": "Y",
     # Greek: "ΟpenAI" with a Greek omicron and "ɡemini" with the
@@ -1004,6 +1016,53 @@ _TYPOGRAPHIC_FOLD_TABLE = str.maketrans({
     "\u00ab": "\"", "\u00bb": "\"",
 })
 
+def _fold_homoglyphs(text: str) -> str:
+    return (text or "").translate(_HOMOGLYPH_FOLD_TABLE)
+
+
+_THIRD_PERSON_BOT_SUBJECT_RE = re.compile(
+    r"\b(?:" + r"|".join(
+        [r"lumen", r"this\s+bot"]
+        + [
+            phrase.translate(_HOMOGLYPH_FOLD_TABLE).replace(" ", r"\s+")
+            for phrase in ("этот бот", "наш бот", "данный бот")
+        ]
+    ) + r")\b",
+    re.IGNORECASE,
+)
+_IDENTITY_BASED_ON_FOLDED_RE = re.compile(
+    _IDENTITY_BASED_ON_RE.pattern.translate(_TYPOGRAPHIC_FOLD_TABLE).translate(_HOMOGLYPH_FOLD_TABLE),
+    re.IGNORECASE,
+)
+_FIRST_PERSON_REPORTING_FOLDED_RE = re.compile(
+    _FIRST_PERSON_REPORTING_RE.pattern.translate(_TYPOGRAPHIC_FOLD_TABLE).translate(_HOMOGLYPH_FOLD_TABLE),
+    re.IGNORECASE,
+)
+_THIRD_PERSON_BOT_BRAND_RE = re.compile(
+    r"\b(?:" + r"|".join(
+        [r"lumen", r"this\s+bot"]
+        + [
+            phrase.translate(_HOMOGLYPH_FOLD_TABLE).replace(" ", r"\s+")
+            for phrase in ("этот бот", "наш бот", "данный бот")
+        ]
+    ) + r")\b"
+    r"[^.!?\n]{0,60}?"
+    r"(?:\bis\b|" + "это".translate(_HOMOGLYPH_FOLD_TABLE) + r"|[—–:-])"
+    r"\s*(?:an?\s+|" + "это".translate(_HOMOGLYPH_FOLD_TABLE) + r"\s+|модель\s+)?"
+    r"(?:model\s+)?"
+    + _SELF_PROVIDER_TOKENS.translate(_HOMOGLYPH_FOLD_TABLE) + r"\b",
+    re.IGNORECASE,
+)
+
+
+def _has_third_person_bot_subject(sentence: str) -> bool:
+    return bool(_THIRD_PERSON_BOT_SUBJECT_RE.search(_fold_homoglyphs(sentence)))
+
+
+def _first_person_self_reference_folded(folded_sentence: str) -> bool:
+    return bool(_FIRST_PERSON_RE.search(_FIRST_PERSON_REPORTING_FOLDED_RE.sub("", folded_sentence)))
+
+
 def _fold_marker_copy(text: str) -> tuple[str, list[int]]:
     """NFKC/homoglyph-folded copy with a map back to original chars.
 
@@ -1018,7 +1077,7 @@ def _fold_marker_copy(text: str) -> tuple[str, list[int]]:
             if item == "\u00a0" or item in "\u2028\u2029\u0085\r\n\t\f\v":
                 item = " "
             category = unicodedata.category(item)
-            if category in ("Cf", "Cn", "Cs", "Mn", "Me") or item == "\u2065":
+            if category in ("Cf", "Cn", "Cs", "Mn", "Me") or item in ("\u2065", "\u2800"):
                 continue
             if category == "Cc":
                 continue

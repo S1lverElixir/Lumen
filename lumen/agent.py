@@ -228,6 +228,7 @@ class AgentTurnResult:
         self.failed = False
         self.marker_fetch_done = False
         self.provider_attempted = False
+        self.gemini_attempted = False
 
     @property
     def has_evidence(self) -> bool:

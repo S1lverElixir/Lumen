@@ -134,6 +134,7 @@ async def run_search_turn(
         from lumen import quotas as lumen_quotas
         lumen_quotas._record_stats_event("model_attempts")
         result.provider_attempted = True
+        result.gemini_attempted = True
         try:
             response = await asyncio.wait_for(
                 APP.client.aio.models.generate_content(

@@ -451,6 +451,7 @@ Returns (snippets, model queries, whether the loop ran, loop metrics)."""
                        "diagnostics": dict(getattr(_gturn, "diagnostics", {}) or {}),
                        "search_mode": "planner_gemini",
                        "provider_attempted": bool(getattr(_gturn, "provider_attempted", False)),
+                       "gemini_attempted": bool(getattr(_gturn, "gemini_attempted", False)),
                        "marker_fetch_done": bool(getattr(_gturn, "marker_fetch_done", False))}
             turn_stats = _gstats
             if _gturn.has_evidence:
@@ -2299,7 +2300,10 @@ async def _handle_message_core(
                 # Provider/search work already spent is charged; a stop before any provider
                 # call leaves the reservation refundable.
                 if evidence_work_spent:
-                    _charge_stopped_turn(gemini_used=(search_mode_flag == "planner_gemini"))
+                    _charge_stopped_turn(gemini_used=(
+                        agent_stats.get("gemini_attempted")
+                        or search_mode_flag == "planner_gemini"
+                    ))
                 log.info("[stop] stopped by the user during the evidence phase")
                 # Stopping during search is also an action: otherwise, it is absent from devtrace entirely,
                 # and diagnosing "why there was no answer" hits a dead end.
@@ -2594,6 +2598,7 @@ async def _handle_message_core(
             if lumen_streaming._stream_stop_requested(message.chat.id):
                 _charge_stopped_turn(
                     gemini_used=(search_provider == "gemini"
+                                 or mark_stats.get("gemini_attempted")
                                  or mark_stats.get("search_mode") == "planner_gemini")
                 )
                 log.info("[stop] stopped by the user before the marker retry")

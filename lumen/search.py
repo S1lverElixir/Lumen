@@ -3154,7 +3154,7 @@ def _source_label(item: dict) -> str:
 
 # Tag characters, U+2065, FFF9-FFFB, and Korean fillers are an invisible instruction
 # from someone else’s output; U+E0000-E007F is entirely outside the BMP.
-_SNIPPET_INVIS_RE = re.compile("[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2065\u2066-\u206f\ufff9-\ufffb\ufe0f\u115f\u1160\u3164\uffa0\ufeff\U000e0000-\U000e007f]")
+_SNIPPET_INVIS_RE = re.compile("[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2065\u2066-\u206f\ufff9-\ufffb\ufe0f\u115f\u1160\u2800\u3164\uffa0\ufeff\U000e0000-\U000e007f]")
 _SNIPPET_MARKER_RE = re.compile(r"(?i)\[\s*search\s*\]")
 _SNIPPET_FRAME_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 _SNIPPET_FRAME_WORDS_RE = re.compile(r"(?i)fetched")

@@ -1821,7 +1821,6 @@ async def cmd_draw(message: Message) -> None:
     if not prompt:
         limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
         if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
-            await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "rate_limited"))
             return
         await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "draw_empty"))
         return
@@ -2404,7 +2403,6 @@ async def cmd_tts(message: Message) -> None:
     if not text:
         limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
         if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
-            await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "rate_limited"))
             return
         await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "tts_empty"))
         return

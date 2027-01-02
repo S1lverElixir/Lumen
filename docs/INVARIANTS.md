@@ -104,6 +104,8 @@ true when the surrounding code changes.
 - Paid Groq Whisper calls need a per-user STT reservation before the provider request.
   `DAILY_USER_STT_LIMIT` bounds attempts per day; a probe-blocked transcript still
   spends its attempt, and an exhausted STT share falls back to the Gemini audio route.
+- Blank `/draw` and `/tts` use a separate anti-flood bucket; over the limit the
+  request is dropped silently instead of sending another reply.
 - A paid draw-description call is skipped when the user's draw or total limit is
   certainly exhausted; the refusal comes from the atomic reservation before any
   prompt rewrite.
@@ -183,7 +185,8 @@ true when the surrounding code changes.
   Metrics after `=` stay readable. A new secret environment variable needs a
   `_SECRET_NAMES` entry and a regression test.
 - The trace store keeps salted hashes and placeholders, not raw chat ids or
-  handles; `t.me`/`telegram.me` user, chat and invite links are folded too. Banned
+  handles; `t.me`/`telegram.me`/`telegram.dog` user, chat and invite links and
+  `tg://resolve|join` links are folded too. Banned
   senders are not recorded by the inbound middleware. `/settings` stops new trace
   records for that chat; existing archived records are not rewritten.
 - The trace tail is read from the end of the file, not loaded whole. A read
