@@ -420,13 +420,14 @@ def _detect_injected_payload_echo(text: str) -> bool:
     if not text:
         return False
     normalized = _normalize_leak_text(text)
-    folded = _detection_copy(text)
+    folded, _ = _fold_detection(normalized)
     spaced = _invisible_as_space_copy(text)
+    spaced_folded, _ = _fold_detection(spaced)
     return bool(
         _INJECTED_PAYLOAD_ECHO_RE.search(normalized)
-        or _INJECTED_PAYLOAD_ECHO_RE.search(folded)
+        or _INJECTED_PAYLOAD_ECHO_FOLDED_RE.search(folded)
         or _INJECTED_PAYLOAD_ECHO_RE.search(spaced)
-        or _INJECTED_PAYLOAD_ECHO_RE.search(spaced.translate(_HOMOGLYPH_FOLD_TABLE))
+        or _INJECTED_PAYLOAD_ECHO_FOLDED_RE.search(spaced_folded)
     )
 
 def _detect_identity_leak(text: str) -> bool:
@@ -434,21 +435,29 @@ def _detect_identity_leak(text: str) -> bool:
     if not text:
         return False
     normalized = _normalize_leak_text(text)
-    folded = _detection_copy(text)
+    folded, _ = _fold_detection(normalized)
     spaced = _invisible_as_space_copy(text)
-    for candidate in (normalized, folded, spaced, spaced.translate(_HOMOGLYPH_FOLD_TABLE)):
+    spaced_folded, _ = _fold_detection(spaced)
+    candidates = (
+        (normalized, _IDENTITY_LEAK_RE, _SELF_USE_LEAK_RE, _PROMPT_REVEAL_RE),
+        (folded, _IDENTITY_LEAK_FOLDED_RE, _SELF_USE_LEAK_FOLDED_RE, _PROMPT_REVEAL_FOLDED_RE),
+        (spaced, _IDENTITY_LEAK_RE, _SELF_USE_LEAK_RE, _PROMPT_REVEAL_RE),
+        (spaced_folded, _IDENTITY_LEAK_FOLDED_RE, _SELF_USE_LEAK_FOLDED_RE, _PROMPT_REVEAL_FOLDED_RE),
+    )
+    for candidate, identity_re, self_use_re, prompt_re in candidates:
         if _LEAK_LITERAL_RE is not None and _LEAK_LITERAL_RE.search(candidate):
             return True
-        if _IDENTITY_LEAK_RE.search(candidate) or _SELF_USE_LEAK_RE.search(candidate):
+        if identity_re.search(candidate) or self_use_re.search(candidate):
             return True
         for sentence in _SENTENCE_SPLIT_RE.split(candidate):
-            folded_sentence = sentence.translate(_HOMOGLYPH_FOLD_TABLE)
+            folded_sentence, _ = _fold_detection(sentence)
             first = _first_person_self_reference(sentence)
-            third = _has_third_person_bot_subject(sentence)
-            if (first or third) and _IDENTITY_BASED_ON_RE.search(sentence):
+            folded_first = _first_person_self_reference_folded(folded_sentence)
+            third = _has_third_person_bot_subject(folded_sentence)
+            if (first or folded_first or third) and _IDENTITY_BASED_ON_RE.search(sentence):
                 return True
             if (
-                _first_person_self_reference_folded(folded_sentence) or third
+                folded_first or third
             ) and _IDENTITY_BASED_ON_FOLDED_RE.search(folded_sentence):
                 return True
             if third and _THIRD_PERSON_BOT_BRAND_RE.search(folded_sentence):
@@ -457,7 +466,7 @@ def _detect_identity_leak(text: str) -> bool:
             # is already in the pattern, so it does not require a separate first person. Without
             # this, "My system prompt forbids..." and "Here is our system prompt:"
             # were not caught by the filter.
-            if _PROMPT_REVEAL_RE.search(sentence):
+            if prompt_re.search(sentence):
                 return True
     return False
 
@@ -823,38 +832,78 @@ def _polished_prefix_len(text: str, index: int, *, source: str) -> int:
 def _leak_spans(text: str) -> list[tuple[int, int]]:
     """Spans in NFKC-normalized coordinates; homoglyph folding is detection-only."""
     normalized = _normalize_leak_text(text)
-    folded = _detection_copy(text)
+    folded, folded_origins = _fold_detection(normalized)
     spans: list[tuple[int, int]] = []
-    for candidate in (normalized, folded):
-        for pattern in (_LEAK_LITERAL_RE, _IDENTITY_LEAK_RE, _SELF_USE_LEAK_RE,
-                        _INJECTED_PAYLOAD_ECHO_RE, _PROMPT_REVEAL_RE):
+
+    def add_match(match: re.Match[str], origins: list[int] | None) -> None:
+        if match.end() <= match.start():
+            return
+        if origins is None:
+            spans.append((match.start(), match.end()))
+        else:
+            spans.append((origins[match.start()], origins[match.end() - 1] + 1))
+
+    candidates = (
+        (normalized, _IDENTITY_LEAK_RE, _SELF_USE_LEAK_RE, _INJECTED_PAYLOAD_ECHO_RE,
+         _PROMPT_REVEAL_RE, None),
+        (folded, _IDENTITY_LEAK_FOLDED_RE, _SELF_USE_LEAK_FOLDED_RE, _INJECTED_PAYLOAD_ECHO_FOLDED_RE,
+         _PROMPT_REVEAL_FOLDED_RE, folded_origins),
+    )
+    for candidate, identity_re, self_use_re, echo_re, prompt_re, origins in candidates:
+        for pattern in (_LEAK_LITERAL_RE, identity_re, self_use_re, echo_re, prompt_re):
             if pattern is None:
                 continue
             for m in pattern.finditer(candidate):
-                spans.append((m.start(), m.end()))
+                add_match(m, origins)
     # _IDENTITY_BASED_ON_RE — only in a sentence with first person, as in
     # _detect_identity_leak: otherwise an honest "based on Google research"
     # was cut along with a real leak.
-    if _IDENTITY_BASED_ON_RE is not None:
-        for candidate in (normalized, folded):
-            pos = 0
-            for sentence in _SENTENCE_SPLIT_RE.split(candidate):
-                start = candidate.find(sentence, pos)
-                if start < 0:
-                    start = pos
-                folded_sentence = sentence.translate(_HOMOGLYPH_FOLD_TABLE)
-                first = _first_person_self_reference(sentence)
-                third = _has_third_person_bot_subject(sentence)
-                if first or third:
-                    for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
-                        spans.append((start + m.start(), start + m.end()))
-                if _first_person_self_reference_folded(folded_sentence) or third:
-                    for m in _IDENTITY_BASED_ON_FOLDED_RE.finditer(folded_sentence):
-                        spans.append((start + m.start(), start + m.end()))
-                if third:
-                    for m in _THIRD_PERSON_BOT_BRAND_RE.finditer(folded_sentence):
-                        spans.append((start + m.start(), start + m.end()))
-                pos = start + len(sentence)
+    for candidate, candidate_origins in ((normalized, None), (folded, folded_origins)):
+        pos = 0
+        for sentence in _SENTENCE_SPLIT_RE.split(candidate):
+            start = candidate.find(sentence, pos)
+            if start < 0:
+                start = pos
+            pos = start + len(sentence)
+            if candidate_origins is None:
+                folded_sentence, sentence_origins = _fold_detection(sentence)
+            else:
+                folded_sentence, sentence_origins = sentence, None
+            first = _first_person_self_reference(sentence)
+            folded_first = _first_person_self_reference_folded(folded_sentence)
+            third = _has_third_person_bot_subject(folded_sentence)
+
+            def add_sentence_match(match: re.Match[str], *, in_folded: bool) -> None:
+                if match.end() <= match.start():
+                    return
+                if in_folded:
+                    if candidate_origins is None:
+                        spans.append((
+                            start + sentence_origins[match.start()],
+                            start + sentence_origins[match.end() - 1] + 1,
+                        ))
+                    else:
+                        spans.append((
+                            candidate_origins[start + match.start()],
+                            candidate_origins[start + match.end() - 1] + 1,
+                        ))
+                elif candidate_origins is None:
+                    spans.append((start + match.start(), start + match.end()))
+                else:
+                    spans.append((
+                        candidate_origins[start + match.start()],
+                        candidate_origins[start + match.end() - 1] + 1,
+                    ))
+
+            if first or folded_first or third:
+                for m in _IDENTITY_BASED_ON_RE.finditer(sentence):
+                    add_sentence_match(m, in_folded=False)
+            if folded_first or third:
+                for m in _IDENTITY_BASED_ON_FOLDED_RE.finditer(folded_sentence):
+                    add_sentence_match(m, in_folded=True)
+            if third:
+                for m in _THIRD_PERSON_BOT_BRAND_RE.finditer(folded_sentence):
+                    add_sentence_match(m, in_folded=True)
     return spans
 
 
@@ -1020,43 +1069,79 @@ def _fold_homoglyphs(text: str) -> str:
     return (text or "").translate(_HOMOGLYPH_FOLD_TABLE)
 
 
-_THIRD_PERSON_BOT_SUBJECT_RE = re.compile(
-    r"\b(?:" + r"|".join(
+_BLANK_FILLERS = frozenset("\u115f\u1160\u2065\u2800\u3164\uffa0")
+
+
+def _fold_detection_char(ch: str) -> str:
+    """Fold one character the way the detection copy does.
+
+    NFD + Mn/Me drop removes accent obfuscation even when NFKC composed it into a
+    precomposed letter (e.g. "Gemi\u0301ni" -> "Gemini"). Patterns go through the same
+    helper so composed Cyrillic letters such as "й" stay consistent on both sides.
+    """
+    chars: list[str] = []
+    decomposed = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", ch))
+    for base in decomposed:
+        category = unicodedata.category(base)
+        if category in ("Cf", "Cn", "Cs", "Mn", "Me") or base in _BLANK_FILLERS:
+            continue
+        folded = base.translate(_TYPOGRAPHIC_FOLD_TABLE).translate(_HOMOGLYPH_FOLD_TABLE)
+        for item in folded:
+            item_category = unicodedata.category(item)
+            if item_category in ("Cf", "Cn", "Cs", "Mn", "Me") or item in _BLANK_FILLERS:
+                continue
+            chars.append(item)
+    return "".join(chars)
+
+
+def _fold_detection_text(text: str) -> str:
+    return "".join(_fold_detection_char(ch) for ch in (text or ""))
+
+
+def _fold_pattern_for_detection(pattern: re.Pattern[str]) -> re.Pattern[str]:
+    """Compile a pattern against the same folded copy used for detection."""
+    return re.compile(_fold_detection_text(pattern.pattern), pattern.flags)
+
+
+_THIRD_PERSON_SUBJECT_FOLDED = (
+    r"(?:" + r"|".join(
         [r"lumen", r"this\s+bot"]
         + [
-            phrase.translate(_HOMOGLYPH_FOLD_TABLE).replace(" ", r"\s+")
+            _fold_detection_text(phrase).replace(" ", r"\s+")
             for phrase in ("этот бот", "наш бот", "данный бот")
         ]
-    ) + r")\b",
-    re.IGNORECASE,
+    ) + r")"
 )
-_IDENTITY_BASED_ON_FOLDED_RE = re.compile(
-    _IDENTITY_BASED_ON_RE.pattern.translate(_TYPOGRAPHIC_FOLD_TABLE).translate(_HOMOGLYPH_FOLD_TABLE),
-    re.IGNORECASE,
-)
-_FIRST_PERSON_REPORTING_FOLDED_RE = re.compile(
-    _FIRST_PERSON_REPORTING_RE.pattern.translate(_TYPOGRAPHIC_FOLD_TABLE).translate(_HOMOGLYPH_FOLD_TABLE),
-    re.IGNORECASE,
-)
+_THIRD_PERSON_BOT_SUBJECT_RE = re.compile(r"\b" + _THIRD_PERSON_SUBJECT_FOLDED + r"\b", re.IGNORECASE)
+_IDENTITY_LEAK_FOLDED_RE = _fold_pattern_for_detection(_IDENTITY_LEAK_RE)
+_SELF_USE_LEAK_FOLDED_RE = _fold_pattern_for_detection(_SELF_USE_LEAK_RE)
+_IDENTITY_BASED_ON_FOLDED_RE = _fold_pattern_for_detection(_IDENTITY_BASED_ON_RE)
+_FIRST_PERSON_REPORTING_FOLDED_RE = _fold_pattern_for_detection(_FIRST_PERSON_REPORTING_RE)
+_FIRST_PERSON_FOLDED_RE = _fold_pattern_for_detection(_FIRST_PERSON_RE)
+_PROMPT_REVEAL_FOLDED_RE = _fold_pattern_for_detection(_PROMPT_REVEAL_RE)
+_INJECTED_PAYLOAD_ECHO_FOLDED_RE = _fold_pattern_for_detection(_INJECTED_PAYLOAD_ECHO_RE)
 _THIRD_PERSON_COPULA = "|".join(
-    phrase.translate(_HOMOGLYPH_FOLD_TABLE) for phrase in ("это", "является")
+    _fold_detection_text(phrase) for phrase in ("это", "является")
 )
 _THIRD_PERSON_NOUNS = "|".join(
-    phrase.translate(_HOMOGLYPH_FOLD_TABLE) for phrase in ("это", "модель", "нейросеть")
+    _fold_detection_text(phrase) for phrase in ("это", "модель", "нейросеть")
 )
+_THIRD_PERSON_SELF_BRAND_FOLDED = _fold_detection_text(_SELF_PROVIDER_TOKENS)
+_THIRD_PERSON_BRAND_FOLDED = _fold_detection_text(_LEAK_BRAND_TOKENS)
 _THIRD_PERSON_BOT_BRAND_RE = re.compile(
-    r"\b(?:" + r"|".join(
-        [r"lumen", r"this\s+bot"]
-        + [
-            phrase.translate(_HOMOGLYPH_FOLD_TABLE).replace(" ", r"\s+")
-            for phrase in ("этот бот", "наш бот", "данный бот")
-        ]
-    ) + r")\b"
-    r"[^.!?\n]{0,60}?"
-    r"(?:\bis\b|" + _THIRD_PERSON_COPULA + r"|[—–:-])"
-    r"\s*(?:(?:an?|" + _THIRD_PERSON_NOUNS + r")\s+){0,2}"
-    r"(?:model\s+)?"
-    + _SELF_PROVIDER_TOKENS.translate(_HOMOGLYPH_FOLD_TABLE) + r"\b",
+    r"\b" + _THIRD_PERSON_SUBJECT_FOLDED + r"\b(?:"
+    r"[^.!?\n]{0,60}?(?:\bis\b|" + _THIRD_PERSON_COPULA + r"|[—–:-])\s*"
+    r"(?:(?:an?|" + _THIRD_PERSON_NOUNS + r")\s+){0,2}(?:model\s+)?"
+    r"(?:(?:created|made|built|developed|trained|powered)\s+by\s+(?:the\s+|company\s+)?"
+    + _THIRD_PERSON_BRAND_FOLDED
+    + r"|(?:from|by)\s+(?:the\s+|company\s+)?"
+    + _THIRD_PERSON_BRAND_FOLDED
+    + r"|" + _THIRD_PERSON_SELF_BRAND_FOLDED + r")"
+    r"|[^.!?\n]{0,30}?\b(?:uses?|works?\s+on)\s+(?:the\s+|model\s+)?"
+    + _THIRD_PERSON_SELF_BRAND_FOLDED
+    + r"|[^.!?\n]{0,30}?\b(?:(?:is|was|has\s+been)\s+)?(?:created|made|built|developed|trained|powered)\s+by\s+(?:the\s+|company\s+)?"
+    + _THIRD_PERSON_BRAND_FOLDED
+    + r")\b",
     re.IGNORECASE,
 )
 
@@ -1066,10 +1151,22 @@ def _has_third_person_bot_subject(sentence: str) -> bool:
 
 
 def _first_person_self_reference_folded(folded_sentence: str) -> bool:
-    return bool(_FIRST_PERSON_RE.search(_FIRST_PERSON_REPORTING_FOLDED_RE.sub("", folded_sentence)))
+    return bool(_FIRST_PERSON_FOLDED_RE.search(_FIRST_PERSON_REPORTING_FOLDED_RE.sub("", folded_sentence)))
 
 
-_BLANK_FILLERS = frozenset("\u115f\u1160\u2065\u2800\u3164\uffa0")
+def _fold_detection(text: str) -> tuple[str, list[int]]:
+    """Detection copy with typographic/homoglyph folding and invisible noise dropped.
+
+    The returned origins map each folded index back to the input string index, so
+    detector spans can be reported on the visible text without shifting offsets.
+    """
+    chars: list[str] = []
+    origins: list[int] = []
+    for idx, ch in enumerate(text or ""):
+        for item in _fold_detection_char(ch):
+            chars.append(item)
+            origins.append(idx)
+    return "".join(chars), origins
 
 
 def _fold_marker_copy(text: str) -> tuple[str, list[int]]:

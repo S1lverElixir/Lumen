@@ -107,8 +107,9 @@ true when the surrounding code changes.
 - Blank `/draw` and `/tts` use a separate anti-flood bucket; over the limit the
   request is dropped silently instead of sending another reply.
 - A paid draw-description call is skipped when the user's draw or total limit is
-  certainly exhausted; the refusal comes from the atomic reservation before any
-  prompt rewrite.
+  certainly exhausted. Explicit draw requests/commands refuse through the atomic
+  reservation before any prompt rewrite; soft edit/visual branches skip the paid
+  resolver and fall through to the normal text answer when no reference applies.
 - The audio container is sniffed from bytes: MPEG frame header, ID3 tag, ADTS or
   Ogg/Opus. A guessed MP3 with no decoded output fails instead of sending silence.
 - A rate limit anywhere in an exception chain keeps its verdict; a status-less

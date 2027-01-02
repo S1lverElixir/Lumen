@@ -106,8 +106,7 @@ jobs:
               if type == "object" then all(.[]; nonneg_int) else false end) and
             ((if (.global_quota | has("tiktok_usage")) then .global_quota.tiktok_usage else {} end) |
               if type == "object" then
-                ((has("day") | not) or (.day | type == "string")) and
-                ((has("bytes") | not) or (.bytes | nonneg_int))
+                length == 0 or ((.day | type == "string") and (.bytes | nonneg_int))
               else false end) and
             ((if (.global_quota | has("banned_users")) then .global_quota.banned_users else {} end) |
               if type == "object" then all(.[]; nonneg_num) else false end) and

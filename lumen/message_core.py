@@ -1765,9 +1765,6 @@ async def _handle_message_core(
     # Image editing: a verb + a real reference. Without an image, the text goes
     # an ordinary model (“change the world” is not drawing), so the trigger here is soft.
     if matched_edit_trigger and not is_guest and not is_continuation and not (_new_artifact and not _explicit_media):
-        if lumen_commands._draw_series_refusal_certain(message):
-            await lumen_commands.inline_draw(message, _prompt_text)
-            return
         try:
             reference = await lumen_media_flow._resolve_edit_references(
                 message, state,
@@ -1792,6 +1789,9 @@ async def _handle_message_core(
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             return
         if reference:
+            if lumen_commands._draw_series_refusal_certain(message):
+                await lumen_commands.inline_draw(message, _prompt_text, reference=reference)
+                return
             # The edit prompt is sent in full, including the verb: "change the background to blue"
             # without "change" would become "a blue background" and lose the action.
             # The number of variants belongs here, not in the branch above: there it was cut because of
@@ -1915,21 +1915,19 @@ async def _handle_message_core(
         # must stop before the paid resolver runs here too.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
             return
-        if lumen_commands._draw_series_refusal_certain(message):
-            await lumen_commands.inline_draw(message, clean_prompt)
-            return
-        _resolved = await lumen_commands.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
-        if _resolved:
-            # Here too, the number of options is human-facing: the model could have written
-            # “A ginger cat, 3 variants”.
-            _r_count, _r_prompt = _split_image_variants(clean_prompt)
-            # The quantity phrase is also removed from the description: ", 3 variants"
-            # leaked into the prompt via prepared.
-            _resolved_clean = _strip_variants_phrase(_resolved) or _resolved
-            await lumen_commands.inline_draw_variants(
-                message, _resolved_clean, variants=_r_count, prepared=_resolved_clean,
-            )
-            return
+        if not lumen_commands._draw_series_refusal_certain(message):
+            _resolved = await lumen_commands.resolve_draw_request(message, clean_prompt, state, _ctx_deadline)
+            if _resolved:
+                # Here too, the number of options is human-facing: the model could have written
+                # “A ginger cat, 3 variants”.
+                _r_count, _r_prompt = _split_image_variants(clean_prompt)
+                # The quantity phrase is also removed from the description: ", 3 variants"
+                # leaked into the prompt via prepared.
+                _resolved_clean = _strip_variants_phrase(_resolved) or _resolved
+                await lumen_commands.inline_draw_variants(
+                    message, _resolved_clean, variants=_r_count, prepared=_resolved_clean,
+                )
+                return
 
     # Clarification buttons for preference requests without details, instead of
     # making the model guess.

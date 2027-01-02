@@ -246,7 +246,7 @@ SEARCH_REQUEST_MARKER = "[[SEARCH]]"
 # Zero-width characters a model may append to the marker: they are noise, not an
 # answer, and used to make the marker look like ordinary text (empty bubble sent,
 # empty line stored in history).
-_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad\u115f\u1160\u2800\u3164\uffa0"
+_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad\u115f\u1160\u2065\u2800\u3164\uffa0"
 # A tail consisting only of punctuation after the marker is not considered meaningful.
 _MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；" + _MARKER_INVISIBLE
 # The model may have wrapped the marker in quotes, asterisks, or "hedgehog" brackets — from the start
@@ -304,6 +304,15 @@ def has_leading_search_marker(text: str) -> bool:
     return bool(_SEARCH_MARKER_LEADING_RE.match(text or ""))
 
 
+def _has_marker_tail_content(text: str) -> bool:
+    """Whether anything after the marker is not framing/punctuation or invisible noise."""
+    return any(
+        ch not in _MARKER_TAIL_PUNCT
+        and unicodedata.category(ch) not in ("Cf", "Cn", "Cs", "Mn", "Me")
+        for ch in text
+    )
+
+
 def search_marker_requested(text: str) -> bool:
     """The response is only the marker; search again. A short lead-in without
     sentence-ending punctuation (\"Hmm, [[SEARCH]]\") and consecutive markers are allowed:
@@ -317,7 +326,7 @@ def search_marker_requested(text: str) -> bool:
     before, after = text[:m.start()], text[m.end():]
     if before.strip() and not _MARKER_PREAMBLE_RE.match(before):
         return False
-    return not _MARKER_TOKEN_RE.sub("", after).strip(_MARKER_TAIL_PUNCT)
+    return not _has_marker_tail_content(_MARKER_TOKEN_RE.sub("", after))
 
 
 def search_marker_state(text: str) -> str:
@@ -343,6 +352,11 @@ def strip_search_marker(text: str) -> str:
         return text
     if search_marker_requested(text):
         rest = _MARKER_TOKEN_RE.sub("", text)
+        rest = "".join(
+            ch for ch in rest
+            if ch not in _MARKER_INVISIBLE
+            and unicodedata.category(ch) not in ("Cf", "Cn", "Cs", "Mn", "Me")
+        )
         # Only the lead-in ("Hmm, ") remains; that is not an answer, so remove it too.
         return "" if _MARKER_PREAMBLE_RE.match(rest) else rest.strip().lstrip(_MARKER_WRAP_BEFORE).strip()
     # The token is replaced with a space, and double spaces collapse: "Here [[SEARCH]]

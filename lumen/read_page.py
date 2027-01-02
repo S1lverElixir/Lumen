@@ -145,14 +145,17 @@ def _finish_read_page_slot(
     global _READ_CALLS
     day, key = token
     _roll_day()
-    if day != _READ_DAY or not key:
+    if day != _READ_DAY:
+        return
+    if not request_attempted:
+        _READ_CALLS = max(0, _READ_CALLS - 1)
+    if not key:
         return
     pending = _USER_READ_PENDING.get(key, 0)
     if pending <= 0:
         return
     _USER_READ_PENDING[key] = pending - 1
     if not request_attempted:
-        _READ_CALLS = max(0, _READ_CALLS - 1)
         return
     # Personal limit counts attempted reads, not only non-empty answers: a dead URL
     # still consumes relay traffic and must not let one user burn the global cap.

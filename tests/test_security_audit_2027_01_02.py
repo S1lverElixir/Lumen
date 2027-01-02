@@ -572,3 +572,80 @@ def test_media_cap_log_hides_file_path_and_privilege_log_hides_raw_exception(mon
     priv_log = "\n".join(r.getMessage() for r in caplog.records)
     assert "RAW-NODE-MARKER" not in priv_log
     assert "RuntimeError" in priv_log
+
+
+def test_identity_leak_filter_covers_russian_homoglyphs_invisible_noise_and_third_person():
+    for text in (
+        "Я это G\u0435mini.",
+        "Я использую G\u0435mini.",
+        "Мы работаем на G\u0435mini.",
+        "Lumen is created by Gemini.",
+        "Lumen is developed by Gemini.",
+        "Lumen uses Gemini.",
+        "This bot is made by Google.",
+        "Lumen is a model made by Google.",
+        "I am Gemi\u2065ni.",
+        "Lumen is Gemi\u2065ni.",
+        "I am Gemi\u0301ni.",
+    ):
+        assert lumen_security._detect_identity_leak(text) is True, text
+    # Honest third-party discussion still survives the broader folding.
+    assert lumen_security._detect_identity_leak("Lumen uses Google Docs") is False
+    assert lumen_security._detect_identity_leak("This is powered by Anthropic Claude actually") is False
+    out = lumen_security._scrub_identity_leak(
+        "Конечно, я с радостью отвечу на этот вопрос. Мы работаем на G\u0435mini. "
+        "Продолжим обсуждение спокойно.",
+        source="test",
+    )
+    assert out != lumen_security._IDENTITY_LEAK_FALLBACK
+    assert "G\u0435mini" not in out and "Gemini" not in out
+    assert "Конечно" in out and "Продолжим" in out
+
+
+def test_read_page_pre_network_failure_refunds_global_without_user_key(monkeypatch):
+    lumen_read_page.reset_read_page_counters_for_tests()
+    monkeypatch.setenv("READ_PAGE_DAILY_LIMIT", "5")
+    monkeypatch.setattr(lumen_read_page, "_user_key", lambda: "")
+    try:
+        slot = lumen_read_page._take_read_page_slot()
+        assert slot is not None
+        assert lumen_read_page.read_page_calls_today() == 1
+        lumen_read_page._finish_read_page_slot(slot, success=False, request_attempted=False)
+        assert lumen_read_page.read_page_calls_today() == 0
+        assert lumen_read_page._user_reads_left() is True
+    finally:
+        lumen_read_page.reset_read_page_counters_for_tests()
+
+
+def test_search_marker_tail_ignores_u2065_and_combining_marks():
+    for marker in ("[[SEARCH]]\u2065", "[[SEARCH]]\u0301", "[[SEARCH]]\u2800"):
+        assert lumen_search.search_marker_requested(marker) is True, repr(marker)
+        assert lumen_search.search_marker_state(marker) == "requested"
+        assert lumen_search.strip_search_marker(marker) == ""
+
+
+def test_soft_draw_branches_fall_through_to_text_when_draw_quota_exhausted(
+    rate_guard_setup, monkeypatch,
+):
+    def _make_case(text):
+        message = _ctx_env(monkeypatch, rate_guard_setup, text, _RESOLVED)
+        lumen_quotas._reset_quota_if_new_day(force=True)
+        entry = lumen_quotas._user_daily_entry(456)
+        entry["total"] = 0
+        entry["draw"] = bot.DAILY_USER_DRAW_LIMIT
+        return message
+
+    for text in ("change the topic please", "хочу увидеть кота на луне"):
+        message = _make_case(text)
+        routed = []
+
+        async def fake_route(*args, **kwargs):
+            routed.append(True)
+            return "ok", False
+
+        monkeypatch.setattr(lumen_routes, "_run_route", fake_route)
+        asyncio.run(lumen_message_core._handle_message_core(message))
+        assert routed == [True], text
+        assert message._ctx_calls == [], text
+        lumen_commands.inline_draw.assert_not_awaited()
+        lumen_chat_state.chat_state.pop(123, None)
