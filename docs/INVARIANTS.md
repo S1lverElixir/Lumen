@@ -101,10 +101,23 @@ true when the surrounding code changes.
 
 - A TTS call succeeds only after non-empty audio bytes exist. A `200` with an
   empty or padding-only body is an error and must not clear a previous cooldown.
+- Paid Groq Whisper calls need a per-user STT reservation before the provider request.
+  `DAILY_USER_STT_LIMIT` bounds attempts per day; a probe-blocked transcript still
+  spends its attempt, and an exhausted STT share falls back to the Gemini audio route.
+- Blank `/draw` and `/tts` use a separate anti-flood bucket; over the limit the
+  request is dropped silently instead of sending another reply.
+- A paid draw-description call is skipped when the user's draw or total limit is
+  certainly exhausted. Explicit draw requests/commands refuse through the atomic
+  reservation before any prompt rewrite; soft edit/visual branches skip the paid
+  resolver and fall through to the normal text answer when no reference applies.
 - The audio container is sniffed from bytes: MPEG frame header, ID3 tag, ADTS or
   Ogg/Opus. A guessed MP3 with no decoded output fails instead of sending silence.
 - A rate limit anywhere in an exception chain keeps its verdict; a status-less
   leaf does not erase it.
+- TikTok downloads have their own per-user daily count and byte limits plus a
+  process-wide daily byte budget; bytes are reserved before download and charged
+  for bytes actually read, including partial reads before a cap abort. Group
+  TikTok links require an explicit mention by default (`TIKTOK_GROUP_REQUIRE_MENTION=1`).
 - A voice reply does not re-raise a Telegram send failure. Delivered chunks stay
   charged; definite failures return their reservation; unknown outcomes stay
   charged and silent.
@@ -123,7 +136,9 @@ true when the surrounding code changes.
 
 - External search is keyless: no Tavily, Brave, Exa or YouTube API key is read
   or called. Search caps are process-wide daily ceilings, and a failed or empty
-  query spends a retry token before a real loop slot.
+  query spends a retry token before a real loop slot. Per user, planner calls and
+  executed searches share `DAILY_USER_SEARCH_LIMIT`; the attempt is reserved before
+  the provider or network call and is not refunded by `/stop`.
 - `WEB_SEARCH_ENABLED` and `WEB_SEARCH_FACT_APIS` are on-switches: `0`, `false`,
   `no` and `off` disable them.
 - External search layers run in parallel inside `WEB_SEARCH_TIMEOUT_SEC`. A single
@@ -146,8 +161,13 @@ true when the surrounding code changes.
 - Page reads use a guarded relay route: public HTTPS hosts only, no redirects,
   text only, bounded body and timeout. URLs must already appear in the user's
   message, current results or an already-read page.
-- A page-read reservation is taken synchronously before the first await. Failure
-  or cancellation refunds the personal share; the global attempt stays counted.
+- A page-read reservation is taken synchronously before the first await. Only a
+  failure before the relay request refunds both shares; a failed request, empty
+  page or cancellation after `session.get` counts as an attempt in both counters.
+- A `/stop` during evidence collection or before a marker retry consumes the daily
+  slot only when planner, search or page-read work already reached a provider. A
+  stop before any provider call still refunds the reservation; a stream stopped after
+  the provider request started consumes its bound slot.
 - Choosing a model from a route respects measured speed and quota state, but the
   search-grounding boundary is never crossed on freshness routes. Transient
   `429`/`503` or an empty answer never removes a model permanently.
@@ -171,9 +191,12 @@ true when the surrounding code changes.
 - Public Space logs hash id-like fields, long numbers, links and IP literals.
   Metrics after `=` stay readable. A new secret environment variable needs a
   `_SECRET_NAMES` entry and a regression test.
-- The trace store keeps salted hashes and placeholders, not raw chat ids or
-  handles. `/settings` stops new trace records for that chat; existing archived
-  records are not rewritten.
+- The trace store is opt-out in private chats and opt-in in groups; a group
+  records nothing until an explicit enable. It keeps salted hashes and placeholders, not raw chat ids or
+  handles; `t.me`/`telegram.me`/`telegram.dog` user, chat and invite links and
+  `tg://resolve|join` links are folded too. Banned
+  senders are not recorded by the inbound middleware. `/settings` stops new trace
+  records for that chat; existing archived records are not rewritten.
 - The trace tail is read from the end of the file, not loaded whole. A read
   failure triggers an index retry even when the index was not marked dirty.
 - `/diag` reports capabilities without spending model quota or clearing

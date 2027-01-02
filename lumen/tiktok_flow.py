@@ -337,11 +337,9 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
               # would already have burned silently.
               # Bounded like every other TikTok download: the shared session's 60 s total would
               # otherwise hold the chat lock and the status bubble past the message deadline (N1).
-              music_bytes = await _await_with_message_budget(
-                  lumen_tiktok._download_url_bin(
-                      session, music_url, headers=headers,
-                      cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
-                  )
+              music_bytes = await _download_tiktok_quota_bounded(
+                  message, session, music_url, headers=headers,
+                  cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
               )
          if not music_bytes:
               return
@@ -448,8 +446,8 @@ async def _send_tiktok_music(session, media_data: dict, message: Message, author
                         if _tiktok_abort(message.chat.id):
                              # Queued for the slot while /stop or the deadline arrived.
                              return
-                        cover_bytes = await _await_with_message_budget(
-                             lumen_tiktok._download_url_bin(session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024)
+                        cover_bytes = await _download_tiktok_quota_bounded(
+                             message, session, cover_url, headers=headers, cap_bytes=2 * 1024 * 1024,
                         )
               except asyncio.TimeoutError:
                    log.warning("[tiktok] cover download exceeded the message budget")
@@ -763,10 +761,10 @@ async def _try_send_tiktok_slideshow(
                              # Telegram rejects a video slide above 50 MB and a photo above
                              # 10 MB anyway: downloading more than 50 MB per slide was wasted
                              # bandwidth, memory and a probe (F12).
-                             data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
-                                  session, slide_url, headers=headers,
+                             data = await _download_tiktok_quota_bounded(
+                                  message, session, slide_url, headers=headers,
                                   cap_bytes=min(reservation, _TG_VIDEO_MAX_BYTES),
-                             ))
+                             )
                         finally:
                              # Return the unused reserve: actual usage is only len(data).
                              await _release_budget(reservation, data)
@@ -800,10 +798,10 @@ async def _try_send_tiktok_slideshow(
                                   if _tiktok_abort(message.chat.id):
                                        return None
                                   if min(retry_reservation, _TG_VIDEO_MAX_BYTES) > first_cap:
-                                       data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
-                                            session, slide_url, headers=headers,
+                                       data = await _download_tiktok_quota_bounded(
+                                            message, session, slide_url, headers=headers,
                                             cap_bytes=min(retry_reservation, _TG_VIDEO_MAX_BYTES),
-                                       ))
+                                       )
                              finally:
                                   await _release_budget(retry_reservation, data)
               return data or None
@@ -1036,12 +1034,12 @@ async def _send_tiktok_single_video(
                    # Stop/deadline may have arrived while queued for the shared slot; this also
                    # distinguishes /stop (silent) from the deadline (user-facing error).
                    _check_tiktok_send(message.chat.id)
-                   video_bytes = await _await_with_message_budget(lumen_tiktok._download_url_bin(
-                       session, candidate["url"], headers=headers,
+                   video_bytes = await _download_tiktok_quota_bounded(
+                       message, session, candidate["url"], headers=headers,
                        # A video over the send limit will not go out anyway — cut it with the cap
                        # being sent, not the general 75MB.
                        cap_bytes=bot.TELEGRAM_BOT_API_UPLOAD_LIMIT_BYTES,
-                   ))
+                   )
               if not video_bytes:
                    # Keep why it failed: a mid-stream cap means too big, a network failure is
                    # transient, and only a genuinely empty body means "no media" (F3).
@@ -1131,12 +1129,51 @@ async def _send_tiktok_single_video(
 
     raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_no_media"))
 
+async def _download_tiktok_quota_bounded(message, session, url: str, *, headers: dict, cap_bytes: int):
+    """Download TikTok media under both the per-user and process-wide byte budgets."""
+    from lumen import chat_state as lumen_chat_state
+    from lumen import quotas as lumen_quotas
+    from lumen import tiktok as lumen_tiktok
+    uid = lumen_quotas._user_key_for_message(message)
+    granted = lumen_quotas._reserve_tiktok_bytes(uid, cap_bytes)
+    if granted <= 0:
+        raise TikTokUserFacingError(lumen_chat_state._t(message.chat.id, "tiktok_generic_fail"))
+    progress = [0]
+    token = lumen_tiktok._DOWNLOAD_PROGRESS.set(progress)
+    try:
+        try:
+            data = await _await_with_message_budget(lumen_tiktok._download_url_bin(
+                session, url, headers=headers, cap_bytes=granted,
+            ))
+        except BaseException:
+            # Timeout/cancel still spent bytes read before the abort.
+            lumen_quotas._settle_tiktok_bytes(uid, granted, progress[0])
+            raise
+        actual = max(
+            len(data) if data else 0,
+            progress[0],
+            int(getattr(data, "bytes_read", 0) or 0),
+        )
+        lumen_quotas._settle_tiktok_bytes(uid, granted, actual)
+        return data
+    finally:
+        lumen_tiktok._DOWNLOAD_PROGRESS.reset(token)
+
+
 async def handle_tiktok(message: Message, url: str) -> None:
     from lumen import tiktok as lumen_tiktok
     from lumen import chat_state as lumen_chat_state
+    from lumen import quotas as lumen_quotas
     if lumen_rich.is_guest_message(message):
          # Do not send a file to a guest (answerGuestQuery is text-only): invite them to a private chat instead of using a stub.
          await lumen_rich._answer_guest_text(message, lumen_chat_state._t(message.chat.id, "tiktok_guest_dm_hint"))
+         return
+    uid = lumen_quotas._user_key_for_message(message)
+    if lumen_quotas._tiktok_bytes_remaining(uid) <= 0:
+         await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tiktok_generic_fail"))
+         return
+    if lumen_quotas._reserve_user_daily(uid, tiktok=1) is None:
+         await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tiktok_generic_fail"))
          return
     status = await StatusMessage.start_action(
         message, lumen_chat_state._chat_lang(message.chat.id), lumen_chat_state._t(message.chat.id, "tiktok_processing"),

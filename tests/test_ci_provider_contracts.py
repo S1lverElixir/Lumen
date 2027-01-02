@@ -76,7 +76,9 @@ def test_trace_backup_retention_uses_month_names_not_clone_mtime():
         if "Fetch trace since the stored cursor" in str(s.get("name", ""))
     )
     assert "-mtime" not in run
-    assert "90 days ago" in run
+    assert "14 days ago" in run
+    assert "cutoff_ts" in run
+    assert "select((.ts" in run
     assert "backup-repo/devtrace/*.jsonl" in run
 
 

@@ -179,6 +179,19 @@ def _actor_is_owner() -> bool:
     return lumen_config.OWNER_ID is not None and user_id is not None and user_id == lumen_config.OWNER_ID
 
 
+def reserve_search_attempt() -> bool:
+    """Charge one per-person planner/search attempt before external work starts.
+
+    Without an actor (tests, CLI) the per-person limit is not applied; the process-wide
+    cap still protects shared search infrastructure.
+    """
+    actor = _SEARCH_ACTOR.get()
+    if actor is None or _actor_is_owner():
+        return True
+    from lumen import quotas as lumen_quotas
+    return lumen_quotas._reserve_user_daily(actor, search=1) is not None
+
+
 def web_search_max_results() -> int:
     """How many snippets to paste into the prompt (WEB_SEARCH_MAX_RESULTS, default 5)."""
     try:
@@ -233,7 +246,7 @@ SEARCH_REQUEST_MARKER = "[[SEARCH]]"
 # Zero-width characters a model may append to the marker: they are noise, not an
 # answer, and used to make the marker look like ordinary text (empty bubble sent,
 # empty line stored in history).
-_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
+_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad\u115f\u1160\u2065\u2800\u3164\uffa0"
 # A tail consisting only of punctuation after the marker is not considered meaningful.
 _MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；" + _MARKER_INVISIBLE
 # The model may have wrapped the marker in quotes, asterisks, or "hedgehog" brackets — from the start
@@ -264,9 +277,11 @@ class _SearchRequested(Exception):
     trigger cooldown, quarantine, or model_failures. placeholder is the bubble that
     streaming already displayed: it stays alive for the second pass."""
 
-    def __init__(self, placeholder=None) -> None:
+    def __init__(self, placeholder=None, *, provider: str = "", model_id: str = "") -> None:
         super().__init__(SEARCH_REQUEST_MARKER)
         self.placeholder = placeholder
+        self.provider = provider
+        self.model_id = model_id
 
 
 def _marker_head(text: str) -> str:
@@ -289,6 +304,15 @@ def has_leading_search_marker(text: str) -> bool:
     return bool(_SEARCH_MARKER_LEADING_RE.match(text or ""))
 
 
+def _has_marker_tail_content(text: str) -> bool:
+    """Whether anything after the marker is not framing/punctuation or invisible noise."""
+    return any(
+        ch not in _MARKER_TAIL_PUNCT
+        and unicodedata.category(ch) not in ("Cf", "Cn", "Cs", "Mn", "Me")
+        for ch in text
+    )
+
+
 def search_marker_requested(text: str) -> bool:
     """The response is only the marker; search again. A short lead-in without
     sentence-ending punctuation (\"Hmm, [[SEARCH]]\") and consecutive markers are allowed:
@@ -302,7 +326,7 @@ def search_marker_requested(text: str) -> bool:
     before, after = text[:m.start()], text[m.end():]
     if before.strip() and not _MARKER_PREAMBLE_RE.match(before):
         return False
-    return not _MARKER_TOKEN_RE.sub("", after).strip(_MARKER_TAIL_PUNCT)
+    return not _has_marker_tail_content(_MARKER_TOKEN_RE.sub("", after))
 
 
 def search_marker_state(text: str) -> str:
@@ -328,6 +352,11 @@ def strip_search_marker(text: str) -> str:
         return text
     if search_marker_requested(text):
         rest = _MARKER_TOKEN_RE.sub("", text)
+        rest = "".join(
+            ch for ch in rest
+            if ch not in _MARKER_INVISIBLE
+            and unicodedata.category(ch) not in ("Cf", "Cn", "Cs", "Mn", "Me")
+        )
         # Only the lead-in ("Hmm, ") remains; that is not an answer, so remove it too.
         return "" if _MARKER_PREAMBLE_RE.match(rest) else rest.strip().lstrip(_MARKER_WRAP_BEFORE).strip()
     # The token is replaced with a space, and double spaces collapse: "Here [[SEARCH]]
@@ -2857,6 +2886,9 @@ async def fetch_web_snippets(text: str, *, timeout_sec: float | None = None,
     if not queries:
         log.info("[web-search] Empty query after cleanup (context=%s)", "yes" if context else "no")
         return SearchResults((), {"empty_query": 1})
+    if not reserve_search_attempt():
+        log.debug("[web-search] Per-user search limit reached; answering without live search")
+        return SearchResults()
     note_search_call()
     timeout = timeout_sec if timeout_sec else web_search_timeout_sec()
     limit = max_results if max_results else web_search_max_results()
@@ -3152,7 +3184,7 @@ def _source_label(item: dict) -> str:
 
 # Tag characters, U+2065, FFF9-FFFB, and Korean fillers are an invisible instruction
 # from someone else’s output; U+E0000-E007F is entirely outside the BMP.
-_SNIPPET_INVIS_RE = re.compile("[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2065\u2066-\u206f\ufff9-\ufffb\ufe0f\u115f\u1160\u3164\uffa0\ufeff\U000e0000-\U000e007f]")
+_SNIPPET_INVIS_RE = re.compile("[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2065\u2066-\u206f\ufff9-\ufffb\ufe0f\u115f\u1160\u2800\u3164\uffa0\ufeff\U000e0000-\U000e007f]")
 _SNIPPET_MARKER_RE = re.compile(r"(?i)\[\s*search\s*\]")
 _SNIPPET_FRAME_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}\]?")
 _SNIPPET_FRAME_WORDS_RE = re.compile(r"(?i)fetched")

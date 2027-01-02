@@ -51,6 +51,18 @@ _holdback_last_ts = -1e9
 # Real usernames are not stored. Handles inside chat text are folded into
 # "@user"; the numeric ids are kept only as salted hashes for correlation.
 _HANDLE_RE = re.compile(r"@\w{4,}")
+_TME_DOMAIN = r"(?:t\.me|telegram\.me|telegram\.dog)\.?(?::\d*)?"
+_TG_RESOLVE_RE = re.compile(
+    r"(?i)(tg://resolve\?(?:[^#\s]*&)?domain=)([A-Za-z][A-Za-z0-9_]{3,})"
+)
+_TG_JOIN_RE = re.compile(r"(?i)(tg://join\?(?:[^#\s]*&)?invite=)([A-Za-z0-9_-]+)")
+_TME_USER_RE = re.compile(
+    rf"(?i)((?:https?://)?(?:www\.)?{_TME_DOMAIN}/(?:s/)?)([A-Za-z][A-Za-z0-9_]{{3,}})"
+)
+_TME_CHAT_RE = re.compile(rf"(?i)((?:https?://)?(?:www\.)?{_TME_DOMAIN}/c/)(\d+)")
+_TME_INVITE_RE = re.compile(
+    rf"(?i)((?:https?://)?(?:www\.)?{_TME_DOMAIN}/(?:joinchat/|\+))([A-Za-z0-9_-]+)"
+)
 # Invisible chars inside a handle/secret (and the fullwidth ＠) must not
 # defeat the fold: normalize them away before matching. The set mirrors the
 # repository-wide snippet invisible set (lumen/search.py).
@@ -259,6 +271,11 @@ def _scrub_pii(text: str) -> str:
     text = _normalize_scrub_text(text)
     text = _fold_emails(text)
     text = _HANDLE_RE.sub("@user", text)
+    text = _TME_CHAT_RE.sub(r"\1<chat>", text)
+    text = _TME_INVITE_RE.sub(r"\1<invite>", text)
+    text = _TME_USER_RE.sub(r"\1<user>", text)
+    text = _TG_RESOLVE_RE.sub(r"\1<user>", text)
+    text = _TG_JOIN_RE.sub(r"\1<invite>", text)
     # Second fold: a handle rewrite can complete an email shape that the
     # first pass could not match (underscore domain head folded to @user).
     return _fold_emails(text)

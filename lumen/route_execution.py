@@ -317,7 +317,7 @@ def _raise_if_search_requested(answer: str, provider: str, model_id: str) -> str
         return strip_search_marker(answer)
     log.info('[router] %s/%s asked for a web search instead of answering', provider, model_id)
     lumen_quotas._record_quota_usage(provider, model_id)
-    raise _SearchRequested()
+    raise _SearchRequested(provider=provider, model_id=model_id)
 
 
 async def _chat_completion_chain(

@@ -40,22 +40,22 @@ _FRAME_MARK_RE = re.compile(r"(?i)\[(?>\s*)/?(?>\s*)fetched\s*page[^\]\n]{0,200}
 # Strip format and zero-width characters BEFORE the template: otherwise "[﻿fetched page]" and
 # "fetched<ZWSP>page" passed as data and closed the frame.
 _FORMAT_CHARS_RE = re.compile(
-    "[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe0f\u3164\ufeff]")
+    "[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u115f\u1160\ufe0f\u2800\u3164\ufeff]")
 _TAG_NAME_RE = re.compile(r"<([a-z][a-z0-9]*)")
 
 _READ_DAY = ""
 _READ_CALLS = 0
 # One person's share of the overall daily cap: without it, one user's requests
-# exhausted all 75 reads and left none for others.
+# exhausted all reads and left none for others.
 _USER_READS: dict[str, int] = {}
 _USER_READ_PENDING: dict[str, int] = {}
 
 
 def read_page_user_limit() -> int:
     try:
-        return max(0, int((os.getenv("READ_PAGE_USER_DAILY_LIMIT", "") or "10").strip()))
+        return max(0, int((os.getenv("READ_PAGE_USER_DAILY_LIMIT", "") or "20").strip()))
     except (TypeError, ValueError):
-        return 10
+        return 20
 
 
 def _user_key() -> str:
@@ -83,11 +83,11 @@ def read_page_max_chars() -> int:
 
 def read_page_daily_limit() -> int:
     # Derived: 250 responses per day, 15-20% fresh, 1-2 reads per fresh response —
-    # 40-100 calls; 75s of headroom and within the Deno account's total monthly traffic.
+    # 40-100 calls; 100 covers the upper bound while staying within the Deno account's traffic.
     try:
-        return max(0, int((os.getenv("READ_PAGE_DAILY_LIMIT", "") or "75").strip()))
+        return max(0, int((os.getenv("READ_PAGE_DAILY_LIMIT", "") or "100").strip()))
     except (TypeError, ValueError):
-        return 75
+        return 100
 
 
 def read_page_timeout_sec() -> float:
@@ -134,18 +134,32 @@ def _take_read_page_slot() -> tuple[str, str] | None:
     return _READ_DAY, key
 
 
-def _finish_read_page_slot(token: tuple[str, str], *, success: bool) -> None:
-    """Convert a reservation to a success or refund it without touching another quota day."""
+def _finish_read_page_slot(
+    token: tuple[str, str], *, success: bool, request_attempted: bool = True,
+) -> None:
+    """Settle a reservation without touching another quota day.
+
+    An attempt that reached the relay keeps both the global traffic slot and the
+    personal attempt share; only a failure before the network request refunds both.
+    """
+    global _READ_CALLS
     day, key = token
     _roll_day()
-    if day != _READ_DAY or not key:
+    if day != _READ_DAY:
+        return
+    if not request_attempted:
+        _READ_CALLS = max(0, _READ_CALLS - 1)
+    if not key:
         return
     pending = _USER_READ_PENDING.get(key, 0)
     if pending <= 0:
         return
     _USER_READ_PENDING[key] = pending - 1
-    if success:
-        _USER_READS[key] = _USER_READS.get(key, 0) + 1
+    if not request_attempted:
+        return
+    # Personal limit counts attempted reads, not only non-empty answers: a dead URL
+    # still consumes relay traffic and must not let one user burn the global cap.
+    _USER_READS[key] = _USER_READS.get(key, 0) + 1
 
 
 def reset_read_page_counters_for_tests() -> None:
@@ -419,14 +433,16 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
         # Relay on an old revision: the pause must take effect on this turn already,
         # rather than the next one.
         return None
-    # Reserve both counters before the first await. Failed reads refund only the personal
-    # share; the global attempt still protects relay traffic.
+    # Reserve both counters before the first await. A failure before session.get
+    # refunds both shares; once the relay request is made the attempt counts.
     reservation = _take_read_page_slot()
     if reservation is None:
         return None
     succeeded = False
+    request_attempted = False
     try:
         session = await lumen_transport._get_http_session()
+        request_attempted = True
         async with session.get(
             origin + "/read",
             params={"url": url},
@@ -477,7 +493,9 @@ async def read_page(url: str, *, timeout: float | None = None) -> str | None:
         log.info("[read-page] fetch failed: %s", exc.__class__.__name__)
         return None
     finally:
-        _finish_read_page_slot(reservation, success=succeeded)
+        _finish_read_page_slot(
+            reservation, success=succeeded, request_attempted=request_attempted,
+        )
     return text or None
 
 

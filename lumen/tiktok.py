@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import ipaddress
 import json
 import logging
@@ -481,6 +482,13 @@ def _checked_redirect_url(current_url: str, location: str | None) -> str | None:
     return next_url
 
 
+# Shared mutable progress for the current download so a cancelled/timed-out stream
+# can still charge the bytes already received by the quota wrapper.
+_DOWNLOAD_PROGRESS: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar(
+    "tiktok_download_progress", default=None,
+)
+
+
 class _DownloadResult(bytes):
     """Downloaded bytes plus an outcome reason: ok, too_big, transient or empty.
 
@@ -492,11 +500,17 @@ class _DownloadResult(bytes):
     # Declared Content-Length when the server sent one, otherwise the bytes observed before
     # an abort (a lower bound). Used to skip a retry the size already rules out (R1/NF3).
     size_hint: int | None
+    # Bytes actually received even when the result is empty (cap abort/transient failure).
+    bytes_read: int
 
-    def __new__(cls, data: bytes = b"", reason: str = "ok", size_hint: int | None = None) -> "_DownloadResult":
+    def __new__(
+        cls, data: bytes = b"", reason: str = "ok", size_hint: int | None = None,
+        bytes_read: int | None = None,
+    ) -> "_DownloadResult":
         obj = super().__new__(cls, data)
         obj.reason = reason
         obj.size_hint = size_hint
+        obj.bytes_read = len(data) if bytes_read is None else max(0, int(bytes_read))
         return obj
 
 
@@ -530,6 +544,8 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
             "Accept": "*/*",
             "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
         }
+    bytes_read = 0
+    progress = _DOWNLOAD_PROGRESS.get()
     try:
         current_url = url
         for _ in range(_DOWNLOAD_MAX_REDIRECTS + 1):
@@ -567,10 +583,17 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
                 total = 0
                 async for chunk in resp.content.iter_chunked(65536):
                     total += len(chunk)
+                    bytes_read = total
+                    if progress is not None:
+                        progress[0] = total
                     if total > cap:
                         log.warning("[download] Aborting download of %s: exceeded the %d byte cap mid-stream.", _log_safe_url(current_url), cap)
                         # The declared size may be absent; the observed bytes are a lower bound.
-                        return _DownloadResult(b"", "too_big", size_hint=declared_size if declared_size is not None else total)
+                        return _DownloadResult(
+                            b"", "too_big",
+                            size_hint=declared_size if declared_size is not None else total,
+                            bytes_read=total,
+                        )
                     chunks.append(chunk)
                 return _DownloadResult(b"".join(chunks), "ok" if total else "empty", size_hint=declared_size)
         log.warning("[download] Too many redirects for %s.", _log_safe_url(url))
@@ -579,7 +602,7 @@ async def _download_url_bin(session: aiohttp.ClientSession, url: str, headers: d
         # Log the URL without its signature (see _log_safe_url): an aiohttp exception's text sometimes
         # contains the entire URL.
         log.warning("[download] Failed to download %s (error=%s)", _log_safe_url(url), type(e).__name__)
-    return _DownloadResult(b"", "transient")
+    return _DownloadResult(b"", "transient", bytes_read=bytes_read)
 
 
 # How long to wait for a hung communicate after kill before removing the task.

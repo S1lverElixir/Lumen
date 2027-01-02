@@ -1313,10 +1313,10 @@ def test_aliases_respect_word_boundaries():
     assert lumen_search._alias_present("eth", "цена eth растёт") is True
 
 
-# F-095: a failed read does not spend the personal cap
+# F-095: a failed attempt that reached the relay spends the personal cap too
 
 
-def test_failed_read_does_not_spend_user_quota(monkeypatch):
+def test_failed_read_spends_user_attempt_share(monkeypatch):
     import lumen.read_page as rp
     monkeypatch.setattr(rp, "_user_key", lambda: "u1")
     rp.reset_read_page_counters_for_tests()
@@ -1324,11 +1324,11 @@ def test_failed_read_does_not_spend_user_quota(monkeypatch):
     assert failed is not None
     rp._finish_read_page_slot(failed, success=False)
     assert rp.read_page_calls_today() == 1
-    assert rp._USER_READS.get("u1", 0) == 0
+    assert rp._USER_READS.get("u1", 0) == 1
     succeeded = rp._take_read_page_slot()
     assert succeeded is not None
     rp._finish_read_page_slot(succeeded, success=True)
-    assert rp._USER_READS["u1"] == 1
+    assert rp._USER_READS["u1"] == 2
     assert rp.read_page_calls_today() == 2
     rp.reset_read_page_counters_for_tests()
 

@@ -131,8 +131,15 @@ async def run_search_turn(
         timeout = (_STEP_CALL_MAX_SEC if remaining is None
                    else min(_STEP_CALL_MAX_SEC, max(1.0, remaining - net_reserve)))
         started = time.monotonic()
+        from lumen import search as lumen_search
+        if not lumen_search.reserve_search_attempt():
+            log.info("[agent-gemini] per-user search limit reached")
+            result.failed = True
+            break
         from lumen import quotas as lumen_quotas
         lumen_quotas._record_stats_event("model_attempts")
+        result.provider_attempted = True
+        result.gemini_attempted = True
         try:
             response = await asyncio.wait_for(
                 APP.client.aio.models.generate_content(
@@ -172,6 +179,7 @@ async def run_search_turn(
                     await _show_search_phase(status, marker_query)
                     budget_left = float("inf") if deadline is None else max(0.0, deadline - time.monotonic())
                     step_budget = min(web_search_timeout_sec(), budget_left)
+                    result.provider_attempted = True
                     try:
                         items = await fetch_web_snippets(
                             marker_query, timeout_sec=max(0.5, step_budget),
@@ -215,6 +223,7 @@ async def run_search_turn(
             log.info("[agent-gemini] stopped by the user before search execution")
             result.failed = True
             break
+        result.provider_attempted = True
         got = await _gather_search_results(
             [query for _call, query in planned], budget_sec=step_budget,
             searcher=lambda query, per_query: fetch_web_snippets(

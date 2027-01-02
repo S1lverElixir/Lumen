@@ -914,9 +914,9 @@ TELEGRAM_GET_FILE_TIMEOUT = lumen_limits._env_number("TELEGRAM_GET_FILE_TIMEOUT"
 # Cap a single Retry-After sleep in _tg_call: otherwise a long flood wait holds
 # the chat lock beyond the route budget. The retry itself is preserved.
 TELEGRAM_FLOOD_SLEEP_MAX_SEC = lumen_limits._env_number("TELEGRAM_FLOOD_SLEEP_MAX_SEC", 10, min_value=1)
-# TIKTOK_GROUP_REQUIRE_MENTION=1 — TikTok links in groups without addressing the bot
-# only written in the background, not downloaded. Disabled by default.
-TIKTOK_GROUP_REQUIRE_MENTION = lumen_limits._env_switch("TIKTOK_GROUP_REQUIRE_MENTION", False)
+# TikTok links in groups without addressing the bot are only written in the
+# background, not downloaded; set 0 for the old open-group behaviour.
+TIKTOK_GROUP_REQUIRE_MENTION = lumen_limits._env_switch("TIKTOK_GROUP_REQUIRE_MENTION", True)
 # Limit for waiting for the next chunk from any provider: otherwise a stuck stream holds the chat lock indefinitely.
 STREAM_CHUNK_TIMEOUT_SEC = lumen_limits._env_number("STREAM_CHUNK_TIMEOUT_SEC", 30, min_value=1)
 # "Live typing" pattern during streaming (see lumen/typing_pace.py)
@@ -981,10 +981,14 @@ TTS_TOTAL_BUDGET_SEC = lumen_limits._env_number("TTS_TOTAL_BUDGET_SEC", 240, min
 # Gemini (links/YouTube/media/freshness with search), plus /tts voiceover and images
 # /draw. 5, not 3: generation is iterative ("not that, redraw it"), and the stage does not preserve the budget
 # digit, while IMAGE_DAILY_LIMIT is lower.
-DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 30, cast=int, min_value=1)
-DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 5, cast=int, min_value=1)
-DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 5, cast=int, min_value=1)
+DAILY_USER_MESSAGE_LIMIT = lumen_limits._env_number("DAILY_USER_MESSAGE_LIMIT", 60, cast=int, min_value=1)
+DAILY_USER_GEMINI_LIMIT = lumen_limits._env_number("DAILY_USER_GEMINI_LIMIT", 10, cast=int, min_value=1)
+DAILY_USER_TTS_LIMIT = lumen_limits._env_number("DAILY_USER_TTS_LIMIT", 10, cast=int, min_value=1)
+DAILY_USER_DRAW_LIMIT = lumen_limits._env_number("DAILY_USER_DRAW_LIMIT", 10, cast=int, min_value=1)
+# Paid Groq Whisper calls before the answer path; after this many attempts the voice
+# falls back to the direct Gemini audio route instead of spending Groq quota.
+DAILY_USER_STT_LIMIT = lumen_limits._env_number("DAILY_USER_STT_LIMIT", 20, cast=int, min_value=1)
+
 
 
 def _parse_gemini_daily_limits(raw: str) -> dict[str, int]:
@@ -1183,7 +1187,11 @@ async def _trace_inbound_message(handler, event, data):
                 mgid = getattr(msg, "media_group_id", None)
                 if mgid:
                     lumen_message_core._poison_media_group(mgid, buffered_ids=set(_mg_buffers))
-            if (text or media) and not is_foreign:
+            banned = any(
+                lumen_chat_state._is_banned(uid)
+                for uid in lumen_chat_state._moderation_author_ids(msg)
+            )
+            if (text or media) and not is_foreign and not banned:
                 author_id = lumen_chat_state._message_author_identity(msg)[0]
                 await asyncio.to_thread(
                     lumen_devtrace.record_inbound,

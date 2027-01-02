@@ -380,7 +380,7 @@ def test_env_switch_accepts_both_spellings(monkeypatch):
     assert "_env_switch(\"RICH_MESSAGES_ENABLED\", True)" in inspect.getsource(lumen_limits)
     bot_source = inspect.getsource(bot)
     assert "_env_switch(\"PICK_BUTTONS_ENABLED\", True)" in bot_source
-    assert "_env_switch(\"TIKTOK_GROUP_REQUIRE_MENTION\", False)" in bot_source
+    assert "_env_switch(\"TIKTOK_GROUP_REQUIRE_MENTION\", True)" in bot_source
 
 
 def test_stream_strips_search_marker_from_text():

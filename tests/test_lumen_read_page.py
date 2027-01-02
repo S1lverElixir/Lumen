@@ -409,10 +409,11 @@ def test_read_page_reserves_personal_share_before_parallel_network_calls(monkeyp
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
-def test_read_page_refunds_personal_reservation_on_failure_not_global_attempt(monkeypatch):
-
+def test_read_page_failed_network_attempt_counts_personal_and_global(monkeypatch):
+    # The relay request was attempted, so it consumes both shares and cannot
+    # exhaust the global cap cheaply through dead URLs.
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
-    monkeypatch.setenv("READ_PAGE_DAILY_LIMIT", "1")
+    monkeypatch.setenv("READ_PAGE_DAILY_LIMIT", "2")
     calls = []
 
     def fail(*args, **kwargs):
@@ -423,7 +424,7 @@ def test_read_page_refunds_personal_reservation_on_failure_not_global_attempt(mo
     token = lumen_log_context._LOG_USER.set("user=retry")
     try:
         assert asyncio.run(lumen_read_page.read_page("https://example.com/a")) is None
-        assert lumen_read_page._user_reads_left() is True
+        assert lumen_read_page._user_reads_left() is False
         assert lumen_read_page.read_page_calls_today() == 1
         assert asyncio.run(lumen_read_page.read_page("https://example.com/b")) is None
         assert calls == ["failed"]
@@ -432,26 +433,25 @@ def test_read_page_refunds_personal_reservation_on_failure_not_global_attempt(mo
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
-def test_read_page_refunds_personal_reservation_when_page_has_no_text(monkeypatch):
-    # HTTP 200 alone is not evidence; an empty extracted page must
-    # refund the personal share while the global attempt still protects relay traffic.
-
+def test_read_page_empty_page_counts_attempt_against_personal_share(monkeypatch):
+    # HTTP 200 with an empty extracted page still consumed relay traffic; the
+    # personal attempt is charged, so repeating it cannot exhaust the global cap.
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     _install_read_page_session(monkeypatch, lambda *a, **kw: _ReadResponse("<script>bad()</script>"))
     token = lumen_log_context._LOG_USER.set("user=empty-page")
     try:
         assert asyncio.run(lumen_read_page.read_page("https://example.com/empty")) is None
-        assert lumen_read_page._user_reads_left() is True
+        assert lumen_read_page._user_reads_left() is False
         assert lumen_read_page.read_page_calls_today() == 1
-        assert lumen_read_page._USER_READS.get("user=empty-page", 0) == 0
+        assert lumen_read_page._USER_READS.get("user=empty-page", 0) == 1
         assert lumen_read_page._USER_READ_PENDING.get("user=empty-page", 0) == 0
     finally:
         lumen_log_context._LOG_USER.reset(token)
         lumen_read_page.reset_read_page_counters_for_tests()
 
 
-def test_read_page_refunds_personal_reservation_on_cancellation(monkeypatch):
-
+def test_read_page_cancellation_after_request_counts_attempt(monkeypatch):
+    # Once the relay session request has started, cancellation does not refund.
     monkeypatch.setenv("READ_PAGE_USER_DAILY_LIMIT", "1")
     entered = asyncio.Event()
 
@@ -479,7 +479,7 @@ def test_read_page_refunds_personal_reservation_on_cancellation(monkeypatch):
 
     try:
         asyncio.run(scenario())
-        assert lumen_read_page._user_reads_left() is True
+        assert lumen_read_page._user_reads_left() is False
         assert lumen_read_page.read_page_calls_today() == 1
     finally:
         lumen_log_context._LOG_USER.reset(token)

@@ -2697,6 +2697,11 @@ def _collection_enabled(chat_id: int | None) -> bool:
             mirrored_clean = max(_trusted_consent_stamp(state.get("trace_clean_after")), live_clean)
             if mirrored_optout and mirrored_optout >= mirrored_clean:
                 return False
+            if chat_id < 0:
+                return bool(mirrored_clean)
+            return True
+        if chat_id < 0:
+            return bool(_trusted_consent_stamp(clean_map.get(key)))
         return True
     except Exception:
         return False
@@ -3020,7 +3025,7 @@ async def _set_collection_enabled(chat_id: int, enabled: bool, *, force: bool = 
             # A fresh trace context starts here: background from the disabled period must not
             # reappear in ctx_tail after the user turns collection back on. The chat mirror
             # can be the only remaining copy of an opt-out evicted from the capped map.
-            if changed or mirror_off:
+            if changed or mirror_off or chat_id < 0:
                 _trace_clean_after_map(create=True)[key] = time.time()
                 changed = True
         elif key not in optout:
@@ -3635,7 +3640,11 @@ async def _is_privileged_in_chat(chat_type: str, chat_id: int, user_id: int | No
         member = await APP.bot.get_chat_member(chat_id, user_id)
         return getattr(member, "status", None) in ("creator", "administrator")
     except Exception as exc:
-        log.warning('[perm] Failed to check admin status in chat %s: %s', chat_id, exc)
+        from lumen import errors as lumen_errors
+        log.warning(
+            '[perm] Failed to check admin status in chat %s: %s',
+            chat_id, lumen_errors._exc_struct_label(exc),
+        )
         return False
 
 

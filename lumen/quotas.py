@@ -13,6 +13,7 @@ from typing import Any, TypedDict
 
 from lumen.state_storage import _drop_surrogates_deep, _has_finite_json_numbers, _is_json_integer
 from lumen import config as lumen_config
+from lumen import limits as lumen_limits
 
 log = logging.getLogger("bot")
 
@@ -44,6 +45,13 @@ _MAX_QUOTA_JSON_NODES = 200_000
 # Ban annotations are owner-written and few; cap the bucket like consent maps
 # so a hand-edited snapshot cannot smuggle an unbounded map past validation.
 MAX_BAN_META_ENTRIES = 10_000
+# Per-user daily counter fields. The last four are optional in stored entries
+# (written only when used) so old snapshots and tests keep their exact shape.
+_USER_DAILY_COUNTER_FIELDS = (
+    "total", "gemini", "tts", "draw", "stt", "search", "tiktok", "tiktok_bytes",
+)
+_USER_DAILY_OPTIONAL_FIELDS = ("stt", "search", "tiktok", "tiktok_bytes")
+TIKTOK_USAGE_KEY = "tiktok_usage"
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -80,7 +88,7 @@ def _validate_global_quota(raw: Any) -> bool:
     for entry in daily.values():
         if not isinstance(entry, dict):
             return False
-        for field in ("total", "gemini", "tts", "draw", "bonus"):
+        for field in (*_USER_DAILY_COUNTER_FIELDS, "bonus"):
             if field in entry and (not _is_json_integer(entry[field]) or entry[field] < 0):
                 return False
     stats = raw.get(STATS_KEY, {})
@@ -96,6 +104,14 @@ def _validate_global_quota(raw: Any) -> bool:
         if not isinstance(usage.get("month"), str):
             return False
         if not _is_json_integer(usage.get("calls")) or usage.get("calls") < 0:
+            return False
+    tiktok_usage = raw.get(TIKTOK_USAGE_KEY, {})
+    if not isinstance(tiktok_usage, dict):
+        return False
+    if tiktok_usage:
+        if not isinstance(tiktok_usage.get("day"), str):
+            return False
+        if not _is_json_integer(tiktok_usage.get("bytes")) or tiktok_usage.get("bytes") < 0:
             return False
     import lumen.chat_state as lcs
     banned = raw.get(lcs.BANNED_KEY, {})
@@ -216,10 +232,9 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
                 # Garbage in bonus does not crash the daily reset; count it as zero.
                 bonus = 0
             if bonus > 0:
-                entry["total"] = 0
-                entry["gemini"] = 0
-                entry["tts"] = 0
-                entry["draw"] = 0
+                for field in _USER_DAILY_COUNTER_FIELDS:
+                    if field in ("total", "gemini", "tts", "draw") or field in entry:
+                        entry[field] = 0
                 kept[uid] = entry
         GLOBAL_QUOTA[USER_DAILY_KEY] = kept
     # Daily /stats counters follow the same day: reset to zero along with everything else.
@@ -229,6 +244,10 @@ def _reset_quota_if_new_day(*, force: bool = False) -> None:
             stats[field] = 0
     else:
         GLOBAL_QUOTA[STATS_KEY] = {field: 0 for field in _STATS_FIELDS}
+    tiktok_usage = GLOBAL_QUOTA.get(TIKTOK_USAGE_KEY)
+    if isinstance(tiktok_usage, dict):
+        tiktok_usage["day"] = today
+        tiktok_usage["bytes"] = 0
     GLOBAL_QUOTA["quota_day"] = today
     if had_previous:
         log.info('[quota] New day started (%s) — used/exhausted_at counters reset for all models.', today)
@@ -273,13 +292,17 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
             if not isinstance(entry, dict):
                 continue
             try:
-                clean[str(uid)] = {
+                clean_entry = {
                     "total": max(0, int(entry.get("total") or 0)),
                     "gemini": max(0, int(entry.get("gemini") or 0)),
                     "tts": max(0, int(entry.get("tts") or 0)),
                     "draw": max(0, int(entry.get("draw") or 0)),
                     "bonus": max(0, int(entry.get("bonus") or 0)),
                 }
+                for field in _USER_DAILY_OPTIONAL_FIELDS:
+                    if field in entry:
+                        clean_entry[field] = max(0, int(entry.get(field) or 0))
+                clean[str(uid)] = clean_entry
             except (TypeError, ValueError, OverflowError):
                 continue
         GLOBAL_QUOTA[USER_DAILY_KEY] = clean
@@ -305,6 +328,17 @@ def _apply_loaded_quota(loaded: dict[str, Any]) -> None:
             GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {"month": "", "calls": 0}
     else:
         GLOBAL_QUOTA[SEARCH_USAGE_KEY] = {"month": "", "calls": 0}
+    raw_tiktok_usage = loaded.get(TIKTOK_USAGE_KEY)
+    if isinstance(raw_tiktok_usage, dict):
+        try:
+            GLOBAL_QUOTA[TIKTOK_USAGE_KEY] = {
+                "day": str(raw_tiktok_usage.get("day") or ""),
+                "bytes": max(0, int(raw_tiktok_usage.get("bytes") or 0)),
+            }
+        except (TypeError, ValueError, OverflowError):
+            GLOBAL_QUOTA.pop(TIKTOK_USAGE_KEY, None)
+    else:
+        GLOBAL_QUOTA.pop(TIKTOK_USAGE_KEY, None)
     raw_banned = loaded.get(lcs.BANNED_KEY)
     # Annotations are cleaned against the bans of THIS snapshot, not against
     # the old live map: a snapshot without banned_users is an empty ban list
@@ -541,6 +575,24 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
                 remote_usage["calls"] = max(int(remote_usage.get("calls") or 0), 0) + local_calls
         except (TypeError, ValueError, OverflowError):
             pass
+    local_tiktok = local.get(TIKTOK_USAGE_KEY)
+    if isinstance(local_tiktok, dict):
+        try:
+            local_day = str(local_tiktok.get("day") or "")
+            local_bytes = max(0, int(local_tiktok.get("bytes") or 0))
+            remote_tiktok = GLOBAL_QUOTA.get(TIKTOK_USAGE_KEY)
+            if not isinstance(remote_tiktok, dict):
+                remote_tiktok = {"day": local_day, "bytes": local_bytes}
+                GLOBAL_QUOTA[TIKTOK_USAGE_KEY] = remote_tiktok
+            else:
+                remote_day = str(remote_tiktok.get("day") or "")
+                remote_bytes = max(0, int(remote_tiktok.get("bytes") or 0))
+                if local_day > remote_day:
+                    remote_tiktok["day"], remote_tiktok["bytes"] = local_day, local_bytes
+                elif local_day == remote_day:
+                    remote_tiktok["bytes"] = remote_bytes + local_bytes
+        except (TypeError, ValueError, OverflowError):
+            pass
     if local.get("quota_day") != GLOBAL_QUOTA.get("quota_day"):
         return True
     remote_daily = GLOBAL_QUOTA.setdefault(USER_DAILY_KEY, {})
@@ -622,7 +674,9 @@ def _merge_recovered_quota(local: dict[str, Any]) -> bool:
                 return False
             remote_daily[uid] = dict(entry)
             continue
-        for field in ("total", "gemini", "tts", "draw"):
+        for field in _USER_DAILY_COUNTER_FIELDS:
+            if field in _USER_DAILY_OPTIONAL_FIELDS and field not in cur and field not in entry:
+                continue
             try:
                 # Sum, not max: while storage writes are disabled during a failure,
                 # and local counters — this is usage that is not in the snapshot.
@@ -1088,7 +1142,7 @@ def _user_daily_entry_is_idle(value: Any) -> bool:
     """Only entries without usage or bonus can be evicted without restoring quota."""
     if not isinstance(value, dict):
         return False
-    for field in ("total", "gemini", "tts", "draw", "bonus"):
+    for field in (*_USER_DAILY_COUNTER_FIELDS, "bonus"):
         try:
             if int(value.get(field) or 0) > 0:
                 return False
@@ -1107,6 +1161,7 @@ class _UserDailyReservation:
     tts: int
     draw: int
     gemini: int = 0
+    stt: int = 0
     claimed: bool = False
     gemini_counted: bool = False
     tts_counted: bool = False
@@ -1151,6 +1206,12 @@ def _user_daily_entry(user_id: int | None) -> dict[str, Any]:
             entry[field] = max(0, int(entry.get(field) or 0))
         except (TypeError, ValueError, OverflowError):
             entry[field] = 0
+    for field in _USER_DAILY_OPTIONAL_FIELDS:
+        if field in entry:
+            try:
+                entry[field] = max(0, int(entry.get(field) or 0))
+            except (TypeError, ValueError, OverflowError):
+                entry[field] = 0
     return entry
 
 
@@ -1200,6 +1261,10 @@ def _user_daily_limit(user_id: int | None, kind: str, entry: dict[str, Any] | No
         "gemini": bot.DAILY_USER_GEMINI_LIMIT,
         "tts": bot.DAILY_USER_TTS_LIMIT,
         "draw": bot.DAILY_USER_DRAW_LIMIT,
+        "stt": bot.DAILY_USER_STT_LIMIT,
+        "search": lumen_limits.DAILY_USER_SEARCH_LIMIT,
+        "tiktok": lumen_limits.DAILY_USER_TIKTOK_LIMIT,
+        "tiktok_bytes": lumen_limits.DAILY_USER_TIKTOK_BYTES_LIMIT,
     }[kind]
     try:
         if entry is None:
@@ -1308,8 +1373,17 @@ def _record_user_daily(user_id: int | None, *, gemini: bool = False, tts: bool =
     log.debug("[quota] charged uid=%s gemini=%s tts=%s source=legacy", user_id, gemini, tts)
 
 
+def _mark_user_daily_attempted(*, gemini: bool = False) -> None:
+    """Consume the bound daily reservation after a provider call already happened."""
+    reservation = _user_daily_reservation.get()
+    if not isinstance(reservation, _UserDailyReservation) or reservation.claimed:
+        return
+    _record_user_daily(reservation.user_id, gemini=gemini)
+
+
 def _reserve_user_daily(
-    user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0, gemini: int = 0
+    user_id: int | None, *, total: int = 0, tts: int = 0, draw: int = 0, gemini: int = 0,
+    stt: int = 0, search: int = 0, tiktok: int = 0,
 ) -> _UserDailyReservation | None:
     """Atomically reserve usage and return the token required to refund it.
 
@@ -1318,7 +1392,11 @@ def _reserve_user_daily(
     from lumen import chat_state as lumen_chat_state
     # A negative reserve would add the counter back and return the token; as in _refund_user_daily,
     # reserve amounts are non-positive.
-    total, tts, draw, gemini = max(0, int(total)), max(0, int(tts)), max(0, int(draw)), max(0, int(gemini))
+    total, tts, draw, gemini, stt, search, tiktok = (
+        max(0, int(total)), max(0, int(tts)), max(0, int(draw)),
+        max(0, int(gemini)), max(0, int(stt)), max(0, int(search)),
+        max(0, int(tiktok)),
+    )
     if user_id is None or lumen_chat_state._is_owner(user_id):
         # Unlimited callers still need a truthy token so existing command flows proceed.
         return _UserDailyReservation(user_id or 0, str(GLOBAL_QUOTA.get("quota_day") or ""), 0, 0, 0)
@@ -1335,6 +1413,9 @@ def _reserve_user_daily(
     used_tts = _daily_field(snapshot, "tts")
     used_draw = _daily_field(snapshot, "draw")
     used_gemini = _daily_field(snapshot, "gemini")
+    used_stt = _daily_field(snapshot, "stt")
+    used_search = _daily_field(snapshot, "search")
+    used_tiktok = _daily_field(snapshot, "tiktok")
     if total and used_total + total > _user_daily_limit(user_id, "total", snapshot):
         return None
     if tts and used_tts + tts > _user_daily_limit(user_id, "tts", snapshot):
@@ -1342,6 +1423,12 @@ def _reserve_user_daily(
     if draw and used_draw + draw > _user_daily_limit(user_id, "draw", snapshot):
         return None
     if gemini and used_gemini + gemini > _user_daily_limit(user_id, "gemini", snapshot):
+        return None
+    if stt and used_stt + stt > _user_daily_limit(user_id, "stt", snapshot):
+        return None
+    if search and used_search + search > _user_daily_limit(user_id, "search", snapshot):
+        return None
+    if tiktok and used_tiktok + tiktok > _user_daily_limit(user_id, "tiktok", snapshot):
         return None
     try:
         entry = _user_daily_entry(user_id)
@@ -1354,8 +1441,103 @@ def _reserve_user_daily(
         entry["draw"] = _daily_field(entry, "draw") + draw
     if gemini:
         entry["gemini"] = _daily_field(entry, "gemini") + gemini
+    if stt:
+        entry["stt"] = _daily_field(entry, "stt") + stt
+    if search:
+        entry["search"] = _daily_field(entry, "search") + search
+    if tiktok:
+        entry["tiktok"] = _daily_field(entry, "tiktok") + tiktok
     lumen_chat_state.mark_quota_dirty()
-    return _UserDailyReservation(user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw, gemini)
+    return _UserDailyReservation(
+        user_id, GLOBAL_QUOTA["quota_day"], total, tts, draw, gemini, stt,
+    )
+
+
+_tiktok_pending_by_user: dict[str, int] = {}
+_tiktok_pending_total = 0
+
+
+def _tiktok_usage_day_bytes() -> int:
+    usage = GLOBAL_QUOTA.get(TIKTOK_USAGE_KEY)
+    today = str(GLOBAL_QUOTA.get("quota_day") or "")
+    if not isinstance(usage, dict) or str(usage.get("day") or "") != today:
+        return 0
+    try:
+        return max(0, int(usage.get("bytes") or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _tiktok_bytes_remaining(user_id: int | None) -> int:
+    """Remaining TikTok download bytes for this person (and globally right now)."""
+    from lumen import chat_state as lumen_chat_state
+    _reset_quota_if_new_day(force=True)
+    global_limit = int(getattr(lumen_limits, "TIKTOK_DAILY_BYTES_LIMIT", 0) or 0)
+    global_left = max(0, global_limit - _tiktok_usage_day_bytes() - _tiktok_pending_total)
+    if user_id is None or lumen_chat_state._is_owner(user_id):
+        return global_left
+    snapshot = _user_daily_peek(user_id)
+    user_limit = _user_daily_limit(user_id, "tiktok_bytes", snapshot)
+    used = _daily_field(snapshot, "tiktok_bytes")
+    pending = _tiktok_pending_by_user.get(str(user_id), 0)
+    user_left = max(0, user_limit - used - pending)
+    return min(global_left, user_left)
+
+
+def _reserve_tiktok_bytes(user_id: int | None, cap_bytes: int) -> int:
+    """Reserve a bounded download cap against both the person's and global byte budgets.
+
+    Synchronous and reservation-based, like the image and daily reservations: parallel
+    slides cannot overshoot the remaining budget before their bytes are known.
+    """
+    global _tiktok_pending_total
+    cap = max(0, int(cap_bytes))
+    if cap <= 0:
+        return 0
+    allowed = min(cap, _tiktok_bytes_remaining(user_id))
+    if allowed <= 0:
+        return 0
+    key = str(user_id) if user_id is not None else "none"
+    _tiktok_pending_by_user[key] = _tiktok_pending_by_user.get(key, 0) + allowed
+    _tiktok_pending_total += allowed
+    return allowed
+
+
+def _settle_tiktok_bytes(user_id: int | None, granted: int, actual: int) -> None:
+    """Release a byte reservation and charge the bytes actually downloaded."""
+    global _tiktok_pending_total
+    granted = max(0, int(granted))
+    # Charge every byte read, even when a 64 KiB chunk crossed the granted cap; the
+    # reservation only bounds the stream, it is not an accounting ceiling.
+    actual = max(0, int(actual))
+    key = str(user_id) if user_id is not None else "none"
+    pending = max(0, _tiktok_pending_by_user.get(key, 0) - granted)
+    if pending:
+        _tiktok_pending_by_user[key] = pending
+    else:
+        _tiktok_pending_by_user.pop(key, None)
+    _tiktok_pending_total = max(0, _tiktok_pending_total - granted)
+    if actual <= 0:
+        return
+    from lumen import chat_state as lumen_chat_state
+    _reset_quota_if_new_day(force=True)
+    today = str(GLOBAL_QUOTA.get("quota_day") or "")
+    usage = GLOBAL_QUOTA.get(TIKTOK_USAGE_KEY)
+    if not isinstance(usage, dict) or str(usage.get("day") or "") != today:
+        usage = {"day": today, "bytes": 0}
+        GLOBAL_QUOTA[TIKTOK_USAGE_KEY] = usage
+    try:
+        usage["bytes"] = max(0, int(usage.get("bytes") or 0)) + actual
+    except (TypeError, ValueError, OverflowError):
+        usage["bytes"] = actual
+    if user_id is not None and not lumen_chat_state._is_owner(user_id):
+        try:
+            entry = _user_daily_entry(user_id)
+        except _UserDailyCapacityError:
+            entry = None
+        if entry is not None:
+            entry["tiktok_bytes"] = _daily_field(entry, "tiktok_bytes") + actual
+    lumen_chat_state.mark_quota_dirty()
 
 
 def _bind_user_daily_reservation(user_id: int | None, reservation: _UserDailyReservation) -> bool:

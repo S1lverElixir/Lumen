@@ -115,7 +115,7 @@ Except for the unauthenticated `GET /` readiness check, all endpoints below requ
 | `GET /diag` | Checks outbound network reachability (Telegram, Gemini, Groq, Munito, TikWM, Cloudflare AI, Pollinations, etc.) from inside the container. |
 | `GET /webhook_url` | Shows the computed webhook URL and a registration URL template to fill in by hand and call with curl — never open it in a browser. |
 | `GET /export_state` | Dumps all chat histories and quota counters as JSON, for manual backup. |
-| `GET /devtrace?n=200` | Tails the diagnostic trace as JSON. Collection is on by default; `/settings` stops new records per chat. |
+| `GET /devtrace?n=200` | Tails the diagnostic trace as JSON. Collection is opt-out in private chats and opt-in in groups; `/settings` switches new records per chat. |
 
 `/logs` (owner-only) sends `bot.log` with secrets redacted.
 
@@ -129,7 +129,7 @@ Except for the unauthenticated `GET /` readiness check, all endpoints below requ
 | `/reset` | anyone in DMs; group admins/owner in groups | Clears the chat's conversation history. |
 | `/draw [description]` | anyone | Generates an image. |
 | `/tts [text]` | anyone | Reads text out loud. |
-| `/settings` | menu visible to anyone; in groups only admins/creator/owner change it | Per-chat settings: Language, Memory (pause keeps the saved summary unused; reset deletes it) and Privacy (the diagnostic trace is on by default; turning it off stops new records and leaves saved ones). AI answers always follow your language. |
+| `/settings` | menu visible to anyone; in groups only admins/creator/owner change it | Per-chat settings: Language, Memory (pause keeps the saved summary unused; reset deletes it) and Privacy (the diagnostic trace is on by default in private chats and off until enabled in groups; turning it off stops new records and leaves saved ones). AI answers always follow your language. |
 
 `/stop` and `/help` are also absent from the menu; `/stop` works for the author of the running answer or the bot owner and is handled outside the chat lock. `/lang` is removed: typing it does nothing at all — no reply, no redirect, no model turn.
 

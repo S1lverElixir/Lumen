@@ -1076,7 +1076,7 @@ async def _run_streaming_reply(
                 # The model requests search: exit BEFORE the first edit, so no frame
                 # with the marker, the bubble stays alive for the snippet pass.
                 log.info('[stream] %s/%s asked for a web search instead of answering', provider, model_id)
-                raise _SearchRequested(sent_messages[-1] if sent_messages else None)
+                raise _SearchRequested(sent_messages[-1] if sent_messages else None, provider=provider, model_id=model_id)
             # Marker plus text: do not show the service line; keep the answer.
             # (A bare marker was handled above; without a marker this is a no-op.)
             # The old guard on search_marker_requested was already false here, so the
@@ -1429,6 +1429,10 @@ async def _run_streaming_reply(
         # Intentional stop: the partial text stays on screen and is saved to
         # history below. Do NOT set stream_interrupted — automatic continuation after
         # an intentional stop does not trigger; “continue” works through interrupted.
+        # The provider request was already started (first_task runs before the loop),
+        # so stopping before the first chunk must not refund the daily slot.
+        if not _ANSWER_COUNTED.get():
+            lumen_quotas._mark_user_daily_attempted(gemini=(provider == "gemini"))
         state["interrupted"] = True
         state["stopped_by_user"] = True
         _consume_stream_stop(chat_id)

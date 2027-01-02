@@ -63,6 +63,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen.prompt_text import normalize_prompt_text
 
 log = logging.getLogger("bot")
 
@@ -355,6 +356,8 @@ leave the drawing module."""
 async def resolve_draw_request(message, request: str, state: dict, deadline: float) -> str:
     """Describes the frame on request without an artifact word or via a pronoun."""
     import bot
+    if _draw_series_refusal_certain(message):
+        return ""
     request = (request or "")[:IMAGE_PROMPT_MAX_CHARS]
     context = _draw_context_snippet(state)
     # The replied-to message text is not in history yet: add it ourselves,
@@ -1813,11 +1816,15 @@ async def cmd_draw(message: Message) -> None:
     # Any whitespace separates the command from its argument: Telegram clients paste
     # newlines and tabs.
     parts = text.split(maxsplit=1)
-    prompt = parts[1].strip() if len(parts) > 1 else ""
-    # A blank command answers before the limiter on purpose: a typo must not consume the
-    # rate-limit window (pinned by test_blank_commands_do_not_consume_quota).
-    if not prompt:
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "draw_empty"))
+    raw_arg = parts[1] if len(parts) > 1 else ""
+    prompt = raw_arg.strip()
+    # A blank command answers before the normal limiter on purpose: a typo must not
+    # consume the chat window, but a separate bucket still stops a reply flood.
+    if not prompt or not normalize_prompt_text(raw_arg, keep_newlines=True).strip():
+        limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
+        if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
+            return
+        await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "draw_empty"))
         return
     if await lumen_message_core._reject_rate_limited_message(message):
         return
@@ -1826,6 +1833,9 @@ async def cmd_draw(message: Message) -> None:
         from lumen import chat_state as lumen_chat_state
         # The ban check above ran before the lock wait; re-check under it.
         if any(lumen_chat_state._is_banned(uid) for uid in lumen_chat_state._moderation_author_ids(message)):
+            return
+        if _draw_series_refusal_certain(message):
+            await inline_draw_variants(message, prompt, variants=1, reference=None)
             return
         reference = None
         if _match_trigger_prefix(prompt.lower(), EDIT_TRIGGER_PREFIXES):
@@ -2390,10 +2400,14 @@ async def cmd_tts(message: Message) -> None:
         return
     text = message.text or message.caption or ""
     parts = text.split(maxsplit=1)
-    text = parts[1].strip() if len(parts) > 1 else ""
+    raw_arg = parts[1] if len(parts) > 1 else ""
+    text = raw_arg.strip()
     # Blank first, limiter second: a typo must not consume the window (same rule as /draw).
-    if not text:
-        await lumen_rich._safe_reply(message, lumen_chat_state._t(message.chat.id, "tts_empty"))
+    if not text or not normalize_prompt_text(raw_arg, keep_newlines=True).strip():
+        limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
+        if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
+            return
+        await lumen_rich._safe_reply(message, lumen_chat_state._t_no_create(message.chat.id, "tts_empty"))
         return
     if await lumen_message_core._reject_rate_limited_message(message):
         return
@@ -3334,6 +3348,12 @@ async def cmd_stats(message: Message) -> None:
     _search_calls = lumen_search.search_calls_today()
     _search_limit = lumen_search.WEB_SEARCH_DAILY_LIMIT
     _search_on = lumen_search.web_search_is_enabled()
+    _tiktok_bytes = lumen_quotas._tiktok_usage_day_bytes()
+    _tiktok_limit = lumen_limits.TIKTOK_DAILY_BYTES_LIMIT
+    _tiktok_links = sum(
+        int(entry.get("tiktok") or 0)
+        for entry in (_day_users or {}).values() if isinstance(entry, dict)
+    ) if isinstance(_day_users, dict) else 0
     quota_day = lumen_quotas.GLOBAL_QUOTA.get("quota_day") or "—"
     webhook_text = await _webhook_task
 
@@ -3352,6 +3372,8 @@ async def cmd_stats(message: Message) -> None:
         f"пустых: {_day_stats.get('model_failures', 0)}\n"
         f"Внешний поиск: {_search_calls}/{_search_limit} обращений за сутки, "
         f"свитч {'включён' if _search_on else 'выключен'}\n"
+        f"TikTok: {_tiktok_links} ссылок, {_tiktok_bytes / (1024 * 1024):.1f}/"
+        f"{_tiktok_limit / (1024 * 1024):.0f} МБ за сутки\n"
         f"<b>Gemini — запросов по моделям (лимит провайдера справочно):</b>\n{gemini_text}\n\n"
         f"{munito_block}"
         f"{image_block}"

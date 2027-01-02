@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from lumen.media import _media_file_id_and_mime
 from lumen.message_parse import _mime_matches_media_category
+from lumen.prompt_text import escape_prompt_brackets as _escape_prompt_brackets
 from lumen.system_prompt import PRECEDENCE
 
 # Per-chat memory cap: background and requests together. 200 is roughly a day of live
@@ -141,7 +142,7 @@ def _entry_text(entry: dict[str, Any]) -> str:
 def _escape_brackets(text: str) -> str:
     """Brackets inside someone's text, without collapsing lines: the same protection as
     bot._flatten_untrusted, but history keeps its wrapping (docs/SECURITY_MODEL.md, layer 2)."""
-    return text.replace("[", "(").replace("]", ")")
+    return _escape_prompt_brackets(text, keep_newlines=True)
 
 
 def escape_prompt_brackets(text: str) -> str:
@@ -153,9 +154,7 @@ def escape_prompt_brackets(text: str) -> str:
 def _escape_label(text: str) -> str:
     """A label inside the square brackets: one line, no forged envelope. A first_name may
     itself carry a newline, which would split the history line in two."""
-    return _escape_brackets(
-        re.sub(r"[\r\n\t\v\f\x1c-\x1e\x85\u2028\u2029]+", " ", str(text))
-    ).strip()
+    return _escape_prompt_brackets(text, keep_newlines=False).strip()
 
 
 # A group message that never addressed the bot. Marked only in one direction: an ordinary
