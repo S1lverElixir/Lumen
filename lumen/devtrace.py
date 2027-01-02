@@ -51,11 +51,14 @@ _holdback_last_ts = -1e9
 # Real usernames are not stored. Handles inside chat text are folded into
 # "@user"; the numeric ids are kept only as salted hashes for correlation.
 _HANDLE_RE = re.compile(r"@\w{4,}")
+_TME_DOMAIN = r"(?:t\.me|telegram\.me|telegram\.dog)"
 _TME_USER_RE = re.compile(
-    r"(?i)((?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/(?:s/)?)([A-Za-z][A-Za-z0-9_]{3,})"
+    rf"(?i)((?:https?://)?(?:www\.)?{_TME_DOMAIN}/(?:s/)?)([A-Za-z][A-Za-z0-9_]{{3,}})"
 )
-_TME_CHAT_RE = re.compile(r"(?i)((?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/c/)(\d+)")
-_TME_INVITE_RE = re.compile(r"(?i)((?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/\+)([A-Za-z0-9_-]+)")
+_TME_CHAT_RE = re.compile(rf"(?i)((?:https?://)?(?:www\.)?{_TME_DOMAIN}/c/)(\d+)")
+_TME_INVITE_RE = re.compile(
+    rf"(?i)((?:https?://)?(?:www\.)?{_TME_DOMAIN}/(?:joinchat/|\+))([A-Za-z0-9_-]+)"
+)
 # Invisible chars inside a handle/secret (and the fullwidth ＠) must not
 # defeat the fold: normalize them away before matching. The set mirrors the
 # repository-wide snippet invisible set (lumen/search.py).

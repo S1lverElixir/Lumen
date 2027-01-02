@@ -249,10 +249,12 @@ def test_devtrace_skips_banned_inbound_and_folds_telegram_links(monkeypatch):
     assert asyncio.run(bot._trace_inbound_message(handler, msg, {})) == "handler-ran"
     assert recorded == []
     scrubbed = lumen_devtrace._scrub_pii(
-        "see https://t.me/real_username and https://telegram.me/another_user"
+        "see https://t.me/real_username and https://telegram.me/another_user "
+        "and https://telegram.dog/third_user https://t.me/joinchat/INVITE-HASH123"
     )
-    assert "real_username" not in scrubbed and "another_user" not in scrubbed
-    assert "<user>" in scrubbed
+    for leaked in ("real_username", "another_user", "third_user", "INVITE-HASH123"):
+        assert leaked not in scrubbed
+    assert "<user>" in scrubbed and "<invite>" in scrubbed
 
 
 def test_identity_leak_filter_catches_gpt_and_bot_third_person_and_homoglyph():
