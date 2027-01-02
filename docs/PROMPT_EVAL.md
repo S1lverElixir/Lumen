@@ -106,6 +106,10 @@ Raw model output is saved next to the polished answer so a deterministic check
 can see what production polish would hide. Quote raw numbers for prompt quality
 and polished numbers for what the user actually sees.
 
+A Latin-script request for a nickname, title or one-word answer also gets a short
+per-turn language/script reminder at the end of the request; the English cat-nickname
+case moved from a Russian word to an English one on the 1214 model after this reminder.
+
 The collector has a per-model call counter that stops a run at the declared RPD
 limit (including retries and judge calls). The counter is process-local; split
 long runs across days explicitly. Judges that cannot see search snippets may

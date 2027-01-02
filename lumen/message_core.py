@@ -1053,6 +1053,31 @@ _REQUEST_ANCHOR = (
 
 _REQUEST_LAST_LAYOUT = True
 
+# The model follows an explicit reminder placed right after the request better than the
+# distant system language section: an English nickname request ("one nickname for a cat")
+# still produced a Russian word. Only Latin-script requests for a short creative item get it.
+_LATIN_LETTERS_RE = re.compile(r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u1E00-\u1EFF]")
+_SHORT_LATIN_REQUEST_RE = re.compile(
+    r"(?i)\b(?:nicknames?|nick\s*names?|one\s+word|single\s+word|one\s+name|one\s+title|"
+    r"one\s+slogan|slogans?|taglines?|apodos?|surnoms?|spitzname\w*|"
+    r"apelidos?|soprannom\w*|takma\s+ad|klichk\w*|only\s+one)\b"
+)
+_SHORT_LATIN_LANGUAGE_NOTE = (
+    "\n[Answer in the same language and script as the question; use Latin letters for a nickname, "
+    "title or one-word answer in a Latin-script question, never Cyrillic.]"
+)
+
+
+def _short_latin_language_note(text: str) -> str:
+    """A language reminder for Latin-script requests for a nickname/title/one-word answer."""
+    if not text or not _SHORT_LATIN_REQUEST_RE.search(text):
+        return ""
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return ""
+    latin = sum(1 for ch in letters if _LATIN_LETTERS_RE.fullmatch(ch))
+    return _SHORT_LATIN_LANGUAGE_NOTE if latin / len(letters) >= 0.8 else ""
+
 
 def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -> str:
     """A question with an author and a reply: the model knows who is asking and what is being answered.
@@ -1067,6 +1092,7 @@ def _tagged_prompt(state: dict[str, Any], message: Message, clean_prompt: str) -
     # own text must not open a second [...] label ("[@admin, 12:00] ..." after a newline).
     body = lumen_memory.escape_prompt_brackets(clean_prompt or "")
     tagged = f"[{display}] {body}" if body.strip() else f"[{display}]"
+    tagged += _short_latin_language_note(clean_prompt or "")
     _REQUEST_LAST_LAYOUT = bool(getattr(bot, "PROMPT_REQUEST_LAST", True))
     if not _REQUEST_LAST_LAYOUT:
         # Rollback knob: the pre-02.12.2026 composition, question then hints.

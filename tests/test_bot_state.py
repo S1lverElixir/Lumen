@@ -10498,6 +10498,27 @@ def test_tagged_prompt_stays_plain_in_a_private_chat():
     assert prompt.endswith("[@m1st (M)] привет")
 
 
+def test_tagged_prompt_adds_language_note_for_latin_short_creative_requests():
+    state = {"history": [], "user_names": {}}
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=9005, type="private"),
+        from_user=SimpleNamespace(id=7, username="m1st", first_name="M"),
+        text="Give me one nickname for a calico cat. Only one, no explanations.",
+        reply_to_message=None)
+    prompt = lumen_message_core._tagged_prompt(state, message, message.text)
+    assert "use Latin letters for a nickname" in prompt
+    assert prompt.index("use Latin letters") > prompt.index("[@m1st")
+    ru = "Придумай одну кличку для кота. Только одно слово."
+    message.text = ru
+    assert "use Latin letters" not in lumen_message_core._tagged_prompt(state, message, ru)
+    de = "Gib mir einen Spitznamen für eine Glückskatze. Nur einen, ohne Erklärung."
+    message.text = de
+    assert "use Latin letters" in lumen_message_core._tagged_prompt(state, message, de)
+    en = "Explain briefly why the sky is blue."
+    message.text = en
+    assert "use Latin letters" not in lumen_message_core._tagged_prompt(state, message, en)
+
+
 def test_prompt_with_reference_puts_request_after_the_evidence():
     import lumen.message_core as mc
     request = "[@m1st (M)] сколько стоит мешок"
