@@ -16,7 +16,7 @@ def normalize_prompt_text(text: object, *, keep_newlines: bool = True) -> str:
             out.append(" ")
             continue
         category = unicodedata.category(ch)
-        if category in ("Cf", "Cn", "Cs") or ch in ("\u2065", "\u2800"):
+        if category in ("Cf", "Cn", "Cs") or ch in ("\u115f", "\u1160", "\u2065", "\u2800", "\u3164", "\uffa0"):
             continue
         if category == "Cc":
             if ch == "\n" and keep_newlines:

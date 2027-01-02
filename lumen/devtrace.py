@@ -51,7 +51,7 @@ _holdback_last_ts = -1e9
 # Real usernames are not stored. Handles inside chat text are folded into
 # "@user"; the numeric ids are kept only as salted hashes for correlation.
 _HANDLE_RE = re.compile(r"@\w{4,}")
-_TME_DOMAIN = r"(?:t\.me|telegram\.me|telegram\.dog)\.?(?::\d+)?"
+_TME_DOMAIN = r"(?:t\.me|telegram\.me|telegram\.dog)\.?(?::\d*)?"
 _TG_RESOLVE_RE = re.compile(
     r"(?i)(tg://resolve\?(?:[^#\s]*&)?domain=)([A-Za-z][A-Za-z0-9_]{3,})"
 )

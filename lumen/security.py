@@ -995,7 +995,7 @@ _HOMOGLYPH_FOLD_TABLE = str.maketrans({
     # Greek: "ΟpenAI" with a Greek omicron and "ɡemini" with the
     # script g read as the Latin words; NFKC does not fold them.
     "α": "a", "β": "b", "γ": "y", "δ": "d", "ε": "e", "ι": "i", "κ": "k",
-    "ν": "v", "ο": "o", "ρ": "p", "σ": "o", "τ": "t", "υ": "u", "χ": "x",
+    "ν": "v", "ο": "o", "ρ": "p", "σ": "o", "τ": "t", "υ": "u", "χ": "x", "η": "n",
     "ω": "w", "μ": "u",
     "Α": "A", "Β": "B", "Γ": "Y", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I",
     "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y",
@@ -1038,6 +1038,12 @@ _FIRST_PERSON_REPORTING_FOLDED_RE = re.compile(
     _FIRST_PERSON_REPORTING_RE.pattern.translate(_TYPOGRAPHIC_FOLD_TABLE).translate(_HOMOGLYPH_FOLD_TABLE),
     re.IGNORECASE,
 )
+_THIRD_PERSON_COPULA = "|".join(
+    phrase.translate(_HOMOGLYPH_FOLD_TABLE) for phrase in ("это", "является")
+)
+_THIRD_PERSON_NOUNS = "|".join(
+    phrase.translate(_HOMOGLYPH_FOLD_TABLE) for phrase in ("это", "модель", "нейросеть")
+)
 _THIRD_PERSON_BOT_BRAND_RE = re.compile(
     r"\b(?:" + r"|".join(
         [r"lumen", r"this\s+bot"]
@@ -1047,8 +1053,8 @@ _THIRD_PERSON_BOT_BRAND_RE = re.compile(
         ]
     ) + r")\b"
     r"[^.!?\n]{0,60}?"
-    r"(?:\bis\b|" + "это".translate(_HOMOGLYPH_FOLD_TABLE) + r"|[—–:-])"
-    r"\s*(?:an?\s+|" + "это".translate(_HOMOGLYPH_FOLD_TABLE) + r"\s+|модель\s+)?"
+    r"(?:\bis\b|" + _THIRD_PERSON_COPULA + r"|[—–:-])"
+    r"\s*(?:(?:an?|" + _THIRD_PERSON_NOUNS + r")\s+){0,2}"
     r"(?:model\s+)?"
     + _SELF_PROVIDER_TOKENS.translate(_HOMOGLYPH_FOLD_TABLE) + r"\b",
     re.IGNORECASE,
@@ -1061,6 +1067,9 @@ def _has_third_person_bot_subject(sentence: str) -> bool:
 
 def _first_person_self_reference_folded(folded_sentence: str) -> bool:
     return bool(_FIRST_PERSON_RE.search(_FIRST_PERSON_REPORTING_FOLDED_RE.sub("", folded_sentence)))
+
+
+_BLANK_FILLERS = frozenset("\u115f\u1160\u2065\u2800\u3164\uffa0")
 
 
 def _fold_marker_copy(text: str) -> tuple[str, list[int]]:
@@ -1077,7 +1086,7 @@ def _fold_marker_copy(text: str) -> tuple[str, list[int]]:
             if item == "\u00a0" or item in "\u2028\u2029\u0085\r\n\t\f\v":
                 item = " "
             category = unicodedata.category(item)
-            if category in ("Cf", "Cn", "Cs", "Mn", "Me") or item in ("\u2065", "\u2800"):
+            if category in ("Cf", "Cn", "Cs", "Mn", "Me") or item in _BLANK_FILLERS:
                 continue
             if category == "Cc":
                 continue

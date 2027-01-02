@@ -63,6 +63,7 @@ from lumen import transport_calls as lumen_transport
 from lumen import sending as lumen_rich
 from lumen import quotas as lumen_quotas
 from lumen import chat_state as lumen_chat_state
+from lumen.prompt_text import normalize_prompt_text
 
 log = logging.getLogger("bot")
 
@@ -1815,10 +1816,11 @@ async def cmd_draw(message: Message) -> None:
     # Any whitespace separates the command from its argument: Telegram clients paste
     # newlines and tabs.
     parts = text.split(maxsplit=1)
-    prompt = parts[1].strip() if len(parts) > 1 else ""
+    raw_arg = parts[1] if len(parts) > 1 else ""
+    prompt = raw_arg.strip()
     # A blank command answers before the normal limiter on purpose: a typo must not
     # consume the chat window, but a separate bucket still stops a reply flood.
-    if not prompt:
+    if not prompt or not normalize_prompt_text(raw_arg, keep_newlines=True).strip():
         limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
         if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
             return
@@ -2398,9 +2400,10 @@ async def cmd_tts(message: Message) -> None:
         return
     text = message.text or message.caption or ""
     parts = text.split(maxsplit=1)
-    text = parts[1].strip() if len(parts) > 1 else ""
+    raw_arg = parts[1] if len(parts) > 1 else ""
+    text = raw_arg.strip()
     # Blank first, limiter second: a typo must not consume the window (same rule as /draw).
-    if not text:
+    if not text or not normalize_prompt_text(raw_arg, keep_newlines=True).strip():
         limiter_key = lumen_quotas._user_key_for_message(message) or message.chat.id
         if lumen_limits._check_and_register_blank_command_rate_limit(limiter_key):
             return

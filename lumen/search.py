@@ -233,7 +233,7 @@ SEARCH_REQUEST_MARKER = "[[SEARCH]]"
 # Zero-width characters a model may append to the marker: they are noise, not an
 # answer, and used to make the marker look like ordinary text (empty bubble sent,
 # empty line stored in history).
-_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
+_MARKER_INVISIBLE = "\u200b\u200c\u200d\u2060\ufeff\u00ad\u115f\u1160\u2800\u3164\uffa0"
 # A tail consisting only of punctuation after the marker is not considered meaningful.
 _MARKER_TAIL_PUNCT = " \t\r\n.,:;!?-—–«»\"'`()[]{}*_~。、，！？：；" + _MARKER_INVISIBLE
 # The model may have wrapped the marker in quotes, asterisks, or "hedgehog" brackets — from the start
